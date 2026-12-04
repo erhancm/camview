@@ -65,10 +65,13 @@ Gerber was the only missing fabrication format. It is now a first-class input:
     `NonPlated...,Drill`, `...,Route`): retagged as drill holes/slots.
   - Excellon / NC drill: `M48`, `METRIC`/`INCH`, `TZ`/`LZ`, `;FILE_FORMAT`/
     `;FORMAT`, decimal and suppressed-zero coordinates, `G81`/`G85` slots,
-    `M15`/`M16` routed slots, plated/non-plated files.
+    `M15`/`M16` routed slots, plated/non-plated files. CAM350/P-CAD
+    `T1C.2F0S0` tool-select lines and `;TYPE=PLATED` comments are handled.
   - One unknown command warns and is skipped; it never aborts the image.
 - **Loader** (`app.js`): a dropped `.zip`/`.tgz`/`.tar`, a dropped folder, or
-  a multi-file selection is assembled into one design. The loader sniffs
+  a multi-file selection is assembled into one design. A drop onto an open
+  Gerber design adds to it instead (files merged by basename, view and layer
+  styling preserved); `Import design…` replaces. The loader sniffs
   contents instead of trusting extensions, distinguishes ODB++ (`matrix/matrix`)
   from a Gerber package, and still supports PADS ASCII and ODB++ unchanged.
   Extension allowlists include P-CAD/CAM350 `.pho`, `.art` and `.gdo` so a
@@ -87,7 +90,26 @@ Gerber was the only missing fabrication format. It is now a first-class input:
   `destination-out` in Gerber paint order, so plane clearances and thermal
   cut-outs look like fabrication data rather than painted-over copper.
 
-### 5. Evidence
+### 5. Drill data and additive drops (2026-12-04)
+
+Adding a CAM350 PTH drill export to a P-CAD/CAM350 Gerber set exposed
+two gaps:
+
+- **Excellon dialect.** The parser only accepted a bare `T1` tool select, but
+  CAM350 writes `T1C.2F0S0` (tool, diameter, feed, speed) and marks the file
+  with `;TYPE=PLATED`. The body parser now accepts the parameterised select
+  (and takes the diameter from it when the header has no tool table), and the
+  plated flag comes from the `;TYPE=` comment; `;FILE_FORMAT=3:3` continues to
+  drive the coordinate format. A real CAM350 drill file parses with 0 warnings.
+- **Additive drag-and-drop.** Dropping Gerber layers or drills onto an open
+  Gerber board used to replace it. The loader now keeps the source files of the
+  open design, merges a drop by basename (so a re-drop updates a layer), and
+  rebuilds the design, preserving zoom/pan and per-layer colors/visibility.
+  Re-dropping the whole Gerber folder after adding the drill file keeps
+  one copy of every layer and adds the drill. `Import design…` and the
+  comparison button still replace; PADS ASCII and ODB++ loading are unchanged.
+
+### 6. Evidence
 
 | Check | Result |
 |---|---|
@@ -101,6 +123,8 @@ Gerber was the only missing fabrication format. It is now a first-class input:
 | Gerber real-project imports | Arduino Uno, Bus Pirate, Ucamco X2, Ucamco X3, gerbv hellboard, pcb-tools: all render, 0 uncaught errors |
 | Public Gerber import | Arduino Uno over `https://camview.erhancm.com`: 20,392 items, 2 copper, 0 console errors |
 | Public X3 import | Ucamco StickHub `.zip` over the public URL: 15,312 items, 2 copper, 0 warnings |
+| Drill parser | CAM350 drill export: hits and G85 slots, 0 warnings; every hit centre inside a top/bottom copper pad |
+| Additive drop | Drill added to an open Gerber set: copper unchanged, drill layer added; zoom/pan and layer colors/visibility preserved; re-dropping the whole folder did not duplicate anything |
 
 ---
 
@@ -219,10 +243,11 @@ container on every push to `main`.
 
 Gerber support landed through PRs #1 (format support), #2 (asset
 cache-busting), #3 (verification notes), #4 (zip-wrapped `.tgz` ODB++
-regression) and #6 (P-CAD/CAM350 `.pho` layer mapping, folder drops);
+regression), #6 (P-CAD/CAM350 `.pho` layer mapping, folder drops) and #7
+(CAM350 drill select lines, additive drag-and-drop);
 all merge runs succeeded. The live image was verified both on the
 LAN origin and through Cloudflare. `index.html` references
-`app.js?v=20261204d` / `gerber.js?v=20261204d` because Cloudflare caches JS
+`app.js?v=20261204e` / `gerber.js?v=20261204e` because Cloudflare caches JS
 for 4 hours; **bump both query values when either JS file changes**, or the
 public site will keep serving the previous build.
 

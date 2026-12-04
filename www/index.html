@@ -91,7 +91,7 @@
       <button id="measClear" title="Remove all measurements">Clear</button>
       <span id="measHint"></span>
     </div>
-    <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or a .zip), PADS layout ASCII (.asc), or ODB++ (.tgz/.zip or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
+    <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or a .zip), PADS layout ASCII (.asc), or ODB++ (.tgz/.zip or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">With a board open, dropping more Gerber layers or drills adds them to it; Import design... starts a new design</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
   </div>
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
@@ -140,7 +140,7 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js change; Cloudflare caches JS for 4h -->
-<script src="gerber.js?v=20261204d"></script>
-<script src="app.js?v=20261204d"></script>
+<script src="gerber.js?v=20261204e"></script>
+<script src="app.js?v=20261204e"></script>
 </body>
 </html>

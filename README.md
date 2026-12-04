@@ -20,8 +20,15 @@ A Gerber drop is assembled into one design. Layer roles come from X2
 names such as `Soldtop`, `Silkbot`, `Pastebot`, `Plotrout`, `TopAssyRef` and
 `Layer2` map to their real roles, including inner copper; the whole set may be
 dropped as a folder or an archive. Drill hits, G85 slots and routed slots are
-rendered on the drill layer. Clear polarity (LPC) is composited in paint order,
-so plane clearances and thermal cut-outs are visible.
+rendered on the drill layer. CAM350/P-CAD drill output is accepted as well
+(`;FILE_FORMAT=3:3`, `;TYPE=PLATED`, `T1C.2F0S0` tool-select lines). Clear
+polarity (LPC) is composited in paint order, so plane clearances and thermal
+cut-outs are visible.
+
+Dropping more Gerber layers or drills onto the open board **adds** them to it:
+a file with the same name updates that layer, the zoom/pan and layer
+colors/visibility stay put, and re-dropping the whole folder does not duplicate
+it. **Import design…** starts a new design instead.
 
 Not yet supported (reported as a warning, never silently mis-scaled):
 step-and-repeat (`%SR`), image transforms (`IR/SF/MI/OF/AS/AB/LM/LR/LS`),

@@ -248,8 +248,8 @@ const mPts = (m, pts) => { const o = new Array(pts.length); for (let k = 0; k < 
 let D = null;      // current design model
 let SCH = null;    // schematic model (optional)
 const variants = {
-  primary: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true },
-  comparison: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true }
+  primary: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null },
+  comparison: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null }
 };
 let activeVariant = 'primary';
 
@@ -1521,9 +1521,22 @@ function loadLayoutText(text, name, target = 'primary') {
   const t0 = performance.now();
   installModel(buildModel(parseLayout(text)), name, target, t0);
 }
-// Shows a built design model (PADS layout or ODB++ job) as the primary or comparison design
-function installModel(model, name, target, t0 = performance.now()) {
+// Per-layer display state, used to keep the user's colors/visibility when an
+// additive Gerber drop rebuilds the design. Keys are lower-cased because a
+// folder drop lower-cases its relative paths (the documentation layer takes
+// its name from the filename).
+function modelStyleConfig(model) {
+  const layers = {};
+  for (const l of Object.values(model.layers))
+    layers[String(layerKey(l)).toLowerCase()] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
+  return layers;
+}
+// Shows a built design model (PADS layout, ODB++ job or Gerber set) as the
+// primary or comparison design. opts.preserveView keeps the current zoom/pan;
+// opts.keepStyling keeps layer colors and visibility across a rebuild.
+function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   if (!model.items.length || !model.bb || !model.bb.every(Number.isFinite)) throw new Error('No valid drawable layout geometry found.');
+  const previous = variants[target].model;
   model.comparison = target === 'comparison';
   model.byLayer = {};
   for (const it of model.items) (model.byLayer[it.L] || (model.byLayer[it.L] = [])).push(it);
@@ -1536,14 +1549,24 @@ function installModel(model, name, target, t0 = performance.now()) {
   for (const l of Object.values(model.layers)) applyDefaultStyle(l, model);
   const saved = loadSavedColors(target);
   if (saved) applyColorConfig(saved, model, target === 'primary');
+  if (opts.keepStyling && previous) {
+    const keep = modelStyleConfig(previous);
+    for (const l of Object.values(model.layers)) {
+      const s = keep[String(layerKey(l)).toLowerCase()];
+      if (!s) continue;
+      l.vis = s.vis;
+      if (s.color) l.color = s.color;
+      if (s.oc) Object.assign(l.oc, s.oc);
+    }
+  }
   const v = variants[target];
-  v.model = model; v.files.layout = name; v.visible = true;
+  v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = null;
   invalidateTestpointReport();
   console.log(`Loaded ${target} ${name}: ${model.items.length} items, ${Object.keys(model.parts).length} parts, ${Object.keys(model.nets).length} nets in ${(performance.now() - t0).toFixed(0)} ms`);
   $('drop').style.display = 'none';
   if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
   else { updateFileNames(); updateVariantControls(); renderList(); }
-  fit();
+  if (opts.preserveView) requestDraw(); else fit();
 }
 function loadSchematicText(text, name, target = 'primary') {
   const v = variants[target];
@@ -1590,6 +1613,18 @@ const isArchiveName = name => /\.(tgz|tar\.gz|tar|zip)$/i.test(name);
 const hasOdbMatrix = files => [...files.keys()].some(p => p.endsWith('matrix/matrix'));
 const isGerberPackage = files => [...files].some(([name, text]) => typeof text === 'string' && (Gerber.isGerber(text) || Gerber.isExcellon(text) || Gerber.isJob(name, text)));
 const gerberEntries = files => [...files].map(([name, text]) => ({ name, text }));
+// Keep an "N files" label in sync when files are added to an open selection.
+function mergeSetLabel(label, entries) {
+  const m = /^(.*) \(\d+ files?\)$/.exec(label || '');
+  return m ? m[1] + ' (' + entries.length + (entries.length === 1 ? ' file)' : ' files)') : (label || gerberSetLabel(entries));
+}
+// Additive Gerber import: keep the layers already on screen, replace a file
+// that has the same basename (a re-drop acts as an update) and append the rest.
+const sourceBase = name => String(name || '').replace(/\\/g, '/').split('/').pop().toLowerCase();
+function mergeGerberEntries(existing, added) {
+  const replaced = new Set(added.map(e => sourceBase(e.name)));
+  return existing.filter(e => !replaced.has(sourceBase(e.name))).concat(added);
+}
 // .zip / .tgz / .tar -> Map(lower-case path -> latin-1 text); ODB++ and Gerber
 // packages share the same container formats.
 async function readArchiveText(buf) {
@@ -1615,15 +1650,20 @@ async function readArchiveText(buf) {
 }
 function gerberSetLabel(entries) {
   if (entries.length === 1) return entries[0].name;
-  const dirs = new Set(entries.map(e => String(e.name).replace(/[^/\\]*$/, '')));
-  const dir = [...dirs][0].replace(/[\\/]+$/, '').split(/[\\/]/).pop();
-  if (dirs.size === 1 && dir) return dir + ' (' + entries.length + ' files)';
+  // All files in one folder (a dropped folder), or all in the folder plus a
+  // drill file dropped separately: keep the folder's name in the label.
+  const dirs = [...new Set(entries.map(e => String(e.name).replace(/[^/\\]*$/, '')).filter(Boolean))];
+  if (dirs.length === 1) {
+    const dir = dirs[0].replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+    if (dir) return dir + ' (' + entries.length + ' files)';
+  }
   return 'Gerber set (' + entries.length + ' files)';
 }
-function loadGerberSet(entries, name, target) {
+function loadGerberSet(entries, name, target, opts = {}) {
   const t0 = performance.now();
   const model = Gerber.buildDesign(entries);
-  installModel(model, name, target, t0);
+  installModel(model, name, target, t0, opts);
+  variants[target].gerberSources = entries.slice();
   console.log(`Loaded Gerber ${name}: ${model.items.length} items on ${Object.keys(model.layers).length} layers in ${(performance.now() - t0).toFixed(0)} ms`);
   if (model.warnings.length) {
     for (const w of model.warnings) console.warn(w);
@@ -1665,7 +1705,9 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
 // and/or { name, files } folders. A Gerber selection is one design; an ODB++
 // job on its own is one design; a PADS layout plus its ODB++ export overlays
 // the exported copper on the layout.
-async function openFiles(files, target = 'primary') {
+// opts.replace = false adds a Gerber/drill drop to the design already on screen
+// instead of replacing it; the Import buttons pass replace = true.
+async function openFiles(files, target = 'primary', opts = {}) {
   if (!files.length) return;
   if (typeof Gerber === 'undefined') { alert('Gerber parser failed to load.'); return; }
   if (target === 'comparison' && !variants.primary.model) { alert('Open the primary design before adding a comparison.'); return; }
@@ -1705,7 +1747,14 @@ async function openFiles(files, target = 'primary') {
   if (archiveGerber || gerberFiles.length) {
     const entries = archiveGerber ? gerberEntries(map) : [];
     entries.push(...list);
-    try { loadGerberSet(entries, sourceName || gerberSetLabel(entries), target); }
+    const old = variants[target];
+    // A drop onto an open Gerber design adds to it; a file with the same
+    // basename updates that layer (so re-dropping the whole folder works too).
+    const addToDesign = !opts.replace && !!(old.model && old.model.gerberDesign && Array.isArray(old.gerberSources));
+    const all = addToDesign ? mergeGerberEntries(old.gerberSources, entries) : entries;
+    // Keep the board's original name when data is added to it.
+    const label = addToDesign ? mergeSetLabel(old.files.layout, all) : (sourceName || gerberSetLabel(entries));
+    try { loadGerberSet(all, label, target, { preserveView: addToDesign, keepStyling: addToDesign }); }
     catch (e) { console.error(e); alert('Failed to read Gerber data' + (sourceName ? ' ' + sourceName : '') + ':\n' + e.message); }
     return;
   }
@@ -3132,10 +3181,10 @@ $('measKeep').onchange = e => { meas.keep = e.target.checked; };
 $('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); updateMeasStatus(); requestDraw(); };
 $('measClear').onclick = clearMeasurements;
 $('btnOpen').onclick = () => $('file').click();
-$('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs); };
+$('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'primary', { replace: true }); };
 $('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); };
 $('btnCompare').onclick = () => $('comparisonFile').click();
-$('comparisonFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'comparison'); };
+$('comparisonFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'comparison', { replace: true }); };
 $('activeVariant').onchange = e => setActiveVariant(e.target.value);
 for (const id of ['primary', 'comparison']) {
   $(id === 'primary' ? 'showPrimary' : 'showComparison').onchange = e => { variants[id].visible = e.target.checked; updateVariantControls(); requestDraw(); };
@@ -3143,7 +3192,7 @@ for (const id of ['primary', 'comparison']) {
 $('comparisonOpacity').oninput = e => { state.comparisonOpacity = +e.target.value / 100; updateVariantControls(); requestDraw(); };
 $('btnRemoveComparison').onclick = () => {
   invalidateTestpointReport();
-  variants.comparison = { model: null, sch: null, files: { layout: '', sch: '' }, visible: true };
+  variants.comparison = { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null };
   variants.primary.visible = true;
   if (activeVariant === 'comparison') setActiveVariant('primary');
   else { updateFileNames(); updateVariantControls(); clearSel(); renderList(); }
@@ -3238,7 +3287,7 @@ window.addEventListener('drop', async e => {
     try { jobs.push({ name: d.name, files: await readImportFolder(d) }); }
     catch (err) { console.error(err); alert('Failed to read folder ' + d.name + ':\n' + err.message); return; }
   }
-  await openFiles([...files, ...jobs]);
+  await openFiles([...files, ...jobs], 'primary', { replace: false });
 });
 
 window.addEventListener('resize', resize);
