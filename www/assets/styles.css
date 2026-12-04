@@ -64,6 +64,9 @@
   .lrow input[type=color] { width: 18px; height: 16px; border: none; padding: 0; background: none; cursor: pointer; }
   .lrow .ln { flex: 1; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .lrow .lc { color: #777; font-size: 10px; }
+  .lrow.top { background: #2f3f5a; border-radius: 3px; }
+  .lrow.top .ln { color: #fff; font-weight: 600; }
+  .lrow.top .ln::after { content: ' ▲ top'; color: #8fb4ff; font-weight: normal; font-size: 10px; }
   #layers.comparing .lrow, .layerHead { display: grid; grid-template-columns: 44px minmax(0, 1fr) 68px; gap: 4px; }
   .layerHead { align-items: center; margin-bottom: 4px; font-size: 10px; color: #aaa; }
   .layerHead .comparison { color: #74e9ff; text-align: right; }

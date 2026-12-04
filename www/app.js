@@ -1109,7 +1109,10 @@ function layerOrder(model = D) {
     if (sd === near) return 60 + sub;
     return 5;
   };
-  return Object.values(model.layers).filter(l => model.byLayer[l.num]).sort((a, b) => rank(a) - rank(b) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
+  const top = model.topLayer;
+  // the layer picked in the layer list is drawn above all others
+  const r = l => (top != null && l.num === top ? 1000 : rank(l));
+  return Object.values(model.layers).filter(l => model.byLayer[l.num]).sort((a, b) => r(a) - r(b) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
 
 function itemPath(it) {
@@ -2884,11 +2887,17 @@ function buildLayerPanel() {
     label.innerHTML = `<span class="ln">${esc(l.pseudo ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
     const activeLayer = D.byLayer[l.num] && D.layers[l.num];
     const name = label.querySelector('.ln');
-    name.title = `${l.name} (${l.num}) - click / double-click toggles / isolates in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
-    name.onclick = () => { if (activeLayer) { activeLayer.vis = !activeLayer.vis; syncLayerChecks(); } };
-    name.ondblclick = () => { if (activeLayer) { for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
+    name.title = `${l.name} (${l.num}) - click: draw on top of all layers (click again for normal order) · double-click: show only this layer · checkbox: show / hide · in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
+    name.onclick = () => {
+      if (!activeLayer) return;
+      if (D.topLayer === l.num && activeLayer.vis) D.topLayer = null;
+      else { D.topLayer = l.num; activeLayer.vis = true; }
+      syncLayerChecks();
+    };
+    name.ondblclick = () => { if (activeLayer) { D.topLayer = l.num; for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
     row.appendChild(label);
     if (compared) addControls('comparison');
+    row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === String(l.num));
     box.appendChild(row);
   }
 }
@@ -2899,6 +2908,7 @@ function syncLayerChecks() {
     if (l.cb) l.cb.checked = !!l.vis;
     if (l.ci) l.ci.value = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#888888';
   }
+  for (const row of $('layers').querySelectorAll('.lrow')) row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === row.dataset.layer);
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();
   requestDraw();
