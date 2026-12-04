@@ -44,6 +44,10 @@ docker compose up -d --build
 Live at <https://camview.erhancm.com> (public, no login) and
 `http://<lan-host>:8090` on the LAN.
 
+When `app.js` or `gerber.js` changes, bump the `?v=` values on both script
+tags in `www/index.html`; Cloudflare caches JS for four hours and otherwise
+serves the previous build.
+
 ## Local development
 
 The app is four static files and needs no build step:
