@@ -128,6 +128,53 @@ two gaps:
 
 ---
 
+### 7. WebGL renderer (2026-12-04)
+
+Panning a large P-CAD/CAM350 board (mostly two-point strokes: P-CAD paints pads, mask and pours with strokes) ran at
+5-9 fps with Canvas2D, 2.5-3.4 fps with every layer on: every frame re-issued
+one canvas call per object and the 2D rasterizer spent ~100+ ms on them.
+Merging them into a few large Path2D objects was measured to be slower still.
+
+- **Geometry** (`www/glrender.js`): tessellated once per design. Each stroke
+  segment, round flash and ring is one instanced quad whose long sides sit
+  exactly at the half width, so multisampling merges abutting strokes without
+  seams; round ends and rings are shaded from their distance field. Regions,
+  polygon pads and ODB++ surfaces are triangulated with earcut, holes kept.
+  Every segment/vertex carries its object type and colours come from a
+  per-layer table, so recolouring needs no rebuild and each layer keeps its
+  file paint order in a few draw calls (a few dozen for a whole board).
+- **Compositing** mirrors the Canvas2D renderer: clear polarity, far-side
+  dimming, net highlighting, ODB++ negatives and the comparison overlay go
+  through offscreen layer/design buffers. Text, keepout hatches and dashed
+  pour outlines stay Canvas2D and are uploaded into their layer's place.
+- **Overview cache**: zoomed out, a big design puts every segment on screen
+  and the GPU's cost per tiny primitive dominates (~40-80 ns each on this
+  integrated GPU, measured). Designs over 60k primitives are then drawn once
+  into a mipmapped texture at 2x the screen resolution and shown as one quad;
+  it is redrawn 150 ms after zooming leaves the sharp band and immediately on
+  any display change.
+- **Fallback**: Canvas2D stays as is, used with `?renderer=2d`, without
+  WebGL2, after a lost context, or after any GL error.
+
+Measured on that board in Chromium (Iris Xe via virgl), 3 s pans and zoom
+gestures:
+
+| View | Canvas2D | WebGL |
+|---|---|---|
+| Default layers, fit | 6.6-9.3 fps | 59-60 fps (p95 16.8 ms) |
+| All layers, fit | 3.1-3.4 fps | 60 fps (p95 16.8 ms) |
+| All layers, fit, 2x pixel density | 2.5-2.8 fps | 60 fps (p95 16.8 ms) |
+| All layers, continuous zoom 0.3x-8x | - | 58-60 fps |
+
+Pixel parity against Canvas2D (in-page reads of both renderers at the same
+view): 0.02-0.2% of pixels differ zoomed in and ~3-4% at fit, all at
+anti-aliased edges; the synthetic clear-polarity/region/flash set, bottom
+view, dimming, recolouring, the comparison overlay, text and net highlighting
+all stay under 0.6%. Where the two differ in substance WebGL is the more
+faithful: P-CAD pours read solid instead of striped, sub-pixel annular rings
+are blended rather than drawn as hard 1 px rings, and a zero-length Gerber
+draw produces its dot as the specification requires.
+
 ## Gerber: formats, coverage, and test corpus
 
 The format family is not one format. The list below is ordered by how often it
