@@ -1,7 +1,7 @@
 # CAMView — as built
 
 Status: **live** (2026-12-04)
-LAN: <http://<lan-host>:8090> · Public: <https://camview.erhancm.com>
+Public: <https://camview.erhancm.com>
 
 ---
 
@@ -39,10 +39,8 @@ uncaught errors and zero CSP violations, with the app fully initialized.
 
 ### 3. Public exposure
 
-- Cloudflare tunnel `unraid`: hostname `camview.erhancm.com` →
-  `http://<lan-host>:8090` (added before the catch-all, 32 rules total,
-  existing rules untouched).
-- Proxied CNAME → `<tunnel-id>.cfargotunnel.com`.
+- Served through a Cloudflare tunnel from the self-hosted origin; the
+  hostname `camview.erhancm.com` routes to the container's port.
 - **No Access policy**: anyone can open it, as requested. There is no login.
 - The origin port is not port-forwarded; the only public path is the tunnel.
 
@@ -349,4 +347,4 @@ The Gerber parser is deliberately data-only: it evaluates aperture-macro
 arithmetic with a small recursive-descent evaluator and never calls `eval`,
 `Function`, or `innerHTML` with input. A malicious file can still hang the
 visitor's own tab (the same residual risk as any parser); it cannot reach
-Tower.
+the host.

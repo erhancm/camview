@@ -1,127 +1,170 @@
+<div align="center">
+
 # CAMView
 
-Browser-based viewer for PCB fabrication and layout data. Open a file, get a
-board.
+**Open PCB fabrication files in your browser.**<br>
+Gerber, drill files, ODB++ and PADS. No install, no account, no upload.
 
-- **Gerber** layer sets: RS-274X/X1, Gerber X2/X3, `.gbrjob`, Excellon
-  drills, and P-CAD/CAM350 exports (`.pho`, `.art`, `.gdo`). Select all layers
-  at once, or a `.zip`/`.tgz` of them.
-- **PADS ASCII** layouts (`.asc`, optionally with the schematic/netlist `.asc`)
-- **ODB++** archives (`tgz`/`tar`/`zip`) or extracted folders
-- Two designs can be overlaid for comparison; a PADS layout plus its ODB++
-  export shows the copper exactly as fabricated
-- Testpoint comparison report (HTML/CSV) with bed-of-nails mirroring
+[**Open CAMView**](https://camview.erhancm.com) &nbsp;·&nbsp; [Run it yourself](#run-it-yourself) &nbsp;·&nbsp; [What it opens](#what-it-opens)
 
-## Gerber notes
+<br>
 
-A Gerber drop is assembled into one design. Layer roles come from X2
-`TF.FileFunction`, then `.gbrjob` `FilesAttributes`, then filename conventions
-(Protel, KiCad, Eagle, gEDA, P-CAD/CAM350), then content. P-CAD concatenated
-names such as `Soldtop`, `Silkbot`, `Pastebot`, `Plotrout`, `TopAssyRef` and
-`Layer2` map to their real roles, including inner copper; the whole set may be
-dropped as a folder or an archive. Drill hits, G85 slots and routed slots are
-rendered on the drill layer. CAM350/P-CAD drill output is accepted as well
-(`;FILE_FORMAT=3:3`, `;TYPE=PLATED`, `T1C.2F0S0` tool-select lines). Clear
-polarity (LPC) is composited in paint order, so plane clearances and thermal
-cut-outs are visible.
+<img src="docs/img/hero.png" alt="CAMView showing an Arduino Uno" width="100%">
 
-Opening a design (dropped or through **Import design…**) while another is on
-screen asks whether to **open it instead** (which also closes any comparison
-design) or **compare it against** the open one. The exception is a few loose Gerber layers or drills (one or two files,
-no job file) dropped or imported onto an open Gerber board: those are simply
-**added** to it. For a whole Gerber set (a folder, an archive, three or more
-files, or a `.gbrjob`) the question also offers **Add layers to the open
-design**; a file with the same name updates that layer, the zoom/pan and layer
-colors/visibility stay put, so re-adding the whole folder does not duplicate it.
+</div>
 
-Not yet supported (reported as a warning, never silently mis-scaled):
-step-and-repeat (`%SR`), image transforms (`IR/SF/MI/OF/AS/AB/LM/LR/LS`),
-exact aperture-macro clear primitives, RS-274D aperture wheels, and X3
-component/pin metadata in the Parts panel. See [`PLAN.md`](PLAN.md) and
-[`docs/gerber.md`](docs/gerber.md).
+<br>
 
-## Rendering
+Got a zip of Gerbers from a supplier, or want one last look before you send
+a board off to the fab? Drag the files onto the page and the board appears,
+layers sorted and colored. CAMView works out which file is which by itself,
+so there's nothing to set up first.
 
-Boards are drawn with WebGL2. Each design is tessellated once into GPU buffers
-when it is opened, so panning and zooming only change a transform; a large
-design viewed zoomed out is shown from a supersampled texture of the whole
-board, redrawn when the zoom settles or the display settings change. Text,
-keepout hatching and dashed pour outlines are still drawn with Canvas2D and
-composited in their layer. Without WebGL2, after a lost GPU context, or with
-`?renderer=2d`, the original Canvas2D renderer is used.
+## A quick tour
 
-Gerber sets are parsed in a Web Worker (`www/gerber-worker.js`), so the page
-keeps responding while a large set opens; without workers they are parsed on
-the page as before. Clicking, measure hovering and snapping look up the objects
-near the cursor in a grid index built once per design while the page is idle.
+### Zoom in all the way
 
-## Privacy and security
+Pan and zoom stay smooth even on dense boards, from the whole panel down to a
+single pad.
 
-The open designs are kept **in this browser** (IndexedDB for the files,
-localStorage for zoom, side and layer colors/visibility), so a reload brings
-the session back. **Close all** forgets them; so does clearing site data.
+<p align="center"><img src="docs/img/zoom.gif" alt="Zooming from the whole board into two ICs" width="640"></p>
 
-Files are read with the browser's File API and parsed in the page. **Nothing is
-uploaded.** The session copy described above stays on your machine. The server is a read-only static file server: no backend, no upload
-endpoint, no database, no sessions, no cookies, and no third-party requests
-(the CSP sets `connect-src 'none'`).
+### Look at both sides
 
-## Deploy
+Flip to the bottom and see it the way you would holding the board in your
+hand: mirrored, with the bottom silkscreen readable.
 
-Push to `main`. Gitea Actions on the Unraid runner builds the image and replaces
-the container:
+<p align="center"><img src="docs/img/top-bottom.png" alt="Top and bottom view of the same board" width="100%"></p>
 
-```
-docker compose up -d --build
-```
+### Every layer on its own
 
-Live at <https://camview.erhancm.com> (public, no login) and
-`http://<lan-host>:8090` on the LAN.
+Turn layers on and off, change their colors, or bring one to the front. Here
+are the four copper layers of a multilayer board, one at a time: top, the two
+inner planes, bottom.
 
-When `app.js` or `gerber.js` changes, bump the `?v=` values on both script
-tags in `www/index.html`; Cloudflare caches JS for four hours and otherwise
-serves the previous build.
+<p align="center"><img src="docs/img/layers.png" alt="Four copper layers of a 4-layer board shown separately" width="100%"></p>
 
-## Local development
+### Follow a net, measure a gap
 
-The app is four static files and needs no build step:
+<table>
+<tr>
+<td width="40%" valign="top">
+<img src="docs/img/net.png" alt="The USB data pair highlighted on a small USB hub board">
+</td>
+<td width="60%" valign="top">
+<img src="docs/img/measure.png" alt="Measuring the distance between two header pins">
+</td>
+</tr>
+<tr>
+<td valign="top">
+Click a track or search for a net name and the whole connection lights up.
+Here it's the USB data pair, with everything else dimmed.
+</td>
+<td valign="top">
+Measure center to center, edge to edge, or point to point. The cursor
+snaps to centers, corners, midpoints and edges, so you get the real number.
+</td>
+</tr>
+</table>
 
-```
+### Compare two versions
+
+Open a second design on top of the first and they're overlaid in contrasting
+colors. Whatever is the same blends together. Whatever changed stands out.
+Below, a few traces were removed in the second version, and they show up in
+red.
+
+<p align="center"><img src="docs/img/compare.png" alt="Two versions of a board overlaid, with the removed traces in red" width="640"></p>
+
+It works across formats too. Put a PADS layout next to the ODB++ that was
+exported from it and you see exactly what the fab will build.
+
+### And a few more things
+
+- Cross-check a schematic against its layout, so you see parts that are
+  missing from one or the other.
+- Compare testpoints between two designs and save the report as HTML or CSV.
+  Bottom-side probing is mirrored for bed-of-nails fixtures.
+- Reload the page and your boards are still there, with the same zoom and
+  colors.
+
+## What it opens
+
+| | |
+|---|---|
+| **Gerber** | Output from KiCad, Eagle, Altium/Protel, gEDA, P-CAD, CAM350 and others. Classic RS-274X as well as X2 and X3 with their extra metadata. A loose folder, a selection of files or a `.zip` all work. |
+| **Drill files** | Excellon, including slots and routed holes. |
+| **Gerber job files** | `.gbrjob`, used to tell the layers apart. |
+| **ODB++** | As an archive (`.tgz`, `.zip`) or an unpacked folder. |
+| **PADS** | ASCII layouts (`.asc`), optionally with the schematic netlist. |
+
+If a file uses something CAMView can't draw correctly yet, it tells you
+instead of showing you a wrong picture. The current list is under
+[Limitations](#limitations).
+
+## Your files stay with you
+
+Everything happens inside your browser tab. The files you open are never
+sent anywhere, and the page isn't even allowed to make network requests.
+That makes it safe to use with designs you can't share. The site is a
+handful of static files and has no server-side code at all.
+
+## Under the hood
+
+CAMView is written in plain JavaScript, with no framework and no build step.
+A few parts that were fun to build:
+
+- The Gerber parser is written from scratch, following the official
+  specification. It runs in a background worker, so the page stays
+  responsive while a big set loads.
+- Drawing is done with WebGL2. Each board is turned into GPU geometry once,
+  so zooming and panning don't redraw anything from scratch. Without WebGL2
+  it falls back to a regular canvas.
+- Layers are recognized from file attributes, job files, the file naming
+  habits of common CAD tools, and finally the file contents.
+- The tests run against real boards, including the official Ucamco
+  examples and several open-hardware projects.
+
+The format details are in [`docs/gerber.md`](docs/gerber.md).
+
+## Run it yourself
+
+There's nothing to build. Serve the `www` folder with any static web server:
+
+```bash
 python3 -m http.server 8999 -d www
 ```
 
-Then open <http://127.0.0.1:8999/>. Opening `index.html` straight from disk is
-not the supported path: the CSP and the deploy assume an HTTP origin.
-
-Tests:
+and open <http://127.0.0.1:8999>. Or use Docker, the same way the public site
+runs:
 
 ```bash
-node --test test/          # parser + real-corpus structural tests
-./test/fetch-corpus.sh     # optional: download the example projects
+docker compose up -d --build     # http://localhost:8090
 ```
 
-## Layout
+To run the tests:
 
-| Path | Purpose |
-|---|---|
-| `www/index.html` | app shell and UI |
-| `www/app.js` | PADS/ODB++ loaders, model, renderer, UI logic |
-| `www/gerber.js` | Gerber/Excellon/`.gbrjob` parser (DOM-free) |
-| `www/gerber-worker.js` | runs the Gerber parser off the page's thread |
-| `www/glrender.js` | WebGL2 renderer: tessellation (DOM-free, unit-tested) and GPU drawing |
-| `www/vendor/earcut.js` | polygon triangulation (earcut 2.2.4, ISC) |
-| `www/assets/styles.css` | styles |
-| `deploy/nginx.conf` | static config, security headers, CSP |
-| `Dockerfile` | image: nginx-unprivileged + the static files |
-| `docker-compose.yml` | runtime hardening (read-only, no caps) |
-| `.gitea/workflows/deploy.yml` | build → replace → health check |
-| `test/` | parser tests, corpus fetcher |
-| `docs/gerber.md` | format references, corpus URLs and licences |
+```bash
+node --test test/
+./test/fetch-corpus.sh           # optional: download the example boards
+```
 
-## History
+## Limitations
 
-Originally written as `PADS_ASCII_Viewer.html`; renamed and split into
-`index.html` + `app.js` + `styles.css` so the strict CSP (`script-src 'self'`,
-no inline script) can be enforced. Gerber support landed 2026-12-04 as a
-separate DOM-free parser (`gerber.js`) so it can be unit-tested in Node and
-loaded as a classic script in the page.
+These are reported as a warning when a file uses them:
+
+- step-and-repeat panels (`%SR`) and image transforms (mirror, rotate, scale, offset)
+- clear (exposure off) primitives inside aperture macros, which are approximated
+- old RS-274D files that need a separate aperture list
+- X3 component data in the parts list
+
+## Credits
+
+Boards in the screenshots: Bus Pirate v3.6a by Dangerous Prototypes (public
+domain), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
+published by Ucamco. Triangulation by [earcut](https://github.com/mapbox/earcut)
+(ISC).
+
+## License
+
+[MIT](LICENSE)
