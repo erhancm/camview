@@ -165,6 +165,53 @@ test('parses an Excellon G85 slot', () => {
   near(d.items[0].pts[2] / MM, 2.1463, 1e-6);
 });
 
+test('parses CAM350/P-CAD tool select lines that repeat the diameter and feed', () => {
+  const text = [
+    'M48',
+    ';FILE_FORMAT=3:3',
+    'METRIC,TZ',
+    ';TYPE=PLATED',
+    'T1C.2',
+    'T2C.35',
+    '%',
+    'M71',
+    'G90',
+    'G93X0Y0',
+    'T1C.2F0S0',
+    'X71950Y33350',
+    'X89600Y29950',
+    'T2C.35F95S300',
+    'X10800Y27250',
+    'M30',
+  ].join('\n');
+  const d = G.parseExcellon(text, 'ncdrill.drl', true);
+  assert.equal(d.items.length, 3);
+  assert.deepEqual(d.warnings, []);
+  near(d.items[0].cx, 71.95, 1e-9);
+  near(d.items[0].cy, 33.35, 1e-9);
+  near(d.items[0].drill, 0.2, 1e-9);
+  near(d.items[1].cx, 89.6, 1e-9);
+  near(d.items[2].drill, 0.35, 1e-9);
+  assert.ok(d.items.every(it => it.plated));
+});
+
+test('honours a NON-PLATED tool comment over the filename', () => {
+  const text = [
+    'M48',
+    ';FILE_FORMAT=3:3',
+    'METRIC,TZ',
+    ';TYPE=NON-PLATED',
+    'T1C.2',
+    '%',
+    'T1C.2F0S0',
+    'X1000Y2000',
+    'M30',
+  ].join('\n');
+  const d = G.parseExcellon(text, 'pth.drl', true);
+  assert.equal(d.items.length, 1);
+  assert.equal(d.items[0].plated, false);
+});
+
 test('builds a two-copper design with masks, outline and drill', () => {
   const gerber = (x, y) => [
     '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',

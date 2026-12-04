@@ -812,8 +812,17 @@
       if (/^M(0?0|02)\b/.test(line)) return;
       if (/^M71\b/.test(line)) { unit = 1; return; }
       if (/^M72\b/.test(line)) { unit = MM_PER_INCH; return; }
-      const tm = /^T(\d+)\s*$/.exec(line);
-      if (tm) { tool = +tm[1] || null; if (tool && !(tool in tools)) warn('Tool T' + tm[1] + ' used without a definition.'); return; }
+      // Tool selection. CAM350 and some P-CAD exports repeat the diameter and
+      // feed/speed on the select line ("T1C.2F0S0") instead of a bare "T1";
+      // accept both, and use the inline diameter when the header omitted it.
+      const tm = /^T(\d+)(?![0-9])/i.exec(line);
+      if (tm) {
+        tool = +tm[1] || null;
+        const cm = /C([0-9.]+)/i.exec(line);
+        if (tool && cm) tools[tool] = parseFloat(cm[1]);
+        if (tool && !(tool in tools)) warn('Tool T' + tm[1] + ' used without a definition.');
+        return;
+      }
       const g85 = /G85/.test(line);
       const g81 = /G81/.test(line);
       // Inline G85: X..Y..G85X..Y..
@@ -850,6 +859,14 @@
         if (m) fmt = { i: +m[1], d: +m[2] };
         const f2 = /^;FILE_FORMAT=(\d+):(\d+)/.exec(line);
         if (f2) fmt = { i: +f2[1], d: +f2[2] };
+        // CAM350/P-CAD mark plated and non-plated tools in a comment. The
+        // comment is more authoritative than the filename.
+        const tp = /^;TYPE\s*=\s*(.+)$/i.exec(line);
+        if (tp) {
+          const v = tp[1].trim();
+          if (/^(NON[-_ ]?PLATED|NPTH|NON[-_ ]?CONDUCTIVE)$/i.test(v)) plated = false;
+          else if (/^(PLATED|PTH)$/i.test(v)) plated = true;
+        }
         continue;
       }
       if (inHeader) { handleHeaderLine(line); continue; }

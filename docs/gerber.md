@@ -46,6 +46,24 @@ ordered between top and bottom. Documentation names (`PCB_Manufacturer_Info`,
 `*_drawing`, `*_dimension`) become a hidden DOCUMENT layer that keeps its
 filename, rather than an anonymous "Other".
 
+## Excellon notes
+
+CAM350 and P-CAD write drill files in an Excellon dialect that differs from the
+common KiCad/gEDA output: `;FILE_FORMAT=3:3` and `;TYPE=PLATED` comments in the
+header, and a tool-select line that repeats the diameter and feed/speed
+(`T1C.2F0S0`) instead of a bare `T1`. The parser reads all three, so a CAM350
+`ncdrill.drl` produces drill hits and G85 slots rather than an empty drill
+layer. Plated/non-plated is taken from `;TYPE=` when present (it overrides the
+filename), otherwise from the filename (`NPTH`, `non-plated`).
+
+## Additive Gerber drops
+
+A Gerber/drill drop onto an already-open Gerber board adds to that design:
+files are merged by basename (a re-drop updates a layer rather than duplicating
+it), then the design is rebuilt, keeping the zoom/pan and per-layer colors and
+visibility. A complete folder can therefore be re-dropped after adding a drill
+file. The **Import design…** button replaces the design instead.
+
 ## Format references
 
 - [Ucamco Gerber Layer Format Specification 2024.05](https://www.ucamco.com/files/downloads/file_en/456/gerber-layer-format-specification-revision-2024-05_en.pdf?278d977fe2cdde8ab640e98569c0f3bb)
