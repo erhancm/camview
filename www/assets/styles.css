@@ -30,6 +30,8 @@
   .splitter:hover, .splitter.drag { background: #0e639c; }
   body.resizing { cursor: col-resize; user-select: none; }
   #canvasWrap { flex: 1; position: relative; overflow: hidden; }
+  #glcv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  #glcv[hidden] { display: none; }
   #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
   #drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: #888; font-size: 16px; pointer-events: none; text-align: center; }
   #drop.drag { background: rgba(14, 99, 156, .25); color: #fff; }

@@ -36,6 +36,16 @@ exact aperture-macro clear primitives, RS-274D aperture wheels, and X3
 component/pin metadata in the Parts panel. See [`PLAN.md`](PLAN.md) and
 [`docs/gerber.md`](docs/gerber.md).
 
+## Rendering
+
+Boards are drawn with WebGL2. Each design is tessellated once into GPU buffers
+when it is opened, so panning and zooming only change a transform; a large
+design viewed zoomed out is shown from a supersampled texture of the whole
+board, redrawn when the zoom settles or the display settings change. Text,
+keepout hatching and dashed pour outlines are still drawn with Canvas2D and
+composited in their layer. Without WebGL2, after a lost GPU context, or with
+`?renderer=2d`, the original Canvas2D renderer is used.
+
 ## Privacy and security
 
 The open designs are kept **in this browser** (IndexedDB for the files,
@@ -88,6 +98,8 @@ node --test test/          # parser + real-corpus structural tests
 | `www/index.html` | app shell and UI |
 | `www/app.js` | PADS/ODB++ loaders, model, renderer, UI logic |
 | `www/gerber.js` | Gerber/Excellon/`.gbrjob` parser (DOM-free) |
+| `www/glrender.js` | WebGL2 renderer: tessellation (DOM-free, unit-tested) and GPU drawing |
+| `www/vendor/earcut.js` | polygon triangulation (earcut 2.2.4, ISC) |
 | `www/assets/styles.css` | styles |
 | `deploy/nginx.conf` | static config, security headers, CSP |
 | `Dockerfile` | image: nginx-unprivileged + the static files |

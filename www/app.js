@@ -1301,13 +1301,215 @@ function drawModel(model, opacity) {
   }
 }
 
+// ======================= WEBGL RENDERER =======================
+// The default renderer. Each design is tessellated once into GPU buffers
+// (glrender.js), so pan and zoom only change a transform. It follows
+// drawModel() layer for layer; text, keepout hatches and dashed pour outlines
+// stay Canvas2D and are composited in their layer's place. Canvas2D remains the
+// fallback: ?renderer=2d, no WebGL2, a lost context, or any GL error.
+const glcv = document.getElementById('glcv');
+const ecv = document.createElement('canvas'), ectx = ecv.getContext('2d');
+let glr = null;
+const glBuilt = new Set();
+function glDisable(why, err) {
+  console.warn('WebGL renderer off (' + why + '); using Canvas2D.', err || '');
+  glr = null; glcv.hidden = true;
+  for (const m of glBuilt) m._gl = null;
+  glBuilt.clear();
+  requestDraw();
+}
+if (!/[?&]renderer=2d\b/.test(location.search) && typeof GLR !== 'undefined') {
+  try { glr = GLR.create(glcv, () => glDisable('context lost')); }
+  catch (e) { glr = null; console.warn('WebGL renderer unavailable:', e); }
+}
+if (!glr) glcv.hidden = true;
+const GL_ERASE = typeof GLR !== 'undefined' ? GLR.colorTable(() => [1, 1, 1, 1]) : null; // clear polarity: alpha erases
+const glIsExtra = it => it.t === 'text' || it.cls === 'keepout' || it.cls === 'pourout';
+function glGeo(model) {
+  const scale = modelScale(model), pus = primaryUnitScale(), key = scale + '|' + pus;
+  let g = model._gl;
+  if (g && g.key === key && g.odb === model.odb) return g;
+  if (g) glFreeGeo(g);
+  const b = model.bb, t0 = performance.now();
+  const outline = it => it.w * scale > 0.02 * pus;
+  const t = GLR.tessellate({ layers: model.byLayer, odb: model.odb ? model.odb.layers : null, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra });
+  const ext = [Infinity, Infinity, -Infinity, -Infinity], grow = bb => { if (bb[0] < ext[0]) ext[0] = bb[0]; if (bb[1] < ext[1]) ext[1] = bb[1]; if (bb[2] > ext[2]) ext[2] = bb[2]; if (bb[3] > ext[3]) ext[3] = bb[3]; };
+  for (const it of model.items) if (it.bb) grow(it.bb);
+  if (model.odb) for (const ol of Object.values(model.odb.layers)) for (const op of ol.ops) if (op.bb) grow(op.bb);
+  g = model._gl = { key, odb: model.odb, t, h: glr.upload(t), outline, bright: null, cache: null, extent: ext.every(Number.isFinite) ? ext : b.slice(), settle: 0, settleDue: false };
+  glBuilt.add(model);
+  console.log(`GPU geometry: ${t.caps.length / GLR.STRIDE} segments, ${t.tris.length / (3 * GLR.TSTRIDE)} triangles, ${(g.h.bytes / 1e6).toFixed(1)} MB in ${(performance.now() - t0).toFixed(0)} ms`);
+  return g;
+}
+// Highlighted-net items, drawn bright over their dimmed layer (the dimmed copy
+// underneath is the same shape, so it is fully covered).
+function glBright(model, g) {
+  const key = [...state.hiNets].join('\u0000');
+  if (g.bright && g.bright.key === key) return g.bright;
+  if (g.bright) glr.free(g.bright.h);
+  const layers = {};
+  for (const num of Object.keys(model.byLayer)) {
+    if (num === 'DRILL' || g.t.layers[num].lpc) continue;
+    const list = model.byLayer[num].filter(it => it.net && state.hiNets.has(it.net));
+    if (list.length) layers[num] = list;
+  }
+  const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra });
+  return (g.bright = { key, t, h: glr.upload(t) });
+}
+function glFreeGeo(g) {
+  glr.free(g.h);
+  if (g.bright) glr.free(g.bright.h);
+  if (g.cache) glr.freeCache(g.cache.tex);
+  clearTimeout(g.settle);
+}
+function glFreeStale() {
+  for (const m of glBuilt) {
+    if (Object.values(variants).some(v => v.model === m)) continue;
+    glFreeGeo(m._gl);
+    m._gl = null; glBuilt.delete(m);
+  }
+}
+// Canvas2D items of one layer, drawn on a scratch canvas and composited by the GPU.
+function glExtras(items, colorOf, scale, [vx0, vy0, vx1, vy1], minW) {
+  if (!items.length) return;
+  const [w, h] = glr.size();
+  if (ecv.width !== w || ecv.height !== h) { ecv.width = w; ecv.height = h; }
+  const prev = ctx;
+  ctx = ectx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ecv.width, ecv.height);
+  baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1;
+  let n = 0;
+  for (const it of items) {
+    const b = it.bb;
+    if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+    const c = colorOf(it);
+    if (!c) continue;
+    drawItem(it, c, minW, scale); n++;
+  }
+  ctx = prev;
+  if (n) glr.drawCanvas(ecv);
+}
+// cssS: CSS px per primary unit that minimum widths refer to (differs from
+// view.s only while drawing the overview cache).
+function glDrawModel(model, opacity, cache = false, cssS = view.s) {
+  const scale = modelScale(model), g = glGeo(model), T = g.t;
+  const d = view.dpr, s = view.s * scale, sx = (view.flip ? -s : s) * d, sy = -s * d;
+  const minW = 1 / (cssS * scale);
+  glr.setView({ sx, sy, tx: view.ox * d + sx * T.origin[0], ty: view.oy * d + sy * T.origin[1], ppw: s * d, minHw: minW / 2 });
+  const [ax, ay] = s2w(0, 0).map(n => n / scale), [bx, by] = s2w(view.W, view.H).map(n => n / scale);
+  const vb = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+  const far = view.side === 'bottom' ? 'top' : 'bottom';
+  const hi = model === D && state.hiNets.size > 0;
+  const B = hi ? glBright(model, g) : null;
+  const odbMode = model.odbDesign ? 'odb' : state.odbMode;
+  const itemCol = it => itemColor(it, model);
+  if (!cache) glr.beginTarget(opacity < 1);
+  for (const l of layerOrder(model)) {
+    if (!l.vis) continue;
+    const L = T.layers[l.num];
+    if (!L) continue;
+    const baseA = state.dimFar && l.side === far ? 0.45 : 1;
+    const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
+    const css = ot => (l.pseudo ? l.color : state.typeVis[ot] ? l.oc[ot] || null : null);
+    if (L.lpc) {
+      // clear polarity: paint order matters, erase inside the isolated layer
+      glr.beginLayer(true);
+      const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
+      for (const run of L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg);
+      glExtras(L.extras, itemCol, scale, vb, minW);
+      glr.endLayer(opacity < 1 ? 1 : dimA);
+      continue;
+    }
+    // ODB++ copper replaces the ASCII copper in 'odb' mode; its negatives erase only itself
+    const odbL = odbMode !== 'asc' && T.odb[l.num];
+    const showOdb = odbL && state.typeVis.copper && l.oc.copper;
+    const replace = odbL && odbMode === 'odb';
+    glr.beginLayer(dimA < 1 || !!(showOdb && odbL.hasNeg));
+    if (showOdb) {
+      const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
+      for (const run of odbL.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : copper, run.neg);
+    }
+    const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
+    for (const run of L.runs) glr.draw(g.h, run, tbl, false);
+    glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, vb, minW);
+    glr.endLayer(dimA);
+    const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
+    if (BL) {
+      glr.beginLayer(false);
+      const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
+      for (const run of BL.runs) glr.draw(B.h, run, bright, false);
+      glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, vb, minW);
+    }
+  }
+  if (!cache) glr.endTarget(opacity);
+}
+
+// Overview cache. A large design zoomed out puts every segment on screen, and
+// the GPU's cost per tiny primitive then dominates (~40-80 ns each on an
+// integrated GPU). Such views draw the whole design once into a mipmapped
+// texture at 2x the screen resolution and show that texture while panning or
+// zooming nearby (one quad per frame). It is redrawn when anything styling it
+// changes, and 150 ms after zooming leaves the sharp band. Zoomed in further
+// than a texture allows, the direct path is used; most segments are then off
+// screen, which is cheap.
+const GL_CACHE_MIN = 60000; // segments + triangles from which the cache is used
+function glStyleKey(model, opacity) {
+  const ls = layerOrder(model).map(l => l.num + ':' + (l.vis ? 1 : 0) + ':' + l.color + ':' + (l.vis ? JSON.stringify(l.oc) : '')).join('|');
+  return [ls, JSON.stringify(state.typeVis), state.dimFar, view.side, view.flip, model === D ? [...state.hiNets].join('\u0000') : '', model.odbDesign ? 'odb' : state.odbMode, opacity < 1].join('#');
+}
+function glBuildCache(model, g, s, key, opacity) {
+  const scale = modelScale(model), [x0, y0, x1, y1] = g.extent, m = 4;
+  const cw = Math.ceil((x1 - x0) * s * scale + 2 * m), ch = Math.ceil((y1 - y0) * s * scale + 2 * m);
+  const ox = view.flip ? m + x1 * s * scale : m - x0 * s * scale, oy = m + y1 * s * scale;
+  const tex = glr.cacheBegin(g.cache && g.cache.tex, cw, ch);
+  const saved = { s: view.s, ox: view.ox, oy: view.oy, dpr: view.dpr, W: view.W, H: view.H };
+  Object.assign(view, { s, ox, oy, dpr: 1, W: cw, H: ch });
+  try { glDrawModel(model, opacity, true, saved.s); }
+  finally { Object.assign(view, saved); glr.cacheEnd(tex); }
+  return { tex, s, ox, oy, cw, ch, key, dpr: saved.dpr };
+}
+function glDrawModelCached(model, opacity) {
+  const g = glGeo(model);
+  if (g.t.caps.length / GLR.STRIDE + g.t.tris.length / (3 * GLR.TSTRIDE) < GL_CACHE_MIN) return glDrawModel(model, opacity);
+  const scale = modelScale(model), d = view.dpr, key = glStyleKey(model, opacity);
+  const want = view.s * d * 2; // cache texels per primary unit: 2x supersampled
+  const [x0, y0, x1, y1] = g.extent;
+  const fits = Math.max(x1 - x0, y1 - y0) * want * scale + 8 <= glr.maxTexture;
+  let c = g.cache;
+  const valid = c && c.key === key && c.dpr === d, ratio = c ? want / c.s : 0;
+  const usable = valid && ratio > 0.35 && ratio < 2, sharp = valid && ratio > 0.7 && ratio < 1.4;
+  if (!usable || (g.settleDue && !sharp)) {
+    g.settleDue = false;
+    if (!fits) return glDrawModel(model, opacity);
+    c = g.cache = glBuildCache(model, g, want, key, opacity);
+  } else if (!sharp) {
+    clearTimeout(g.settle);
+    g.settle = setTimeout(() => { g.settleDue = true; requestDraw(); }, 150);
+  }
+  // cache texel -> screen device px: same transform family, scaled by f
+  const f = view.s * d / c.s, tx = view.ox * d - c.ox * f, ty = view.oy * d - c.oy * f;
+  glr.drawCache(c.tex, tx, ty, tx + c.cw * f, ty + c.ch * f, opacity);
+}
+function glDraw() {
+  glr.frame(cv.width, cv.height, state.bg);
+  glFreeStale();
+  if (!D) return;
+  for (const [id, v] of shownVariants()) glDrawModelCached(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
+}
+
 function draw() {
   ctx = mainCtx;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = state.bg;
-  ctx.fillRect(0, 0, cv.width, cv.height);
+  let gpu = false;
+  if (glr) {
+    try { glDraw(); gpu = true; }
+    catch (e) { ctx = mainCtx; glDisable('render error', e); }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (gpu) ctx.clearRect(0, 0, cv.width, cv.height);
+  else { ctx.fillStyle = state.bg; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (!D) return;
-  for (const [id, v] of shownVariants()) drawModel(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
+  if (!gpu) for (const [id, v] of shownVariants()) drawModel(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
   baseTransform();
   const minW = 1 / view.s;
   // selection overlay
