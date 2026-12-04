@@ -3,13 +3,27 @@
 Browser-based viewer for PCB fabrication and layout data. Open a file, get a
 board.
 
+- **Gerber** layer sets: RS-274X/X1, Gerber X2/X3, `.gbrjob`, and Excellon
+  drills. Select all layers at once, or a `.zip`/`.tgz` of them.
 - **PADS ASCII** layouts (`.asc`, optionally with the schematic/netlist `.asc`)
 - **ODB++** archives (`tgz`/`tar`/`zip`) or extracted folders
 - Two designs can be overlaid for comparison; a PADS layout plus its ODB++
   export shows the copper exactly as fabricated
 - Testpoint comparison report (HTML/CSV) with bed-of-nails mirroring
 
-Gerber is planned, not implemented yet.
+## Gerber notes
+
+A Gerber drop is assembled into one design. Layer roles come from X2
+`TF.FileFunction`, then `.gbrjob` `FilesAttributes`, then filename conventions
+(Protel, KiCad, Eagle, gEDA), then content. Drill hits, G85 slots and routed
+slots are rendered on the drill layer. Clear polarity (LPC) is composited in
+paint order, so plane clearances and thermal cut-outs are visible.
+
+Not yet supported (reported as a warning, never silently mis-scaled):
+step-and-repeat (`%SR`), image transforms (`IR/SF/MI/OF/AS/AB/LM/LR/LS`),
+exact aperture-macro clear primitives, RS-274D aperture wheels, and X3
+component/pin metadata in the Parts panel. See [`PLAN.md`](PLAN.md) and
+[`docs/gerber.md`](docs/gerber.md).
 
 ## Privacy and security
 
@@ -27,11 +41,12 @@ the container:
 docker compose up -d --build
 ```
 
-Live at <https://camview.erhancm.com> (public, no login) and `http://<lan-host>:8090` on the LAN.
+Live at <https://camview.erhancm.com> (public, no login) and
+`http://<lan-host>:8090` on the LAN.
 
 ## Local development
 
-The app is three static files and needs no build step:
+The app is four static files and needs no build step:
 
 ```
 python3 -m http.server 8999 -d www
@@ -40,20 +55,32 @@ python3 -m http.server 8999 -d www
 Then open <http://127.0.0.1:8999/>. Opening `index.html` straight from disk is
 not the supported path: the CSP and the deploy assume an HTTP origin.
 
+Tests:
+
+```bash
+node --test test/          # parser + real-corpus structural tests
+./test/fetch-corpus.sh     # optional: download the example projects
+```
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `www/index.html` | app shell and UI |
-| `www/app.js` | parser, model, renderer, UI logic |
+| `www/app.js` | PADS/ODB++ loaders, model, renderer, UI logic |
+| `www/gerber.js` | Gerber/Excellon/`.gbrjob` parser (DOM-free) |
 | `www/assets/styles.css` | styles |
 | `deploy/nginx.conf` | static config, security headers, CSP |
-| `Dockerfile` | image: nginx-unprivileged + the three files |
+| `Dockerfile` | image: nginx-unprivileged + the static files |
 | `docker-compose.yml` | runtime hardening (read-only, no caps) |
 | `.gitea/workflows/deploy.yml` | build → replace → health check |
+| `test/` | parser tests, corpus fetcher |
+| `docs/gerber.md` | format references, corpus URLs and licences |
 
 ## History
 
 Originally written as `PADS_ASCII_Viewer.html`; renamed and split into
 `index.html` + `app.js` + `styles.css` so the strict CSP (`script-src 'self'`,
-no inline script) can be enforced.
+no inline script) can be enforced. Gerber support landed 2026-12-04 as a
+separate DOM-free parser (`gerber.js`) so it can be unit-tested in Node and
+loaded as a classic script in the page.
