@@ -31,6 +31,8 @@ jobs:
       - name: Build and replace container
         run: |
           set -euo pipefail
+          # The image runs as uid 101; keep every copied file world-readable.
+          chmod -R a+rX www deploy
           docker compose up -d --build --remove-orphans
           docker image prune -f --filter "label=com.docker.compose.project=camview" >/dev/null 2>&1 || true
 

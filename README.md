@@ -37,8 +37,8 @@ The app is three static files and needs no build step:
 python3 -m http.server 8999 -d www
 ```
 
-Then open <http://127.0.0.1:8999/>. Note that `file://` will not work: ES
-modules and the service are served over HTTP, and the CSP assumes an origin.
+Then open <http://127.0.0.1:8999/>. Opening `index.html` straight from disk is
+not the supported path: the CSP and the deploy assume an HTTP origin.
 
 ## Layout
 
