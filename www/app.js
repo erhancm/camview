@@ -1,0 +1,3142 @@
+'use strict';
+// ======================= PARSER (PADS ASCII -> raw records) =======================
+const tok = s => s.trim().split(/\s+/);
+const isNum = s => s !== undefined && /^-?\d*\.?\d+(e[-+]?\d+)?$/i.test(s);
+
+function splitSections(lines) {
+  const secs = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\*([A-Z]+)\*/.exec(lines[i]);
+    if (m && m[1] !== 'REMARK' && m[1] !== 'SIGNAL') {
+      if (secs.length) secs[secs.length - 1].e = i;
+      secs.push({ name: m[1], s: i + 1, e: lines.length });
+    }
+  }
+  return secs;
+}
+
+// Reads one drawing piece (LINES / PARTDECAL). Corner arcs: "x y begAng delta bx1 by1 bx2 by2" (start point + arc bbox)
+function readPiece(L, i) {
+  const h = tok(L[i++]);
+  const type = h[0], n = +h[1], w = +h[2], lvl = +h[4];
+  const raw = [];
+  for (let k = 0; k < n; k++) raw.push(tok(L[i++]).map(Number));
+  const pc = { type, w, lvl, extra: h.slice(5) };
+  if (/CIR/.test(type) || type === 'CIRCLE') {
+    if (raw.length >= 2) {
+      const [a, b] = raw;
+      pc.circle = { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, r: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 };
+    }
+  } else {
+    const pts = [];
+    for (const c of raw) {
+      pts.push(c[0], c[1]);
+      if (c.length >= 8) {
+        const cx = (c[4] + c[6]) / 2, cy = (c[5] + c[7]) / 2, r = Math.abs(c[6] - c[4]) / 2;
+        arcPts(pts, cx, cy, r, c[2] / 10, c[3] / 10);
+      }
+    }
+    pc.pts = pts;
+    pc.closed = /CLS|CLOSED/.test(type);
+  }
+  pc.fill = /^COP/.test(type);
+  return [pc, i];
+}
+
+function arcPts(out, cx, cy, r, a0, d) {
+  const n = Math.max(2, Math.ceil(Math.abs(d) / 8));
+  for (let k = 1; k <= n; k++) {
+    const a = (a0 + d * k / n) * Math.PI / 180;
+    out.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+  }
+}
+
+function readText3(L, i) { // "x y ori level h w mirrored hjust vjust ..." + font + string
+  const t = tok(L[i]);
+  return [{ x: +t[0], y: +t[1], ori: +t[2], lvl: +t[3], h: +t[4], w: +t[5], mir: t[6] === 'Y', hj: t[7], vj: t[8], str: L[i + 2] || '' }, i + 3];
+}
+function readLabel3(L, i) { // "VISIBLE x y ori level h w mirrored hjust vjust rightreading" + font + name
+  const t = tok(L[i]);
+  return [{ vis: t[0], x: +t[1], y: +t[2], ori: +t[3], lvl: +t[4], h: +t[5], w: +t[6], mir: t[7] === 'Y', hj: t[8], vj: t[9], rr: t[10], name: L[i + 2] || '' }, i + 3];
+}
+
+function isTextRecord(line) {
+  if (!line) return false;
+  const t = tok(line);
+  return t.length >= 9 && t.slice(0, 6).every(isNum) && /^[YN]$/i.test(t[6]);
+}
+
+function parseMiscTree(L, s, e, root) {
+  const stack = [root]; let last = null;
+  for (let i = s; i < e; i++) {
+    const t = L[i].trim();
+    if (!t || t.startsWith('*REMARK')) continue;
+    if (t === '{') { if (last) { last.ch = []; stack.push(last.ch); } else stack.push([]); continue; }
+    if (t === '}') { if (stack.length > 1) stack.pop(); continue; }
+    let key, val;
+    if (t[0] === '"') { const j = t.indexOf('"', 1); key = t.slice(1, j); val = t.slice(j + 1).trim(); }
+    else { const m = /^(\S+)\s*(.*)$/.exec(t); key = m[1].replace(/\.{2,}$/, ''); val = m[2]; }
+    last = { key, val };
+    stack[stack.length - 1].push(last);
+  }
+}
+
+function parseLayout(text) {
+  const L = text.split(/\r?\n/);
+  const R = { header: L[0], units: 1, maxLayer: 2, texts: [], lines: [], vias: {}, decals: {}, ptypes: {}, parts: [], signals: [], pours: [], misc: [] };
+  for (const sec of splitSections(L)) {
+    const { s, e } = sec;
+    let i = s;
+    const skip = () => { while (i < e && (!L[i].trim() || L[i].startsWith('*REMARK'))) i++; };
+    switch (sec.name) {
+      case 'PCB':
+        for (i = s; i < e; i++) {
+          const t = tok(L[i]);
+          if (t[0] === 'UNITS') R.units = +t[1];
+          else if (t[0] === 'MAXIMUMLAYER') R.maxLayer = +t[1];
+          else if (t[0] === 'JOBNAME') R.job = L[i].replace(/^JOBNAME\s+/, '');
+        }
+        break;
+      case 'TEXT':
+        for (skip(); i < e; skip()) { const [tx, ni] = readText3(L, i); R.texts.push(tx); i = ni; }
+        break;
+      case 'LINES':
+        for (skip(); i < e; skip()) {
+          const h = tok(L[i++]);
+          const item = { name: h[0], type: h[1], x: +h[2], y: +h[3], pieces: [], texts: [] };
+          if (i < e && L[i].startsWith('.REUSE.')) i++;
+          for (let k = 0; k < +h[4]; k++) { const [pc, ni] = readPiece(L, i); item.pieces.push(pc); i = ni; }
+          // Header: name, type, position, piece count, flags, optional text count and signal.
+          const hasTextCount = /^\d+$/.test(h[6] || '') && (h.length > 7 || (+h[6] > 0 && i < e && isTextRecord(L[i])));
+          const textCount = hasTextCount ? +h[6] : 0;
+          item.sig = hasTextCount ? h[7] : h[6];
+          for (let k = 0; k < textCount; k++) { const [tx, ni] = readText3(L, i); item.texts.push(tx); i = ni; }
+          R.lines.push(item);
+        }
+        break;
+      case 'VIA':
+        for (skip(); i < e; skip()) {
+          const h = tok(L[i++]);
+          const v = { name: h[0], drill: +h[1], stack: [] };
+          for (let k = 0; k < +h[2]; k++) { const t = tok(L[i++]); v.stack.push({ lvl: +t[0], size: +t[1], shape: t[2] }); }
+          R.vias[v.name] = v;
+        }
+        break;
+      case 'PARTDECAL':
+        for (skip(); i < e; skip()) {
+          const h = tok(L[i++]);
+          const d = { name: h[0], pieces: [], texts: [], labels: [], terms: [], stacks: {} };
+          const [np, nt, ns, ntx, nl] = [+h[4], +h[5], +h[6], +h[7], +h[8]];
+          for (let k = 0; k < np; k++) { const [pc, ni] = readPiece(L, i); d.pieces.push(pc); i = ni; }
+          for (let k = 0; k < ntx; k++) { const [tx, ni] = readText3(L, i); d.texts.push(tx); i = ni; }
+          for (let k = 0; k < nl; k++) { const [lb, ni] = readLabel3(L, i); d.labels.push(lb); i = ni; }
+          for (let k = 0; k < nt; k++) {
+            const m = /^T\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(L[i++]);
+            d.terms.push({ x: +m[1], y: +m[2], pin: m[5] });
+          }
+          for (let k = 0; k < ns; k++) {
+            const t = tok(L[i++]);
+            const st = []; const pin = +t[1];
+            for (let q = 0; q < +t[2]; q++) {
+              const p = tok(L[i++]);
+              st.push({ lvl: +p[0], size: +p[1], shape: p[2], p: p.slice(3) });
+            }
+            d.stacks[pin] = st;
+          }
+          R.decals[d.name] = d;
+        }
+        break;
+      case 'PARTTYPE':
+        for (i = s; i < e; i++) {
+          const t = tok(L[i]);
+          if (t.length >= 8 && !L[i].startsWith('*') && isNum(t[3]) && isNum(t[4]) && /^\S+$/.test(t[1]) && !/^(G|S|SIGPIN)$/.test(t[0]))
+            R.ptypes[t[0]] = { name: t[0], decals: t[1].split(':'), type: t[2] };
+        }
+        break;
+      case 'PART':
+        for (skip(); i < e; skip()) {
+          const t = tok(L[i++]);
+          if (t.length < 8 || !isNum(t[2])) continue;
+          const p = { ref: t[0], ptype: t[1], x: +t[2], y: +t[3], ori: +t[4], glue: t[5], mir: t[6] === 'M', alt: +t[7], labels: [] };
+          if (i < e && L[i].startsWith('.REUSE.')) i++;
+          const nl = +t[t.length - 1];
+          for (let k = 0; k < nl; k++) { const [lb, ni] = readLabel3(L, i); p.labels.push(lb); i = ni; }
+          R.parts.push(p);
+        }
+        break;
+      case 'ROUTE': {
+        let sig = null, conn = null;
+        for (i = s; i < e; i++) {
+          const line = L[i], t = tok(line);
+          if (!line.trim() || line.startsWith('*REMARK')) continue;
+          if (line.startsWith('*SIGNAL*')) { sig = { name: t[1], conns: [] }; R.signals.push(sig); continue; }
+          if (!sig) continue;
+          if (!isNum(t[0])) { conn = { a: t[0], b: t[1], c: [] }; sig.conns.push(conn); continue; }
+          if (!conn) continue;
+          const c = { x: +t[0], y: +t[1], lvl: +t[2], w: +t[3], flags: +t[4] };
+          for (let k = 5; k < t.length; k++) {
+            if (t[k] === 'CW' || t[k] === 'CCW') c.arc = t[k];
+            else if (R.vias[t[k]]) c.via = t[k];
+          }
+          conn.c.push(c);
+        }
+        break;
+      }
+      case 'POUR':
+        for (skip(); i < e; skip()) {
+          const h = tok(L[i++]);
+          const pr = { name: h[0], type: h[1], x: +h[2], y: +h[3], owner: h[6], sig: h[7], polys: [] };
+          for (let k = 0; k < +h[4]; k++) {
+            const ph = tok(L[i++]);
+            const n = +ph[1] + +ph[2];
+            const raw = [];
+            for (let q = 0; q < n; q++) raw.push(tok(L[i++]).map(Number));
+            // Pour arcs: a 4-value line is the arc CENTRE "cx cy begAng delta", running from previous to next corner
+            const pts = [];
+            for (const c of raw) {
+              if (c.length >= 4 && pts.length >= 2) {
+                const px = pts[pts.length - 2], py = pts[pts.length - 1];
+                arcPts(pts, c[0], c[1], Math.hypot(px - c[0], py - c[1]), c[2] / 10, c[3] / 10);
+              } else pts.push(c[0], c[1]);
+            }
+            pr.polys.push({ kind: ph[0], w: +ph[3], lvl: +ph[4], pts });
+          }
+          R.pours.push(pr);
+        }
+        break;
+      case 'MISC':
+        parseMiscTree(L, s, e, R.misc);
+        break;
+    }
+  }
+  return R;
+}
+
+function parseSchematic(text) {
+  const L = text.split(/\r?\n/);
+  const S = { parts: {}, nets: {} };
+  for (const sec of splitSections(L)) {
+    if (sec.name === 'PART') {
+      for (let i = sec.s; i < sec.e; i++) {
+        const t = tok(L[i]);
+        if (!L[i].trim() || L[i].startsWith('*') || L[i].startsWith('.REUSE.')) continue;
+        if (t.length >= 2 && !isNum(t[0]) && /^[A-Za-z]/.test(t[0]) && !/^(VALUE|BOTH|NONE|NAME|FULL_NAME|Regular|Bold|Italic|Underline)$/.test(t[0]) && (t.length === 2 || isNum(t[2])))
+          S.parts[t[0]] = t[1];
+      }
+    } else if (sec.name === 'NET') {
+      let net = null;
+      for (let i = sec.s; i < sec.e; i++) {
+        const line = L[i];
+        const m = /^\*Signal\*\s+(\S+)/i.exec(line);
+        if (m) { net = S.nets[m[1]] || (S.nets[m[1]] = []); continue; }
+        if (!net) continue;
+        for (const p of tok(line)) if (/^[^.\s{}]+\.[^.\s]+$/.test(p)) net.push(p);
+      }
+    }
+  }
+  return S;
+}
+// ======================= MODEL (raw records -> drawable items) =======================
+// Affine matrices use the canvas convention [a,b,c,d,e,f]: x' = a*x + c*y + e, y' = b*x + d*y + f
+const mMul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const mT = (x, y) => [1, 0, 0, 1, x, y];
+const mR = deg => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [c, s, -s, c, 0, 0]; };
+const mS = (sx, sy) => [sx, 0, 0, sy, 0, 0];
+const mApply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const mPts = (m, pts) => { const o = new Array(pts.length); for (let k = 0; k < pts.length; k += 2) { o[k] = m[0] * pts[k] + m[2] * pts[k + 1] + m[4]; o[k + 1] = m[1] * pts[k] + m[3] * pts[k + 1] + m[5]; } return o; };
+
+let D = null;      // current design model
+let SCH = null;    // schematic model (optional)
+const variants = {
+  primary: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true },
+  comparison: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true }
+};
+let activeVariant = 'primary';
+
+function bboxOf(it) {
+  if (it.t === 'circ') { const r = it.r + (it.fill ? 0 : it.w / 2); return [it.cx - r, it.cy - r, it.cx + r, it.cy + r]; }
+  if (it.t === 'text') { const r = it.h * Math.max(1, it.str.length) * 0.8; return [it.m[4] - r, it.m[5] - r, it.m[4] + r, it.m[5] + r]; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const p = it.pts;
+  for (let k = 0; k < p.length; k += 2) { if (p[k] < x0) x0 = p[k]; if (p[k] > x1) x1 = p[k]; if (p[k + 1] < y0) y0 = p[k + 1]; if (p[k + 1] > y1) y1 = p[k + 1]; }
+  const h = (it.w || 0) / 2;
+  return [x0 - h, y0 - h, x1 + h, y1 + h];
+}
+
+function findAll(nodes, key, out = []) {
+  for (const n of nodes) { if (n.key === key) out.push(n); if (n.ch) findAll(n.ch, key, out); }
+  return out;
+}
+
+function buildModel(R) {
+  const M = { R, items: [], layers: {}, parts: {}, nets: {}, pinNet: {}, maxLayer: R.maxLayer, units: R.units };
+  M.unit = R.units === 1 ? 'mm' : R.units === 2 ? 'in' : 'mil';
+  const max = R.maxLayer;
+
+  // ---- layer table from *MISC* LAYER DATA
+  for (const n of findAll(R.misc, 'LAYER')) {
+    if (!n.ch) continue;
+    const g = k => (n.ch.find(c => c.key === k) || {}).val;
+    const num = +n.val;
+    if (!g('LAYER_NAME') || M.layers[num]) continue;
+    M.layers[num] = { num, name: g('LAYER_NAME'), type: g('LAYER_TYPE') || '', assoc: { silk: g('ASSOCIATED_SILK_SCREEN'), paste: g('ASSOCIATED_PASTE_MASK'), mask: g('ASSOCIATED_SOLDER_MASK'), assy: g('ASSOCIATED_ASSEMBLY') } };
+  }
+  for (let k = 1; k <= max; k++) if (!M.layers[k]) M.layers[k] = { num: k, name: k === 1 ? 'Top' : k === max ? 'Bottom' : 'Inner ' + k, type: 'ROUTING', assoc: {} };
+  for (const l of Object.values(M.layers)) l.copper = l.num >= 1 && l.num <= max;
+  const byName = {}; for (const l of Object.values(M.layers)) byName[l.name] = l.num;
+  // top/bottom side assignment and the mirror map used for parts placed on the bottom
+  const flipMap = {};
+  for (let k = 1; k <= max; k++) flipMap[k] = max + 1 - k;
+  for (const kind of ['silk', 'paste', 'mask', 'assy']) {
+    const t = byName[(M.layers[1].assoc || {})[kind]], b = byName[(M.layers[max].assoc || {})[kind]];
+    if (t && b) { flipMap[t] = b; flipMap[b] = t; }
+    if (t) M.layers[t].side = 'top';
+    if (b) M.layers[b].side = 'bottom';
+  }
+  M.layers[1].side = 'top'; M.layers[max].side = 'bottom';
+  for (let k = 2; k < max; k++) M.layers[k].side = 'inner';
+  M.flipMap = flipMap;
+  M.layers.BOARD = { num: 'BOARD', name: 'Board outline', pseudo: true };
+  M.layers.DRILL = { num: 'DRILL', name: 'Drill holes', pseudo: true };
+  M.layers.KEEPOUT = { num: 'KEEPOUT', name: 'Keepouts', pseudo: true };
+  const ensureLayer = n => { if (!M.layers[n]) M.layers[n] = { num: n, name: 'Layer ' + n, type: '' }; return n; };
+
+  const add = it => { it.bb = bboxOf(it); M.items.push(it); ensureLayer(it.L); return it; };
+  const addPiece = (pc, m, L, extra) => {
+    if (pc.circle) {
+      const [cx, cy] = mApply(m, pc.circle.cx, pc.circle.cy);
+      return add(Object.assign({ t: 'circ', L, cx, cy, r: pc.circle.r, w: pc.w, fill: pc.fill }, extra));
+    }
+    if (!pc.pts || pc.pts.length < 4) return null;
+    return add(Object.assign({ t: 'poly', L, pts: mPts(m, pc.pts), w: pc.w, closed: pc.closed, fill: pc.fill }, extra));
+  };
+  const addText = (tx, m, L, str, extra) => {
+    if (!str) return;
+    add(Object.assign({ t: 'text', L, m: mMul(m, mMul(mMul(mT(tx.x, tx.y), mR(tx.ori)), mS(tx.mir ? -1 : 1, 1))), h: tx.h, hj: tx.hj, vj: tx.vj, str }, extra));
+  };
+
+  // ---- part attributes (*MISC* ATTRIBUTE VALUES -> PART name { key value })
+  const attrs = {};
+  for (const n of findAll(R.misc, 'PART')) if (n.ch) { const a = attrs[n.val] = {}; for (const c of n.ch) a[c.key] = c.val; }
+
+  // ---- nets from *ROUTE* connections
+  const netOf = name => M.nets[name] || (M.nets[name] = { name, pins: new Set(), bb: null });
+  for (const sg of R.signals) {
+    const net = netOf(sg.name);
+    for (const c of sg.conns) for (const p of [c.a, c.b]) if (p && p.includes('.')) { net.pins.add(p); M.pinNet[p] = sg.name; }
+  }
+
+  // ---- free text and 2D lines / board outline / copper
+  for (const tx of R.texts) addText(tx, mT(0, 0), tx.lvl, tx.str, { cls: 'text' });
+  for (const li of R.lines) {
+    const m = mT(li.x, li.y);
+    const isBoard = li.type === 'BOARD';
+    for (const pc of li.pieces) {
+      const kpt = li.type === 'KEEPOUT' || /^KPT/.test(pc.type);
+      const L = isBoard ? 'BOARD' : kpt ? 'KEEPOUT' : pc.lvl;
+      addPiece(pc, m, L, { cls: isBoard ? 'board' : kpt ? 'keepout' : li.type === 'COPPER' ? 'copper' : 'line', name: li.name, restr: kpt ? pc.extra.join(' ') : undefined, kLvl: kpt ? pc.lvl : undefined, net: li.sig && M.nets[li.sig] ? li.sig : undefined });
+    }
+    for (const tx of li.texts) addText(tx, m, tx.lvl, tx.str, { cls: 'text', name: li.name });
+  }
+
+  // ---- parts
+  const lvlMap = (lvl, mir) => mir ? (flipMap[lvl] || lvl) : lvl;
+  for (const p of R.parts) {
+    let decalName, ptype = p.ptype;
+    if (ptype.includes('@')) [ptype, decalName] = ptype.split('@');
+    const pt = R.ptypes[ptype];
+    if (!decalName) decalName = pt ? (pt.decals[p.alt > 0 ? p.alt : 0] || pt.decals[0]) : ptype;
+    const dec = R.decals[decalName];
+    // bottom-side parts: PADS applies the mirror after the rotation (rotation runs clockwise as seen from the top)
+    const m = mMul(mMul(mT(p.x, p.y), mS(p.mir ? -1 : 1, 1)), mR(p.ori));
+    const part = M.parts[p.ref] = { ref: p.ref, ptype, decal: decalName, x: p.x, y: p.y, ori: p.ori, mir: p.mir, glue: p.glue, attrs: attrs[p.ref] || {}, items: [], pins: [], bb: null };
+    const ex = { part: p.ref };
+    const push = it => { if (it) part.items.push(it); };
+    if (!dec) { console.warn('Missing decal', decalName, 'for', p.ref); continue; }
+    for (const pc of dec.pieces) {
+      if (pc.type === 'TAG') continue;
+      if (/^KPT/.test(pc.type)) { push(addPiece(pc, m, 'KEEPOUT', Object.assign({ cls: 'keepout', restr: pc.extra.join(' '), kLvl: lvlMap(pc.lvl, p.mir) }, ex))); continue; }
+      push(addPiece(pc, m, lvlMap(pc.lvl, p.mir), Object.assign({ cls: /^COP/.test(pc.type) ? 'copper' : 'outline' }, ex)));
+    }
+    for (const tx of dec.texts) addText(tx, m, lvlMap(tx.lvl, p.mir), tx.str, Object.assign({ cls: 'text' }, ex));
+    // labels (ref des, value, attributes)
+    for (const lb of p.labels) {
+      if (lb.vis === 'NONE') continue;
+      const nm = lb.name;
+      let val = nm === 'Ref.Des.' ? p.ref : nm === 'Part Type' ? ptype : part.attrs[nm];
+      if (val === undefined) continue;
+      const str = lb.vis === 'VALUE' || nm === 'Ref.Des.' ? val : lb.vis === 'NAME' ? nm : nm + ' ' + val;
+      addText(lb, m, lvlMap(lb.lvl, p.mir), str, Object.assign({ cls: 'label', ref: nm === 'Ref.Des.' }, ex));
+    }
+    // pads
+    dec.terms.forEach((tm, idx) => {
+      const st = dec.stacks[idx + 1] || dec.stacks[0] || [];
+      const pinName = p.ref + '.' + tm.pin;
+      const net = M.pinNet[pinName];
+      const pin = { name: tm.pin, full: pinName, net, items: [] };
+      part.pins.push(pin);
+      const [wx, wy] = mApply(m, tm.x, tm.y);
+      pin.x = wx; pin.y = wy;
+      let drill = 0, slot = null, plated = true;
+      for (const s of st) {
+        if (s.lvl === -2) ({ drill, slot, plated } = padDrill(s));
+        if (!(s.size > 0)) continue;
+        let layers;
+        if (s.lvl === -2) layers = [1];
+        else if (s.lvl === 0) layers = [max];
+        else if (s.lvl === -1) { layers = []; for (let k = 2; k < max; k++) layers.push(k); }
+        else layers = [s.lvl];
+        for (const lv of layers) {
+          const it = padItem(s, tm.x, tm.y, m);
+          if (!it) continue;
+          Object.assign(it, { L: lvlMap(lv, p.mir), cls: 'pad', part: p.ref, pin: tm.pin, net, shape: s.shape, size: s.size, drill, wx, wy });
+          add(it); part.items.push(it); pin.items.push(it);
+        }
+      }
+      if (drill > 0) {
+        const it = slot ? padItem({ size: drill, shape: 'OF', p: [slot.ori, slot.len, 0] }, tm.x, tm.y, m) : { t: 'circ', cx: wx, cy: wy, r: drill / 2, w: 0, fill: true };
+        Object.assign(it, { L: 'DRILL', cls: 'drill', part: p.ref, pin: tm.pin, net, drill, plated });
+        add(it); part.items.push(it);
+      }
+      pin.drill = drill;
+    });
+    part.bb = unionBB(part.items.filter(it => it.t !== 'text').map(it => it.bb));
+  }
+
+  // ---- routes, vias, unrouted connections
+  for (const sg of R.signals) {
+    for (const cn of sg.conns) {
+      const c = cn.c;
+      for (let k = 0; k < c.length - 1; k++) {
+        const a = c[k], b = c[k + 1];
+        if (b.arc && k + 2 < c.length) { // b is an arc centre
+          const e = c[k + 2];
+          const r = Math.hypot(a.x - b.x, a.y - b.y);
+          const a0 = Math.atan2(a.y - b.y, a.x - b.x) * 180 / Math.PI;
+          let a1 = Math.atan2(e.y - b.y, e.x - b.x) * 180 / Math.PI;
+          let d = a1 - a0;
+          if (b.arc === 'CCW') { while (d <= 0) d += 360; } else { while (d >= 0) d -= 360; }
+          const pts = [a.x, a.y]; arcPts(pts, b.x, b.y, r, a0, d);
+          if (a.lvl > 0 && a.lvl <= max) add({ t: 'poly', L: a.lvl, pts, w: a.w, cls: 'trace', net: sg.name, conn: cn });
+          k++;
+          continue;
+        }
+        if (a.lvl > max || a.lvl <= 0) continue; // 65 = end marker, 0 = connection through pour/plane
+        if (a.x === b.x && a.y === b.y) continue;
+        add({ t: 'poly', L: a.lvl, pts: [a.x, a.y, b.x, b.y], w: a.w, cls: 'trace', net: sg.name, conn: cn });
+      }
+      for (const v of c) if (v.via) addVia(M, add, R.vias[v.via], v.x, v.y, sg.name);
+    }
+  }
+
+  // ---- pours
+  // POUROUT = drawn pour boundary, HATOUT = flooded copper (CUTOUT pieces are holes in it), VOIDOUT = void area.
+  // The copper is drawn only from HATOUT; a POUROUT is just the boundary and is drawn dashed.
+  for (const pr of R.pours) {
+    let last = null;
+    for (const pl of pr.polys) {
+      const pts = pl.pts.map((v, k) => v + (k % 2 ? pr.y : pr.x));
+      if (/CUT/.test(pl.kind) && last && last.holes) { last.holes.push(pts); continue; }
+      const seg = pl.kind === 'SEG';
+      const it = add({ t: 'poly', L: pl.lvl, pts, w: pl.w, closed: !seg, fill: !seg && pr.type !== 'POUROUT' && pr.type !== 'VOIDOUT', cls: pr.type === 'POUROUT' ? 'pourout' : pr.type === 'VOIDOUT' ? 'void' : 'pour', net: pr.sig, name: pr.name });
+      if (it.fill) { it.holes = []; last = it; }
+    }
+  }
+
+  // ---- bookkeeping
+  for (const it of M.items) {
+    if (it.net) { const n = netOf(it.net); n.bb = unionBB([n.bb, it.bb]); }
+    const l = M.layers[it.L]; l.count = (l.count || 0) + 1;
+  }
+  const board = M.items.filter(it => it.L === 'BOARD');
+  M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
+  M.allBB = unionBB(M.items.map(it => it.bb));
+  if (/-BASIC!/i.test(R.header)) {
+    // PADS BASIC coordinates are 1/38100 mil, regardless of the displayed unit.
+    const perUnit = { 0: 38100, 1: 1500000, 2: 38100000 }[R.units];
+    if (!perUnit) throw new Error('Unsupported BASIC layout unit code: ' + R.units);
+    scaleModel(M, 1 / perUnit);
+  }
+  return M;
+}
+
+function scaleModel(M, scale) {
+  const scaleBB = bb => { if (bb) for (let i = 0; i < bb.length; i++) bb[i] *= scale; };
+  const lengths = ['cx', 'cy', 'r', 'w', 'h', 'wx', 'wy', 'size', 'drill'];
+  for (const it of M.items) {
+    for (const key of lengths) if (it[key] !== undefined) it[key] *= scale;
+    if (it.pts) for (let i = 0; i < it.pts.length; i++) it.pts[i] *= scale;
+    if (it.holes) for (const h of it.holes) for (let i = 0; i < h.length; i++) h[i] *= scale;
+    if (it.m) { it.m[4] *= scale; it.m[5] *= scale; }
+    scaleBB(it.bb);
+  }
+  for (const p of Object.values(M.parts)) {
+    p.x *= scale; p.y *= scale; scaleBB(p.bb);
+    for (const pin of p.pins) { pin.x *= scale; pin.y *= scale; pin.drill *= scale; }
+  }
+  for (const net of Object.values(M.nets)) scaleBB(net.bb);
+  scaleBB(M.bb); scaleBB(M.allBB);
+}
+
+function addVia(M, add, v, x, y, net) {
+  if (!v) return;
+  const max = M.maxLayer;
+  for (const s of v.stack) {
+    if (!(s.size > 0)) continue;
+    const layers = s.lvl === -2 ? [1] : s.lvl === 0 ? [max] : s.lvl === -1 ? Array.from({ length: Math.max(0, max - 2) }, (_, k) => k + 2) : [];
+    for (const L of layers) add({ t: 'circ', L, cx: x, cy: y, r: s.size / 2, w: 0, fill: true, cls: 'via', net, via: v.name, drill: v.drill, size: s.size });
+  }
+  if (v.drill > 0) add({ t: 'circ', L: 'DRILL', cx: x, cy: y, r: v.drill / 2, w: 0, fill: true, cls: 'drill', net, via: v.name, drill: v.drill });
+}
+
+function padDrill(s) {
+  // first stack line carries the drill: R [drill [P|N]], S [corner drill [P|N]], RF/RT [ori len off corner drill [P|N]], OF [ori len off drill [P slotOri slotLen slotOff]]
+  const idx = { R: 0, S: 1, RF: 4, RT: 4, ST: 4, OF: 3, O: 0, OD: 0, A: 0 }[s.shape] ?? 0;
+  const drill = +s.p[idx] || 0;
+  let plated = s.p[idx + 1] !== 'N', slot = null;
+  if (s.shape === 'OF' && s.p[idx + 1] === 'P' && isNum(s.p[idx + 2]) && +s.p[idx + 3] > 0) slot = { ori: +s.p[idx + 2], len: +s.p[idx + 3] };
+  return { drill, plated, slot };
+}
+
+function padItem(s, tx, ty, m) {
+  const sz = s.size;
+  const fin = /^(RF|OF|RT|ST)$/.test(s.shape);
+  if (s.shape === 'S') {
+    const h = sz / 2;
+    return { t: 'poly', pts: mPts(m, [tx - h, ty - h, tx + h, ty - h, tx + h, ty + h, tx - h, ty + h]), closed: true, fill: true, w: 0 };
+  }
+  if (fin) {
+    const ori = +s.p[0] || 0, len = Math.max(+s.p[1] || sz, sz), off = +s.p[2] || 0;
+    const lm = mMul(m, mMul(mT(tx, ty), mMul(mR(ori), mT(off, 0))));
+    const hl = len / 2, hw = sz / 2;
+    let pts;
+    if (s.shape === 'OF') { // oval finger
+      const r = hw, c = hl - r;
+      pts = [c, -r];
+      arcPts(pts, c, 0, r, -90, 180);
+      pts.push(-c, r);
+      arcPts(pts, -c, 0, r, 90, 180);
+    } else pts = [-hl, -hw, hl, -hw, hl, hw, -hl, hw];
+    return { t: 'poly', pts: mPts(lm, pts), closed: true, fill: true, w: 0 };
+  }
+  const [cx, cy] = mApply(m, tx, ty);
+  return { t: 'circ', cx, cy, r: sz / 2, w: 0, fill: true };
+}
+
+function unionBB(list) {
+  let b = null;
+  for (const x of list) {
+    if (!x) continue;
+    if (!b) b = x.slice();
+    else { if (x[0] < b[0]) b[0] = x[0]; if (x[1] < b[1]) b[1] = x[1]; if (x[2] > b[2]) b[2] = x[2]; if (x[3] > b[3]) b[3] = x[3]; }
+  }
+  return b;
+}
+// ======================= ODB++ =======================
+const unitMM = units => units === 1 ? 1 : units === 2 ? 25.4 : 0.0254;
+// Reads the copper exactly as the CAD tool exported it (pours flooded, with clearances and thermals).
+// files: Map of lower-case path inside the archive -> text. Coordinates are converted to the model units (mm per unit = unitMM).
+function odbJobRoot(files) {
+  for (const p of files.keys()) { const m = p.match(/^(.*?)matrix\/matrix$/); if (m) return m[1]; }
+  throw new Error('No matrix/matrix found: not an ODB++ job.');
+}
+function parseOdbMatrix(text) {
+  const layers = [], steps = [];
+  for (const m of text.matchAll(/\b(LAYER|STEP)\s*\{([^}]*)\}/g)) {
+    const o = {};
+    for (const line of m[2].split(/\r?\n/)) { const kv = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/); if (kv) o[kv[1]] = kv[2]; }
+    (m[1] === 'LAYER' ? layers : steps).push(o);
+  }
+  layers.sort((a, b) => (+a.ROW || 0) - (+b.ROW || 0));
+  return { layers, steps };
+}
+// Standard symbol -> shapes in mm; k = mm per symbol unit (microns or mils)
+function odbStdSymbol(name, k) {
+  const n = s => +s * k;
+  const circle = (cx, cy, r, seg) => { const p = []; seg = seg || Math.max(24, Math.min(96, Math.ceil(r * 40))); for (let i = 0; i < seg; i++) { const a = i / seg * 2 * Math.PI; p.push(cx + r * Math.cos(a), cy + r * Math.sin(a)); } return p; };
+  const rrect = (w, h, r, chamfer) => {
+    const x = w / 2, y = h / 2;
+    r = Math.min(r || 0, x, y);
+    if (!(r > 0)) return [-x, -y, x, -y, x, y, -x, y];
+    if (chamfer) return [-x + r, -y, x - r, -y, x, -y + r, x, y - r, x - r, y, -x + r, y, -x, y - r, -x, -y + r];
+    const p = [];
+    for (const [cx, cy, a0] of [[x - r, -y + r, -90], [x - r, y - r, 0], [-x + r, y - r, 90], [-x + r, -y + r, 180]])
+      for (let i = 0; i <= 6; i++) { const a = (a0 + i * 15) * Math.PI / 180; p.push(cx + r * Math.cos(a), cy + r * Math.sin(a)); }
+    return p;
+  };
+  let m;
+  if ((m = name.match(/^r([\d.]+)$/))) return { rings: [circle(0, 0, n(m[1]) / 2)], d: n(m[1]), cap: 'round' };
+  if ((m = name.match(/^s([\d.]+)$/))) { const s = n(m[1]); return { rings: [rrect(s, s)], d: s, cap: 'square' }; }
+  if ((m = name.match(/^rect([\d.]+)x([\d.]+)(?:x(r|c)([\d.]+))?/))) {
+    const w = n(m[1]), h = n(m[2]);
+    return { rings: [rrect(w, h, m[4] ? n(m[4]) : 0, m[3] === 'c')], d: Math.min(w, h), cap: 'square' };
+  }
+  if ((m = name.match(/^oval([\d.]+)x([\d.]+)$/))) { const w = n(m[1]), h = n(m[2]); return { rings: [rrect(w, h, Math.min(w, h) / 2)], d: Math.min(w, h), cap: 'round' }; }
+  if ((m = name.match(/^di([\d.]+)x([\d.]+)$/))) { const w = n(m[1]) / 2, h = n(m[2]) / 2; return { rings: [[w, 0, 0, h, -w, 0, 0, -h]], d: Math.min(w, h) * 2, cap: 'round' }; }
+  if ((m = name.match(/^oct([\d.]+)x([\d.]+)x([\d.]+)$/))) return { rings: [rrect(n(m[1]), n(m[2]), n(m[3]), true)], d: Math.min(n(m[1]), n(m[2])), cap: 'round' };
+  if ((m = name.match(/^donut_r([\d.]+)x([\d.]+)$/))) return { rings: [circle(0, 0, n(m[1]) / 2), circle(0, 0, n(m[2]) / 2)], d: n(m[1]), cap: 'round' };
+  if ((m = name.match(/^el([\d.]+)x([\d.]+)$/))) {
+    const a = n(m[1]) / 2, b = n(m[2]) / 2, p = [];
+    for (let i = 0; i < 48; i++) { const t = i / 48 * 2 * Math.PI; p.push(a * Math.cos(t), b * Math.sin(t)); }
+    return { rings: [p], d: Math.min(a, b) * 2, cap: 'round' };
+  }
+  return null;
+}
+// Tessellated arc from (xs,ys) to (xe,ye) around (xc,yc); returns points after the start point
+function odbArc(xs, ys, xe, ye, xc, yc, cw) {
+  const r = Math.hypot(xs - xc, ys - yc), a0 = Math.atan2(ys - yc, xs - xc);
+  let sweep = Math.atan2(ye - yc, xe - xc) - a0;
+  if (cw) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; } else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
+  const seg = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 32)));
+  const p = [];
+  for (let i = 1; i < seg; i++) { const a = a0 + sweep * i / seg; p.push(xc + r * Math.cos(a), yc + r * Math.sin(a)); }
+  p.push(xe, ye);
+  return p;
+}
+// Parses one features file into ops: { neg, rings } (filled, even-odd) or { neg, pts, w, cap } (stroked). Coordinates in mm.
+// Each op also carries its feature: fi (index used by eda/data FID records), rec (L/A/P/S), attrs; pads add x, y, sym, size;
+// surfaces add holes (per ring: true for a hole of the preceding island).
+// symbolFeatures(name) returns the text of symbols/<name>/features or undefined.
+function parseOdbFeatures(text, symbolFeatures, cache = {}, warn = () => {}) {
+  const lines = text.split(/\r?\n/);
+  let mm = 1, fi = -1;
+  const syms = [], ops = [], attrNames = [];
+  const attrsOf = s => { const o = {}; if (s) for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; } return o; };
+  for (const raw of lines) { const u = raw.match(/^\s*U\s+(MM|INCH)/i); if (u) { mm = /MM/i.test(u[1]) ? 1 : 25.4; break; } }
+  const symUnit = mm === 1 ? 0.001 : 0.0254;
+  const symbol = idx => {
+    const s = syms[idx];
+    if (!s) return null;
+    const key = s.name + '|' + s.k;
+    if (key in cache) return cache[key];
+    cache[key] = null; // guards recursive user symbols
+    let shape = odbStdSymbol(s.name, s.k);
+    if (!shape) {
+      const t = symbolFeatures(s.name);
+      if (t !== undefined) shape = { ops: parseOdbFeatures(t, symbolFeatures, cache, warn), cap: 'round', d: 0 };
+      else warn('Unknown ODB++ symbol: ' + s.name);
+    }
+    return (cache[key] = shape);
+  };
+  let surf = null, ring = null;
+  const P = s => +s * mm;
+  for (const raw of lines) {
+    const semi = raw.indexOf(';');
+    const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
+    if (!line || line[0] === '#') continue;
+    const f = line.split(/\s+/);
+    const attrs = () => attrsOf(semi < 0 ? '' : raw.slice(semi + 1));
+    switch (f[0]) {
+      case '$': break;
+      case 'L': {
+        fi++;
+        const sh = symbol(+f[5]);
+        if (sh) ops.push({ neg: f[6] === 'N', pts: [P(f[1]), P(f[2]), P(f[3]), P(f[4])], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: attrs() });
+        break;
+      }
+      case 'A': {
+        fi++;
+        const sh = symbol(+f[7]);
+        const [xs, ys, xe, ye, xc, yc] = f.slice(1, 7).map(P);
+        if (sh) ops.push({ neg: f[8] === 'N', pts: [xs, ys, ...odbArc(xs, ys, xe, ye, xc, yc, f[10] === 'Y')], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrs() });
+        break;
+      }
+      case 'P': {
+        fi++;
+        let si = +f[3], i = 4, resize = 1;
+        if (si === -1) { si = +f[4]; resize = +f[5] || 1; i = 6; }
+        const sh = symbol(si);
+        if (!sh) break;
+        const neg = f[i] === 'N', orient = +f[i + 2] || 0;
+        const mir = orient >= 4 && orient <= 7 || orient === 9;
+        const ang = (orient >= 8 ? +f[i + 3] || 0 : (orient % 4) * 90) * Math.PI / 180;
+        const c = Math.cos(ang), s = Math.sin(ang), x0 = P(f[1]), y0 = P(f[2]), k = resize !== 1 && resize > 0 ? resize : 1;
+        // mirror in X first, then rotate clockwise
+        const tf = pts => { const o = new Array(pts.length); for (let j = 0; j < pts.length; j += 2) { const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k; o[j] = x0 + x * c + y * s; o[j + 1] = y0 - x * s + y * c; } return o; };
+        const pad = { fi, rec: 'P', attrs: attrs(), x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
+        if (sh.rings) ops.push(Object.assign({ neg, rings: sh.rings.map(tf) }, pad));
+        else for (const op of sh.ops) ops.push(Object.assign(op.rings ? { neg: neg !== op.neg, rings: op.rings.map(tf) } : { neg: neg !== op.neg, pts: tf(op.pts), w: op.w * k, cap: op.cap }, pad));
+        break;
+      }
+      case 'T': case 'B': fi++; break;
+      case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrs() }; break;
+      case 'OB': if (surf) { ring = [P(f[1]), P(f[2])]; surf.rings.push(ring); surf.holes.push(f[3] === 'H'); } break;
+      case 'OS': if (ring) ring.push(P(f[1]), P(f[2])); break;
+      case 'OC': if (ring) { const n = ring.length; ring.push(...odbArc(ring[n - 2], ring[n - 1], P(f[1]), P(f[2]), P(f[3]), P(f[4]), f[5] === 'Y')); } break;
+      case 'OE': ring = null; break;
+      case 'SE': if (surf && surf.rings.length) ops.push(surf); surf = null; ring = null; break;
+      default:
+        if (f[0][0] === '$') { const n = +f[0].slice(1); syms[n] = { name: f[1].toLowerCase(), k: f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit }; }
+        else if (f[0][0] === '@') attrNames[+f[0].slice(1)] = f[1];
+    }
+  }
+  return ops;
+}
+function odbOpBB(op) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (p, e) => { for (let i = 0; i < p.length; i += 2) { if (p[i] - e < b[0]) b[0] = p[i] - e; if (p[i + 1] - e < b[1]) b[1] = p[i + 1] - e; if (p[i] + e > b[2]) b[2] = p[i] + e; if (p[i + 1] + e > b[3]) b[3] = p[i + 1] + e; } };
+  if (op.rings) for (const r of op.rings) add(r, 0); else add(op.pts, op.w / 2);
+  return b;
+}
+// Maps the ODB++ board copper layers (in stack order) onto the model's copper layers 1..maxLayer
+function odbStep(files, root, matrix) {
+  const stepNames = [...new Set([...files.keys()].filter(p => p.startsWith(root + 'steps/')).map(p => p.slice(root.length + 6).split('/')[0]))];
+  const step = stepNames.find(s => matrix.steps.some(m => (m.NAME || '').toLowerCase() === s) && files.has(root + 'steps/' + s + '/profile')) || stepNames[0];
+  if (!step) throw new Error('ODB++ job has no steps.');
+  return step;
+}
+const odbCopperLayers = matrix => matrix.layers.filter(l => l.CONTEXT === 'BOARD' && /^(SIGNAL|MIXED|POWER_GROUND)$/.test(l.TYPE));
+function buildOdb(files, model) {
+  const root = odbJobRoot(files);
+  const get = p => files.get(root + p);
+  const matrix = parseOdbMatrix(get('matrix/matrix'));
+  const step = odbStep(files, root, matrix);
+  const copper = odbCopperLayers(matrix);
+  const warnings = new Set(), cache = {};
+  const symbolFeatures = name => get('symbols/' + name + '/features');
+  const k = 1 / unitMM(model.units);
+  const toModel = ops => { for (const op of ops) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } op.bb = odbOpBB(op); } return ops; };
+  const max = model.maxLayer, out = { step, layers: {}, warnings: [], bb: null };
+  if (copper.length !== max) warnings.add(`ODB++ has ${copper.length} copper layers, the layout has ${max}.`);
+  copper.forEach((l, i) => {
+    const L = i === copper.length - 1 ? max : Math.min(i + 1, max);
+    const text = get('steps/' + step + '/layers/' + l.NAME.toLowerCase() + '/features');
+    if (text === undefined) { if (get('steps/' + step + '/layers/' + l.NAME.toLowerCase() + '/features.z') !== undefined) warnings.add(l.NAME + ': compressed features.z files are not supported; export ODB++ without compression.'); return; }
+    let ops = parseOdbFeatures(text, symbolFeatures, cache, w => warnings.add(w));
+    if (l.POLARITY === 'NEGATIVE') {
+      const prof = get('steps/' + step + '/profile');
+      const base = prof ? parseOdbFeatures(prof, symbolFeatures, cache).filter(op => op.rings) : [];
+      ops = base.map(op => ({ neg: false, rings: op.rings })).concat(ops.map(op => ({ ...op, neg: !op.neg })));
+    }
+    out.layers[L] = { name: l.NAME, ops: toModel(ops), bb: unionBB(ops.map(op => op.bb)) };
+  });
+  out.bb = unionBB(Object.values(out.layers).map(l => l.bb));
+  out.warnings = [...warnings];
+  return out;
+}
+// ---------- ODB++ as a design on its own (no PADS layout) ----------
+// Units given by a "U MM|INCH" / "UNITS=MM|INCH" line, in mm per file unit; ODB++ files without one are in inches.
+const odbFileUnits = (text, def = 25.4) => { const m = /^\s*(?:U\s+|UNITS\s*=\s*)(MM|INCH)\b/im.exec(text || ''); return m ? (m[1].toUpperCase() === 'MM' ? 1 : 25.4) : def; };
+const odbCircle = (cx, cy, r, seg = 48) => { const p = []; for (let i = 0; i < seg; i++) { const a = i / seg * 2 * Math.PI; p.push(cx + r * Math.cos(a), cy + r * Math.sin(a)); } return p; };
+// eda/data: net names, packages (outline + pin centres, mm) and the FID links of features to nets / component pins
+function parseOdbEda(text) {
+  const k = odbFileUnits(text), n = s => +s * k;
+  const out = { layers: [], nets: [], pkgs: [], fids: new Map() };
+  let snt = null, pkg = null, pin = null, ring = null;
+  const outline = pts => { if (pkg && !pin) pkg.outline.push(pts); };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split(';')[0].trim();
+    if (!line || line[0] === '#') continue;
+    const f = line.split(/\s+/);
+    switch (f[0]) {
+      case 'LYR': out.layers = f.slice(1).map(s => s.toLowerCase()); break;
+      case 'NET': out.nets.push(f[1]); snt = null; break;
+      // SNT TOP <T|B> <component> <toeprint> | SNT TRC | SNT VIA | SNT PLN ...
+      case 'SNT': snt = { net: out.nets.length - 1, kind: f[1], side: f[2], comp: +f[3], toe: +f[4] }; break;
+      case 'FID': {
+        const L = snt && out.layers[+f[2]];
+        if (!L) break;
+        if (!out.fids.has(L)) out.fids.set(L, new Map());
+        out.fids.get(L).set(+f[3], snt);
+        break;
+      }
+      case 'PKG': pkg = { name: f[1], bb: [n(f[3]), n(f[4]), n(f[5]), n(f[6])], outline: [], pins: [] }; out.pkgs.push(pkg); pin = null; snt = null; break;
+      case 'PIN': if (pkg) { pin = { name: f[1], x: n(f[3]), y: n(f[4]) }; pkg.pins.push(pin); } break;
+      case 'RC': { const x = n(f[1]), y = n(f[2]), w = n(f[3]), h = n(f[4]); outline([x, y, x + w, y, x + w, y + h, x, y + h]); break; }
+      case 'CR': outline(odbCircle(n(f[1]), n(f[2]), n(f[3]))); break;
+      case 'SQ': { const x = n(f[1]), y = n(f[2]), h = n(f[3]); outline([x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h]); break; }
+      case 'OB': ring = [n(f[1]), n(f[2])]; break;
+      case 'OS': if (ring) ring.push(n(f[1]), n(f[2])); break;
+      case 'OC': if (ring) { const m = ring.length; ring.push(...odbArc(ring[m - 2], ring[m - 1], n(f[1]), n(f[2]), n(f[3]), n(f[4]), f[5] === 'Y')); } break;
+      case 'OE': if (ring) outline(ring); ring = null; break;
+    }
+  }
+  return out;
+}
+// components file of comp_+_top / comp_+_bot: placement, properties and toeprints (pin positions, net numbers), mm
+function parseOdbComponents(text) {
+  const k = odbFileUnits(text), comps = [];
+  let c = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split(';')[0].trim();
+    if (!line || line[0] === '#') continue;
+    const f = line.split(/\s+/);
+    if (f[0] === 'CMP') { c = { pkg: +f[1], x: +f[2] * k, y: +f[3] * k, rot: +f[4] || 0, mir: f[5] === 'M', ref: f[6], ptype: f[7] || '', props: {}, toes: [] }; comps.push(c); }
+    else if (f[0] === 'PRP' && c) { const m = /^\s*PRP\s+(\S+)\s+'(.*)'/.exec(raw); if (m) c.props[m[1]] = m[2].trim(); }
+    else if (f[0] === 'TOP' && c) c.toes[+f[1]] = { x: +f[2] * k, y: +f[3] * k, net: +f[6], name: f.slice(8).join(' ') || String(+f[1] + 1) };
+  }
+  return comps;
+}
+// Package -> board transform; mirror/rotation order differs between exporters, so take the one that puts the package pins on the toeprints
+function odbPlacement(c, pkg) {
+  const cands = [];
+  for (const mir of [c.mir, !c.mir]) for (const mirFirst of [true, false]) {
+    const R = mR(-c.rot), S = mS(mir ? -1 : 1, 1);
+    cands.push(mMul(mT(c.x, c.y), mirFirst ? mMul(R, S) : mMul(S, R)));
+  }
+  if (!pkg || !pkg.pins.length) return cands[0];
+  const err = m => pkg.pins.reduce((e, p, i) => { const t = c.toes[i]; if (!t) return e; const [x, y] = mApply(m, p.x, p.y); return e + Math.hypot(x - t.x, y - t.y); }, 0);
+  let best = cands[0], bestErr = err(best);
+  for (const m of cands.slice(1)) { const e = err(m); if (e < bestErr - 1e-6) { best = m; bestErr = e; } }
+  return best;
+}
+// files: Map like readOdbArchive. Builds a model like buildModel (in mm) with the exported copper attached as model.odb.
+function buildOdbDesign(files) {
+  const root = odbJobRoot(files), get = p => files.get(root + p);
+  const matrix = parseOdbMatrix(get('matrix/matrix'));
+  const step = odbStep(files, root, matrix), sp = 'steps/' + step + '/';
+  const copper = odbCopperLayers(matrix);
+  if (!copper.length) throw new Error('No copper layers in the ODB++ job.');
+  const max = copper.length, warnings = new Set(), cache = {};
+  const warn = w => warnings.add(w);
+  const symbolFeatures = name => get('symbols/' + name + '/features');
+  const featuresOf = l => {
+    const base = sp + 'layers/' + l.NAME.toLowerCase() + '/features', text = get(base);
+    if (text === undefined && get(base + '.z') !== undefined) warn(l.NAME + ': compressed features.z files are not supported; export ODB++ without compression.');
+    return text ? parseOdbFeatures(text, symbolFeatures, cache, warn) : [];
+  };
+  const M = { R: { header: 'ODB++', units: 1, maxLayer: max }, odbDesign: true, step, items: [], layers: {}, parts: {}, nets: {}, pinNet: {}, maxLayer: max, units: 1, unit: 'mm' };
+
+  // ---- layers: copper 1..max in stack order, the other layers from 101 on in matrix order
+  const rows = copper.map(l => +l.ROW || 0), firstRow = Math.min(...rows), lastRow = Math.max(...rows);
+  copper.forEach((l, i) => { const num = i + 1; M.layers[num] = { num, name: l.NAME, type: 'ROUTING', copper: true, side: num === 1 ? 'top' : num === max ? 'bottom' : 'inner', assoc: {} }; });
+  const TYPES = { SOLDER_MASK: 'SOLDER_MASK', SOLDER_PASTE: 'PASTE_MASK', SILK_SCREEN: 'SILK_SCREEN' };
+  const others = [], drills = [];
+  let next = 101;
+  for (const l of matrix.layers) {
+    if (copper.includes(l)) continue;
+    if (l.TYPE === 'DRILL') { drills.push(l); continue; }
+    const row = +l.ROW || 0, nm = l.NAME.toLowerCase();
+    const side = l.CONTEXT === 'BOARD' && l.TYPE !== 'ROUT' ? (row < firstRow ? 'top' : row > lastRow ? 'bottom' : 'none') : /bot/.test(nm) ? 'bottom' : /top/.test(nm) ? 'top' : 'none';
+    const num = next++;
+    M.layers[num] = { num, name: l.NAME, type: TYPES[l.TYPE] || (/assembl/.test(nm) ? 'ASSEMBLY' : l.TYPE || ''), side, copper: false, assoc: {} };
+    others.push([l, num]);
+  }
+  const compLayer = {};
+  for (const [side, nm, label] of [['T', 'comp_+_top', 'Components top'], ['B', 'comp_+_bot', 'Components bottom']]) {
+    const o = others.find(([l]) => l.NAME.toLowerCase() === nm);
+    compLayer[side] = o ? o[1] : next;
+    if (!o) M.layers[next++] = { num: compLayer[side], name: label, type: 'COMPONENT', side: side === 'T' ? 'top' : 'bottom', copper: false, assoc: {} };
+  }
+  const flipMap = {};
+  for (let k = 1; k <= max; k++) flipMap[k] = max + 1 - k;
+  for (const t of new Set(Object.values(M.layers).map(l => l.type))) {
+    const top = Object.values(M.layers).find(l => !l.copper && l.type === t && l.side === 'top'), bot = Object.values(M.layers).find(l => !l.copper && l.type === t && l.side === 'bottom');
+    if (top && bot) { flipMap[top.num] = bot.num; flipMap[bot.num] = top.num; }
+  }
+  M.flipMap = flipMap;
+  M.layers.BOARD = { num: 'BOARD', name: 'Board outline', pseudo: true };
+  M.layers.DRILL = { num: 'DRILL', name: 'Drill holes', pseudo: true };
+  M.layers.KEEPOUT = { num: 'KEEPOUT', name: 'Keepouts', pseudo: true };
+  const add = it => { it.bb = bboxOf(it); M.items.push(it); return it; };
+  // items of one feature: round pads as circles, surfaces as one filled polygon per island (with its holes), lines/arcs stroked
+  const opItems = (op, L) => {
+    if (op.rings) {
+      if (op.rec === 'P' && /^r[\d.]+$/.test(op.sym) && op.rings.length === 1) return [{ t: 'circ', L, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true }];
+      const out = [];
+      op.rings.forEach((r, i) => { if (op.holes && op.holes[i] && out.length) out[out.length - 1].holes.push(r); else out.push({ t: 'poly', L, pts: r, closed: true, fill: true, w: 0, holes: [] }); });
+      return out;
+    }
+    return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
+  };
+
+  // ---- nets, parts and pins (eda/data + components)
+  const edaText = get(sp + 'eda/data');
+  const eda = edaText ? parseOdbEda(edaText) : { layers: [], nets: [], pkgs: [], fids: new Map() };
+  if (!edaText) warn('No eda/data in the ODB++ job: nets, packages and pin links are not available.');
+  const netName = i => { const n = eda.nets[i]; return n && n !== '$NONE$' ? n : undefined; };
+  const netOf = name => M.nets[name] || (M.nets[name] = { name, pins: new Set(), bb: null });
+  for (const n of eda.nets) if (n !== '$NONE$') netOf(n);
+  const comps = {};
+  for (const [side, nm] of [['T', 'comp_+_top'], ['B', 'comp_+_bot']]) {
+    const text = get(sp + 'layers/' + nm + '/components');
+    comps[side] = text ? parseOdbComponents(text) : [];
+    for (const c of comps[side]) {
+      if (M.parts[c.ref]) { warn('Duplicate component ' + c.ref + ' ignored.'); continue; }
+      const pkg = eda.pkgs[c.pkg];
+      const part = c.part = M.parts[c.ref] = { ref: c.ref, ptype: c.ptype, decal: pkg ? pkg.name : '', x: c.x, y: c.y, ori: c.rot, mir: side === 'B', glue: '', attrs: c.props, items: [], pins: [], bb: null };
+      c.pins = c.toes.map(t => {
+        if (!t) return null;
+        const full = c.ref + '.' + t.name, net = netName(t.net);
+        const pin = { name: t.name, full, net, items: [], x: t.x, y: t.y, drill: 0 };
+        part.pins.push(pin);
+        if (net) { netOf(net).pins.add(full); M.pinNet[full] = net; }
+        return pin;
+      });
+      if (pkg) {
+        const m = odbPlacement(c, pkg), [x0, y0, x1, y1] = pkg.bb;
+        for (const pts of pkg.outline.length ? pkg.outline : [[x0, y0, x1, y0, x1, y1, x0, y1]])
+          part.items.push(add({ t: 'poly', L: compLayer[side], pts: mPts(m, pts), w: 0, closed: true, cls: 'outline', part: c.ref }));
+      }
+    }
+  }
+  const linkOf = (l, op) => { const m = eda.fids.get(l.NAME.toLowerCase()); return m && m.get(op.fi); };
+  const pinOf = s => { const c = s && s.kind === 'TOP' && (comps[s.side] || [])[s.comp]; return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : []; };
+
+  // ---- drill holes (before copper so via pads get their drill)
+  const viaDrill = new Map(), key = (x, y) => x.toFixed(3) + ',' + y.toFixed(3);
+  for (const l of drills) for (const op of featuresOf(l)) {
+    if (op.neg) continue;
+    const s = linkOf(l, op), [part, pin] = pinOf(s);
+    const size = op.rec === 'P' ? op.size : op.w;
+    const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
+    for (const it of opItems(op, 'DRILL')) {
+      Object.assign(it, { cls: 'drill', net: s ? netName(s.net) : undefined, drill: size, plated });
+      if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
+      else if (op.rec === 'P') { it.via = op.sym; viaDrill.set(key(op.x, op.y), size); }
+      add(it);
+    }
+  }
+
+  // ---- copper: classified by the eda/data links (pin pad, via, trace, plane), else by feature type
+  copper.forEach((l, i) => {
+    const L = i + 1;
+    if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
+    for (const op of featuresOf(l)) {
+      if (op.neg) continue;
+      const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s), net = s ? netName(s.net) : undefined;
+      const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
+        : op.rec === 'P' ? (op.attrs['.pad_usage'] === '1' ? 'via' : 'pad')
+        : op.rec === 'S' ? (kind === 'PLN' ? 'pour' : 'copper') : kind === 'PLN' ? 'copper' : 'trace';
+      for (const it of opItems(op, L)) {
+        Object.assign(it, { cls, net });
+        if (cls === 'pad') {
+          Object.assign(it, { shape: op.sym, size: op.size, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y, drill: pin ? pin.drill : 0 });
+          if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.items.push(it); }
+        } else if (cls === 'via') Object.assign(it, { via: op.sym, size: op.size, drill: viaDrill.get(key(op.x, op.y)) || 0 });
+        else if (cls === 'pour') it.name = net || '';
+        add(it);
+      }
+    }
+  });
+
+  // ---- other layers (mask, paste, documentation, rout) and the board outline
+  for (const [l, num] of others) for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
+  const prof = get(sp + 'profile');
+  for (const op of prof ? parseOdbFeatures(prof, symbolFeatures, cache, warn) : []) if (op.rings) for (const r of op.rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });
+
+  // ---- part outlines, reference designators and bookkeeping
+  for (const part of Object.values(M.parts)) {
+    part.bb = unionBB(part.items.map(it => it.bb)) || unionBB(part.pins.map(p => [p.x, p.y, p.x, p.y]));
+    if (!part.bb) continue;
+    const h = Math.min(1.5, Math.max(0.4, Math.min(part.bb[2] - part.bb[0], part.bb[3] - part.bb[1]) * 0.3));
+    part.items.push(add({ t: 'text', L: compLayer[part.mir ? 'B' : 'T'], m: mT((part.bb[0] + part.bb[2]) / 2, (part.bb[1] + part.bb[3]) / 2), h, hj: 'CENTER', vj: 'CENTER', str: part.ref, cls: 'label', ref: true, part: part.ref }));
+  }
+  for (const it of M.items) {
+    if (it.net) { const n = netOf(it.net); n.bb = unionBB([n.bb, it.bb]); }
+    const l = M.layers[it.L]; l.count = (l.count || 0) + 1;
+  }
+  const board = M.items.filter(it => it.L === 'BOARD');
+  M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
+  M.allBB = unionBB(M.items.map(it => it.bb));
+  M.odb = buildOdb(files, M);
+  M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
+  return M;
+}
+// Minimal archive readers -> Map(lower-case path -> text)
+function untar(buf) {
+  const u8 = new Uint8Array(buf), dec = new TextDecoder('latin1'), files = new Map();
+  const str = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return dec.decode(u8.subarray(o, e)); };
+  let longName = null;
+  for (let o = 0; o + 512 <= u8.length;) {
+    if (!u8[o]) break;
+    const size = parseInt(str(o + 124, 12).trim(), 8) || 0, type = String.fromCharCode(u8[o + 156] || 48);
+    let name = longName || ((str(o + 257, 6) === 'ustar' && str(o + 345, 155) ? str(o + 345, 155) + '/' : '') + str(o, 100));
+    longName = null;
+    const data = u8.subarray(o + 512, o + 512 + size);
+    if (type === 'L') longName = dec.decode(data).replace(/\0.*$/s, '');
+    else if (type === '0' || type === '\0' || type === '7') files.set(name.replace(/^\.\//, '').toLowerCase(), dec.decode(data));
+    o += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+async function inflate(u8, format) {
+  const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream(format));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), dec = new TextDecoder('latin1'), files = new Map();
+  let e = u8.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('Not a zip archive.');
+  let o = dv.getUint32(e + 16, true);
+  for (let n = dv.getUint16(e + 10, true); n > 0; n--) {
+    const method = dv.getUint16(o + 10, true), csize = dv.getUint32(o + 20, true);
+    const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
+    const name = dec.decode(u8.subarray(o + 46, o + 46 + nl)).replace(/\\/g, '/').toLowerCase();
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    const raw = u8.subarray(start, start + csize);
+    if (!name.endsWith('/')) {
+      if (method === 0) files.set(name, raw);
+      else if (method === 8) files.set(name, await inflate(raw, 'deflate-raw'));
+    }
+    o += 46 + nl + xl + cl;
+  }
+  return files;
+}
+// .tgz / .tar.gz / .tar / .zip (a .tgz inside a zip is unpacked too)
+async function readOdbArchive(buf) {
+  let u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) {
+    const files = await unzip(buf), dec = new TextDecoder('latin1');
+    const inner = [...files.keys()].some(p => p.endsWith('matrix/matrix')) ? null : [...files.keys()].find(p => /\.(tgz|tar\.gz|tar)$/.test(p));
+    if (!inner) return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
+    u8 = files.get(inner);
+  }
+  if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await inflate(u8, 'gzip');
+  return untar(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+}
+// ======================= RENDER =======================
+
+const cv = document.getElementById('cv');
+let ctx = cv.getContext('2d');
+const mainCtx = ctx;
+// off-screen layer buffer: dimmed items are drawn opaque here, then composited with one alpha so overlapping segment ends don't show
+const lcv = document.createElement('canvas'), lctx = lcv.getContext('2d');
+const ocv = document.createElement('canvas'), octx = ocv.getContext('2d');
+// side = which side of the board is in front; flip = mirrored drawing (bottom side seen from below)
+const view = { s: 5, ox: 0, oy: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
+const state = { odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null, measure: false, dimFar: false, mirrorBottom: true, comparisonOpacity: 0.55, typeVis: {}, bg: '#0b0b0f', selColor: '#ffffff' };
+// Measurement points are stored in mm so they survive switching the inspected design.
+// cur = { mode, a, b, pa, pb, res, preview }; kept = finished measurements kept on screen
+const meas = { mode: 'pp', snap: { center: true, vertex: true, mid: true, edge: true }, ortho: false, keep: false, unit: 'layout', cur: null, kept: [], cursor: null, snapPt: null, hover: null };
+let drawQueued = false;
+const requestDraw = () => { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } };
+
+const w2s = (x, y) => [(view.flip ? -x : x) * view.s + view.ox, -y * view.s + view.oy];
+const s2w = (sx, sy) => [((sx - view.ox) / view.s) * (view.flip ? -1 : 1), -(sy - view.oy) / view.s];
+const modelScale = model => unitMM(model.units) / unitMM(D.units);
+// The viewport uses active-layout units; fixed size thresholds stay in primary-layout units.
+const primaryUnitScale = () => modelScale(variants.primary.model);
+const shownVariants = () => Object.entries(variants).filter(([id, v]) => v.model && v.visible && (id !== 'comparison' || state.comparisonOpacity > 0));
+const variantShown = id => !!variants[id].model && variants[id].visible && (id !== 'comparison' || state.comparisonOpacity > 0);
+const activeVisible = () => variantShown(activeVariant);
+const otherVariant = () => Object.keys(variants).find(id => id !== activeVariant && variants[id].model);
+const variantLabel = id => id === 'primary' ? 'Primary' : 'Comparison';
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  view.dpr = window.devicePixelRatio || 1;
+  view.W = r.width; view.H = r.height;
+  cv.width = Math.round(r.width * view.dpr); cv.height = Math.round(r.height * view.dpr);
+  requestDraw();
+}
+
+function fit(bb) {
+  bb = bb || (D && unionBB(shownVariants().map(([, v]) => v.model.bb.map(n => n * modelScale(v.model)))));
+  if (!bb) return;
+  const bw = Math.max(bb[2] - bb[0], 1e-3), bh = Math.max(bb[3] - bb[1], 1e-3);
+  view.s = Math.min(view.W / bw, view.H / bh) * 0.92;
+  const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
+  view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
+  view.oy = view.H / 2 + cy * view.s;
+  $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
+  requestDraw();
+}
+
+const PALETTE = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#46f0f0', '#f032e6', '#bcf60c', '#fabebe', '#008080', '#e6beff', '#9a6324', '#fffac8', '#800000', '#aaffc3', '#808000', '#ffd8b1'];
+const COMPARISON_PALETTE = ['#00e5ff', '#ff70d9', '#a3ff6e', '#ffbd69', '#b8a1ff', '#5cf2c8', '#ffa1a1', '#70bcff'];
+function defaultLayerStyle(l, model = D) {
+  const max = model.maxLayer;
+  const t = (l.type || '').toUpperCase(), n = (l.name || '').toLowerCase();
+  let color, vis = true;
+  if (l.num === 'BOARD') color = '#ffd700';
+  else if (l.num === 'DRILL') color = '#111111';
+  else if (l.num === 'KEEPOUT') { color = '#ff6060'; vis = false; }
+  else if (l.num === 1) color = '#e05050';
+  else if (l.num === max) color = '#4a7cff';
+  else if (l.copper) color = ['#e0a030', '#40c060', '#c060e0', '#30c0c0'][(l.num - 2) % 4];
+  else if (t === 'SILK_SCREEN') color = l.side === 'bottom' ? '#d8b0ff' : '#f0f0f0';
+  else if (t === 'ASSEMBLY') { color = l.side === 'bottom' ? '#7f8fbf' : '#b0b0a0'; }
+  else if (t === 'SOLDER_MASK') { color = l.side === 'bottom' ? '#209080' : '#20b0a0'; vis = false; }
+  else if (t === 'PASTE_MASK') { color = '#a0a040'; vis = false; }
+  else if (t === 'DRILL') { color = '#909090'; vis = false; }
+  else { color = PALETTE[Math.abs(+l.num || 0) % PALETTE.length]; vis = !/glue|info|placement|void|testpoint/.test(n); }
+  if (model.comparison) {
+    if (l.num === 'BOARD') color = '#65ffc2';
+    else if (l.num === 'DRILL') color = '#91d8e8';
+    else if (l.num === 'KEEPOUT') color = '#ffab40';
+    else if (l.num === 1) color = '#00d9ff';
+    else if (l.num === max) color = '#ff70d9';
+    else color = COMPARISON_PALETTE[Math.abs(+l.num || 0) % COMPARISON_PALETTE.length];
+  }
+  return { color, vis };
+}
+
+// Object types configurable per layer (columns of the Display Colors grid)
+const OBJ_TYPES = [
+  { k: 'pad', name: 'Pads' }, { k: 'trace', name: 'Traces' }, { k: 'via', name: 'Vias' }, { k: 'copper', name: 'Copper / pours' },
+  { k: 'line', name: '2D Lines / outlines' }, { k: 'text', name: 'Text' }, { k: 'refdes', name: 'Ref Des' }, { k: 'attr', name: 'Part type / attributes' }];
+for (const t of OBJ_TYPES) state.typeVis[t.k] = true;
+function objType(it) {
+  switch (it.cls) {
+    case 'pad': case 'trace': case 'via': case 'text': return it.cls;
+    case 'copper': case 'pour': case 'pourout': case 'void': return 'copper';
+    case 'label': return it.ref ? 'refdes' : 'attr';
+    default: return 'line';
+  }
+}
+// Color an item is drawn with, or null when hidden (layer off, object type off, or cell set to ×)
+function itemColor(it, model = D) {
+  const l = model.layers[it.L];
+  if (!l || !l.vis) return null;
+  if (l.pseudo) return l.color;
+  return state.typeVis[it.ot] ? l.oc[it.ot] || null : null;
+}
+function applyDefaultStyle(l, model = D) {
+  Object.assign(l, defaultLayerStyle(l, model));
+  l.oc = {};
+  for (const t of OBJ_TYPES) l.oc[t.k] = l.color;
+  // assembly drawings: show the outlines, hide their text by default
+  if (/ASSEMBLY/i.test(l.type || '')) l.oc.text = l.oc.refdes = l.oc.attr = null;
+}
+
+function layerSide(l) { return l.side || (l.pseudo ? 'none' : 'none'); }
+function layerOrder(model = D) {
+  const bot = view.side === 'bottom';
+  const near = bot ? 'bottom' : 'top', far = bot ? 'top' : 'bottom', max = model.maxLayer;
+  const rank = l => {
+    if (l.pseudo) return { BOARD: 90, KEEPOUT: 92, DRILL: 95 }[l.num];
+    if (l.copper) return 20 + (bot ? l.num : max - l.num);
+    const sd = layerSide(l), t = (l.type || '').toUpperCase();
+    const sub = t === 'SOLDER_MASK' || t === 'PASTE_MASK' ? 0 : t === 'ASSEMBLY' ? 1 : 2;
+    if (sd === far) return 10 + sub;
+    if (sd === near) return 60 + sub;
+    return 5;
+  };
+  return Object.values(model.layers).filter(l => model.byLayer[l.num]).sort((a, b) => rank(a) - rank(b) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
+}
+
+function itemPath(it) {
+  if (it._p) return it._p;
+  const p = new Path2D();
+  if (it.t === 'circ') p.arc(it.cx, it.cy, it.r, 0, Math.PI * 2);
+  else {
+    const q = it.pts;
+    p.moveTo(q[0], q[1]);
+    for (let k = 2; k < q.length; k += 2) p.lineTo(q[k], q[k + 1]);
+    if (it.closed) p.closePath();
+    if (it.holes) for (const h of it.holes) {
+      p.moveTo(h[0], h[1]);
+      for (let k = 2; k < h.length; k += 2) p.lineTo(h[k], h[k + 1]);
+      p.closePath();
+    }
+  }
+  return (it._p = p);
+}
+
+function baseTransform(scale = 1) { const d = view.dpr, s = view.s * scale; ctx.setTransform((view.flip ? -s : s) * d, 0, 0, -s * d, view.ox * d, view.oy * d); }
+
+function strokeItem(it, minW) {
+  ctx.lineWidth = Math.max(it.w || 0, minW);
+  ctx.stroke(itemPath(it));
+}
+const hatchCache = {};
+function hatchPattern(color, scale) {
+  let pat = hatchCache[color];
+  if (!pat) {
+    const c = document.createElement('canvas'); c.width = c.height = 10;
+    const g = c.getContext('2d');
+    g.strokeStyle = color; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(0, 10); g.lineTo(10, 0); g.moveTo(-5, 5); g.lineTo(5, -5); g.moveTo(5, 15); g.lineTo(15, 5); g.stroke();
+    pat = hatchCache[color] = ctx.createPattern(c, 'repeat');
+  }
+  // keep the hatch spacing constant on screen regardless of zoom
+  const k = 1 / (view.s * view.dpr * scale);
+  pat.setTransform(new DOMMatrix([view.flip ? -k : k, 0, 0, -k, 0, 0]));
+  return pat;
+}
+function drawItem(it, color, minW, scale = 1) {
+  if (it.t === 'text') return drawText(it, color, scale);
+  const p = itemPath(it);
+  if (it.cls === 'keepout') {
+    const ga = ctx.globalAlpha;
+    ctx.fillStyle = hatchPattern(color, scale); ctx.globalAlpha = ga * 0.8; ctx.fill(p, 'evenodd');
+    ctx.globalAlpha = ga; ctx.strokeStyle = color; strokeItem(it, minW * 1.5);
+    return;
+  }
+  if (it.cls === 'pourout') {
+    // boundary only: the poured copper itself comes from the HATOUT items PADS exported
+    ctx.save(); ctx.setLineDash([6 / (view.s * scale), 4 / (view.s * scale)]); ctx.strokeStyle = color; strokeItem(it, minW); ctx.restore();
+    return;
+  }
+  if (it.fill) { ctx.fillStyle = color; ctx.fill(p, 'evenodd'); if (it.w * scale > 0.02 * primaryUnitScale()) { ctx.strokeStyle = color; strokeItem(it, 0); } }
+  else { ctx.strokeStyle = color; strokeItem(it, minW); }
+}
+
+const HJ = { LEFT: 'left', CENTER: 'center', RIGHT: 'right' }, VJ = { UP: 1, CENTER: 0.5, DOWN: 0 };
+const HJF = { left: 'right', right: 'left', center: 'center' };
+const CAP = 7.16, CAP_RATIO = 0.7; // Arial 10px cap height; PADS stroke-font caps are ~0.7 x text height
+function drawText(it, color, scale) {
+  if (it.h * view.s * scale < 3) return;
+  ctx.save();
+  ctx.transform(it.m[0], it.m[1], it.m[2], it.m[3], it.m[4], it.m[5]);
+  const k = it.h * CAP_RATIO / CAP;
+  ctx.scale(k, -k);
+  let ha = HJ[it.hj] || 'left', vf = VJ[it.vj] ?? 0; // vf: fraction of cap height the anchor sits above the baseline
+  let T = ctx.getTransform();
+  if (T.a * T.d - T.b * T.c < 0) { ctx.scale(-1, 1); ha = HJF[ha]; T = ctx.getTransform(); } // un-mirror text so it stays readable
+  if (T.a < -1e-6 || (Math.abs(T.a) <= 1e-6 && T.b > 0)) { ctx.rotate(Math.PI); ha = HJF[ha]; vf = 1 - vf; } // keep text right-reading on screen
+  ctx.textAlign = ha; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = color;
+  ctx.font = '10px Arial, sans-serif';
+  ctx.fillText(it.str, 0, vf * CAP);
+  ctx.restore();
+}
+
+const ODB_REPLACES = new Set(['pad', 'trace', 'via', 'copper']);
+const pcv = document.createElement('canvas'), pctx = pcv.getContext('2d');
+function odbPath(op) {
+  if (op._p) return op._p;
+  const p = new Path2D();
+  for (const r of op.rings || [op.pts]) {
+    p.moveTo(r[0], r[1]);
+    for (let k = 2; k < r.length; k += 2) p.lineTo(r[k], r[k + 1]);
+    if (op.rings) p.closePath();
+  }
+  return (op._p = p);
+}
+// Positive features add copper and negative ones erase it, in file order, on a scratch canvas that is then tinted
+function drawOdbLayer(ol, color, scale, [vx0, vy0, vx1, vy1], minW) {
+  const dst = ctx;
+  if (pcv.width !== cv.width || pcv.height !== cv.height) { pcv.width = cv.width; pcv.height = cv.height; }
+  ctx = pctx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, pcv.width, pcv.height);
+  baseTransform(scale);
+  ctx.fillStyle = ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round';
+  for (const op of ol.ops) {
+    const b = op.bb;
+    if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+    ctx.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
+    if (op.rings) ctx.fill(odbPath(op), 'evenodd');
+    else { ctx.lineCap = op.cap; ctx.lineWidth = Math.max(op.w, minW); ctx.stroke(odbPath(op)); }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-in'; ctx.fillStyle = color; ctx.fillRect(0, 0, pcv.width, pcv.height);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx = dst;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(pcv, 0, 0); ctx.restore();
+}
+function drawModel(model, opacity) {
+  const scale = modelScale(model);
+  const targetCtx = opacity < 1 ? octx : mainCtx;
+  ctx = targetCtx;
+  if (ctx === octx) {
+    if (ocv.width !== cv.width || ocv.height !== cv.height) { ocv.width = cv.width; ocv.height = cv.height; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ocv.width, ocv.height);
+  }
+  baseTransform(scale);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const minW = 1 / (view.s * scale);
+  const [ax, ay] = s2w(0, 0).map(n => n / scale), [bx, by] = s2w(view.W, view.H).map(n => n / scale);
+  const vx0 = Math.min(ax, bx), vx1 = Math.max(ax, bx), vy0 = Math.min(ay, by), vy1 = Math.max(ay, by);
+  const far = view.side === 'bottom' ? 'top' : 'bottom';
+  const hi = model === D && state.hiNets.size > 0;
+  if (lcv.width !== cv.width || lcv.height !== cv.height) { lcv.width = cv.width; lcv.height = cv.height; }
+  for (const l of layerOrder(model)) {
+    if (!l.vis) continue;
+    const baseA = state.dimFar && l.side === far ? 0.45 : 1;
+    const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
+    const list = model.byLayer[l.num];
+    const bright = [];
+    let used = false;
+    if (dimA < 1) {
+      ctx = lctx;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
+      baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1;
+    }
+    // ODB++ copper is the copper exactly as exported for fabrication; in 'odb' mode it replaces the ASCII copper objects
+    const odbMode = model.odbDesign ? 'odb' : state.odbMode;
+    const odbL = odbMode !== 'asc' && model.odb && model.odb.layers[l.num];
+    const replace = odbL && odbMode === 'odb';
+    if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, [vx0, vy0, vx1, vy1], minW); used = true; }
+    for (const it of list) {
+      const b = it.bb;
+      if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+      const c0 = itemColor(it, model);
+      if (!c0) continue;
+      if (hi && l.num !== 'DRILL' && it.net && state.hiNets.has(it.net)) { bright.push([it, lighten(c0)]); continue; }
+      if (replace && ODB_REPLACES.has(it.ot)) continue;
+      drawItem(it, c0, minW, scale); used = true;
+    }
+    if (ctx === lctx) {
+      ctx = targetCtx;
+      if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
+    }
+    ctx.globalAlpha = 1;
+    for (const [it, col] of bright) drawItem(it, col, minW, scale);
+  }
+  ctx.globalAlpha = 1;
+  ctx = mainCtx;
+  if (targetCtx === octx) {
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = opacity; ctx.drawImage(ocv, 0, 0); ctx.restore();
+  }
+}
+
+function draw() {
+  ctx = mainCtx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = state.bg;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!D) return;
+  for (const [id, v] of shownVariants()) drawModel(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
+  baseTransform();
+  const minW = 1 / view.s;
+  // selection overlay
+  ctx.strokeStyle = state.selColor;
+  ctx.lineWidth = 1.5 * minW;
+  if (activeVisible() && state.selPart && D.parts[state.selPart]) {
+    const p = D.parts[state.selPart];
+    for (const it of p.items) if (it.t !== 'text' && itemColor(it)) ctx.stroke(itemPath(it));
+    if (p.bb) { ctx.setLineDash([4 * minW, 3 * minW]); ctx.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); ctx.setLineDash([]); }
+  }
+  if (activeVisible() && state.selItem && state.selItem.t !== 'text') { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
+  // measurement overlay
+  if (state.measure) drawMeasureOverlay();
+}
+
+function lighten(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = c => Math.round(c + (255 - c) * 0.45);
+  return 'rgb(' + f(n >> 16) + ',' + f((n >> 8) & 255) + ',' + f(n & 255) + ')';
+}
+
+function fmt(v, d = 3) { return String(parseFloat((+v).toFixed(d)) || 0); }
+
+// ---------- hit testing ----------
+function distSeg(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy;
+  let t = L2 ? ((px - x1) * dx + (py - y1) * dy) / L2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
+}
+function inPoly(p, x, y) {
+  let ins = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+function hitItem(it, x, y, tol) {
+  const b = it.bb;
+  if (x < b[0] - tol || x > b[2] + tol || y < b[1] - tol || y > b[3] + tol || it.t === 'text') return false;
+  if (it.t === 'circ') { const d = Math.hypot(x - it.cx, y - it.cy); return it.fill ? d <= it.r + tol : Math.abs(d - it.r) <= it.w / 2 + tol; }
+  const p = it.pts, n = p.length;
+  if ((it.fill || it.cls === 'pourout') && it.closed !== false && inPoly(p, x, y) && !(it.holes && it.holes.some(h => inPoly(h, x, y)))) return true;
+  const hw = (it.w || 0) / 2 + tol;
+  for (let k = 0; k + 3 < n; k += 2) if (distSeg(x, y, p[k], p[k + 1], p[k + 2], p[k + 3]) <= hw) return true;
+  if (it.closed && n >= 4 && distSeg(x, y, p[n - 2], p[n - 1], p[0], p[1]) <= hw) return true;
+  return false;
+}
+const RANK = { via: 0, pad: 1, drill: 1, trace: 2, copper: 3, outline: 4, line: 5, board: 6, pour: 7, pourout: 8, void: 8 };
+// x, y are in active-layout units; the tested design may use other units
+function hitTest(x, y, id = activeVariant) {
+  if (!variantShown(id)) return null;
+  const M = variants[id].model, sc = modelScale(M);
+  x /= sc; y /= sc;
+  const tol = 3 / (view.s * sc);
+  const order = layerOrder(M);
+  let best = null, bestKey = null;
+  order.forEach((l, li) => {
+    if (!l.vis) return;
+    for (const it of M.byLayer[l.num]) {
+      if (it.t === 'text' || !itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
+      const key = [RANK[it.cls] ?? 5, -li];
+      if (!best || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) { best = it; bestKey = key; }
+    }
+  });
+  // part body (inside its bounding box) beats generic outlines / pours
+  if (!best || bestKey[0] >= 4) {
+    let bp = null, area = Infinity;
+    for (const p of Object.values(M.parts)) {
+      const b = p.bb;
+      if (!b || x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+      if (!p.items.some(it => itemColor(it, M))) continue;
+      const a = (b[2] - b[0]) * (b[3] - b[1]);
+      if (a < area) { area = a; bp = p; }
+    }
+    if (bp) return { part: bp };
+  }
+  return best ? { item: best } : null;
+}
+
+// ---------- measurement geometry ----------
+// A shape is a set of capsules (segment + radius) plus filled polygons, scaled by k (model units -> mm).
+const clamp01 = t => t < 0 ? 0 : t > 1 ? 1 : t;
+// Closest points between segments P1Q1 and P2Q2 (Ericson, Real-Time Collision Detection 5.1.9)
+function closestSegSeg(p1x, p1y, q1x, q1y, p2x, p2y, q2x, q2y) {
+  const d1x = q1x - p1x, d1y = q1y - p1y, d2x = q2x - p2x, d2y = q2y - p2y, rx = p1x - p2x, ry = p1y - p2y;
+  const a = d1x * d1x + d1y * d1y, e = d2x * d2x + d2y * d2y, f = d2x * rx + d2y * ry, EPS = 1e-18;
+  let s = 0, t = 0;
+  if (a <= EPS && e <= EPS) { s = t = 0; }
+  else if (a <= EPS) { t = clamp01(f / e); }
+  else {
+    const c = d1x * rx + d1y * ry;
+    if (e <= EPS) { s = clamp01(-c / a); }
+    else {
+      const b = d1x * d2x + d1y * d2y, den = a * e - b * b;
+      s = den > EPS ? clamp01((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+    }
+  }
+  const c1x = p1x + d1x * s, c1y = p1y + d1y * s, c2x = p2x + d2x * t, c2y = p2y + d2y * t;
+  return [c1x, c1y, c2x, c2y, Math.hypot(c2x - c1x, c2y - c1y)];
+}
+function polyCentroid(p) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const cr = p[j] * p[i + 1] - p[i] * p[j + 1];
+    a += cr; cx += (p[j] + p[i]) * cr; cy += (p[j + 1] + p[i + 1]) * cr;
+  }
+  if (Math.abs(a) < 1e-12) { let sx = 0, sy = 0; for (let i = 0; i < p.length; i += 2) { sx += p[i]; sy += p[i + 1]; } return [sx * 2 / p.length, sy * 2 / p.length]; }
+  return [cx / (3 * a), cy / (3 * a)];
+}
+const newShape = () => ({ caps: [], polys: [] });
+function addCap(S, x1, y1, x2, y2, r) {
+  S.caps.push([x1, y1, x2, y2, r, Math.min(x1, x2) - r, Math.min(y1, y2) - r, Math.max(x1, x2) + r, Math.max(y1, y2) + r]);
+}
+function addPoly(S, pts) {
+  let b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pts.length; i += 2) { b[0] = Math.min(b[0], pts[i]); b[1] = Math.min(b[1], pts[i + 1]); b[2] = Math.max(b[2], pts[i]); b[3] = Math.max(b[3], pts[i + 1]); }
+  S.polys.push({ pts, bb: b });
+}
+const itemFilled = it => (it.fill || it.cls === 'pourout') && it.closed !== false;
+// Copper/graphics outline of an item, including its line width
+function itemEdgeShape(it, k = 1, S = newShape()) {
+  if (it.t === 'text') return S;
+  if (it.t === 'circ') {
+    const cx = it.cx * k, cy = it.cy * k, w = (it.w || 0) * k, r = it.r * k;
+    if (it.fill) addCap(S, cx, cy, cx, cy, r + w / 2);
+    else for (let i = 0, N = 72; i < N; i++) {
+      const a1 = i / N * 2 * Math.PI, a2 = (i + 1) / N * 2 * Math.PI;
+      addCap(S, cx + r * Math.cos(a1), cy + r * Math.sin(a1), cx + r * Math.cos(a2), cy + r * Math.sin(a2), w / 2);
+    }
+    return S;
+  }
+  const p = it.pts, n = p.length, hw = (it.w || 0) * k / 2, filled = itemFilled(it);
+  if (n === 2) addCap(S, p[0] * k, p[1] * k, p[0] * k, p[1] * k, hw);
+  for (let i = 0; i + 3 < n; i += 2) addCap(S, p[i] * k, p[i + 1] * k, p[i + 2] * k, p[i + 3] * k, hw);
+  if ((it.closed || filled) && n >= 6) addCap(S, p[n - 2] * k, p[n - 1] * k, p[0] * k, p[1] * k, hw);
+  if (filled && n >= 6) addPoly(S, p.map(v => v * k));
+  return S;
+}
+// Center of an item: pad/via/circle center, area centroid of closed shapes, centerline of open lines/traces
+function itemCenterShape(it, k = 1, S = newShape()) {
+  if (it.t === 'text') return S;
+  let c = null;
+  if (it.cls === 'pad' && it.wx != null) c = [it.wx, it.wy];
+  else if (it.t === 'circ') c = [it.cx, it.cy];
+  else if ((it.closed || itemFilled(it)) && it.pts.length >= 6) c = polyCentroid(it.pts);
+  if (c) { addCap(S, c[0] * k, c[1] * k, c[0] * k, c[1] * k, 0); return S; }
+  const p = it.pts;
+  if (p.length === 2) addCap(S, p[0] * k, p[1] * k, p[0] * k, p[1] * k, 0);
+  for (let i = 0; i + 3 < p.length; i += 2) addCap(S, p[i] * k, p[i + 1] * k, p[i + 2] * k, p[i + 3] * k, 0);
+  return S;
+}
+// Closest approach between two shapes: d = gap (negative or overlap=true when they touch / overlap),
+// A = point on S, B = point on T
+function shapeDist(S, T) {
+  const best = { d: Infinity, A: null, B: null, overlap: false };
+  for (const a of S.caps) for (const b of T.caps) {
+    const gx = Math.max(0, b[5] - a[7], a[5] - b[7]), gy = Math.max(0, b[6] - a[8], a[6] - b[8]);
+    if (best.A && Math.hypot(gx, gy) > best.d) continue;
+    const c = closestSegSeg(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]);
+    const d = c[4] - a[4] - b[4];
+    if (d >= best.d) continue;
+    const L = c[4], ux = L > 1e-12 ? (c[2] - c[0]) / L : 0, uy = L > 1e-12 ? (c[3] - c[1]) / L : 0;
+    best.d = d; best.A = [c[0] + ux * a[4], c[1] + uy * a[4]]; best.B = [c[2] - ux * b[4], c[3] - uy * b[4]];
+  }
+  if (best.d < -1e-9) best.overlap = true;
+  // one shape completely inside the filled area of the other
+  const inside = (P, Q) => Q.caps.some(c => P.polys.some(({ pts, bb }) => c[0] >= bb[0] && c[0] <= bb[2] && c[1] >= bb[1] && c[1] <= bb[3] && inPoly(pts, c[0], c[1])));
+  if (!best.overlap && best.A && (inside(S, T) || inside(T, S))) best.overlap = true;
+  return best;
+}
+// ======================= UI =======================
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const natCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+let curTab = 'parts', XREF = null;
+
+function setActiveVariant(id) {
+  const v = variants[id];
+  if (!v.model) return;
+  if (D) view.s *= unitMM(v.model.units) / unitMM(D.units);
+  activeVariant = id; D = v.model; SCH = v.sch;
+  clearSel();
+  $('stPos').textContent = 'x: –  y: –';
+  $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
+  syncLayerChecks(); buildSearchList(); computeXref(); updateFileNames(); updateVariantControls(); renderList();
+}
+function updateVariantControls() {
+  for (const [id, v] of Object.entries(variants)) {
+    const label = id === 'primary' ? 'Primary' : 'Comparison';
+    const cb = $(id === 'primary' ? 'showPrimary' : 'showComparison');
+    cb.checked = v.visible; cb.disabled = !v.model;
+    const name = $(id + 'Name');
+    name.textContent = label + (v.files.layout ? ': ' + v.files.layout : ' (not loaded)');
+    name.title = name.textContent;
+  }
+  const compared = !!variants.comparison.model;
+  $('btnCompare').disabled = !variants.primary.model;
+  $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
+  $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
+  $('activeVariant').value = activeVariant;
+  $('comparisonOpacity').value = Math.round(state.comparisonOpacity * 100);
+  $('comparisonOpacityValue').textContent = Math.round(state.comparisonOpacity * 100) + '%';
+  $('dcHeading').textContent = 'Display Colors Setup' + (compared ? ' - ' + (activeVariant === 'primary' ? 'Primary' : 'Comparison') : '');
+  buildLayerPanel();
+}
+function loadLayoutText(text, name, target = 'primary') {
+  const t0 = performance.now();
+  installModel(buildModel(parseLayout(text)), name, target, t0);
+}
+// Shows a built design model (PADS layout or ODB++ job) as the primary or comparison design
+function installModel(model, name, target, t0 = performance.now()) {
+  if (!model.items.length || !model.bb || !model.bb.every(Number.isFinite)) throw new Error('No valid drawable layout geometry found.');
+  model.comparison = target === 'comparison';
+  model.byLayer = {};
+  for (const it of model.items) (model.byLayer[it.L] || (model.byLayer[it.L] = [])).push(it);
+  const under = it => it.cls === 'pourout' || it.cls === 'pour' ? 0 : 1; // pours below traces/pads of the same layer
+  for (const list of Object.values(model.byLayer)) list.sort((a, b) => under(a) - under(b));
+  for (const it of model.items) {
+    it.ot = objType(it);
+    const l = model.layers[it.L]; l.tc = l.tc || {}; l.tc[it.ot] = (l.tc[it.ot] || 0) + 1;
+  }
+  for (const l of Object.values(model.layers)) applyDefaultStyle(l, model);
+  const saved = loadSavedColors(target);
+  if (saved) applyColorConfig(saved, model, target === 'primary');
+  const v = variants[target];
+  v.model = model; v.files.layout = name; v.visible = true;
+  invalidateTestpointReport();
+  console.log(`Loaded ${target} ${name}: ${model.items.length} items, ${Object.keys(model.parts).length} parts, ${Object.keys(model.nets).length} nets in ${(performance.now() - t0).toFixed(0)} ms`);
+  $('drop').style.display = 'none';
+  if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
+  else { updateFileNames(); updateVariantControls(); renderList(); }
+  fit();
+}
+function loadSchematicText(text, name, target = 'primary') {
+  const v = variants[target];
+  v.sch = parseSchematic(text); v.files.sch = name;
+  if (target === activeVariant) {
+    SCH = v.sch; computeXref(); renderList();
+    if (state.selPart) showPart(state.selPart);
+  }
+  updateFileNames();
+}
+function updateFileNames() {
+  const names = [], compared = !!variants.comparison.model;
+  for (const [id, v] of Object.entries(variants)) {
+    const label = id === 'primary' ? (compared ? 'Primary' : 'Design') : 'Comparison';
+    if (v.files.layout) names.push(label + ': ' + v.files.layout);
+    if (v.model && v.model.odbName && !v.model.odbDesign) names.push((compared ? label + ' ODB++' : 'ODB++') + ': ' + v.model.odbName);
+    if (v.files.sch) names.push((compared ? label + ' schematic' : 'Schematic') + ': ' + v.files.sch);
+  }
+  $('fileNames').textContent = names.join('  |  ') || 'No file loaded';
+  $('fileNames').title = $('fileNames').textContent;
+  // the copper source choice only applies to a PADS layout with its ODB++ export; an ODB++ design always shows the exported copper
+  $('odbMode').hidden = !Object.values(variants).some(v => v.model && v.model.odb && !v.model.odbDesign);
+}
+const isOdbArchive = name => /\.(tgz|tar\.gz|tar|zip)$/i.test(name);
+// Extracted ODB++ job folder (drag and drop) -> Map like readOdbArchive; only the files the import uses are read
+async function readOdbFolder(dir) {
+  const files = new Map(), entries = [];
+  const walk = async d => {
+    const reader = d.createReader();
+    for (let batch; (batch = await new Promise((ok, ko) => reader.readEntries(ok, ko))).length;)
+      for (const e of batch) if (e.isDirectory) await walk(e); else entries.push(e);
+  };
+  await walk(dir);
+  for (const e of entries) {
+    const p = e.fullPath.replace(/^\//, '').toLowerCase();
+    if (!/(^|\/)matrix\/matrix$|\/steps\/[^/]+\/(profile|eda\/data|layers\/[^/]+\/components)$|\/features(\.z)?$/.test(p)) continue;
+    files.set(p, await (await new Promise((ok, ko) => e.file(ok, ko))).text());
+  }
+  return files;
+}
+// src: an archive File, or { name, files } from a dropped folder.
+// attach: add the exported copper to the PADS layout loaded in target; otherwise the ODB++ job is loaded as the design itself.
+// Returns true when loaded.
+async function loadOdbFile(src, target = 'primary', attach = false) {
+  try {
+    const t0 = performance.now();
+    const files = src.files || await readOdbArchive(await src.arrayBuffer());
+    if (!attach) {
+      const model = buildOdbDesign(files);
+      if (!Object.keys(model.odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
+      installModel(model, src.name, target, t0);
+      for (const w of model.warnings) console.warn(w);
+      if (model.warnings.length) alert('ODB++ ' + src.name + ':\n' + model.warnings.join('\n'));
+      return true;
+    }
+    const model = variants[target].model;
+    const odb = buildOdb(files, model);
+    if (!Object.keys(odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
+    model.odb = odb; model.odbName = src.name;
+    for (const w of odb.warnings) console.warn(w);
+    const ops = Object.values(odb.layers).reduce((n, l) => n + l.ops.length, 0);
+    console.log(`Loaded ODB++ ${src.name} (step ${odb.step}): ${ops} copper features on layers ${Object.keys(odb.layers).join(', ')} in ${(performance.now() - t0).toFixed(0)} ms`);
+    // the ODB++ copper should overlap the layout; a large mismatch means another board or another origin
+    const b = model.bb, o = odb.bb, size = Math.max(b[2] - b[0], b[3] - b[1]);
+    if (o[0] > b[2] + size * 0.05 || o[2] < b[0] - size * 0.05 || o[1] > b[3] + size * 0.05 || o[3] < b[1] - size * 0.05) odb.warnings.push('The ODB++ copper does not overlap the layout: check that it is the export of this board.');
+    if (odb.warnings.length) alert('ODB++ ' + src.name + ':\n' + odb.warnings.join('\n'));
+    updateFileNames(); requestDraw();
+    return true;
+  } catch (e) { console.error(e); alert('Failed to read ODB++ ' + src.name + ':\n' + e.message); return false; }
+}
+// files: File objects (PADS ASCII .asc, ODB++ archives) and/or { name, files } ODB++ folders.
+// An ODB++ job on its own is a design; selected with a PADS layout it adds the exported copper to that layout.
+async function openFiles(files, target = 'primary') {
+  if (!files.length) return;
+  const isOdb = f => !!f.files || isOdbArchive(f.name);
+  const archives = [...files].filter(isOdb);
+  files = [...files].filter(f => !isOdb(f));
+  if (archives.length > 1) { alert('Choose one ODB++ job at a time.'); return; }
+  if (target === 'comparison' && !variants.primary.model) { alert('Open the primary design before adding a comparison.'); return; }
+  const list = [];
+  for (const f of files) {
+    try { list.push({ name: f.name, text: await f.text() }); }
+    catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
+  }
+  const layouts = list.filter(f => isLayout(f.text));
+  if (layouts.length > (target === 'primary' ? 2 : 1)) { alert('Choose at most ' + (target === 'primary' ? 'two layouts (primary and comparison)' : 'one comparison layout') + ' at a time.'); return; }
+  if (target === 'comparison' && !variants.comparison.model && !layouts.length && !archives.length) { alert('Choose a layout ASCII file or ODB++ export for comparison, not just a schematic/netlist.'); return; }
+  // designs first so schematic cross-ref has something to compare to
+  if (archives.length && !layouts.length && !await loadOdbFile(archives[0], target)) return;
+  list.sort((a, b) => isLayout(b.text) - isLayout(a.text));
+  let layoutIndex = 0;
+  for (const f of list) {
+    try {
+      if (isLayout(f.text)) loadLayoutText(f.text, f.name, target === 'primary' && layoutIndex++ > 0 ? 'comparison' : target);
+      else if (/^\*NET\*/m.test(f.text) || /^\*PART\*/m.test(f.text)) loadSchematicText(f.text, f.name, target);
+      else alert(f.name + ': not a recognised PADS ASCII file');
+    } catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
+  }
+  if (archives.length && layouts.length) await loadOdbFile(archives[0], target, true);
+}
+const isLayout = t => /^\*PARTDECAL\*|^\*ROUTE\*|^\*LINES\*/m.test(t);
+
+// ---------- independent testpoint comparison ----------
+function collectTestpoints(model) {
+  const points = new Map(), warnings = [], k = unitMM(model.units);
+  const round = n => +n.toFixed(6);
+  for (const p of Object.values(model.parts)) {
+    if (!/^TP(?:\d|[_-]|$)/i.test(p.ref) && !/test[\s_-]*point|pogopad/i.test(p.ptype + ' ' + p.decal)) continue;
+    if (!p.pins.length) warnings.push(p.ref + ': no parsed pins (possibly a missing decal); excluded from comparison.');
+    for (const pin of p.pins) {
+      if (![pin.x, pin.y, pin.drill].every(Number.isFinite)) throw new Error('Invalid testpoint geometry: ' + pin.full);
+      const pads = pin.items.filter(it => model.layers[it.L].copper).map(it => ({
+        layer: it.L === 1 ? 'Top' : it.L === model.maxLayer ? 'Bottom' : 'Inner ' + it.L,
+        shape: it.shape, size: round(it.size * k),
+        width: round((it.bb[2] - it.bb[0]) * k), height: round((it.bb[3] - it.bb[1]) * k)
+      })).sort((a, b) => natCmp(a.layer, b.layer));
+      // Actual pad copper (mm) for the map: the outer layer of the mounting side, else any copper layer.
+      const drawable = it => it.t && model.layers[it.L] && model.layers[it.L].copper;
+      const outer = pin.items.filter(it => drawable(it) && it.L === (p.mir ? model.maxLayer : 1));
+      const shape = (outer.length ? outer : pin.items.filter(drawable)).map(it => it.t === 'circ' ?
+        { t: 'circ', cx: it.cx * k, cy: it.cy * k, r: it.r * k } : { t: 'poly', pts: it.pts.map(v => v * k), closed: true });
+      points.set(pin.full, { id: pin.full, ref: p.ref, label: p.pins.length === 1 ? p.ref : pin.full, net: pin.net || '',
+        x: pin.x * k, y: pin.y * k, side: p.mir ? 'Bottom' : 'Top', rotation: ((p.ori % 360) + 360) % 360,
+        footprint: p.decal, drill: pin.drill * k, pads, shape });
+    }
+  }
+  return { points, warnings };
+}
+const TP_STATUS = {
+  new: { label: 'New probe position', color: '#e5484d', hint: 'No reference testpoint at this XY: the fixture needs a new probe' },
+  net: { label: 'Net changed', color: '#f59e0b', hint: 'Existing probe position now on a different net: update the test program' },
+  removed: { label: 'Removed', color: '#a855f7', hint: 'Reference probe position has no testpoint in the compared design' },
+  reused: { label: 'Reused (renamed)', color: '#3b82f6', hint: 'Existing probe position and net under a different testpoint name' },
+  same: { label: 'Unchanged', color: '#22a06b', hint: 'Same probe position, name and net' }
+};
+const TP_ORDER = ['new', 'net', 'removed', 'reused', 'same'];
+const tpLabels = list => list.map(p => p.label).join(', ') || '-';
+const tpNets = list => [...new Set(list.map(p => p.net || '(unconnected)'))].sort(natCmp);
+const tpPadSig = p => p.footprint + '|' + fmt(p.drill, 4) + '|' + p.pads.map(q => q.layer + ' ' + q.shape + ' ' + fmt(q.width, 4) + 'x' + fmt(q.height, 4)).join(';');
+// Groups testpoints of both designs into fixture probe positions: same side and XY within tolerance.
+function matchTestpointLocations(before, after, tol = 0.001, nearMiss = 2) {
+  const all = [...[...before.values()].map(p => ({ p, d: 'before' })), ...[...after.values()].map(p => ({ p, d: 'after' }))];
+  const parent = all.map((_, i) => i);
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const lim = tol + 1e-9, dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++)
+    if (all[i].p.side === all[j].p.side && dist(all[i].p, all[j].p) <= lim) parent[find(i)] = find(j);
+  const groups = new Map();
+  all.forEach((e, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, { before: [], after: [] }); groups.get(r)[e.d].push(e.p); });
+  const byId = (a, b) => natCmp(a.id, b.id);
+  const locs = [...groups.values()].map(g => {
+    g.before.sort(byId); g.after.sort(byId);
+    const first = g.before[0] || g.after[0];
+    return Object.assign(g, { x: first.x, y: first.y, side: first.side, notes: [], nearMiss: null });
+  }).sort((a, b) => natCmp(a.side, b.side) || b.y - a.y || a.x - b.x);
+  const whereBefore = new Map(), whereAfter = new Map();
+  locs.forEach((l, i) => {
+    l.id = 'P' + (i + 1);
+    for (const p of l.before) whereBefore.set(p.id, l);
+    for (const p of l.after) whereAfter.set(p.id, l);
+  });
+  for (const l of locs) {
+    const ib = l.before.map(p => p.id).join('\n'), ia = l.after.map(p => p.id).join('\n');
+    const nb = tpNets(l.before), na = tpNets(l.after);
+    l.status = !l.before.length ? 'new' : !l.after.length ? 'removed' : nb.join('\n') !== na.join('\n') ? 'net' : ib !== ia ? 'reused' : 'same';
+    if (l.before.length && l.after.length) {
+      if (ib !== ia) l.notes.push(`${tpLabels(l.after)} reuses the probe of ${tpLabels(l.before)}`);
+      if (l.status === 'net') l.notes.push(`Net ${nb.join(', ')} → ${na.join(', ')}`);
+      if (tpPadSig(l.before[0]) !== tpPadSig(l.after[0])) l.notes.push('Pad / footprint changed');
+    }
+    if (l.before.length > 1) l.notes.push(l.before.length + ' testpoints stacked here in reference');
+    if (l.after.length > 1) l.notes.push(l.after.length + ' testpoints stacked here in compared design');
+    for (const p of l.after) { const o = whereBefore.get(p.id); if (o && o !== l) l.notes.push(`${p.label} was at ${o.id} in reference`); }
+    for (const p of l.before) { const o = whereAfter.get(p.id); if (o && o !== l) l.notes.push(`${p.label} moved to ${o.id}`); }
+    if (l.status === 'new') {
+      let best = null;
+      for (const o of locs) if (o.before.length && o.side === l.side) {
+        const d = dist(o, l);
+        if (d <= nearMiss && (!best || d < best.d)) best = { o, d };
+      }
+      if (best) { l.nearMiss = best.d; l.nearTo = { x: best.o.x, y: best.o.y }; l.notes.push(`NEAR MISS: ${fmt(best.d, 4)} mm from ${best.o.id} (${tpLabels(best.o.before)}), not on an existing probe`); }
+      const flip = locs.find(o => o.before.length && o.side !== l.side && dist(o, l) <= lim);
+      if (flip) l.notes.push(`Same XY as ${flip.id} but on the ${flip.side.toLowerCase()} side`);
+    }
+  }
+  return locs;
+}
+function compareTestpoints(reference, candidate, options = {}) {
+  const tolerance = options.tolerance ?? 0.001;
+  const a = collectTestpoints(reference), b = collectTestpoints(candidate), rows = [];
+  const changedNumber = (x, y) => Math.abs(x - y) > 0.001 + 1e-9;
+  for (const id of [...new Set([...a.points.keys(), ...b.points.keys()])].sort(natCmp)) {
+    const before = a.points.get(id), after = b.points.get(id), changes = [];
+    if (before && after) {
+      if (before.net !== after.net) changes.push('Net');
+      if (Math.hypot(after.x - before.x, after.y - before.y) > tolerance + 1e-9) changes.push('Position');
+      if (before.side !== after.side) changes.push('Side');
+      const angle = Math.abs(before.rotation - after.rotation);
+      if (Math.min(angle, 360 - angle) > 0.001) changes.push('Rotation');
+      if (before.footprint !== after.footprint) changes.push('Footprint');
+      if (changedNumber(before.drill, after.drill)) changes.push('Drill');
+      if (before.pads.length !== after.pads.length || before.pads.some((p, i) => {
+        const q = after.pads[i];
+        return !q || p.layer !== q.layer || p.shape !== q.shape ||
+          ['size', 'width', 'height'].some(key => changedNumber(p[key], q[key]));
+      })) changes.push('Pad');
+    }
+    rows.push({ id, label: (before || after).label, status: !before ? 'Added' : !after ? 'Removed' : changes.length ? 'Changed' : 'Unchanged', before, after, changes });
+  }
+  const coverage = points => {
+    const nets = new Map();
+    for (const p of points.values()) if (p.net) {
+      if (!nets.has(p.net)) nets.set(p.net, []);
+      nets.get(p.net).push(p.label);
+    }
+    return nets;
+  };
+  const an = coverage(a.points), bn = coverage(b.points);
+  const nets = [...new Set([...an.keys(), ...bn.keys()])].sort(natCmp).map(net => {
+    const before = (an.get(net) || []).sort(natCmp), after = (bn.get(net) || []).sort(natCmp);
+    return { net, before, after, status: !before.length ? 'Coverage gained' : !after.length ? 'Coverage lost' : 'Testpoints changed' };
+  }).filter(n => JSON.stringify(n.before) !== JSON.stringify(n.after));
+  const bbMM = M => M.bb && M.bb.every(Number.isFinite) ? M.bb.map(v => v * unitMM(M.units)) : null;
+  const boards = [bbMM(reference), bbMM(candidate)].filter(Boolean);
+  const board = boards.length ? [Math.min(...boards.map(q => q[0])), Math.min(...boards.map(q => q[1])), Math.max(...boards.map(q => q[2])), Math.max(...boards.map(q => q[3]))] : null;
+  const outlineOf = M => {
+    const k = unitMM(M.units);
+    return (M.items || []).filter(it => it.L === 'BOARD').map(it => it.t === 'circ' ? { t: 'circ', cx: it.cx * k, cy: it.cy * k, r: it.r * k } :
+      it.pts ? { t: 'poly', pts: it.pts.map(v => v * k), closed: !!it.closed } : null).filter(Boolean);
+  };
+  const outline = { reference: outlineOf(reference), candidate: outlineOf(candidate) };
+  return { rows, nets, locations: matchTestpointLocations(a.points, b.points, tolerance), tolerance, board, outline,
+    referenceCount: a.points.size, candidateCount: b.points.size,
+    warnings: [...a.warnings.map(w => 'Reference: ' + w), ...b.warnings.map(w => 'Compared design: ' + w)] };
+}
+function testpointDetails(p) {
+  if (!p) return '-';
+  return `Net: ${p.net || '(unconnected)'}\nXY: ${fmt(p.x, 6)}, ${fmt(p.y, 6)} mm\n${p.side}; ${fmt(p.rotation)} deg; ${p.footprint}\nDrill: ${fmt(p.drill, 6)} mm\n` +
+    p.pads.map(pad => `${pad.layer}: ${pad.shape}, size ${fmt(pad.size, 6)}, bounds ${fmt(pad.width, 6)} x ${fmt(pad.height, 6)} mm`).join('\n');
+}
+function testpointMarker(status, side, x, y, s) {
+  const c = TP_STATUS[status].color;
+  const paint = status === 'removed' ? `fill="none" stroke="${c}" stroke-width="${s * 0.45}"` :
+    `fill="${c}" ${status === 'same' ? 'fill-opacity=".55"' : ''} stroke="${status === 'new' ? '#fff' : 'none'}" stroke-width="${s * 0.25}"`;
+  const cross = status === 'removed' ? `<path d="M${x - s} ${y - s}L${x + s} ${y + s}M${x - s} ${y + s}L${x + s} ${y - s}" stroke="${c}" stroke-width="${s * 0.35}"/>` : '';
+  return (side === 'Top' ? `<circle cx="${x}" cy="${y}" r="${s}" ${paint}/>` :
+    `<rect x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}" ${paint}/>`) + cross;
+}
+const tpNum = v => +(+v).toFixed(4), TP_MAP_SAME = '#8b949e';
+function tpShape(g, attrs) {
+  if (g.t === 'circ') return `<circle cx="${tpNum(g.cx)}" cy="${tpNum(g.cy)}" r="${tpNum(g.r)}" ${attrs}/>`;
+  let d = '';
+  for (let i = 0; i < g.pts.length; i += 2) d += (i ? 'L' : 'M') + tpNum(g.pts[i]) + ' ' + tpNum(g.pts[i + 1]);
+  return `<path d="${d}${g.closed ? 'Z' : ''}" ${attrs}/>`;
+}
+// Copper of the testpoints at a probe position (falls back to a 1 mm disc), plus its half-extent in mm.
+function tpPadGeometry(l) {
+  const pts = l.after.length ? l.after : l.before;
+  const shapes = pts.flatMap(p => p.shape && p.shape.length ? p.shape : [{ t: 'circ', cx: p.x, cy: p.y, r: 0.5 }]);
+  let r = 0;
+  for (const g of shapes) {
+    if (g.t === 'circ') r = Math.max(r, Math.hypot(g.cx - l.x, g.cy - l.y) + g.r);
+    else for (let i = 0; i < g.pts.length; i += 2) r = Math.max(r, Math.hypot(g.pts[i] - l.x, g.pts[i + 1] - l.y));
+  }
+  return { shapes, r: r || 0.5 };
+}
+function testpointLabelText(l) {
+  const name = tpLabels(l.after.length ? l.after : l.before);
+  if (l.status === 'reused') return `${name} (was ${tpLabels(l.before)})`;
+  if (l.status === 'net') return `${name}: ${tpNets(l.before).join(', ')} → ${tpNets(l.after).join(', ')}`;
+  if (l.status === 'new' && l.nearMiss !== null) return `${name} (near miss ${fmt(l.nearMiss, 3)} mm)`;
+  return name;
+}
+function testpointMapSvg(r, mirror) {
+  const locs = r.locations;
+  if (!locs.length) return '<p>No testpoints to draw.</p>';
+  const bb = r.board ? [...r.board] : [Infinity, Infinity, -Infinity, -Infinity];
+  for (const l of locs) { bb[0] = Math.min(bb[0], l.x); bb[1] = Math.min(bb[1], l.y); bb[2] = Math.max(bb[2], l.x); bb[3] = Math.max(bb[3], l.y); }
+  const w = Math.max(bb[2] - bb[0], 1), h = Math.max(bb[3] - bb[1], 1), m = Math.max(w, h) * 0.04;
+  const X = x => mirror ? -x : x, x0 = mirror ? -bb[2] : bb[0], far = mirror ? 'Top' : 'Bottom';
+  const line = 'vector-effect="non-scaling-stroke"';
+  const order = [...locs].sort((a, b) => TP_ORDER.indexOf(b.status) - TP_ORDER.indexOf(a.status));
+  const labels = [];
+  // Board copper coordinates are drawn in mm; the group flips Y (and X for the bottom view).
+  let body = `<g transform="scale(${mirror ? -1 : 1} -1)">`;
+  const ref = (r.outline && r.outline.reference) || [], cand = (r.outline && r.outline.candidate) || [];
+  for (const g of cand) body += tpShape(g, `fill="none" stroke="currentColor" stroke-opacity=".85" stroke-width="1.5" ${line}`);
+  if (JSON.stringify(ref) !== JSON.stringify(cand))
+    for (const g of ref) body += tpShape(g, `fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2" stroke-dasharray="6 4" ${line}`);
+  if (!ref.length && !cand.length && r.board)
+    body += `<rect x="${tpNum(r.board[0])}" y="${tpNum(r.board[1])}" width="${tpNum(r.board[2] - r.board[0])}" height="${tpNum(r.board[3] - r.board[1])}" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="6 4" ${line}/>`;
+  for (const l of order) {
+    // Unchanged probes are neutral grey so the changes stand out.
+    const st = TP_STATUS[l.status], c = l.status === 'same' ? TP_MAP_SAME : st.color, { shapes, r: pr } = tpPadGeometry(l), isFar = l.side === far;
+    const tip = `${l.id} · ${st.label} · ${l.side} (${fmt(l.x, 4)}, ${fmt(l.y, 4)}) mm\nReference: ${tpLabels(l.before)} ${l.before.length ? '[' + tpNets(l.before).join(', ') + ']' : ''}\nCompared: ${tpLabels(l.after)} ${l.after.length ? '[' + tpNets(l.after).join(', ') + ']' : ''}` + (l.notes.length ? '\n' + l.notes.join('\n') : '');
+    const name = tpLabels(l.after.length ? l.after : l.before);
+    const short = l.status === 'reused' ? `${tpLabels(l.after)} (was ${tpLabels(l.before)})` :
+      l.status === 'new' && l.nearMiss !== null ? `${name} (near miss)` : name;
+    let g = `<g class="tp-pad" data-tpi="${labels.length}"><title>${esc(tip)}</title>`;
+    if (l.status === 'removed') {
+      for (const s of shapes) g += tpShape(s, `fill="${c}" fill-opacity=".15" stroke="${c}" stroke-width="2" stroke-dasharray="3 2" ${line}`);
+      const d = pr * 0.8;
+      g += `<path d="M${tpNum(l.x - d)} ${tpNum(l.y - d)}L${tpNum(l.x + d)} ${tpNum(l.y + d)}M${tpNum(l.x - d)} ${tpNum(l.y + d)}L${tpNum(l.x + d)} ${tpNum(l.y - d)}" stroke="${c}" stroke-width="2" ${line}/>`;
+    } else {
+      const op = (l.status === 'same' ? 0.55 : 1) * (isFar ? 0.4 : 1);
+      for (const s of shapes) g += tpShape(s, `fill="${c}" fill-opacity="${op}"` + (isFar ? ` stroke="${c}" stroke-width="1" stroke-dasharray="2 2" ${line}` : ''));
+    }
+    if (l.nearTo) g += `<path d="M${tpNum(l.nearTo.x)} ${tpNum(l.nearTo.y)}L${tpNum(l.x)} ${tpNum(l.y)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="4 3" ${line}/>`;
+    body += g + '</g>';
+    labels.push({ x: tpNum(X(l.x)), y: tpNum(-l.y), r: tpNum(pr), t: testpointLabelText(l), short,
+      c, p: TP_ORDER.indexOf(l.status), s: l.status === 'same' ? 1 : 0, st: l.status, tip });
+  }
+  return `<svg class="tp-map" viewBox="${tpNum(x0 - m)} ${tpNum(-bb[3] - m)} ${tpNum(w + 2 * m)} ${tpNum(h + 2 * m)}" role="img" aria-label="Testpoint map, viewed from ${mirror ? 'bottom (mirrored)' : 'top'}" ` +
+    `font-family="Arial, sans-serif" data-labels="${esc(JSON.stringify(labels))}">${body}</g><g class="tp-labels"></g></svg>`;
+}
+// Greedy label placement in map units; k = map units per screen pixel so labels keep a fixed on-screen size.
+// Items: { x, y, r, w, h, force, maxDist }, most important first. Unforced labels are dropped when they cannot fit.
+function tpPlaceLabels(items, view, k) {
+  const out = [], taken = [], padGap = 2 * k, labelGap = 3 * k;
+  const visible = items.filter(i => i.x >= view[0] && i.x <= view[2] && i.y >= view[1] && i.y <= view[3]);
+  const pads = visible.map(i => [i.x - i.r, i.y - i.r, i.x + i.r, i.y + i.r]);
+  const hit = (q, b, g) => q[0] < b[2] + g && q[2] + g > b[0] && q[1] < b[3] + g && q[3] + g > b[1];
+  const rings = [2, 8, 18, 32, 50, 75, 105, 145, 195, 260];
+  const angles = [-45, 45, -135, 135, 0, 180, -90, 90, -22.5, 22.5, -157.5, 157.5, -67.5, 67.5, -112.5, 112.5];
+  for (const it of visible) {
+    let best = null;
+    for (const ring of rings) {
+      const d = ring * k;
+      if (d > it.maxDist) break;
+      for (const a of angles) {
+        const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+        const px = it.x + (it.r + d) * c, py = it.y + (it.r + d) * s;
+        const left = c > 0.3 ? px : c < -0.3 ? px - it.w : px - it.w / 2;
+        const top = s > 0.3 ? py : s < -0.3 ? py - it.h : py - it.h / 2;
+        const q = [left, top, left + it.w, top + it.h];
+        if (q[0] < view[0] || q[1] < view[1] || q[2] > view[2] || q[3] > view[3]) continue;
+        let n = 0;
+        for (const b of pads) if (hit(q, b, padGap)) n++;
+        for (const b of taken) if (hit(q, b, labelGap)) n++;
+        if (!best || n < best.n) best = { q, n, d };
+        if (!n) break;
+      }
+      if (best && !best.n) break;
+    }
+    if (!best || (best.n && !it.force)) continue;
+    taken.push(best.q);
+    let leader = null;
+    if (best.d > 6 * k) {
+      const q = best.q, tx = Math.min(Math.max(it.x, q[0]), q[2]), ty = Math.min(Math.max(it.y, q[1]), q[3]);
+      const len = Math.hypot(tx - it.x, ty - it.y) || 1;
+      leader = [it.x + (tx - it.x) / len * it.r, it.y + (ty - it.y) / len * it.r, tx, ty];
+    }
+    out.push({ item: it, box: best.q, leader });
+  }
+  return out;
+}
+// Zoom / pan and readable label layout for every .tp-map inside root. Self-contained: also embedded in the HTML export.
+function tpMapInit(root) {
+  const NS = 'http://www.w3.org/2000/svg', ctx = document.createElement('canvas').getContext('2d');
+  const groups = [['new', 'New probe position'], ['net', 'Net changed'], ['removed', 'Removed'], ['reused', 'Reused (renamed)']];
+  const escText = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const mk = (tag, attrs, parent) => { const el = document.createElementNS(NS, tag); for (const a in attrs) el.setAttribute(a, attrs[a]); parent.appendChild(el); return el; };
+  const hit = (q, b, g) => q[0] < b[2] + g && q[2] + g > b[0] && q[1] < b[3] + g && q[3] + g > b[1];
+  const pending = new Set();
+  let raf = 0, pan = null;
+  const frame = svg => {
+    const rc = svg.getBoundingClientRect(), b = svg.viewBox.baseVal;
+    if (!rc.width || !rc.height) return null;
+    const k = Math.max(b.width / rc.width, b.height / rc.height), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+    return { rc, b, k, view: [cx - rc.width * k / 2, cy - rc.height * k / 2, cx + rc.width * k / 2, cy + rc.height * k / 2] };
+  };
+  const home = svg => { if (!svg.dataset.home) svg.dataset.home = svg.getAttribute('viewBox'); return svg.dataset.home.split(' ').map(Number); };
+  const map = e => e.target.closest && e.target.closest('.tp-map');
+  function setup(svg) {
+    if (svg._tp) return svg._tp;
+    const data = JSON.parse(svg.getAttribute('data-labels') || '[]').map((d, i) => Object.assign(d, { i }));
+    const g0 = svg.querySelector('g[transform]'), bb = g0.getBBox(), m = g0.transform.baseVal.consolidate().matrix;
+    const xs = [bb.x * m.a, (bb.x + bb.width) * m.a], ys = [bb.y * m.d, (bb.y + bb.height) * m.d];
+    const st = { svg, data, hi: null, off: new Set(), board: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+    svg._tp = st;
+    st.pads = [...svg.querySelectorAll('g.tp-pad')];
+    st.pads.forEach((g, i) => g.setAttribute('data-tpi', i));
+    const changed = data.filter(d => !d.s);
+    const controls = document.createElement('div');
+    controls.className = 'tp-map-controls';
+    controls.innerHTML = '<div class="tp-views"><button type="button" class="tp-view" data-view="changes" title="Fit the changed testpoints">Fit changes</button>' +
+      '<button type="button" class="tp-view" data-view="board" title="Fit the whole board (or double-click the map)">Fit board</button>' +
+      '<button type="button" class="tp-view" data-zoom="0.8" title="Zoom in around the centre of the map">Zoom in (+)</button>' +
+      '<button type="button" class="tp-view" data-zoom="1.25" title="Zoom out around the centre of the map">Zoom out (-)</button>' +
+      '<button type="button" class="tp-view" data-view="reset" title="Return to the initial changed-area view">Reset view</button></div>' +
+      groups.map(([key, label]) => {
+        const n = changed.filter(d => d.st === key);
+        return n.length ? `<button type="button" class="tp-chip" data-st="${key}" style="--c:${n[0].c}" title="Show or hide on the map" aria-pressed="true"><i></i>${escText(label)} <b>${n.length}</b></button>` : '';
+      }).join('');
+    svg.before(controls);
+    const legend = svg.nextElementSibling;
+    const area = document.createElement('div');
+    area.className = 'tp-map-area';
+    svg.before(area);
+    area.appendChild(svg);
+    if (legend && legend.classList.contains('tp-legend')) {
+      const key = document.createElement('aside'), heading = document.createElement('h4');
+      key.className = 'tp-map-key';
+      heading.textContent = 'Legend';
+      key.append(heading, legend);
+      area.appendChild(key);
+    }
+    st.controls = controls;
+    controls._tp = st;
+    if (window.ResizeObserver) {
+      svg._tpObserver = new ResizeObserver(() => schedule(svg));
+      svg._tpObserver.observe(svg);
+    }
+    return st;
+  }
+  function layout(svg) {
+    const st = svg._tp, f = frame(svg), g = svg.querySelector('.tp-labels');
+    if (!st || !f || !g) return;
+    const { k, view } = f, hw = home(svg), tools = (svg.closest('.tp-report') || root).querySelector('.tp-show-all');
+    const showSame = (tools && tools.checked) || hw[2] / f.b.width >= 3;
+    const inView = d => d.x >= view[0] && d.x <= view[2] && d.y >= view[1] && d.y <= view[3];
+    const vis = st.data.filter(d => !st.off.has(d.st) && inView(d)).map(d => {
+      const fs = d.s ? 11 : 12.5;
+      ctx.font = `${d.s ? 400 : 700} ${fs}px Arial, sans-serif`;
+      return Object.assign({}, d, { fs, rr: d.s ? d.r : d.r + 8 * k,
+        w: (ctx.measureText(d.s ? d.t : d.short).width + 10) * k, h: (fs + 7) * k });
+    });
+    const pads = vis.map(d => [d.x - d.rr, d.y - d.rr, d.x + d.rr, d.y + d.rr]), taken = [], placed = [];
+    const near = (d, maxPx) => {
+      let best = null;
+      for (const ring of [2, 6, 12, 20, 30]) {
+        if (ring > maxPx) break;
+        for (const a of [-45, 45, -135, 135, 0, 180, -90, 90]) {
+          const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+          const px = d.x + (d.rr + ring * k) * c, py = d.y + (d.rr + ring * k) * s;
+          const left = c > 0.3 ? px : c < -0.3 ? px - d.w : px - d.w / 2;
+          const top = s > 0.3 ? py : s < -0.3 ? py - d.h : py - d.h / 2;
+          const q = [left, top, left + d.w, top + d.h];
+          if (q[0] < view[0] || q[1] < view[1] || q[2] > view[2] || q[3] > view[3]) continue;
+          if (pads.some(b => hit(q, b, 2 * k)) || taken.some(b => hit(q, b, 3 * k))) continue;
+          best = q; break;
+        }
+        if (best) break;
+      }
+      return best;
+    };
+    const changed = vis.filter(d => !d.s).sort((a, b) => a.p - b.p), column = [];
+    for (const d of changed) {
+      const crowded = changed.some(o => o !== d && Math.hypot(o.x - d.x, o.y - d.y) < 60 * k);
+      const q = crowded ? null : near(d, 20);
+      if (q) { taken.push(q); placed.push({ d, box: q, leader: null }); } else column.push(d);
+    }
+    const bx = st.board, padV = 6 * k, gap = 3 * k;
+    const byX = [...column].sort((a, b) => a.x - b.x), hMax = Math.max(0, ...column.map(d => d.h));
+    const avail0 = view[3] - view[1] - 2 * padV, midX = (Math.max(view[0], bx[0]) + Math.min(view[2], bx[2])) / 2;
+    const cap1 = Math.max(1, Math.floor(avail0 / (hMax + gap)));
+    const cap = Math.max(1, byX.length <= 2 * cap1 ? cap1 : Math.floor(avail0 / (hMax / 2 + 4 * k)));
+    const nLeft = Math.min(Math.max(byX.filter(d => d.x < midX).length, byX.length - cap), cap);
+    const leftSet = new Set(byX.slice(0, nLeft));
+    for (const left of [true, false]) {
+      const list = column.filter(d => leftSet.has(d) === left).sort((a, b) => a.y - b.y);
+      if (!list.length) continue;
+      const avail = view[3] - view[1] - 2 * padV, h = Math.max(...list.map(d => d.h));
+      const stagger = list.length * (h + gap) > avail, pitch = stagger ? h / 2 + 4 * k : h + gap;
+      const cy = list.map(d => d.y);
+      for (let i = 0; i < cy.length; i++) cy[i] = Math.max(cy[i], i ? cy[i - 1] + pitch : view[1] + padV + h / 2);
+      for (let i = cy.length - 1; i >= 0; i--) cy[i] = Math.min(cy[i], i < cy.length - 1 ? cy[i + 1] - pitch : view[3] - padV - h / 2);
+      for (let i = 0; i < cy.length; i++) cy[i] = Math.max(cy[i], i ? cy[i - 1] + pitch : view[1] + padV + h / 2);
+      const wIn = Math.max(...list.filter((d, i) => !stagger || i % 2 === 0).map(d => d.w));
+      const wOut = stagger ? Math.max(...list.filter((d, i) => i % 2).map(d => d.w)) : 0;
+      const total = wIn + (stagger ? wOut + 8 * k : 0), sgn = left ? -1 : 1;
+      let inner = left ? Math.min(bx[0], Math.min(...list.map(d => d.x - d.rr))) - 16 * k :
+        Math.max(bx[2], Math.max(...list.map(d => d.x + d.rr))) + 16 * k;
+      inner = left ? Math.max(inner, view[0] + 4 * k + total) : Math.min(inner, view[2] - 4 * k - total);
+      const outer = inner + sgn * (wIn + 8 * k), ex = inner - sgn * 10 * k;
+      list.forEach((d, i) => {
+        const edge = stagger && i % 2 ? outer : inner, my = cy[i];
+        const q = left ? [edge - d.w, my - d.h / 2, edge, my + d.h / 2] : [edge, my - d.h / 2, edge + d.w, my + d.h / 2];
+        const ax = left ? q[2] : q[0], len = Math.hypot(ex - d.x, my - d.y) || 1, r = d.rr - k;
+        taken.push(q);
+        placed.push({ d, box: q, leader: [d.x + (ex - d.x) / len * r, d.y + (my - d.y) / len * r, ex, my, ax, my] });
+      });
+    }
+    if (showSame) for (const d of vis.filter(d => d.s)) {
+      const q = near(d, 10);
+      if (q) { taken.push(q); placed.push({ d, box: q, leader: null }); }
+    }
+    g.textContent = '';
+    const hi = st.hi, dim = i => hi !== null && i !== hi;
+    const lead = mk('g', {}, g), rings = mk('g', {}, g), lbls = mk('g', {}, g);
+    for (const { d, box, leader } of placed) {
+      if (leader) mk('polyline', { points: leader.join(' '), fill: 'none', stroke: d.c, 'stroke-width': (d.i === hi ? 2.5 : 1.2) * k,
+        'stroke-opacity': dim(d.i) ? 0.15 : 0.85, 'data-tpi': d.i }, lead);
+      const grp = mk('g', { class: d.s ? 'tp-lbl same' : 'tp-lbl', 'data-tpi': d.i, opacity: dim(d.i) ? 0.3 : 1 }, lbls);
+      mk('title', {}, grp).textContent = d.tip;
+      mk('rect', { class: 'tp-lbl-bg', x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1], rx: 3 * k,
+        stroke: d.c, 'stroke-width': (d.s ? 0.75 : d.i === hi ? 2.5 : 1.5) * k }, grp);
+      mk('text', { x: box[0] + 5 * k, y: (box[1] + box[3]) / 2 + d.fs * 0.36 * k, 'font-size': d.fs * k,
+        'font-weight': d.s ? 400 : 700, fill: 'currentColor' }, grp).textContent = d.s ? d.t : d.short;
+    }
+    for (const d of vis) if (!d.s) {
+      mk('circle', { cx: d.x, cy: d.y, r: d.r + 7 * k, fill: 'none', stroke: d.c, 'stroke-width': 2 * k,
+        opacity: dim(d.i) ? 0.3 : 1, 'data-tpi': d.i }, rings);
+      if (d.i === hi) mk('circle', { cx: d.x, cy: d.y, r: d.r + 16 * k, fill: 'none', stroke: d.c, 'stroke-width': 3 * k, class: 'tp-pulse' }, rings);
+    }
+  }
+  const schedule = svg => {
+    pending.add(svg);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; const list = [...pending]; pending.clear(); list.forEach(layout); });
+  };
+  function fitChanges(svg) {
+    const st = svg._tp, rc = svg.getBoundingClientRect(), pts = st.data.filter(d => !d.s && !st.off.has(d.st));
+    if (!pts.length || !rc.width || !rc.height) return false;
+    const x0 = Math.min(...pts.map(d => d.x - d.r)), x1 = Math.max(...pts.map(d => d.x + d.r));
+    const y0 = Math.min(...pts.map(d => d.y - d.r)), y1 = Math.max(...pts.map(d => d.y + d.r));
+    const hw = home(svg), cw = Math.max(rc.width - 300, rc.width * 0.3), ch = Math.max(rc.height - 60, rc.height * 0.5);
+    const k = Math.max((x1 - x0) / cw, (y1 - y0) / ch, hw[2] / rc.width / 12);
+    svg.setAttribute('viewBox', [(x0 + x1) / 2 - rc.width * k / 2, (y0 + y1) / 2 - rc.height * k / 2, rc.width * k, rc.height * k].join(' '));
+    return true;
+  }
+  function setView(svg, mode) {
+    if (mode === 'reset') mode = 'changes';
+    if (mode !== 'changes' || !fitChanges(svg)) { svg.setAttribute('viewBox', home(svg).join(' ')); mode = 'board'; }
+    svg._tp.controls.querySelectorAll('.tp-view').forEach(button => button.classList.toggle('on', button.dataset.view === mode));
+    schedule(svg);
+  }
+  function zoom(svg, factor, x, y) {
+    const b = svg.viewBox.baseVal, hw = home(svg)[2];
+    const z = Math.min(Math.max(b.width * factor, hw / 400), hw * 4) / b.width;
+    b.x = x - (x - b.x) * z; b.y = y - (y - b.y) * z; b.width *= z; b.height *= z;
+    svg._tp.controls.querySelectorAll('.tp-view.on').forEach(button => button.classList.remove('on'));
+    schedule(svg);
+  }
+  function highlight(st, i) { if (st.hi !== i) { st.hi = i; schedule(st.svg); } }
+  root.addEventListener('mouseover', e => {
+    const svg = map(e), el = svg && e.target.closest('[data-tpi]'), st = el && svg._tp;
+    if (!st || pan) return;
+    const i = +el.getAttribute('data-tpi');
+    highlight(st, st.data[i].s ? null : i);
+  });
+  root.addEventListener('mouseout', e => {
+    const from = e.target.closest && e.target.closest('[data-tpi]'), to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-tpi]');
+    const svg = from && map(e), st = svg && svg._tp;
+    if (st && !to) highlight(st, null);
+  });
+  root.addEventListener('click', e => {
+    const button = e.target.closest && e.target.closest('.tp-view, .tp-chip');
+    const controls = button && button.closest('.tp-map-controls'), st = controls && controls._tp;
+    if (!st) return;
+    if (button.dataset.view) setView(st.svg, button.dataset.view);
+    else if (button.dataset.zoom) {
+      const b = st.svg.viewBox.baseVal;
+      zoom(st.svg, Number(button.dataset.zoom), b.x + b.width / 2, b.y + b.height / 2);
+    } else {
+      const key = button.dataset.st;
+      st.off.has(key) ? st.off.delete(key) : st.off.add(key);
+      button.classList.toggle('off', st.off.has(key));
+      button.setAttribute('aria-pressed', String(!st.off.has(key)));
+      st.data.forEach((d, i) => { if (st.pads[i]) st.pads[i].style.opacity = st.off.has(d.st) ? 0.12 : ''; });
+      schedule(st.svg);
+    }
+  });
+  root.addEventListener('wheel', e => {
+    const svg = map(e), f = svg && frame(svg);
+    if (!f) return;
+    e.preventDefault();
+    const b = f.b;
+    const px = b.x + b.width / 2 + (e.clientX - f.rc.left - f.rc.width / 2) * f.k, py = b.y + b.height / 2 + (e.clientY - f.rc.top - f.rc.height / 2) * f.k;
+    zoom(svg, e.deltaY > 0 ? 1.25 : 0.8, px, py);
+  }, { passive: false });
+  root.addEventListener('mousedown', e => {
+    const svg = map(e), f = svg && frame(svg);
+    if (!f || e.button !== 0) return;
+    home(svg);
+    pan = { svg, x: e.clientX, y: e.clientY, k: f.k };
+    svg.style.cursor = 'grabbing'; e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!pan) return;
+    const b = pan.svg.viewBox.baseVal;
+    b.x -= (e.clientX - pan.x) * pan.k; b.y -= (e.clientY - pan.y) * pan.k; pan.x = e.clientX; pan.y = e.clientY;
+    schedule(pan.svg);
+  });
+  window.addEventListener('mouseup', () => { if (pan) { pan.svg.style.cursor = ''; pan = null; } });
+  root.addEventListener('dblclick', e => { const svg = map(e); if (svg && svg._tp) setView(svg, 'board'); });
+  root.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('tp-show-all')) root.querySelectorAll('.tp-map').forEach(schedule); });
+  return () => {
+    for (const svg of root.querySelectorAll('.tp-map')) {
+      home(svg);
+      setup(svg);
+      setView(svg, 'changes');
+    }
+  };
+}
+const TP_REPORT_CSS = '.tp-report .tp-cards{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}' +
+  '.tp-report .tp-card{flex:1 1 150px;border-left:6px solid;padding:6px 10px;background:rgba(128,128,128,.12)}' +
+  '.tp-report .tp-card b{display:block;font-size:24px}.tp-report .tp-card small{display:block;opacity:.75}' +
+  '.tp-report .tp-pill{color:#fff;border-radius:10px;padding:1px 8px;white-space:nowrap;font-weight:600}' +
+  '.tp-report .tp-map{width:100%;height:70vh;display:block;margin:8px 0;background:rgba(128,128,128,.08);cursor:grab;--tp-bg:#fff;user-select:none}' +
+  '.tp-report .tp-map .tp-lbl-bg{fill:var(--tp-bg);fill-opacity:.92}.tp-report .tp-map .tp-lbl.same{opacity:.8}' +
+  '.tp-report .tp-map-tools{display:flex;width:50%;flex-wrap:wrap;gap:6px 20px;align-items:center;opacity:.85}' +
+  '.tp-report .tp-map-controls{display:flex;width:50%;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:13px}' +
+  '.tp-report .tp-map-area{display:grid;grid-template-columns:50% minmax(0,1fr);column-gap:24px;align-items:start}' +
+  '.tp-report .tp-map-area .tp-map{width:100%}.tp-report .tp-map-key{padding:8px 0}.tp-report .tp-map-key h4{margin:0 0 12px}' +
+  '.tp-report .tp-map-key .tp-legend{flex-direction:column;align-items:flex-start;gap:12px}' +
+  '.tp-report .tp-views{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%}' +
+  '.tp-report .tp-view{font:inherit;padding:4px 8px;border:1px solid #8b949e;border-radius:4px;background:transparent;color:inherit;cursor:pointer}' +
+  '.tp-report .tp-view.on{background:#0969da;border-color:#0969da;color:#fff}' +
+  '.tp-report .tp-chip{border:1.5px solid var(--c);border-radius:14px;padding:3px 10px;cursor:pointer;background:none;color:inherit;font:inherit}' +
+  '.tp-report .tp-chip i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:6px}' +
+  '.tp-report .tp-chip.off{opacity:.45;border-style:dashed}.tp-report .tp-chip.off i{background:none;border:1px solid var(--c)}' +
+  '.tp-report .tp-pulse{animation:tpPulse 1s ease-in-out infinite}@keyframes tpPulse{50%{stroke-opacity:.2}}' +
+  '.tp-report .tp-legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}.tp-report .tp-legend svg{vertical-align:middle;margin-right:4px}' +
+  '.tp-report .tp-alert{color:#fff;background:#b42318;padding:6px 10px;border-radius:4px}' +
+  '@media(max-width:900px){.tp-report .tp-map-tools,.tp-report .tp-map-controls{width:100%}.tp-report .tp-map-area{grid-template-columns:1fr}.tp-report .tp-map-key .tp-legend{flex-direction:row;flex-wrap:wrap}}' +
+  '.tp-report details{margin:8px 0}.tp-report summary{cursor:pointer;font-weight:600}';
+function testpointReportMarkup(report) {
+  const r = report.result, locs = r.locations;
+  const count = k => locs.filter(l => l.status === k).length;
+  const pill = k => `<span class="tp-pill" style="background:${TP_STATUS[k].color}">${esc(TP_STATUS[k].label)}</span>`;
+  const cell = c => c && typeof c === 'object' ? c.html : esc(c);
+  const table = (heads, rows) => '<table><thead><tr>' + heads.map(h => '<th>' + esc(h) + '</th>').join('') +
+    '</tr></thead><tbody>' + rows.map(row => '<tr>' + row.map(c => '<td>' + cell(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+  const heads = ['Pos', 'Status', 'X (mm)', 'Y (mm)', 'Side', 'Reference TP', 'Reference net', 'Compared TP', 'Compared net', 'Notes'];
+  const locRow = l => [l.id, { html: pill(l.status) }, fmt(l.x, 4), fmt(l.y, 4), l.side, tpLabels(l.before), l.before.length ? tpNets(l.before).join('\n') : '-',
+    tpLabels(l.after), l.after.length ? tpNets(l.after).join('\n') : '-', l.notes.join('\n') || '-'];
+  const severity = (a, b) => TP_ORDER.indexOf(a.status) - TP_ORDER.indexOf(b.status) || natCmp(a.id, b.id);
+  const attention = locs.filter(l => l.status !== 'same').sort(severity), same = locs.filter(l => l.status === 'same');
+  const nearMisses = locs.filter(l => l.nearMiss !== null);
+  const swatch = k => `<svg width="16" height="16" viewBox="-8 -8 16 16">${k === 'same' ? `<circle r="5" fill="${TP_MAP_SAME}" fill-opacity=".55"/>` : testpointMarker(k, 'Top', 0, 0, 5)}</svg>`;
+  const legend = '<div class="tp-legend">' + TP_ORDER.map(k => `<span>${swatch(k)}${esc(TP_STATUS[k].label)}</span>`).join('') +
+    `<span><svg width="16" height="16" viewBox="-8 -8 16 16"><circle r="5" fill="${TP_MAP_SAME}" fill-opacity=".25" stroke="${TP_MAP_SAME}" stroke-dasharray="2 2"/></svg>Faded: testpoint on the ${report.mirror ? 'top' : 'bottom'} (far) side</span>` +
+    '<span><svg width="22" height="16" viewBox="-11 -8 22 16"><path d="M-9 0H7" stroke="#e5484d" stroke-width="1.5" stroke-dasharray="4 3"/><circle cx="7" r="3" fill="#e5484d"/></svg>Near miss: dashed line to the old probe it probably should reuse</span>' +
+    '<span>Dashed outline: reference board outline, where it differs</span></div>';
+  const tools = '<div class="tp-map-tools"><label><input type="checkbox" class="tp-show-all"> Show names of unchanged testpoints</label>' +
+    '<span>Scroll: zoom · Drag: pan · Double-click: reset · Hover: details</span></div>';
+  return `<div class="tp-report"><style>${TP_REPORT_CSS}</style><h2>Testpoint comparison report</h2>` +
+    `<p>Reference: ${esc(report.reference)}<br>Compared design: ${esc(report.candidate)}<br>Generated: ${esc(report.created)}</p>` +
+    `<p>Reference: ${r.referenceCount} testpoints at ${locs.filter(l => l.before.length).length} probe positions | Compared design: ${r.candidateCount} testpoints at ${locs.filter(l => l.after.length).length} probe positions<br>` +
+    `Testpoints are matched by probe position (same side, XY within ${fmt(r.tolerance, 6)} mm), not by name, because fixture probes cannot move.</p>` +
+    '<div class="tp-cards">' + TP_ORDER.map(k => `<div class="tp-card" style="border-color:${TP_STATUS[k].color}"><b>${count(k)}</b>${esc(TP_STATUS[k].label)}<small>${esc(TP_STATUS[k].hint)}</small></div>`).join('') + '</div>' +
+    (count('new') ? `<p class="tp-alert">${count('new')} testpoint position(s) are not on an existing probe: the bed-of-nails fixture cannot test them as is.` +
+      (nearMisses.length ? ` ${nearMisses.length} of them are a near miss (${nearMisses.map(l => (l.after[0] || {}).label + ' ' + fmt(l.nearMiss, 4) + ' mm').join(', ')}): probably intended to reuse an old probe.` : '') + '</p>' : '') +
+    r.warnings.map(w => '<p class="warn">' + esc(w) + '</p>').join('') +
+    (!r.referenceCount || !r.candidateCount ? '<p class="warn">One or both designs have no detected testpoint pins. Check the detection rules and export contents.</p>' : '') +
+    `<h3>Testpoint map (viewed from ${report.mirror ? 'bottom, mirrored' : 'top'})</h3>` + tools + testpointMapSvg(r, report.mirror) + legend +
+    '<p style="opacity:.75">Pads are drawn with their actual copper on the board outline. Only changed probe positions are coloured and named; unchanged ones are grey and get their names when you zoom in (or tick the box above). Labels keep a readable size and a leader line connects a label that had to move away from its pad.</p>' +
+    '<h3>Probe positions that changed</h3>' + (attention.length ? table(heads, attention.map(locRow)) : '<p>All probe positions are unchanged.</p>') +
+    `<details><summary>Unchanged probe positions (${same.length})</summary>${same.length ? table(heads, same.map(locRow)) : '<p>None.</p>'}</details>` +
+    '<h3>Net testpoint coverage changes</h3>' +
+    (r.nets.length ? table(['Net', 'Change', 'Reference testpoints', 'Compared testpoints'], r.nets.map(n => [n.net, n.status, n.before.join(', ') || '-', n.after.join(', ') || '-'])) : '<p>No net coverage changes.</p>') +
+    `<details><summary>Changes by testpoint name (${r.rows.filter(row => row.status !== 'Unchanged').length})</summary>` +
+    (r.rows.some(row => row.status !== 'Unchanged') ? table(['Testpoint', 'Status', 'Changed fields', 'Reference', 'Compared design', 'Movement (mm)'],
+      r.rows.filter(row => row.status !== 'Unchanged').map(row => [row.label, row.status, row.changes.join(', ') || '-', testpointDetails(row.before), testpointDetails(row.after),
+        row.before && row.after ? fmt(Math.hypot(row.after.x - row.before.x, row.after.y - row.before.y), 6) : '-'])) : '<p>No testpoint changes.</p>') + '</details>' +
+    '<p style="opacity:.75">Detection: TP references or testpoint / POGOPAD part types or footprints; arbitrary pads and vias are excluded. All dimensions in mm, using the original board origins of both files. Near miss: a new position within 2 mm of a reference probe on the same side.</p></div>';
+}
+function testpointReportCsv(report) {
+  const r = report.result;
+  const severity = (a, b) => TP_ORDER.indexOf(a.status) - TP_ORDER.indexOf(b.status) || natCmp(a.id, b.id);
+  const rows = [['Reference', report.reference], ['Compared design', report.candidate], ['Generated', report.created],
+    ['Matching', `By probe position: same side and XY within ${fmt(r.tolerance, 6)} mm; TP references or testpoint / POGOPAD type or footprint`],
+    ['Reference testpoint pins', r.referenceCount], ['Compared testpoint pins', r.candidateCount],
+    ...TP_ORDER.map(k => [TP_STATUS[k].label, r.locations.filter(l => l.status === k).length]),
+    ...r.warnings.map(w => ['Warning', w]),
+    ...(!r.referenceCount || !r.candidateCount ? [['Warning', 'One or both designs have no detected testpoint pins.']] : []),
+    [], ['Position', 'Status', 'X (mm)', 'Y (mm)', 'Side', 'Reference testpoints', 'Reference nets', 'Compared testpoints', 'Compared nets', 'Notes'],
+    ...[...r.locations].sort(severity).map(l => [l.id, TP_STATUS[l.status].label, fmt(l.x, 6), fmt(l.y, 6), l.side, tpLabels(l.before),
+      l.before.length ? tpNets(l.before).join(', ') : '', tpLabels(l.after), l.after.length ? tpNets(l.after).join(', ') : '', l.notes.join('; ')]),
+    [], ['Testpoint', 'Status by name', 'Changed fields', 'Reference details', 'Compared details', 'Movement (mm)'],
+    ...r.rows.map(row => [row.label, row.status, row.changes.join(', '), testpointDetails(row.before), testpointDetails(row.after),
+      row.before && row.after ? fmt(Math.hypot(row.after.x - row.before.x, row.after.y - row.before.y), 6) : '']),
+    [], ['Net', 'Coverage change', 'Reference testpoints', 'Compared testpoints'],
+    ...r.nets.map(n => [n.net, n.status, n.before.join(', '), n.after.join(', ')])];
+  return '\uFEFF' + rows.map(row => row.map(value => {
+    const s = String(value);
+    return '"' + (/^[\s]*[=+\-@]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
+}
+let tpReport = null, tpBusy = false, tpMirrorTouched = false;
+function invalidateTestpointReport() {
+  tpReport = null;
+  $('tpReport').innerHTML = '';
+  $('tpMessage').textContent = '';
+  $('tpExportHtml').disabled = $('tpExportCsv').disabled = true;
+}
+function syncTestpointSources() {
+  for (const slot of ['Reference', 'Candidate']) {
+    const select = $('tp' + slot + 'Source');
+    for (const option of select.options) if (option.value !== 'file') {
+      const v = variants[option.value];
+      option.disabled = !v.model;
+      option.textContent = (option.value === 'primary' ? 'Loaded primary' : 'Loaded comparison') + (v.model ? ': ' + v.files.layout : ' (not loaded)');
+    }
+    $('tp' + slot + 'FileLabel').hidden = select.value !== 'file';
+  }
+}
+async function testpointSource(slot) {
+  const source = $('tp' + slot + 'Source').value;
+  if (source !== 'file') {
+    const v = variants[source];
+    if (!v.model) throw new Error(slot + ': selected layout is no longer loaded.');
+    return { model: v.model, name: v.files.layout };
+  }
+  const file = $('tp' + slot + 'File').files[0];
+  if (!file) throw new Error(slot + ': choose a layout ASCII file.');
+  const text = await file.text();
+  if (!isLayout(text)) throw new Error(file.name + ': not a recognised layout ASCII file (schematics / netlists are not supported here).');
+  const model = buildModel(parseLayout(text));
+  if (!model.items.length || !model.bb || !model.bb.every(Number.isFinite)) throw new Error(file.name + ': no valid drawable layout geometry found.');
+  return { model, name: file.name };
+}
+async function runTestpointComparison() {
+  if (tpBusy) return;
+  invalidateTestpointReport();
+  tpBusy = true;
+  const controls = [...document.querySelectorAll('#tpSources input, #tpSources select'), $('tpRun')];
+  controls.forEach(el => { el.disabled = true; });
+  $('tpMessage').textContent = 'Comparing...';
+  try {
+    const tolerance = +$('tpTolerance').value;
+    if ($('tpTolerance').value === '' || !Number.isFinite(tolerance) || tolerance < 0) throw new Error('Same-position tolerance must be a number of 0 mm or more.');
+    const reference = await testpointSource('Reference'), candidate = await testpointSource('Candidate');
+    const result = compareTestpoints(reference.model, candidate.model, { tolerance });
+    if (!tpMirrorTouched) $('tpMirror').checked = result.locations.filter(l => l.side === 'Bottom').length > result.locations.length / 2;
+    tpReport = { reference: reference.name, candidate: candidate.name, created: new Date().toISOString(), mirror: $('tpMirror').checked, result };
+    $('tpReport').innerHTML = testpointReportMarkup(tpReport);
+    tpMapRefresh();
+    $('tpMessage').textContent = '';
+    $('tpExportHtml').disabled = $('tpExportCsv').disabled = false;
+  } catch (e) {
+    console.error('Testpoint comparison failed:', e);
+    invalidateTestpointReport();
+    $('tpMessage').textContent = 'Comparison failed: ' + e.message;
+  } finally {
+    tpBusy = false;
+    controls.forEach(el => { el.disabled = false; });
+  }
+}
+function downloadTestpointReport(format) {
+  if (!tpReport) { $('tpMessage').textContent = 'Run a comparison before exporting.'; return; }
+  const content = format === 'csv' ? testpointReportCsv(tpReport) :
+    '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Testpoint comparison report</title><style>body{font:14px Arial;margin:24px;color:#222}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aaa;padding:6px;text-align:left;vertical-align:top;white-space:pre-line;overflow-wrap:anywhere}th{background:#eee}.warn{color:#943b00}@media print{thead{display:table-header-group}tr{break-inside:avoid}}</style>' +
+    testpointReportMarkup(tpReport) + `<script>${tpPlaceLabels}\n${tpMapInit}\ntpMapInit(document.body)();<\/script></html>`;
+  const url = URL.createObjectURL(new Blob([content], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'text/html;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url; link.download = 'testpoint-comparison.' + format;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('btnTestpoints').onclick = () => {
+  syncTestpointSources();
+  if (!tpReport && !$('tpReferenceFile').files.length && !$('tpCandidateFile').files.length) {
+    $('tpReferenceSource').value = variants.primary.model ? 'primary' : 'file';
+    $('tpCandidateSource').value = variants.comparison.model ? 'comparison' : 'file';
+    syncTestpointSources();
+  }
+  $('tpDialog').showModal();
+};
+$('tpClose').onclick = () => $('tpDialog').close();
+$('tpDialog').addEventListener('keydown', e => e.stopPropagation());
+for (const slot of ['Reference', 'Candidate']) {
+  $('tp' + slot + 'Source').onchange = () => { invalidateTestpointReport(); syncTestpointSources(); };
+  $('tp' + slot + 'File').onchange = invalidateTestpointReport;
+}
+$('tpRun').onclick = runTestpointComparison;
+const tpMapRefresh = tpMapInit($('tpReport'));
+$('tpTolerance').onchange = invalidateTestpointReport;
+$('tpMirror').onchange = () => {
+  tpMirrorTouched = true;
+  if (tpReport) { tpReport.mirror = $('tpMirror').checked; $('tpReport').innerHTML = testpointReportMarkup(tpReport); tpMapRefresh(); }
+};
+$('tpExportHtml').onclick = () => downloadTestpointReport('html');
+$('tpExportCsv').onclick = () => downloadTestpointReport('csv');
+
+// ---------- layers panel ----------
+function changeLayerVisibility(id, action) {
+  const model = variants[id].model;
+  if (!model) return;
+  if (action === 'selected') {
+    if (model.disabledLayerSelection) {
+      for (const [key, layer] of Object.entries(model.layers)) layer.vis = model.disabledLayerSelection.has(key);
+      model.disabledLayerSelection = null;
+    } else {
+      model.disabledLayerSelection = new Set(Object.keys(model.layers).filter(key => model.layers[key].vis));
+      for (const layer of Object.values(model.layers)) layer.vis = false;
+    }
+  } else if (action === 'all' || action === 'none') {
+    for (const layer of Object.values(model.layers)) layer.vis = action === 'all';
+  } else throw new Error('Unknown layer visibility action: ' + action);
+  syncLayerChecks();
+}
+function updateLayerBulkControls() {
+  for (const row of $('layerBulkControls').querySelectorAll('[data-layer-variant]')) {
+    const id = row.dataset.layerVariant, model = variants[id].model;
+    const label = id === 'primary' ? 'Primary' : 'Comparison';
+    row.hidden = id === 'comparison' && !model;
+    for (const button of row.querySelectorAll('button')) {
+      const selected = button.dataset.layerAction === 'selected';
+      const restoring = !!(model && model.disabledLayerSelection);
+      if (selected) button.textContent = restoring ? 'Re-enable selected' : 'Disable selected';
+      button.disabled = !model || (selected && !restoring && !Object.values(model.layers).some(l => model.byLayer[l.num] && l.vis));
+      button.setAttribute('aria-label', label + ': ' + button.textContent);
+      button.title = selected
+        ? (restoring ? 'Restore the exact layer selection saved by Disable selected' : 'Remember the checked layers and disable them temporarily')
+        : (button.dataset.layerAction === 'all' ? 'Enable' : 'Disable') + ' every ' + id + ' layer';
+    }
+  }
+}
+function buildLayerPanel() {
+  const box = $('layers'); box.innerHTML = '';
+  const compared = !!variants.comparison.model;
+  const widthChanged = box.classList.contains('comparing') !== compared;
+  box.classList.toggle('comparing', compared);
+  $('left').classList.toggle('comparing', compared);
+  if (widthChanged) resize();
+  updateLayerBulkControls();
+  $('layerHint').hidden = !compared;
+  if (!D) return;
+  if (compared) {
+    const head = document.createElement('div'); head.className = 'layerHead';
+    for (const id of ['primary', 'comparison']) {
+      const v = variants[id], label = id === 'primary' ? 'Primary' : 'Comparison';
+      const span = document.createElement('span');
+      const hidden = !v.visible || (id === 'comparison' && state.comparisonOpacity === 0);
+      span.className = id + (hidden ? ' muted' : '');
+      span.textContent = label;
+      span.title = label + ': ' + v.files.layout + (hidden ? ' (layout hidden; layer settings still editable)' : '');
+      if (id === 'comparison') {
+        const caption = document.createElement('span'); caption.textContent = 'Layer';
+        head.appendChild(caption);
+      }
+      head.appendChild(span);
+    }
+    box.appendChild(head);
+  }
+  const primary = variants.primary.model, comparison = variants.comparison.model;
+  const ls = Object.values({ ...primary.layers, ...(comparison ? comparison.layers : {}) })
+    .map(l => primary.byLayer[l.num] ? primary.layers[l.num] : l)
+    .filter(l => primary.byLayer[l.num] || (comparison && comparison.byLayer[l.num]));
+  ls.sort((a, b) => (a.pseudo - b.pseudo) || (!!b.copper - !!a.copper) || (a.num - b.num));
+  for (const l of ls) {
+    const row = document.createElement('div'); row.className = 'lrow';
+    row.dataset.layer = l.num;
+    const addControls = id => {
+      const model = variants[id].model, layer = model && model.byLayer[l.num] && model.layers[l.num];
+      const label = id === 'primary' ? 'Primary' : 'Comparison';
+      const cell = document.createElement('span'); cell.className = 'layerCell ' + id;
+      const cb = document.createElement('input'); cb.type = 'checkbox';
+      cb.checked = !!(layer && layer.vis); cb.disabled = !layer;
+      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${model.byLayer[l.num].length} items` : `${label}: layer ${l.num} not present`;
+      cb.setAttribute('aria-label', cb.title);
+      cb.onchange = () => { layer.vis = cb.checked; syncLayerChecks(); };
+      if (id === 'primary') cell.appendChild(cb);
+      if (layer) {
+        const col = document.createElement('input'); col.type = 'color';
+        col.value = /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : '#888888';
+        col.title = `${label}: ${layer.name} color`; col.setAttribute('aria-label', col.title);
+        col.oninput = () => {
+          layer.color = col.value;
+          if (!layer.pseudo) { const ks = OBJ_TYPES.map(t => t.k), shown = ks.filter(k => layer.oc[k]); for (const k of shown.length ? shown : ks) layer.oc[k] = col.value; }
+          syncLayerChecks();
+        };
+        layer.cb = cb; layer.ci = col;
+        cell.appendChild(col);
+      } else {
+        const missing = document.createElement('span'); missing.textContent = '-'; missing.title = cb.title;
+        cell.appendChild(missing);
+      }
+      if (id === 'comparison') cell.appendChild(cb);
+      row.appendChild(cell);
+    };
+    addControls('primary');
+    const label = document.createElement('span'); label.className = 'layerLabel';
+    label.innerHTML = `<span class="ln">${esc(l.pseudo ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
+    const activeLayer = D.byLayer[l.num] && D.layers[l.num];
+    const name = label.querySelector('.ln');
+    name.title = `${l.name} (${l.num}) - click / double-click toggles / isolates in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
+    name.onclick = () => { if (activeLayer) { activeLayer.vis = !activeLayer.vis; syncLayerChecks(); } };
+    name.ondblclick = () => { if (activeLayer) { for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
+    row.appendChild(label);
+    if (compared) addControls('comparison');
+    box.appendChild(row);
+  }
+}
+function syncLayerChecks() {
+  if (!D) return;
+  updateLayerBulkControls();
+  for (const v of Object.values(variants)) for (const l of Object.values(v.model ? v.model.layers : {})) {
+    if (l.cb) l.cb.checked = !!l.vis;
+    if (l.ci) l.ci.value = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#888888';
+  }
+  $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
+  if (!$('dlgColors').hidden) buildColorGrid();
+  requestDraw();
+}
+
+// ---------- display colors dialog (layer x object type) ----------
+const PAL = ['#000000', '#000080', '#008000', '#008080', '#800000', '#800080', '#808000', '#808080', '#c0c0c0', '#0000ff', '#00ff00', '#00ffff', '#ff0000', '#ff00ff', '#ffff00', '#ffffff',
+  '#e05050', '#4a7cff', '#e0a030', '#40c060', '#c060e0', '#30c0c0', '#f0f0f0', '#d8b0ff', '#b0b0a0', '#7f8fbf', '#ff8c00', '#ff69b4', '#ffd700', '#8fbc8f', '#a0522d', '#6a5acd'];
+let palSel = '#ff0000', dcVisOnly = false;
+const COLOR_KEY = 'padsAsciiViewer.displayColors.v1';
+const COMPARISON_COLOR_KEY = 'padsAsciiViewer.displayColors.comparison.v1';
+const colorStorageKey = (id = activeVariant) => id === 'comparison' ? COMPARISON_COLOR_KEY : COLOR_KEY;
+const layerKey = l => l.pseudo ? l.num : l.name;
+const gridLayers = () => Object.values(D.layers).filter(l => !l.pseudo && D.byLayer[l.num])
+  .sort((a, b) => (!!b.copper - !!a.copper) || (a.num - b.num));
+
+function buildPalette() {
+  const box = $('pal'); box.innerHTML = '';
+  const add = (c, cls, html = '') => {
+    const d = document.createElement('div'); d.className = 'sw ' + cls; d.innerHTML = html;
+    if (c && c !== 'off') d.style.background = c;
+    d.title = c === 'off' ? 'Hidden (×)' : c || 'Custom color…';
+    if (c === palSel) d.classList.add('sel');
+    box.appendChild(d); return d;
+  };
+  add('off', 'off', '×').onclick = () => { palSel = 'off'; buildPalette(); };
+  for (const c of PAL) add(c, '').onclick = () => { palSel = c; buildPalette(); };
+  const cu = add(null, 'custom' + (PAL.includes(palSel) || palSel === 'off' ? '' : ' sel'), `<input type="color" value="${palSel === 'off' ? '#ff0000' : palSel}">`);
+  if (!PAL.includes(palSel) && palSel !== 'off') cu.style.background = palSel;
+  cu.querySelector('input').onchange = e => { palSel = e.target.value; buildPalette(); };
+}
+// paint one grid cell with the selected palette color (or hide it)
+function paintCell(l, k, c = palSel) { l.oc[k] = c === 'off' ? null : c; if (c !== 'off') l.vis = true; }
+function paintRow(l, c = palSel) { for (const t of OBJ_TYPES) paintCell(l, t.k, c); if (c !== 'off') l.color = c; }
+
+function buildColorGrid() {
+  const g = $('dcGrid');
+  const ls = gridLayers().filter(l => !dcVisOnly || l.vis);
+  let h = '<thead><tr><th>#</th><th style="min-width:150px">Layers / object types</th>';
+  for (const t of OBJ_TYPES) h += `<th class="vt" data-k="${t.k}" title="Click: paint the whole column with the selected color"><div>${t.name}</div></th>`;
+  h += `</tr><tr><th><input type="checkbox" id="dcVisOnly" ${dcVisOnly ? 'checked' : ''} title="List only enabled layers"></th><th style="text-align:right;padding-right:6px;font-weight:normal">Visible only / types on</th>`;
+  for (const t of OBJ_TYPES) h += `<th><input type="checkbox" data-tk="${t.k}" ${state.typeVis[t.k] ? 'checked' : ''} title="Show ${esc(t.name)} on all layers"></th>`;
+  h += '</tr></thead><tbody>';
+  for (const l of ls) {
+    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="Layer on/off"></td><td class="nm" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
+    for (const t of OBJ_TYPES) {
+      const c = l.oc[t.k], n = (l.tc || {})[t.k] || 0;
+      h += `<td class="c${n ? '' : ' empty'}" data-k="${t.k}" style="${c ? 'background:' + c : ''}" title="${esc(l.name)} – ${t.name}: ${n} item(s)${c ? '' : ' (hidden)'}">${c ? '' : '×'}</td>`;
+    }
+    h += '</tr>';
+  }
+  g.innerHTML = h + '</tbody>';
+  // pin the checkbox row directly below the (variable-height) column titles
+  const top = g.tHead.rows[0].offsetHeight;
+  for (const th of g.tHead.rows[1].cells) th.style.top = top + 'px';
+  buildOther();
+}
+function buildOther() {
+  const box = $('dcOther'); box.innerHTML = '';
+  const entry = (label, get, set, vis) => {
+    const lb = document.createElement('label');
+    lb.innerHTML = (vis ? `<input type="checkbox" ${vis.get() ? 'checked' : ''}>` : '') + `<span>${label}</span>`;
+    const sw = document.createElement('div'); sw.className = 'sw'; sw.style.background = get(); sw.title = 'Click: apply the selected color';
+    sw.onclick = () => { if (palSel === 'off') { if (vis) vis.set(false); } else { set(palSel); if (vis) vis.set(true); } syncLayerChecks(); };
+    if (vis) lb.querySelector('input').onchange = e => { vis.set(e.target.checked); syncLayerChecks(); };
+    box.append(lb, sw);
+  };
+  entry('Background', () => state.bg, c => state.bg = c);
+  entry('Selection', () => state.selColor, c => state.selColor = c);
+  for (const n of ['BOARD', 'DRILL', 'KEEPOUT']) {
+    const l = D.layers[n];
+    if (l && D.byLayer[n]) entry(l.name, () => l.color, c => l.color = c, { get: () => l.vis, set: v => l.vis = v });
+  }
+}
+$('dcGrid').addEventListener('click', e => {
+  const t = e.target, tr = t.closest('tr'), th = t.closest('th.vt');
+  if (t.id === 'dcVisOnly') { dcVisOnly = t.checked; return buildColorGrid(); }
+  if (t.dataset.tk) { state.typeVis[t.dataset.tk] = t.checked; return syncLayerChecks(); }
+  if (th) { for (const l of gridLayers()) paintCell(l, th.dataset.k); return syncLayerChecks(); }
+  if (!tr || !tr.dataset.l) return;
+  const l = D.layers[tr.dataset.l];
+  if (t.type === 'checkbox') l.vis = t.checked;
+  else if (t.classList.contains('nm')) paintRow(l);
+  else if (t.classList.contains('c')) paintCell(l, t.dataset.k);
+  else return;
+  syncLayerChecks();
+});
+$('dcGrid').addEventListener('contextmenu', e => {
+  const td = e.target.closest('td.c'); if (!td) return;
+  e.preventDefault();
+  paintCell(D.layers[td.closest('tr').dataset.l], td.dataset.k, 'off');
+  syncLayerChecks();
+});
+function colorConfig() {
+  const layers = {};
+  for (const l of Object.values(D.layers)) layers[layerKey(l)] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
+  return { layers, typeVis: Object.assign({}, state.typeVis), bg: state.bg, selColor: state.selColor };
+}
+function applyColorConfig(cfg, model = D, globals = true) {
+  if (globals) {
+    if (cfg.typeVis) Object.assign(state.typeVis, cfg.typeVis);
+    if (cfg.bg) state.bg = cfg.bg;
+    if (cfg.selColor) state.selColor = cfg.selColor;
+  }
+  for (const l of Object.values(model.layers)) {
+    const s = (cfg.layers || {})[layerKey(l)];
+    if (!s) continue;
+    l.vis = !!s.vis; if (s.color) l.color = s.color;
+    if (s.oc && !l.pseudo) for (const t of OBJ_TYPES) if (t.k in s.oc) l.oc[t.k] = s.oc[t.k];
+  }
+}
+function loadSavedColors(id = activeVariant) { try { return JSON.parse(localStorage.getItem(colorStorageKey(id)) || 'null'); } catch (e) { console.warn('Could not load saved ' + id + ' display colors:', e); return null; } }
+const dcMsg = m => { $('dcMsg').textContent = m; clearTimeout(dcMsg.t); dcMsg.t = setTimeout(() => $('dcMsg').textContent = '', 4000); };
+function openColors() {
+  if (!D) return;
+  $('dlgColors').hidden = false;
+  buildPalette(); buildColorGrid();
+}
+$('btnColors').onclick = () => $('dlgColors').hidden ? openColors() : ($('dlgColors').hidden = true);
+$('dcClose').onclick = () => $('dlgColors').hidden = true;
+$('dcAssignAll').onclick = () => { for (const l of gridLayers()) paintRow(l); syncLayerChecks(); };
+$('dcDefaults').onclick = () => {
+  for (const t of OBJ_TYPES) state.typeVis[t.k] = true;
+  state.bg = '#0b0b0f'; state.selColor = '#ffffff';
+  for (const l of Object.values(D.layers)) applyDefaultStyle(l);
+  syncLayerChecks(); dcMsg('Defaults restored (not saved).');
+};
+$('dcSave').onclick = () => { try { localStorage.setItem(colorStorageKey(), JSON.stringify(colorConfig())); dcMsg('Saved - applied to ' + activeVariant + ' layouts you open.'); } catch (e) { dcMsg('Could not save: ' + e.message); } };
+$('dcLoad').onclick = () => { const s = loadSavedColors(); if (!s) return dcMsg('Nothing saved yet.'); applyColorConfig(s); syncLayerChecks(); dcMsg('Saved settings applied.'); };
+$('dcDelete').onclick = () => { localStorage.removeItem(colorStorageKey()); dcMsg('Saved settings deleted.'); };
+{ // drag the dialog by its title bar
+  const dlg = $('dlgColors');
+  $('dcTitle').addEventListener('mousedown', e => {
+    if (e.target.id === 'dcClose') return;
+    const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { dlg.style.left = Math.max(0, ev.clientX - dx) + 'px'; dlg.style.top = Math.max(0, ev.clientY - dy) + 'px'; };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+$('layerBulkControls').onclick = e => {
+  const button = e.target.closest('button[data-layer-action]');
+  if (!button || button.disabled) return;
+  changeLayerVisibility(button.closest('[data-layer-variant]').dataset.layerVariant, button.dataset.layerAction);
+};
+$('layerBtns').onclick = e => {
+  const p = e.target.dataset.p; if (!p || !D) return;
+  for (const l of Object.values(D.layers)) {
+    const def = defaultLayerStyle(l).vis;
+    if (p === 'copper') l.vis = !!l.copper || !!l.pseudo;
+    else if (p === 'top') l.vis = l.pseudo ? def : l.side === 'top' && def;
+    else if (p === 'bottom') l.vis = l.pseudo ? def : l.side === 'bottom' && def;
+  }
+  if (p === 'top' || p === 'bottom') setSide(p);
+  syncLayerChecks();
+};
+
+// ---------- selection / info ----------
+function setInfo(html) {
+  const label = variants.comparison.model && D ? `<div class="infoVariant">${activeVariant === 'primary' ? 'Primary' : 'Comparison'}: ${esc(variants[activeVariant].files.layout)}</div>` : '';
+  $('info').innerHTML = label + html;
+}
+const netLink = n => n ? `<a class="lnk" data-net="${esc(n)}">${esc(n)}</a>` : '<span style="color:#777">(none)</span>';
+const partLink = r => `<a class="lnk" data-part="${esc(r)}">${esc(r)}</a>`;
+const layerName = L => { const l = D.layers[L]; return l ? (l.pseudo ? l.name : `${l.num} – ${l.name}`) : L; };
+const rowsHtml = rows => '<table>' + rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
+
+function showPart(ref) {
+  const p = D.parts[ref]; if (!p) return;
+  const schType = SCH ? SCH.parts[ref] : undefined;
+  const rows = [
+    ['Part', `<b>${esc(ref)}</b>`], ['Part type', esc(p.ptype) + (SCH ? (schType === undefined ? ' <span class="bad">(not in schematic)</span>' : schType !== p.ptype ? ` <span class="warn">(schematic: ${esc(schType)})</span>` : ' <span class="ok">✓</span>') : '')],
+    ['Decal', esc(p.decal)], ['Position', `${fmt(p.x)}, ${fmt(p.y)} ${D.unit}`], ['Rotation', fmt(p.ori, 2) + '°'], ['Side', p.mir ? 'Bottom' : 'Top'], ['Glued', p.glue === 'G' ? 'Yes' : 'No'],
+  ];
+  for (const [k, v] of Object.entries(p.attrs)) if (!/^(Associated|Strategy)/.test(k)) rows.push([esc(k), esc(v)]);
+  const schPin = XREF ? XREF.schPin : {};
+  let pins = `<div class="grp">Pins (${p.pins.length})</div><table class="pins"><tr><td>Pin</td><td>Layout net</td>${SCH ? '<td>Schematic net</td>' : ''}</tr>`;
+  for (const pn of [...p.pins].sort((a, b) => natCmp(a.name, b.name))) {
+    let sc = '';
+    if (SCH) {
+      const sn = schPin[pn.full];
+      const ok = sn ? (pn.net && XREF.netMap[sn] && XREF.netMap[sn].size === 1 && XREF.netMap[sn].has(pn.net)) : !pn.net;
+      sc = `<td class="${ok ? 'ok' : 'bad'}">${sn ? esc(sn) : '—'} ${ok ? '✓' : '✗'}</td>`;
+    }
+    pins += `<tr><td>${esc(pn.name)}${pn.drill ? ' ◎' : ''}</td><td>${netLink(pn.net)}</td>${sc}</tr>`;
+  }
+  setInfo(rowsHtml(rows) + pins + '</table>');
+}
+
+function showItem(it) {
+  const rows = [];
+  const len = pts => { let s = 0; for (let k = 0; k + 3 < pts.length; k += 2) s += Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]); return s; };
+  switch (it.cls) {
+    case 'pad': case 'drill':
+      if (it.part) rows.push(['Part', partLink(it.part) + ' ' + esc(D.parts[it.part].ptype)]);
+      if (it.pin) rows.push(['Pin', `<b>${esc(it.pin)}</b>`]);
+      if (it.via) rows.push(['Via', esc(it.via)]);
+      rows.push(['Net', netLink(it.net)]);
+      if (it.cls === 'pad') rows.push(['Pad', `${esc(it.shape)} ${fmt(it.size)} ${D.unit}`]);
+      if (it.drill) rows.push(['Drill', fmt(it.drill) + ' ' + D.unit + (it.plated === false ? ' (non-plated)' : '')]);
+      if (it.cls === 'pad') rows.push(['Position', `${fmt(it.wx)}, ${fmt(it.wy)}`]);
+      if (SCH && it.part) { const sn = XREF.schPin[it.part + '.' + it.pin]; rows.push(['Schematic net', sn ? esc(sn) : '—']); }
+      break;
+    case 'via':
+      rows.push(['Via', esc(it.via)], ['Net', netLink(it.net)], ['Pad size', fmt(it.size) + ' ' + D.unit], ['Drill', fmt(it.drill) + ' ' + D.unit], ['Position', `${fmt(it.cx)}, ${fmt(it.cy)}`]);
+      break;
+    case 'trace': {
+      const p = it.pts;
+      rows.push(['Trace', ''], ['Net', netLink(it.net)]);
+      rows.push(['Width', fmt(it.w) + ' ' + D.unit]);
+      rows.push(['Segment length', fmt(len(p)) + ' ' + D.unit], ['From', `${fmt(p[0])}, ${fmt(p[1])}`], ['To', `${fmt(p[p.length - 2])}, ${fmt(p[p.length - 1])}`]);
+      if (it.conn) rows.push(['Connection', `${esc(it.conn.a)} → ${esc(it.conn.b)}`]);
+      break;
+    }
+    case 'keepout':
+      rows.push(['Keepout', esc(it.name || '')]);
+      if (it.part) rows.push(['Part', partLink(it.part)]);
+      rows.push(['Restrictions', esc(it.restr || '—')], ['Applies to', it.kLvl ? esc(layerName(it.kLvl)) : 'All layers']);
+      break;
+    case 'pourout': case 'pour': case 'void':
+      rows.push(['Pour', esc(it.name)], ['Net', netLink(it.net)]);
+      break;
+    default:
+      rows.push(['Item', esc(it.cls)]);
+      if (it.name) rows.push(['Name', esc(it.name)]);
+      if (it.part) rows.push(['Part', partLink(it.part)]);
+      if (it.net) rows.push(['Net', netLink(it.net)]);
+      if (it.w) rows.push(['Line width', fmt(it.w) + ' ' + D.unit]);
+  }
+  rows.push(['Layer', esc(layerName(it.L))]);
+  setInfo(rowsHtml(rows));
+}
+
+function showNet(name) {
+  const n = D.nets[name]; if (!n) return;
+  let tl = 0, vias = 0;
+  for (const it of D.items) if (it.net === name) { if (it.cls === 'trace') { const p = it.pts; for (let k = 0; k + 3 < p.length; k += 2) tl += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]); } if (it.cls === 'via' && it.L === 1) vias++; }
+  const pins = [...n.pins].sort(natCmp);
+  const rows = [['Net', `<b>${esc(name)}</b>`], ['Pins', pins.length], ['Routed length', fmt(tl, 2) + ' ' + D.unit], ['Vias', vias]];
+  if (SCH) {
+    const sn = XREF.layoutNetMap[name];
+    rows.push(['Schematic net(s)', sn && sn.size ? [...sn].map(esc).join(', ') + (sn.size > 1 ? ' <span class="bad">(short?)</span>' : '') : '<span class="warn">—</span>']);
+  }
+  setInfo(rowsHtml(rows) + '<div class="grp">Pins</div><div>' + pins.map(p => `<a class="lnk" data-part="${esc(p.split('.')[0])}">${esc(p)}</a>`).join(', ') + '</div>');
+}
+
+function selectPart(ref, zoom) {
+  const p = D.parts[ref]; if (!p) return;
+  state.selPart = ref; state.selItem = null; state.hiNets.clear();
+  showPart(ref);
+  if (zoom) zoomTo(p.bb, 12);
+  requestDraw();
+}
+function highlightNet(name, zoom, add) {
+  if (!D.nets[name]) return;
+  if (!add) state.hiNets.clear();
+  state.hiNets.add(name); state.selItem = null; state.selPart = null;
+  showNet(name);
+  if (zoom) zoomTo(D.nets[name].bb, 5);
+  requestDraw();
+}
+function zoomTo(bb, minSize) {
+  if (!bb) return;
+  minSize *= primaryUnitScale();
+  const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
+  const w = Math.max(bb[2] - bb[0], minSize), h = Math.max(bb[3] - bb[1], minSize);
+  fit([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
+}
+function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); requestDraw(); }
+
+for (const el of [$('info'), $('list')]) el.addEventListener('click', e => {
+  const toggle = e.target.closest('[data-toggle]');
+  if (toggle) { const id = toggle.dataset.toggle; listCollapsed.has(id) ? listCollapsed.delete(id) : listCollapsed.add(id); renderList(); return; }
+  const a = e.target.closest('[data-net],[data-part],[data-nets]'); if (!a || !D) return;
+  const id = a.dataset.variant;
+  if (id && id !== activeVariant && variants[id].model) setActiveVariant(id);
+  if (a.dataset.net) highlightNet(a.dataset.net, e.currentTarget.id === 'list' || e.detail > 1, e.ctrlKey);
+  else if (a.dataset.nets) { state.hiNets.clear(); let bb = null; for (const n of a.dataset.nets.split('\u0001')) if (D.nets[n]) { state.hiNets.add(n); bb = unionBB([bb, D.nets[n].bb]); } if (bb) zoomTo(bb, 5); showNet([...state.hiNets][0] || ''); requestDraw(); }
+  else if (a.dataset.part) selectPart(a.dataset.part, true);
+});
+
+// ---------- lists ----------
+$('tabs').onclick = e => { const t = e.target.dataset.tab; if (!t) return; curTab = t; for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t); renderList(); };
+$('listFilter').oninput = () => renderList();
+const listCollapsed = new Set();
+function renderList() {
+  const box = $('list');
+  if (!D) { box.innerHTML = ''; return; }
+  const f = $('listFilter').value.trim().toLowerCase();
+  const m = s => !f || s.toLowerCase().includes(f);
+  let h = '';
+  if (curTab === 'xref') h = renderXref(m);
+  else {
+    const ids = Object.keys(variants).filter(id => variants[id].model);
+    const multi = ids.length > 1;
+    for (const id of ids) {
+      const M = variants[id].model, attr = multi ? ` data-variant="${id}"` : '', cls = multi ? ' ' + id : '';
+      let rows = '', n = 0;
+      if (curTab === 'parts') {
+        for (const r of Object.keys(M.parts).sort(natCmp)) {
+          const p = M.parts[r], v = p.attrs.Value || '';
+          if (!m(r + ' ' + p.ptype + ' ' + v)) continue;
+          n++; rows += `<div class="row${cls}"${attr} data-part="${esc(r)}"><span class="a">${esc(r)}</span><span class="b">${esc(p.ptype)}${v ? ' · ' + esc(v) : ''}</span><span class="c">${p.mir ? 'B' : 'T'}</span></div>`;
+        }
+      } else {
+        for (const name of Object.keys(M.nets).sort(natCmp)) {
+          if (!m(name)) continue;
+          n++; rows += `<div class="row${cls}"${attr} data-net="${esc(name)}"><span class="a" style="flex:1">${esc(name)}</span><span class="c">${M.nets[name].pins.size} pins</span></div>`;
+        }
+      }
+      if (!multi) { h += rows; continue; }
+      const collapsed = listCollapsed.has(id), label = variantLabel(id);
+      h += `<div class="listHead ${id}${id === activeVariant ? ' active' : ''}" data-toggle="${id}" title="${esc(label + ': ' + variants[id].files.layout)} - click to ${collapsed ? 'expand' : 'collapse'}">`
+        + `<span class="tw">${collapsed ? '▸' : '▾'}</span><span class="ln">${label}: ${esc(variants[id].files.layout)}</span><span class="c">${n}</span></div>`;
+      if (!collapsed) h += rows || '<i class="listEmpty">No matches.</i>';
+    }
+  }
+  box.innerHTML = h || '<i style="color:#777">Nothing to show.</i>';
+}
+
+// ---------- schematic cross reference ----------
+function computeXref() {
+  XREF = null;
+  if (!D || !SCH) return;
+  const X = { missing: [], extra: [], typeDiff: [], split: [], unconn: [], shorts: [], renamed: [], extraConn: [], schPin: {}, netMap: {}, layoutNetMap: {} };
+  for (const [r, t] of Object.entries(SCH.parts)) { if (!D.parts[r]) X.missing.push(r); else if (D.parts[r].ptype !== t) X.typeDiff.push([r, t, D.parts[r].ptype]); }
+  for (const r of Object.keys(D.parts)) if (!(r in SCH.parts)) X.extra.push(r);
+  for (const [n, pins] of Object.entries(SCH.nets)) for (const p of pins) X.schPin[p] = n;
+  for (const [n, pins] of Object.entries(SCH.nets)) {
+    const set = new Set(), un = [];
+    for (const p of pins) { if (!D.parts[p.split('.')[0]]) continue; const ln = D.pinNet[p]; if (ln) set.add(ln); else un.push(p); }
+    X.netMap[n] = set;
+    if (pins.length < 2) continue;
+    if (set.size > 1) X.split.push([n, [...set]]);
+    if (un.length && (set.size || un.length > 1)) X.unconn.push([n, un]);
+    if (set.size === 1 && !set.has(n)) X.renamed.push([n, [...set][0]]);
+  }
+  for (const [ln, net] of Object.entries(D.nets)) {
+    const s = new Set(), extra = [];
+    for (const p of net.pins) { const sn = X.schPin[p]; if (sn) s.add(sn); else if (p.split('.')[0] in SCH.parts) extra.push(p); }
+    X.layoutNetMap[ln] = s;
+    if (s.size > 1) X.shorts.push([ln, [...s]]);
+    if (extra.length) X.extraConn.push([ln, extra]);
+  }
+  XREF = X;
+}
+function renderXref(m) {
+  if (!SCH) return `<div style="padding:6px;color:#aaa">Load the schematic / netlist ASCII file (e.g. <i>…CIRCUIT.asc</i>) with <b>${activeVariant === 'comparison' ? 'Replace comparison design...' : 'Import design…'}</b> to compare it against the ${activeVariant} layout.</div>`;
+  const X = XREF; let h = '';
+  const nParts = Object.keys(SCH.parts).length, nNets = Object.keys(SCH.nets).length;
+  const issues = X.missing.length + X.extra.length + X.typeDiff.length + X.split.length + X.unconn.length + X.shorts.length + X.extraConn.length;
+  h += `<div style="padding:4px">Schematic: ${nParts} parts, ${nNets} nets. Layout: ${Object.keys(D.parts).length} parts, ${Object.keys(D.nets).length} nets.<br>${issues ? `<span class="bad">${issues} difference(s) found</span>` : '<span class="ok">Layout matches schematic ✓</span>'}</div>`;
+  const grp = (title, arr, fn, cls = 'bad') => {
+    const rows = arr.filter(x => m(JSON.stringify(x)));
+    if (!arr.length) return;
+    h += `<div class="grp"><span class="${cls}">${title} (${arr.length})</span></div>` + rows.map(fn).join('');
+  };
+  const nets = ns => `data-nets="${esc(ns.join('\u0001'))}"`;
+  grp('Parts in schematic but not in layout', X.missing.sort(natCmp), r => `<div class="row"><span class="a">${esc(r)}</span><span class="b">${esc(SCH.parts[r])}</span></div>`);
+  grp('Parts in layout but not in schematic', X.extra.sort(natCmp), r => `<div class="row" data-part="${esc(r)}"><span class="a">${esc(r)}</span><span class="b">${esc(D.parts[r].ptype)}</span></div>`);
+  grp('Part type differs', X.typeDiff, ([r, s, l]) => `<div class="row" data-part="${esc(r)}"><span class="a">${esc(r)}</span><span class="b">sch: ${esc(s)} / pcb: ${esc(l)}</span></div>`);
+  grp('Schematic net split over several layout nets', X.split, ([n, ls]) => `<div class="row" ${nets(ls)}><span class="a">${esc(n)}</span><span class="b">→ ${ls.map(esc).join(', ')}</span></div>`);
+  grp('Schematic pins not connected in layout', X.unconn, ([n, ps]) => `<div class="row" ${nets([...X.netMap[n]])}><span class="a">${esc(n)}</span><span class="b">${ps.map(esc).join(', ')}</span></div>`);
+  grp('Layout net joins several schematic nets', X.shorts, ([n, ss]) => `<div class="row" data-net="${esc(n)}"><span class="a">${esc(n)}</span><span class="b">${ss.map(esc).join(', ')}</span></div>`);
+  grp('Layout pins with no schematic net', X.extraConn, ([n, ps]) => `<div class="row" data-net="${esc(n)}"><span class="a">${esc(n)}</span><span class="b">${ps.map(esc).join(', ')}</span></div>`);
+  grp('Net renamed (same connectivity)', X.renamed, ([s, l]) => `<div class="row" data-net="${esc(l)}"><span class="a">${esc(s)}</span><span class="b">→ ${esc(l)}</span></div>`, 'warn');
+  return h;
+}
+
+// ---------- search ----------
+function buildSearchList() {
+  const opts = Object.keys(D.parts).sort(natCmp).map(r => `<option value="${esc(r)}">${esc(D.parts[r].ptype)}</option>`).concat(Object.keys(D.nets).sort(natCmp).map(n => `<option value="${esc(n)}">net</option>`));
+  $('searchList').innerHTML = opts.join('');
+}
+function doSearch(q, retry) {
+  if (!D || !(q = q.trim())) return;
+  const lq = q.toLowerCase();
+  const other = otherVariant();
+  const hasMatch = M => { const pm = /^(.+)\.([^.]+)$/.exec(q); return !!(pm && M.parts[pm[1]]) || [...Object.keys(M.parts), ...Object.keys(M.nets)].some(k => k.toLowerCase().includes(lq)); };
+  if (!retry && other && !hasMatch(D) && hasMatch(variants[other].model)) { setActiveVariant(other); return doSearch(q, true); }
+  const find = (keys) => keys.find(k => k.toLowerCase() === lq) || keys.find(k => k.toLowerCase().startsWith(lq)) || keys.find(k => k.toLowerCase().includes(lq));
+  const pin = /^(.+)\.([^.]+)$/.exec(q);
+  if (pin && D.parts[pin[1]]) { const ref = pin[1]; selectPart(ref, true); const pn = D.parts[ref].pins.find(p => p.name.toLowerCase() === pin[2].toLowerCase()); if (pn && pn.net) { state.hiNets.add(pn.net); requestDraw(); } return; }
+  const parts = Object.keys(D.parts), nets = Object.keys(D.nets);
+  const exactP = parts.find(k => k.toLowerCase() === lq), exactN = nets.find(k => k.toLowerCase() === lq);
+  if (exactP) return selectPart(exactP, true);
+  if (exactN) return highlightNet(exactN, true);
+  const p = find(parts); if (p) return selectPart(p, true);
+  const n = find(nets); if (n) return highlightNet(n, true);
+  $('search').style.background = '#5a1d1d'; setTimeout(() => $('search').style.background = '', 600);
+}
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(e.target.value); e.stopPropagation(); });
+$('search').addEventListener('change', e => doSearch(e.target.value));
+
+// ---------- toolbar ----------
+function setSide(side) {
+  const [cx] = s2w(view.W / 2, view.H / 2);
+  view.side = side;
+  view.flip = side === 'bottom' && state.mirrorBottom;
+  view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
+  $('btnFlip').classList.toggle('on', side === 'bottom');
+  requestDraw();
+}
+function toggleFlip() { setSide(view.side === 'bottom' ? 'top' : 'bottom'); }
+// ---------- measuring ----------
+const MEAS_UNITS = { mm: [1, 'mm', 4], mil: [0.0254, 'mil', 2], in: [25.4, 'in', 5] };
+const measUnit = () => MEAS_UNITS[meas.unit === 'layout' ? (D && D.unit) : meas.unit] || MEAS_UNITS.mm;
+const fmtNum = mm => { const [k, , dd] = measUnit(); return fmt(mm / k, dd); };
+const fmtLen = mm => `${fmtNum(mm)} ${measUnit()[1]}`;
+function measLabel(r) {
+  const { A, B, d, overlap } = r.res;
+  if (r.mode === 'ee') return overlap ? 'overlap (clearance 0)' : `clearance = ${fmtLen(d)}`;
+  const dx = B[0] - A[0], dy = B[1] - A[1];
+  const pre = r.mode === 'ce' && overlap ? 'center inside · ' : '';
+  return `${pre}d = ${fmtLen(Math.hypot(dx, dy))}   dx = ${fmtNum(dx)}   dy = ${fmtNum(dy)}   ∠ ${fmt(Math.atan2(dy, dx) * 180 / Math.PI, 1)}°`;
+}
+// Item under the cursor in any shown design (inspected first; Alt prefers the other design)
+function measPick(wx, wy, alt) {
+  const other = otherVariant();
+  const order = alt && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
+  for (const id of order) { const h = hitTest(wx, wy, id); if (h) return { id, M: variants[id].model, ...h }; }
+  return null;
+}
+const samePick = (p, q) => p === q || (!!p && !!q && p.M === q.M && p.item === q.item && p.part === q.part);
+function pickShape(pk, kind) {
+  const key = '_' + kind;
+  if (pk[key]) return pk[key];
+  const k = unitMM(pk.M.units), S = newShape();
+  if (!pk.part) (kind === 'edge' ? itemEdgeShape : itemCenterShape)(pk.item, k, S);
+  else if (kind === 'center') addCap(S, pk.part.x * k, pk.part.y * k, pk.part.x * k, pk.part.y * k, 0);
+  else for (const it of pk.part.items) if (it.t !== 'text' && itemColor(it, pk.M)) itemEdgeShape(it, k, S);
+  return (pk[key] = S);
+}
+const measureItems = (mode, pa, pb) => shapeDist(pickShape(pa, mode === 'ee' ? 'edge' : 'center'), pickShape(pb, mode === 'cc' ? 'center' : 'edge'));
+// Snap target near the cursor (all shown designs), in mm: point candidates beat edges
+function measSnap(wx, wy) {
+  const kD = unitMM(D.units), X = wx * kD, Y = wy * kD, tol = 10 / view.s * kD, sn = meas.snap;
+  let best = null, bd = tol, edge = null, ed = tol;
+  const pt = (x, y, kind) => { const d = Math.hypot(x - X, y - Y); if (d < bd) { bd = d; best = { p: [x, y], kind }; } };
+  const ep = (x, y, e) => { if (e < ed) { ed = e; edge = { p: [x, y], kind: 'edge' }; } };
+  for (const [, v] of shownVariants()) {
+    const M = v.model, k = unitMM(M.units), x = X / k, y = Y / k, t = tol / k;
+    for (const l of layerOrder(M)) {
+      if (!l.vis) continue;
+      for (const it of M.byLayer[l.num]) {
+        const b = it.bb;
+        if (it.t === 'text' || x < b[0] - t || x > b[2] + t || y < b[1] - t || y > b[3] + t || !itemColor(it, M)) continue;
+        if (it.t === 'circ') {
+          if (sn.center) pt(it.cx * k, it.cy * k, 'center');
+          if (sn.edge) {
+            const dc = Math.hypot(x - it.cx, y - it.cy), w = it.w || 0;
+            const rr = it.fill || Math.abs(dc - it.r - w / 2) < Math.abs(dc - it.r + w / 2) ? it.r + w / 2 : it.r - w / 2;
+            const ux = dc > 1e-12 ? (x - it.cx) / dc : 1, uy = dc > 1e-12 ? (y - it.cy) / dc : 0;
+            ep((it.cx + ux * rr) * k, (it.cy + uy * rr) * k, Math.abs(dc - rr) * k);
+          }
+          continue;
+        }
+        const p = it.pts, n = p.length, coarse = it.cls !== 'pad' || n <= 10, hw = (it.w || 0) / 2;
+        if (sn.center && it.cls === 'pad' && it.wx != null) pt(it.wx * k, it.wy * k, 'center');
+        if (sn.vertex && coarse) for (let i = 0; i + 1 < n; i += 2) pt(p[i] * k, p[i + 1] * k, 'vertex');
+        const segs = (it.closed || itemFilled(it)) && n >= 6 ? n : n - 2;
+        for (let i = 0; i < segs; i += 2) {
+          const x1 = p[i], y1 = p[i + 1], x2 = p[(i + 2) % n], y2 = p[(i + 3) % n];
+          if (sn.mid && coarse) pt((x1 + x2) / 2 * k, (y1 + y2) / 2 * k, 'mid');
+          if (sn.edge) {
+            const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, s = L2 ? clamp01(((x - x1) * dx + (y - y1) * dy) / L2) : 0;
+            const qx = x1 + s * dx, qy = y1 + s * dy, dq = Math.hypot(x - qx, y - qy), L = Math.sqrt(L2);
+            const ux = dq > 1e-12 ? (x - qx) / dq : L ? -dy / L : 1, uy = dq > 1e-12 ? (y - qy) / dq : L ? dx / L : 0;
+            ep((qx + ux * hw) * k, (qy + uy * hw) * k, Math.abs(dq - hw) * k);
+          }
+        }
+      }
+    }
+    if (sn.center) for (const P of Object.values(M.parts)) {
+      if (Math.hypot(P.x - x, P.y - y) < t && P.items.some(it => itemColor(it, M))) pt(P.x * k, P.y * k, 'origin');
+    }
+  }
+  return best || edge;
+}
+function measPoint(e) {
+  const [wx, wy] = s2w(e.offsetX, e.offsetY), kD = unitMM(D.units);
+  meas.snapPt = measSnap(wx, wy);
+  const p = meas.snapPt ? meas.snapPt.p : [wx * kD, wy * kD], c = meas.cur, a = c && !c.res ? c.a : null;
+  if (!a || !(meas.ortho || e.shiftKey)) return p;
+  return Math.abs(p[0] - a[0]) >= Math.abs(p[1] - a[1]) ? [p[0], a[1]] : [a[0], p[1]];
+}
+function keepCurrent() { if (meas.keep && meas.cur && meas.cur.res) meas.kept.push(meas.cur); meas.cur = null; }
+function measClick(e) {
+  const c = meas.cur;
+  if (meas.mode === 'pp') {
+    const p = measPoint(e);
+    if (!c || c.res) { keepCurrent(); meas.cur = { mode: 'pp', a: p }; }
+    else c.res = { A: c.a, B: p, d: Math.hypot(p[0] - c.a[0], p[1] - c.a[1]), overlap: false };
+  } else {
+    const [wx, wy] = s2w(e.offsetX, e.offsetY);
+    let pk = measPick(wx, wy, e.altKey);
+    if (samePick(pk, meas.hover)) pk = meas.hover;
+    if (!pk) { $('stMeas').textContent = 'Measure: nothing here – click a pad, via, trace, part, outline…'; return; }
+    if (!c || c.res) { keepCurrent(); meas.cur = { mode: meas.mode, pa: pk }; }
+    else {
+      const res = measureItems(c.mode, c.pa, pk);
+      if (!res.A) { $('stMeas').textContent = 'Measure: that item has no measurable geometry'; return; }
+      c.pb = pk; c.res = res; c.preview = null;
+    }
+  }
+  updateMeasStatus(); requestDraw();
+}
+function measMove(e) {
+  if (meas.mode === 'pp') meas.cursor = measPoint(e);
+  else {
+    const [wx, wy] = s2w(e.offsetX, e.offsetY), pk = measPick(wx, wy, e.altKey), c = meas.cur;
+    if (!samePick(pk, meas.hover)) {
+      meas.hover = pk;
+      if (c && !c.res) c.preview = pk ? measureItems(c.mode, c.pa, pk) : null;
+    }
+  }
+  updateMeasStatus(); requestDraw();
+}
+function updateMeasStatus() {
+  if (!state.measure) { $('stMeas').textContent = ''; return; }
+  const c = meas.cur, m = meas.mode;
+  let t;
+  if (c && c.res) t = measLabel(c);
+  else if (m === 'pp') t = !c ? 'click start point' : 'click end point' + (meas.cursor ? ' · ' + measLabel({ mode: m, res: { A: c.a, B: meas.cursor } }) : '');
+  else {
+    const steps = { cc: ['first item (center)', 'second item (center)'], ee: ['first item (edge)', 'second item (edge)'], ce: ['item to measure from (its center)', 'item to measure to (its edge)'] }[m];
+    t = 'click ' + steps[c ? 1 : 0] + (c && c.preview && c.preview.A ? ' · ' + measLabel({ mode: m, res: c.preview }) : '');
+  }
+  $('stMeas').textContent = 'Measure: ' + t;
+}
+function drawPick(pk, color) {
+  if (!pk || variants[pk.id].model !== pk.M) return;
+  const sc = modelScale(pk.M);
+  baseTransform(sc);
+  ctx.strokeStyle = color; ctx.lineWidth = 2 / (view.s * sc); ctx.setLineDash([]);
+  for (const it of pk.part ? pk.part.items : [pk.item]) if (it.t !== 'text' && itemColor(it, pk.M)) ctx.stroke(itemPath(it));
+}
+function drawMeasLine(r, color) {
+  const kD = unitMM(D.units), { A, B } = r.res;
+  const [x1, y1] = w2s(A[0] / kD, A[1] / kD), [x2, y2] = w2s(B[0] / kD, B[1] / kD);
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+  if (r.mode !== 'ee') { ctx.save(); ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore(); }
+  for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 7); ctx.fill(); }
+  const txt = measLabel(r);
+  ctx.font = '12px Segoe UI, Arial';
+  const tw = ctx.measureText(txt).width, ax = r.mode === 'ee' ? (x1 + x2) / 2 : x2, ay = r.mode === 'ee' ? (y1 + y2) / 2 : y2;
+  const lx = Math.max(4, Math.min(ax + 12, view.W - tw - 12)), ly = Math.max(ay - 12, 18);
+  ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.fillRect(lx - 4, ly - 14, tw + 8, 19);
+  ctx.fillStyle = color; ctx.fillText(txt, lx, ly);
+}
+function drawMeasureOverlay() {
+  const c = meas.cur, live = '#00ff88';
+  if (meas.mode !== 'pp' && meas.hover && !(c && c.res)) drawPick(meas.hover, 'rgba(0,255,136,.55)');
+  if (c) { drawPick(c.pa, live); drawPick(c.pb, live); }
+  for (const r of meas.kept) drawMeasLine(r, '#ffcc33');
+  if (c && c.res) drawMeasLine(c, live);
+  else if (c && c.mode === 'pp' && meas.cursor) drawMeasLine({ mode: 'pp', res: { A: c.a, B: meas.cursor } }, live);
+  else if (c && c.preview && c.preview.A) drawMeasLine({ mode: c.mode, res: c.preview }, 'rgba(0,255,136,.7)');
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  const sp = meas.mode === 'pp' && meas.snapPt;
+  if (sp) {
+    const kD = unitMM(D.units), [x, y] = w2s(sp.p[0] / kD, sp.p[1] / kD);
+    ctx.strokeStyle = live; ctx.lineWidth = 1.5; ctx.beginPath();
+    if (sp.kind === 'center' || sp.kind === 'origin') ctx.rect(x - 6, y - 6, 12, 12);
+    else if (sp.kind === 'vertex') { ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y); ctx.closePath(); }
+    else if (sp.kind === 'mid') { ctx.moveTo(x, y - 7); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.closePath(); }
+    else { ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); }
+    ctx.stroke();
+    ctx.font = '10px Segoe UI, Arial'; ctx.fillStyle = live; ctx.fillText(sp.kind, x + 9, y + 14);
+  }
+}
+function syncMeasBar() {
+  $('measureBar').hidden = !state.measure;
+  $('measMode').value = meas.mode;
+  $('measSnaps').hidden = meas.mode !== 'pp';
+  $('measHint').textContent = meas.mode === 'pp' ? 'Shift: H/V lock' : 'Alt+click: pick from the other design';
+}
+function setMeasMode(m) { meas.mode = m; meas.cur = meas.hover = meas.snapPt = meas.cursor = null; syncMeasBar(); updateMeasStatus(); requestDraw(); }
+function clearMeasurements() { meas.cur = meas.hover = null; meas.kept = []; updateMeasStatus(); requestDraw(); }
+function toggleMeasure(on = !state.measure) {
+  state.measure = on; meas.cur = meas.hover = meas.snapPt = meas.cursor = null;
+  $('btnMeasure').classList.toggle('on', on);
+  syncMeasBar(); updateMeasStatus(); requestDraw();
+}
+$('measMode').onchange = e => { setMeasMode(e.target.value); e.target.blur(); };
+for (const el of document.querySelectorAll('#measSnaps input')) el.onchange = () => { meas.snap[el.dataset.snap] = el.checked; };
+$('measOrtho').onchange = e => { meas.ortho = e.target.checked; };
+$('measKeep').onchange = e => { meas.keep = e.target.checked; };
+$('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); updateMeasStatus(); requestDraw(); };
+$('measClear').onclick = clearMeasurements;
+$('btnOpen').onclick = () => $('file').click();
+$('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs); };
+$('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); };
+$('btnCompare').onclick = () => $('comparisonFile').click();
+$('comparisonFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'comparison'); };
+$('activeVariant').onchange = e => setActiveVariant(e.target.value);
+for (const id of ['primary', 'comparison']) {
+  $(id === 'primary' ? 'showPrimary' : 'showComparison').onchange = e => { variants[id].visible = e.target.checked; updateVariantControls(); requestDraw(); };
+}
+$('comparisonOpacity').oninput = e => { state.comparisonOpacity = +e.target.value / 100; updateVariantControls(); requestDraw(); };
+$('btnRemoveComparison').onclick = () => {
+  invalidateTestpointReport();
+  variants.comparison = { model: null, sch: null, files: { layout: '', sch: '' }, visible: true };
+  variants.primary.visible = true;
+  if (activeVariant === 'comparison') setActiveVariant('primary');
+  else { updateFileNames(); updateVariantControls(); clearSel(); renderList(); }
+  requestDraw();
+};
+$('btnFit').onclick = () => fit();
+$('btnFlip').onclick = toggleFlip;
+$('btnMeasure').onclick = () => toggleMeasure();
+$('btnClear').onclick = () => { clearSel(); if (state.measure) clearMeasurements(); };
+$('chkLabels').onchange = e => { state.typeVis.refdes = state.typeVis.attr = e.target.checked; syncLayerChecks(); };
+$('chkDim').onchange = e => { state.dimFar = e.target.checked; requestDraw(); };
+$('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(view.side); };
+
+// ---------- canvas interaction ----------
+let drag = null;
+cv.addEventListener('mousedown', e => { drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button }; });
+window.addEventListener('mouseup', e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.moved || d.btn !== 0 || !D || e.target !== cv) return;
+  const [wx, wy] = s2w(e.offsetX, e.offsetY);
+  if (state.measure) { measClick(e); return; }
+  // Prefer the inspected design; fall back to the other one. Alt+click prefers the other design.
+  const other = otherVariant();
+  const order = e.altKey && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
+  let h = null, hitId = null;
+  for (const id of order) if ((h = hitTest(wx, wy, id))) { hitId = id; break; }
+  if (!h) { clearSel(); return; }
+  if (hitId !== activeVariant) setActiveVariant(hitId);
+  if (h.part) return selectPart(h.part.ref);
+  const it = h.item;
+  if (!e.ctrlKey) state.hiNets.clear();
+  state.selItem = it; state.selPart = it.part || null;
+  if (it.net) state.hiNets.add(it.net);
+  showItem(it);
+  requestDraw();
+});
+cv.addEventListener('mousemove', e => {
+  if (!D) return;
+  const [wx, wy] = s2w(e.offsetX, e.offsetY);
+  $('stPos').textContent = `x: ${wx.toFixed(3)}  y: ${wy.toFixed(3)} ${D.unit}`;
+  if (drag) {
+    if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) drag.moved = true;
+    if (drag.moved) { view.ox = drag.ox + e.offsetX - drag.x; view.oy = drag.oy + e.offsetY - drag.y; requestDraw(); }
+    return;
+  }
+  if (state.measure) measMove(e);
+});
+cv.addEventListener('dblclick', e => {
+  if (!D || state.measure) return;
+  if (state.selItem && state.selItem.net) zoomTo(D.nets[state.selItem.net].bb, 5);
+  else if (state.selPart) zoomTo(D.parts[state.selPart].bb, 12);
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!D) return;
+  const f = Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1));
+  const unitScale = primaryUnitScale();
+  const ns = Math.min(Math.max(view.s * f, 0.05 / unitScale), 5000 / unitScale), k = ns / view.s;
+  view.ox = e.offsetX - (e.offsetX - view.ox) * k;
+  view.oy = e.offsetY - (e.offsetY - view.oy) * k;
+  view.s = ns;
+  $('stZoom').textContent = `zoom ${(view.s).toFixed(1)} px/${D.unit}`;
+  requestDraw();
+}, { passive: false });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'f') fit();
+  else if (k === 'b') toggleFlip();
+  else if (k === 'm') toggleMeasure();
+  else if (k === 'l') { $('chkLabels').click(); }
+  else if (k === 'c' && !e.ctrlKey) { $('btnColors').click(); }
+  else if (state.measure && /^[1-4]$/.test(k)) setMeasMode(['pp', 'cc', 'ee', 'ce'][+k - 1]);
+  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else clearSel(); }
+  else if (k === '+' || k === '=' || k === '-') { const f = k === '-' ? 1 / 1.4 : 1.4; view.ox = view.W / 2 - (view.W / 2 - view.ox) * f; view.oy = view.H / 2 - (view.H / 2 - view.oy) * f; view.s *= f; requestDraw(); }
+});
+
+// ---------- drag & drop ----------
+const dropEl = $('drop');
+window.addEventListener('dragover', e => { e.preventDefault(); dropEl.style.display = 'flex'; dropEl.classList.add('drag'); });
+window.addEventListener('dragleave', e => { if (!e.relatedTarget) { dropEl.classList.remove('drag'); if (D) dropEl.style.display = 'none'; } });
+window.addEventListener('drop', async e => {
+  e.preventDefault(); dropEl.classList.remove('drag'); if (D) dropEl.style.display = 'none';
+  // entries must be taken synchronously, before the event's DataTransfer expires
+  const entries = [...e.dataTransfer.items].map(it => it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null);
+  const files = [...e.dataTransfer.files].filter((f, i) => !(entries[i] && entries[i].isDirectory));
+  const dirs = entries.filter(en => en && en.isDirectory);
+  const jobs = [];
+  for (const d of dirs) {
+    try { jobs.push({ name: d.name, files: await readOdbFolder(d) }); }
+    catch (err) { console.error(err); alert('Failed to read ODB++ folder ' + d.name + ':\n' + err.message); return; }
+  }
+  await openFiles([...files, ...jobs]);
+});
+
+window.addEventListener('resize', resize);
+{ // draggable side-panel splitters; widths are remembered in this browser
+  const PANEL_KEY = 'padsAsciiViewer.panelWidths.v1', MIN = 150, MIN_CANVAS = 200;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  const save = () => { try { localStorage.setItem(PANEL_KEY, JSON.stringify(saved)); } catch (e) { /* storage unavailable */ } };
+  for (const [splitId, panelId, sign] of [['splitLeft', 'left', 1], ['splitRight', 'right', -1]]) {
+    const panel = $(panelId), split = $(splitId);
+    if (saved[panelId]) panel.style.width = saved[panelId] + 'px';
+    split.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const x0 = e.clientX, w0 = panel.getBoundingClientRect().width;
+      const other = $(panelId === 'left' ? 'right' : 'left').getBoundingClientRect().width;
+      const max = Math.max(MIN, window.innerWidth - other - MIN_CANVAS - 10);
+      split.classList.add('drag'); document.body.classList.add('resizing');
+      const mv = ev => { panel.style.width = Math.round(Math.min(max, Math.max(MIN, w0 + sign * (ev.clientX - x0)))) + 'px'; resize(); };
+      const up = () => {
+        window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+        split.classList.remove('drag'); document.body.classList.remove('resizing');
+        saved[panelId] = parseInt(panel.style.width, 10); save();
+      };
+      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    });
+    split.addEventListener('dblclick', () => { panel.style.width = ''; delete saved[panelId]; save(); resize(); });
+  }
+}
+updateVariantControls();
+resize();
+renderList();

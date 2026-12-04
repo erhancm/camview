@@ -1,0 +1,24 @@
+services:
+  camview:
+    build: .
+    image: camview:latest
+    container_name: camview
+    ports:
+      - "8090:8080"
+    # The container has no writable filesystem at all: the app is baked into the
+    # image and every request is a static file read.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

@@ -1,0 +1,47 @@
+name: Deploy
+
+# Static site, so a deploy is: build an image from the pushed commit, replace the
+# container. No host checkout, no bind mounts, no writable paths on Tower.
+#
+# The job runs in a container on the self-hosted runner and inherits the host
+# Docker socket (act_runner leaves `container.docker_host` empty), so `docker`
+# here talks to Tower's daemon.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: deploy-camview
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify host Docker daemon is reachable
+        run: |
+          docker version
+          docker compose version
+
+      - name: Build and replace container
+        run: |
+          set -euo pipefail
+          docker compose up -d --build --remove-orphans
+          docker image prune -f --filter "label=com.docker.compose.project=camview" >/dev/null 2>&1 || true
+
+      - name: Wait for healthy
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' camview 2>/dev/null || echo missing)
+            echo "health: $status"
+            [ "$status" = "healthy" ] && exit 0
+            sleep 2
+          done
+          docker logs --tail 60 camview || true
+          exit 1
