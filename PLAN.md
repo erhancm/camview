@@ -207,12 +207,13 @@ The repo exists (`origin` → `git.erhancm.com/erhan/camview.git`) and the
 workflow `.gitea/workflows/deploy.yml` builds the image and replaces the
 container on every push to `main`.
 
-Gerber support landed through PRs #1 (format support) and #2 (asset
-cache-busting); both merge runs succeeded. The live image was verified both on
-the LAN origin and through Cloudflare. `index.html` references
-`app.js?v=20261204a` / `gerber.js?v=20261204a` because Cloudflare caches JS for
-4 hours; **bump both query values when either JS file changes**, or the public
-site will keep serving the previous build.
+Gerber support landed through PRs #1 (format support), #2 (asset
+cache-busting), #3 (verification notes) and #4 (zip-wrapped `.tgz` ODB++
+regression); all merge runs succeeded. The live image was verified both on the
+LAN origin and through Cloudflare. `index.html` references
+`app.js?v=20261204b` / `gerber.js?v=20261204b` because Cloudflare caches JS
+for 4 hours; **bump both query values when either JS file changes**, or the
+public site will keep serving the previous build.
 
 ### B. Operations
 
