@@ -38,8 +38,12 @@ component/pin metadata in the Parts panel. See [`PLAN.md`](PLAN.md) and
 
 ## Privacy and security
 
+The open designs are kept **in this browser** (IndexedDB for the files,
+localStorage for zoom, side and layer colors/visibility), so a reload brings
+the session back. **Close all** forgets them; so does clearing site data.
+
 Files are read with the browser's File API and parsed in the page. **Nothing is
-uploaded.** The server is a read-only static file server: no backend, no upload
+uploaded.** The session copy described above stays on your machine. The server is a read-only static file server: no backend, no upload
 endpoint, no database, no sessions, no cookies, and no third-party requests
 (the CSP sets `connect-src 'none'`).
 
