@@ -27,7 +27,7 @@ the container:
 docker compose up -d --build
 ```
 
-Live on the LAN at `http://<lan-host>:8090`.
+Live at <https://camview.erhancm.com> (public, no login) and `http://<lan-host>:8090` on the LAN.
 
 ## Local development
 

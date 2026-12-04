@@ -1,3 +1,8 @@
+# Fixed project name: the deploy workflow runs compose from a different checkout
+# directory on every build, and without this each run would create a new project
+# and collide on the container name.
+name: camview
+
 services:
   camview:
     build: .
