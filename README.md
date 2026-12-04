@@ -3,7 +3,7 @@
 # CAMView
 
 **Open PCB fabrication files in your browser.**<br>
-Gerber, drill files, ODB++ and PADS. No install, no account, no upload.
+Gerber, drill files, ODB++ and PADS ASCII layouts. No install, no account, no upload.
 
 [**Open CAMView**](https://camview.erhancm.com) &nbsp;·&nbsp; [Run it yourself](#run-it-yourself) &nbsp;·&nbsp; [What it opens](#what-it-opens)
 
@@ -76,8 +76,8 @@ red.
 
 <p align="center"><img src="docs/img/compare.png" alt="Two versions of a board overlaid, with the removed traces in red" width="640"></p>
 
-It works across formats too. Put a PADS layout next to the ODB++ that was
-exported from it and you see exactly what the fab will build.
+It works across formats too. Put a PADS ASCII layout next to the ODB++ that
+was exported from the same design and you see exactly what the fab will build.
 
 ### And a few more things
 
@@ -96,7 +96,7 @@ exported from it and you see exactly what the fab will build.
 | **Drill files** | Excellon, including slots and routed holes. |
 | **Gerber job files** | `.gbrjob`, used to tell the layers apart. |
 | **ODB++** | As an archive (`.tgz`, `.zip`) or an unpacked folder. |
-| **PADS** | ASCII layouts (`.asc`), optionally with the schematic netlist. |
+| **PADS ASCII** | The plain-text `.asc` layout export from PADS Layout. Add the matching netlist `.asc` from the schematic and CAMView cross-checks the two. |
 
 If a file uses something CAMView can't draw correctly yet, it tells you
 instead of showing you a wrong picture. The current list is under
