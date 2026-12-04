@@ -1509,6 +1509,7 @@ function updateVariantControls() {
   }
   const compared = !!variants.comparison.model;
   $('btnCompare').disabled = !variants.primary.model;
+  $('btnCloseAll').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   $('activeVariant').value = activeVariant;
@@ -1520,6 +1521,8 @@ function updateVariantControls() {
 function loadLayoutText(text, name, target = 'primary') {
   const t0 = performance.now();
   installModel(buildModel(parseLayout(text)), name, target, t0);
+  variants[target].source = { kind: 'pads', name, text };
+  saveSession();
 }
 // Per-layer display state, used to keep the user's colors/visibility when an
 // additive Gerber drop rebuilds the design. Keys are lower-cased because a
@@ -1530,6 +1533,15 @@ function modelStyleConfig(model) {
   for (const l of Object.values(model.layers))
     layers[String(layerKey(l)).toLowerCase()] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
   return layers;
+}
+function applyStyleConfig(model, keep) {
+  for (const l of Object.values(model.layers)) {
+    const s = keep[String(layerKey(l)).toLowerCase()];
+    if (!s) continue;
+    l.vis = s.vis;
+    if (s.color) l.color = s.color;
+    if (s.oc && l.oc) Object.assign(l.oc, s.oc);
+  }
 }
 // Shows a built design model (PADS layout, ODB++ job or Gerber set) as the
 // primary or comparison design. opts.preserveView keeps the current zoom/pan;
@@ -1549,16 +1561,7 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   for (const l of Object.values(model.layers)) applyDefaultStyle(l, model);
   const saved = loadSavedColors(target);
   if (saved) applyColorConfig(saved, model, target === 'primary');
-  if (opts.keepStyling && previous) {
-    const keep = modelStyleConfig(previous);
-    for (const l of Object.values(model.layers)) {
-      const s = keep[String(layerKey(l)).toLowerCase()];
-      if (!s) continue;
-      l.vis = s.vis;
-      if (s.color) l.color = s.color;
-      if (s.oc) Object.assign(l.oc, s.oc);
-    }
-  }
+  if (opts.keepStyling && previous) applyStyleConfig(model, modelStyleConfig(previous));
   const v = variants[target];
   v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = null;
   invalidateTestpointReport();
@@ -1571,6 +1574,8 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
 function loadSchematicText(text, name, target = 'primary') {
   const v = variants[target];
   v.sch = parseSchematic(text); v.files.sch = name;
+  v.schSource = { name, text };
+  saveSession();
   if (target === activeVariant) {
     SCH = v.sch; computeXref(); renderList();
     if (state.selPart) showPart(state.selPart);
@@ -1664,6 +1669,8 @@ function loadGerberSet(entries, name, target, opts = {}) {
   const model = Gerber.buildDesign(entries);
   installModel(model, name, target, t0, opts);
   variants[target].gerberSources = entries.slice();
+  variants[target].source = { kind: 'gerber', name, entries: entries.slice() };
+  saveSession();
   console.log(`Loaded Gerber ${name}: ${model.items.length} items on ${Object.keys(model.layers).length} layers in ${(performance.now() - t0).toFixed(0)} ms`);
   if (model.warnings.length) {
     for (const w of model.warnings) console.warn(w);
@@ -1682,6 +1689,8 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
       const model = buildOdbDesign(files);
       if (!Object.keys(model.odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
       installModel(model, src.name, target, t0);
+      variants[target].source = { kind: 'odb', name: src.name, files };
+      saveSession();
       for (const w of model.warnings) console.warn(w);
       if (model.warnings.length) alert('ODB++ ' + src.name + ':\n' + model.warnings.join('\n'));
       return true;
@@ -1690,6 +1699,7 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
     const odb = buildOdb(files, model);
     if (!Object.keys(odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
     model.odb = odb; model.odbName = src.name;
+    if (variants[target].source) { variants[target].source.odb = { name: src.name, files }; saveSession(); }
     for (const w of odb.warnings) console.warn(w);
     const ops = Object.values(odb.layers).reduce((n, l) => n + l.ops.length, 0);
     console.log(`Loaded ODB++ ${src.name} (step ${odb.step}): ${ops} copper features on layers ${Object.keys(odb.layers).join(', ')} in ${(performance.now() - t0).toFixed(0)} ms`);
@@ -3194,6 +3204,7 @@ $('btnRemoveComparison').onclick = () => {
   invalidateTestpointReport();
   variants.comparison = { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null };
   variants.primary.visible = true;
+  saveSession();
   if (activeVariant === 'comparison') setActiveVariant('primary');
   else { updateFileNames(); updateVariantControls(); clearSel(); renderList(); }
   requestDraw();
@@ -3317,6 +3328,115 @@ window.addEventListener('resize', resize);
     split.addEventListener('dblclick', () => { panel.style.width = ''; delete saved[panelId]; save(); resize(); });
   }
 }
+
+// ---------- session persistence (this browser only) ----------
+// The files behind each open design are kept in the browser's IndexedDB, and
+// the view (zoom, side, layer colors/visibility) in localStorage, so a reload
+// brings the session back. Nothing leaves the browser. "Close all" forgets it.
+const SESSION_DB = 'camview', SESSION_STORE = 'session', SESSION_KEY = 'designs', SESSION_VIEW_KEY = 'camview.sessionView.v1';
+let restoringSession = false, sessionCleared = false, sessionWrite = Promise.resolve();
+function sessionTx(mode, fn) {
+  return new Promise((ok, ko) => {
+    const open = indexedDB.open(SESSION_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(SESSION_STORE);
+    open.onerror = () => ko(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction(SESSION_STORE, mode), req = fn(tx.objectStore(SESSION_STORE));
+      tx.oncomplete = () => { db.close(); ok(req && req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); ko(tx.error); };
+    };
+  });
+}
+// Called after every change to the loaded files; writes are queued in order.
+function saveSession() {
+  if (restoringSession || sessionCleared || typeof indexedDB === 'undefined') return;
+  const snap = {};
+  for (const [id, v] of Object.entries(variants)) if (v.model && v.source) snap[id] = { source: v.source, sch: v.schSource || null };
+  sessionWrite = sessionWrite
+    .then(() => sessionTx('readwrite', st => snap.primary ? st.put(snap, SESSION_KEY) : st.delete(SESSION_KEY)))
+    .catch(e => console.warn('Could not keep the session in this browser:', e));
+}
+function saveSessionView() {
+  if (sessionCleared) return;
+  try {
+    if (!D) { localStorage.removeItem(SESSION_VIEW_KEY); return; }
+    const layers = {}, visible = {};
+    for (const [id, v] of Object.entries(variants)) if (v.model) { layers[id] = modelStyleConfig(v.model); visible[id] = v.visible; }
+    localStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({
+      active: activeVariant, s: view.s, center: s2w(view.W / 2, view.H / 2), side: view.side, mirrorBottom: state.mirrorBottom,
+      opacity: state.comparisonOpacity, odbMode: state.odbMode, dimFar: state.dimFar, typeVis: state.typeVis, visible, layers
+    }));
+  } catch (e) { console.warn('Could not keep the view in this browser:', e); }
+}
+function applySessionView(vs) {
+  for (const [id, v] of Object.entries(variants)) {
+    if (!v.model) continue;
+    if (vs.visible && id in vs.visible) v.visible = !!vs.visible[id];
+    if (vs.layers && vs.layers[id]) applyStyleConfig(v.model, vs.layers[id]);
+  }
+  if (typeof vs.opacity === 'number') state.comparisonOpacity = vs.opacity;
+  if (vs.odbMode) { state.odbMode = vs.odbMode; $('odbMode').value = vs.odbMode; }
+  if (typeof vs.dimFar === 'boolean') { state.dimFar = vs.dimFar; $('chkDim').checked = vs.dimFar; }
+  if (vs.typeVis && typeof vs.typeVis === 'object') Object.assign(state.typeVis, vs.typeVis);
+  if (typeof vs.mirrorBottom === 'boolean') { state.mirrorBottom = vs.mirrorBottom; $('chkMirror').checked = vs.mirrorBottom; }
+  if (vs.active && vs.active !== activeVariant && variants[vs.active] && variants[vs.active].model) setActiveVariant(vs.active);
+  view.side = vs.side === 'bottom' ? 'bottom' : 'top';
+  view.flip = view.side === 'bottom' && state.mirrorBottom;
+  $('btnFlip').classList.toggle('on', view.side === 'bottom');
+  if (vs.s > 0 && Array.isArray(vs.center) && vs.center.every(Number.isFinite)) {
+    const [cx, cy] = vs.center;
+    view.s = vs.s;
+    view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
+    view.oy = view.H / 2 + cy * view.s;
+    $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
+  } else fit();
+  updateVariantControls(); syncLayerChecks(); requestDraw();
+}
+async function restoreSession() {
+  if (typeof indexedDB === 'undefined') return;
+  let saved = null;
+  try { saved = await sessionTx('readonly', st => st.get(SESSION_KEY)); }
+  catch (e) { console.warn('Could not read the kept session:', e); return; }
+  if (!saved || !saved.primary || variants.primary.model) return; // nothing kept, or the user already opened something
+  $('fileNames').textContent = 'Restoring previous session…';
+  // Warnings were shown when the files were first opened; log them instead of
+  // popping the same dialogs on every reload.
+  const realAlert = window.alert;
+  window.alert = m => console.warn('[restore]', m);
+  restoringSession = true;
+  try {
+    for (const id of ['primary', 'comparison']) {
+      const s = saved[id];
+      if (!s || !s.source || (id === 'comparison' && !variants.primary.model)) continue;
+      try {
+        const src = s.source;
+        if (src.kind === 'gerber') loadGerberSet(src.entries, src.name, id);
+        else if (src.kind === 'odb') await loadOdbFile({ name: src.name, files: src.files }, id, false);
+        else if (src.kind === 'pads') {
+          loadLayoutText(src.text, src.name, id);
+          if (src.odb) await loadOdbFile({ name: src.odb.name, files: src.odb.files }, id, true);
+        }
+        if (s.sch && variants[id].model) loadSchematicText(s.sch.text, s.sch.name, id);
+      } catch (e) { console.error('Could not restore the ' + id + ' design:', e); }
+    }
+  } finally { window.alert = realAlert; restoringSession = false; }
+  updateFileNames();
+  if (!variants.primary.model) return;
+  let vs = null;
+  try { vs = JSON.parse(localStorage.getItem(SESSION_VIEW_KEY) || 'null'); } catch (e) { vs = null; }
+  if (vs) applySessionView(vs);
+}
+$('btnCloseAll').onclick = async () => {
+  if (!confirm('Close all open designs and forget them in this browser?')) return;
+  sessionCleared = true;
+  try { await sessionWrite; await sessionTx('readwrite', st => st.delete(SESSION_KEY)); } catch (e) { console.warn(e); }
+  try { localStorage.removeItem(SESSION_VIEW_KEY); } catch (e) { /* storage unavailable */ }
+  location.reload();
+};
+window.addEventListener('pagehide', saveSessionView);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSessionView(); });
+
 updateVariantControls();
 resize();
 renderList();
+restoreSession();
