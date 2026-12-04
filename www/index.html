@@ -5,7 +5,7 @@
 <title>CAMView — PCB fabrication data viewer</title>
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="assets/styles.css?v=20261205d">
+<link rel="stylesheet" href="assets/styles.css?v=20261205e">
 </head>
 <body>
 <div id="toolbar">
@@ -130,6 +130,18 @@
     </div>
   </div>
 </div>
+<dialog id="loadDialog" aria-labelledby="loadTitle">
+  <form method="dialog">
+    <h2 id="loadTitle">Open another design</h2>
+    <p><b id="loadNew"></b> is being opened while <b id="loadCurrent"></b> is on screen.</p>
+    <div class="loadChoices">
+      <button value="compare" id="loadCompare">Compare against the open design</button>
+      <button value="replace" id="loadReplace">Open it instead</button>
+      <button value="add" id="loadAdd" title="Add these layers to the open Gerber design; files with the same name update their layer">Add layers to the open design</button>
+      <button value="" id="loadCancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="tpDialog" aria-labelledby="tpTitle">
   <header><h2 id="tpTitle">Testpoint comparison</h2><button id="tpClose" aria-label="Close testpoint comparison">Close</button></header>
   <div id="tpSources">
@@ -152,6 +164,6 @@
 <script src="gerber.js?v=20261204e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
-<script src="app.js?v=20261205d"></script>
+<script src="app.js?v=20261205f"></script>
 </body>
 </html>

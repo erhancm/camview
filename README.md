@@ -25,10 +25,14 @@ rendered on the drill layer. CAM350/P-CAD drill output is accepted as well
 polarity (LPC) is composited in paint order, so plane clearances and thermal
 cut-outs are visible.
 
-Dropping more Gerber layers or drills onto the open board **adds** them to it:
-a file with the same name updates that layer, the zoom/pan and layer
-colors/visibility stay put, and re-dropping the whole folder does not duplicate
-it. **Import design…** starts a new design instead.
+Opening a design (dropped or through **Import design…**) while another is on
+screen asks whether to **open it instead** (which also closes any comparison
+design) or **compare it against** the open one. The exception is a few loose Gerber layers or drills (one or two files,
+no job file) dropped or imported onto an open Gerber board: those are simply
+**added** to it. For a whole Gerber set (a folder, an archive, three or more
+files, or a `.gbrjob`) the question also offers **Add layers to the open
+design**; a file with the same name updates that layer, the zoom/pan and layer
+colors/visibility stay put, so re-adding the whole folder does not duplicate it.
 
 Not yet supported (reported as a warning, never silently mis-scaled):
 step-and-repeat (`%SR`), image transforms (`IR/SF/MI/OF/AS/AB/LM/LR/LS`),
