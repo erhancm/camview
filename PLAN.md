@@ -93,6 +93,8 @@ Gerber was the only missing fabrication format. It is now a first-class input:
 | Traversal path | app fallback (no file leakage) |
 | Gerber tests | 19/19 pass (`node --test test/`: 13 unit + 6 real-corpus) |
 | Gerber real-project imports | Arduino Uno, Bus Pirate, Ucamco X2, Ucamco X3, gerbv hellboard, pcb-tools: all render, 0 uncaught errors |
+| Public Gerber import | Arduino Uno over `https://camview.erhancm.com`: 20,392 items, 2 copper, 0 console errors |
+| Public X3 import | Ucamco StickHub `.zip` over the public URL: 15,312 items, 2 copper, 0 warnings |
 
 ---
 
@@ -203,9 +205,14 @@ screenshot, and fail on console exceptions.
 
 The repo exists (`origin` → `git.erhancm.com/erhan/camview.git`) and the
 workflow `.gitea/workflows/deploy.yml` builds the image and replaces the
-container on every push to `main`. The earlier permission block is gone; the
-remaining work is only to land changes through a branch/PR and verify the
-Actions run and the live site.
+container on every push to `main`.
+
+Gerber support landed through PRs #1 (format support) and #2 (asset
+cache-busting); both merge runs succeeded. The live image was verified both on
+the LAN origin and through Cloudflare. `index.html` references
+`app.js?v=20261204a` / `gerber.js?v=20261204a` because Cloudflare caches JS for
+4 hours; **bump both query values when either JS file changes**, or the public
+site will keep serving the previous build.
 
 ### B. Operations
 
