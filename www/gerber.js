@@ -173,10 +173,39 @@
     gbrjob: ['job', ''],
   };
 
+  // P-CAD (and Altium/CAM350 exports of P-CAD boards) name layers with
+  // concatenated words: Soldtop, Silkbot, Pastebot, Plotrout, TopAssyRef,
+  // Layer2, PCB_Manufacturer_Info. The generic rules below expect separators
+  // between words, so match the compact name first.
+  function fromConcatenatedName(low) {
+    const stem = low.replace(/\.[a-z0-9]+$/, '');
+    const c = stem.replace(/[^a-z0-9]+/g, '');
+    if (!c) return null;
+    // Side from a KiCad/Eagle-style _b/_t token or from the concatenated word.
+    const side = /(?:^|[-_.])(bottom|bot|b)(?:[-_.]|$)/.test(low) ? 'bottom'
+      : /(?:^|[-_.])(top|t)(?:[-_.]|$)/.test(low) ? 'top'
+      : /bottom|bot/.test(c) ? 'bottom' : /top/.test(c) ? 'top' : '';
+    if (/soldermask|solder(?:top|bot|bottom)|sold(?:top|bot|bottom)/.test(c)) return { kind: 'mask', side: side || 'top' };
+    if (/silkscreen|silk|legend|overlay/.test(c)) return { kind: 'silk', side: side || 'top' };
+    if (/paste|stencil/.test(c)) return { kind: 'paste', side: side || 'top' };
+    if (/assy|assembly|assref/.test(c)) return { kind: 'assembly', side };
+    if (/manufacturer|fabrication|fabdoc|drawing|dimension|titleblock/.test(c)) return { kind: 'other', side: '' };
+    if (/plotrout|boardrout|outline$|rout$/.test(c)) return { kind: 'outline', side: '' };
+    const lyr = /^l(?:ayer)?(\d{1,2})$/.exec(c);
+    if (lyr) return { kind: 'copper', side: 'inner', order: +lyr[1] || 1 };
+    if (/^(top|upper|bottom|lower|bot)$/.test(c)) {
+      const sd = /^(top|upper)$/.test(c) ? 'top' : 'bottom';
+      return { kind: 'copper', side: sd, order: sd === 'top' ? 0 : 1e6 };
+    }
+    return null;
+  }
+
   function layerFromFilename(name) {
     const base = String(name || '').split('/').pop();
     const low = base.toLowerCase().replace(/\s+/g, '_');
     const ext = (low.match(/\.([a-z0-9]+)$/) || [])[1] || '';
+    const concat = fromConcatenatedName(low);
+    if (concat) return concat;
     // KiCad / generic descriptive names win over the bare ".gbr" extension
     const cu = /(?:^|[-_.])(f_cu|top_cu)(?:[-_.]|$)/i.exec(low);
     if (cu) return { kind: 'copper', side: 'top', order: 0 };
@@ -207,7 +236,7 @@
       return { kind: 'copper', side, order: side === 'bottom' ? 1e6 : side === 'top' ? 0 : 500 };
     }
     if (/(?:^|[-_.])(top|upper)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'top', order: 0 };
-    if (/(?:^|[-_.])(bottom|lower)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'bottom', order: 1e6 };
+    if (/(?:^|[-_.])(bottom|lower|bot)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'bottom', order: 1e6 };
     if (EXT[ext]) {
       const [kind, side] = EXT[ext];
       if (kind === 'copper') return { kind, side, order: side === 'top' ? 0 : 1e6 };
@@ -249,6 +278,9 @@
     // A FileFunction of "Other" is not useful; fall back to the filename.
     if ((!info || /^other/i.test(fn)) && fromName) info = fromName;
     if (!info) info = { kind: 'other', side: '' };
+    // Documentation layers have no role of their own: keep the filename so the
+    // Display Colors list says "PCB_Manufacturer_Info", not ten times "Other".
+    if (info.kind === 'other' && !info.name) info.name = String(name || '').split('/').pop().replace(/\.[^.]+$/, '');
     if (info.kind === 'drill' && info.plated === undefined) info.plated = !/npth|non.?plated/i.test(name);
     if (info.kind === 'copper') {
       if (info.order === undefined) info.order = fromName && fromName.order !== undefined ? fromName.order : (info.side === 'top' ? 0 : info.side === 'bottom' ? 1e6 : 500);
@@ -570,8 +602,32 @@
           } else if (/^OF/.test(b)) {
             const m = /^OFA([+-]?[0-9.]+)B([+-]?[0-9.]+)/.exec(b);
             if (m && (Math.abs(+m[1]) > EPS || Math.abs(+m[2]) > EPS)) warn('Image offset OF' + m[1] + 'B' + m[2] + ' is not applied.');
-          } else if (/^(IR|SF|MI|AS|AB|LM|LR|LS)/.test(b)) {
-            warn(b.slice(0, 2) + ' image/block command is not supported; ignored.');
+          } else if (/^SF/.test(b)) {
+            // SF A1B1 is the default and a no-op; only a real scale matters.
+            const m = /^SFA([+-]?[0-9.]+)(?:B([+-]?[0-9.]+))?/.exec(b);
+            const a = m ? +m[1] : 1, bb = m && m[2] !== undefined ? +m[2] : a;
+            if (Math.abs(a - 1) > EPS || Math.abs(bb - 1) > EPS) warn('Image scale SF' + (m ? m[1] + 'B' + bb : '') + ' is not applied.');
+          } else if (/^MI/.test(b)) {
+            // MI A0B0 means no mirror. Many CAM tools still emit it.
+            const m = /^MIA([01]?)B?([01]?)/.exec(b);
+            const a = m && m[1] === '1' ? 1 : 0, bb = m && m[2] === '1' ? 1 : 0;
+            if (a || bb) warn('Image mirror MI' + b.slice(2) + ' is not applied.');
+          } else if (/^IR/.test(b)) {
+            const m = /^IR([+-]?[0-9.]+)/.exec(b);
+            if (m && Math.abs(+m[1]) > EPS) warn('Image rotation IR' + m[1] + ' is not applied.');
+          } else if (/^AS/.test(b)) {
+            const m = /^ASA([01])B([01])/.exec(b);
+            if (m && (+m[1] || +m[2])) warn('Axis select AS' + b.slice(2) + ' is not applied.');
+          } else if (/^AB/.test(b)) {
+            warn('Area block (AB) is not supported; ignored.');
+          } else if (/^LM/.test(b)) {
+            if (!/^LMN$/.test(b)) warn('Layer mirror LM' + b.slice(2) + ' is not applied.');
+          } else if (/^LR/.test(b)) {
+            const m = /^LR([+-]?[0-9.]+)/.exec(b);
+            if (m && Math.abs(+m[1]) > EPS) warn('Layer rotation LR' + m[1] + ' is not applied.');
+          } else if (/^LS/.test(b)) {
+            const m = /^LS([+-]?[0-9.]+)/.exec(b);
+            if (m && Math.abs(+m[1] - 1) > EPS) warn('Layer scale LS' + m[1] + ' is not applied.');
           } else if (/^AM/.test(b)) {
             // handled above, but be tolerant of a malformed block
           } else {
@@ -877,7 +933,7 @@
         parsed.push({ name: f.name, kind: info.kind, info, items: g.items, attrs: g.attrs, warnings: g.warnings });
       } else if (kind === 'other') {
         // Non-image files in a fab package (IPC-2581, readme, PDF) are ignored.
-        if (/\.(gbr|ger|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(f.name || '')) warn(f.name + ': not recognised as Gerber or Excellon.');
+        if (/\.(gbr|ger|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d|pho|art|gdo|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(f.name || '')) warn(f.name + ': not recognised as Gerber or Excellon.');
       }
     }
 
@@ -930,7 +986,7 @@
         const type = f.kind === 'mask' ? 'SOLDER_MASK' : f.kind === 'silk' ? 'SILK_SCREEN' : f.kind === 'paste' ? 'PASTE_MASK' : f.kind === 'assembly' ? 'ASSEMBLY' : f.kind === 'component' ? 'COMPONENT' : 'DOCUMENT';
         const side = f.info.side || (/(^|\/)[^/]*b(ot|ottom)?[-_.]/.test(f.name.toLowerCase()) ? 'bottom' : 'top');
         const num = 101 + Object.keys(layers).filter(n => +n >= 101).length;
-        addLayer({ num, name: friendlyName({ kind: f.kind, side }, ''), type, side, copper: false });
+        addLayer({ num, name: friendlyName(Object.assign({}, f.info, { kind: f.kind, side }), ''), type, side, copper: false });
         for (const it of f.items) { if (it.cls === 'trace' || it.cls === 'pad' || it.cls === 'via' || it.cls === 'copper') it.cls = 'line'; emit(it, num); }
       }
     }

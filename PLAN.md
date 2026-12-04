@@ -67,16 +67,22 @@ Gerber was the only missing fabrication format. It is now a first-class input:
     `;FORMAT`, decimal and suppressed-zero coordinates, `G81`/`G85` slots,
     `M15`/`M16` routed slots, plated/non-plated files.
   - One unknown command warns and is skipped; it never aborts the image.
-- **Loader** (`app.js`): a dropped `.zip`/`.tgz`/`.tar` or a multi-file
-  selection is assembled into one design. The loader sniffs contents instead
-  of trusting extensions, distinguishes ODB++ (`matrix/matrix`) from a Gerber
-  package, and still supports PADS ASCII and ODB++ unchanged. Dropped folders
-  are read generically.
+- **Loader** (`app.js`): a dropped `.zip`/`.tgz`/`.tar`, a dropped folder, or
+  a multi-file selection is assembled into one design. The loader sniffs
+  contents instead of trusting extensions, distinguishes ODB++ (`matrix/matrix`)
+  from a Gerber package, and still supports PADS ASCII and ODB++ unchanged.
+  Extension allowlists include P-CAD/CAM350 `.pho`, `.art` and `.gdo` so a
+  whole exported folder or archive is picked up, not just hand-picked files.
 - **Layer typing** in priority order: X2 `TF.FileFunction` → `.gbrjob`
-  `FilesAttributes` → filename conventions (Protel `.gtl/.gbl/...`, KiCad
-  `F_Cu`/`B_Cu`/`In1_Cu`/`Edge_Cuts`, Eagle `.cmp/.sol/.plc/.pls/.stc/.sts/
-  .drd`, gEDA `front`/`back`/`groupN`) → content sniffing. A lone anonymous
-  `.gbr` is shown as top copper instead of being hidden.
+  `FilesAttributes` → filename conventions (Protel `.gtl/.gbl/...`, P-CAD/
+  CAM350 `Top`/`Bottom`/`LayerN`/`Soldtop`/`Silkbot`/`Pastebot`/`Plotrout`/
+  `TopAssyRef`/`PCB_Manufacturer_Info`, KiCad `F_Cu`/`B_Cu`/`In1_Cu`/
+  `Edge_Cuts`, Eagle `.cmp/.sol/.plc/.pls/.stc/.sts/.drd`, gEDA `front`/
+  `back`/`groupN`) → content sniffing. A lone anonymous `.gbr` is shown as top
+  copper instead of being hidden.
+- **No-op image commands** such as `%SFA1.0B1.0*%` and `%MIA0B0*%` (emitted by
+  CAM350 on every layer) are accepted silently; only a transform that would
+  change the image is warned about.
 - **Renderer** (`app.js`): clear-polarity (LPC) objects are composited with
   `destination-out` in Gerber paint order, so plane clearances and thermal
   cut-outs look like fabrication data rather than painted-over copper.
@@ -91,7 +97,7 @@ Gerber was the only missing fabrication format. It is now a first-class input:
 | `POST /` | 403 |
 | `GET /.git/config` | 403 |
 | Traversal path | app fallback (no file leakage) |
-| Gerber tests | 19/19 pass (`node --test test/`: 13 unit + 6 real-corpus) |
+| Gerber tests | 22/22 pass (`node --test test/`: 16 unit + 6 real-corpus) |
 | Gerber real-project imports | Arduino Uno, Bus Pirate, Ucamco X2, Ucamco X3, gerbv hellboard, pcb-tools: all render, 0 uncaught errors |
 | Public Gerber import | Arduino Uno over `https://camview.erhancm.com`: 20,392 items, 2 copper, 0 console errors |
 | Public X3 import | Ucamco StickHub `.zip` over the public URL: 15,312 items, 2 copper, 0 warnings |
@@ -165,6 +171,10 @@ in [`docs/gerber.md`](docs/gerber.md). The numbers are the parser's output.
 | gerbv hellboard | gEDA/PCB RS-274X, 4-layer + Excellon, 6 files | 10,118 items, 4 copper, 360 drills; 101.6 mm square |
 | pcb-tools board | Altium-style Protel X1 + Excellon, 8 files | 12,232 items, 2 copper, drills, 8 layers |
 
+A large P-CAD/CAM350 `.pho` set and a CAM350 drill export, which are not
+part of the public corpus, also import with 0 warnings. They are not
+committed.
+
 Headless Chromium screenshots (local, not committed):
 `.testdata/shots/{arduino,buspirate,ucamco1,stickhub,hellboard,pcbtools}.png`.
 
@@ -211,7 +221,7 @@ Gerber support landed through PRs #1 (format support), #2 (asset
 cache-busting), #3 (verification notes) and #4 (zip-wrapped `.tgz` ODB++
 regression); all merge runs succeeded. The live image was verified both on the
 LAN origin and through Cloudflare. `index.html` references
-`app.js?v=20261204b` / `gerber.js?v=20261204b` because Cloudflare caches JS
+`app.js?v=20261204d` / `gerber.js?v=20261204d` because Cloudflare caches JS
 for 4 hours; **bump both query values when either JS file changes**, or the
 public site will keep serving the previous build.
 

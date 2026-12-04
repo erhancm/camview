@@ -1577,7 +1577,7 @@ async function readImportFolder(dir) {
       for (const e of batch) if (e.isDirectory) await walk(e); else entries.push(e);
   };
   await walk(dir);
-  const wanted = /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|gbrjob|drl|drd|xln|exc|nc|ncd|tap|npt|asc|txt)$/i;
+  const wanted = /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|pho|art|gdo|gbrjob|drl|drd|xln|exc|nc|ncd|tap|npt|asc|txt)$/i;
   const odbPath = /(^|\/)matrix\/matrix$|\/steps\/[^/]+\/(profile|eda\/data|layers\/[^/]+\/components)$|\/features(\.z)?$/;
   for (const e of entries) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
@@ -1598,7 +1598,7 @@ async function readArchiveText(buf) {
     const files = await unzip(buf), names = [...files.keys()];
     // Backwards compatibility: some ODB++ exports are a .zip wrapping a .tgz.
     const hasMatrix = names.some(p => p.endsWith('matrix/matrix'));
-    const hasGerber = names.some(p => /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(p));
+    const hasGerber = names.some(p => /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|pho|art|gdo|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(p));
     if (!hasMatrix && !hasGerber) {
       const inner = names.find(p => /\.(tgz|tar\.gz|tar)$/.test(p));
       if (inner) {
@@ -1615,8 +1615,10 @@ async function readArchiveText(buf) {
 }
 function gerberSetLabel(entries) {
   if (entries.length === 1) return entries[0].name;
-  const stem = String(entries[0].name).replace(/\.[^.]+$/, '');
-  return stem + ' + ' + (entries.length - 1) + ' files';
+  const dirs = new Set(entries.map(e => String(e.name).replace(/[^/\\]*$/, '')));
+  const dir = [...dirs][0].replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  if (dirs.size === 1 && dir) return dir + ' (' + entries.length + ' files)';
+  return 'Gerber set (' + entries.length + ' files)';
 }
 function loadGerberSet(entries, name, target) {
   const t0 = performance.now();
@@ -1680,8 +1682,13 @@ async function openFiles(files, target = 'primary') {
   }
   let map = null, sourceName = '';
   try {
-    if (folders.length) { map = await readImportFolder(folders[0]); sourceName = folders[0].name; }
-    else if (archives.length) { map = await readArchiveText(await archives[0].arrayBuffer()); sourceName = archives[0].name; }
+    if (folders.length) {
+      // The drop handler already read the directory into a Map; a folder File
+      // (or a test double) is read here instead.
+      const folder = folders[0];
+      map = folder.files instanceof Map ? folder.files : await readImportFolder(folder);
+      sourceName = folder.name;
+    } else if (archives.length) { map = await readArchiveText(await archives[0].arrayBuffer()); sourceName = archives[0].name; }
   } catch (e) { console.error(e); alert('Failed to read ' + (sourceName || (folders[0] && folders[0].name) || (archives[0] && archives[0].name) || 'archive') + ':\n' + e.message); return; }
 
   const layouts = list.filter(f => isLayout(f.text));
