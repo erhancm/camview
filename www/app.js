@@ -2017,7 +2017,8 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
 // job on its own is one design; a PADS layout plus its ODB++ export overlays
 // the exported copper on the layout.
 // opts.replace = false adds a Gerber/drill drop to the design already on screen
-// instead of replacing it; the Import buttons pass replace = true.
+// instead of replacing it. opts.ask (the Import button and drops) asks first
+// whether a new design replaces the open one or is compared against it.
 async function openFiles(files, target = 'primary', opts = {}) {
   if (!files.length) return;
   if (typeof Gerber === 'undefined') { alert('Gerber parser failed to load.'); return; }
@@ -2052,6 +2053,31 @@ async function openFiles(files, target = 'primary', opts = {}) {
   if ((archiveGerber || gerberFiles.length) && (archiveOdb || layouts.length)) {
     alert('Choose either Gerber files or PADS ASCII layouts, not both at once.');
     return;
+  }
+
+  // A new design while one is open: ask whether it replaces it or is compared against it.
+  // A few loose Gerber/drill layers dropped onto a Gerber design are simply added to it.
+  if (opts.ask && target === 'primary' && variants.primary.model) {
+    const isGerber = archiveGerber || gerberFiles.length > 0;
+    const schematicOnly = !isGerber && !archiveOdb && !layouts.length;
+    const gerberSet = isGerber && (archiveGerber || folders.length > 0 || gerberFiles.length >= 3 || gerberFiles.some(f => Gerber.isJob(f.name, f.text)));
+    const onGerber = !!(variants.primary.model.gerberDesign && Array.isArray(variants.primary.gerberSources));
+    if (isGerber && !gerberSet && onGerber) opts = { ...opts, replace: false };
+    else if (!schematicOnly && layouts.length < 2) {
+      const newName = sourceName || (list.length === 1 ? list[0].name : list.length + ' files');
+      const choice = await askLoadMode(newName, isGerber && onGerber);
+      if (!choice) return;
+      if (choice === 'compare') { target = 'comparison'; opts = { ...opts, replace: true }; }
+      else if (choice === 'add') opts = { ...opts, replace: false };
+      else {
+        // Open it instead: the new design stands alone, so the old comparison goes,
+        // but only once the new design has actually loaded.
+        const before = variants.primary.model;
+        await openFiles(files, 'primary', { ...opts, ask: false, replace: true });
+        if (variants.primary.model !== before && variants.comparison.model) removeComparison();
+        return;
+      }
+    }
   }
 
   // ---- Gerber package: one design made of all layers/drills in the selection
@@ -2109,6 +2135,22 @@ async function openFiles(files, target = 'primary', opts = {}) {
     } catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
   }
   if (archiveOdb && layouts.length) await loadOdbFile({ name: sourceName, files: map }, target, true);
+}
+// Ask what a newly opened design is for while one is already on screen.
+// Resolves 'replace', 'compare', 'add' (Gerber sets onto a Gerber design) or null (cancelled).
+function askLoadMode(newName, canAdd) {
+  const dlg = $('loadDialog');
+  const compared = !!variants.comparison.model;
+  $('loadNew').textContent = newName;
+  $('loadCurrent').textContent = variants.primary.files.layout || 'the open design';
+  $('loadCompare').textContent = compared ? 'Replace the comparison design' : 'Compare against the open design';
+  $('loadAdd').hidden = !canAdd;
+  return new Promise(resolve => {
+    dlg.returnValue = '';
+    dlg.onclose = () => { dlg.onclose = null; resolve(['replace', 'compare', 'add'].includes(dlg.returnValue) ? dlg.returnValue : null); };
+    dlg.showModal();
+    $('loadCompare').focus();
+  });
 }
 const isLayout = t => /^\*PARTDECAL\*|^\*ROUTE\*|^\*LINES\*/m.test(t);
 
@@ -3508,7 +3550,7 @@ $('measKeep').onchange = e => { meas.keep = e.target.checked; };
 $('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); updateMeasStatus(); requestDraw(); };
 $('measClear').onclick = clearMeasurements;
 $('btnOpen').onclick = () => $('file').click();
-$('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'primary', { replace: true }); };
+$('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'primary', { replace: true, ask: true }); };
 $('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); };
 $('btnCompare').onclick = () => $('comparisonFile').click();
 $('comparisonFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'comparison', { replace: true }); };
@@ -3517,7 +3559,7 @@ for (const id of ['primary', 'comparison']) {
   $(id === 'primary' ? 'showPrimary' : 'showComparison').onchange = e => { variants[id].visible = e.target.checked; updateVariantControls(); requestDraw(); };
 }
 $('comparisonOpacity').oninput = e => { state.comparisonOpacity = +e.target.value / 100; updateVariantControls(); requestDraw(); };
-$('btnRemoveComparison').onclick = () => {
+function removeComparison() {
   invalidateTestpointReport();
   variants.comparison = { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null };
   variants.primary.visible = true;
@@ -3525,7 +3567,8 @@ $('btnRemoveComparison').onclick = () => {
   if (activeVariant === 'comparison') setActiveVariant('primary');
   else { updateFileNames(); updateVariantControls(); clearSel(); renderList(); }
   requestDraw();
-};
+}
+$('btnRemoveComparison').onclick = removeComparison;
 $('btnFit').onclick = () => fit();
 $('btnTop').onclick = () => setSide('top');
 $('btnBottom').onclick = () => setSide('bottom');
@@ -3616,7 +3659,7 @@ window.addEventListener('drop', async e => {
     try { jobs.push({ name: d.name, files: await readImportFolder(d) }); }
     catch (err) { console.error(err); alert('Failed to read folder ' + d.name + ':\n' + err.message); return; }
   }
-  await openFiles([...files, ...jobs], 'primary', { replace: false });
+  await openFiles([...files, ...jobs], 'primary', { replace: false, ask: true });
 });
 
 window.addEventListener('resize', resize);

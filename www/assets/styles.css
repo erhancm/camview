@@ -163,3 +163,11 @@
 
 /* a Gerber set is being parsed in the background */
 body.loading, body.loading * { cursor: progress !important; }
+  #loadDialog { width: min(520px, 92vw); background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 16px; }
+  #loadDialog::backdrop { background: #0009; }
+  #loadDialog h2 { margin: 0 0 8px; font-size: 18px; }
+  #loadDialog p { line-height: 1.5; margin: 0 0 14px; overflow-wrap: anywhere; }
+  #loadDialog .loadChoices { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  #loadDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 9px; font: inherit; border-radius: 3px; cursor: pointer; }
+  #loadDialog button:hover { background: #505050; }
+  #loadDialog #loadCompare { background: #0e639c; border-color: #1177bb; color: #fff; }
