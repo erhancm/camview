@@ -3,8 +3,9 @@
 Browser-based viewer for PCB fabrication and layout data. Open a file, get a
 board.
 
-- **Gerber** layer sets: RS-274X/X1, Gerber X2/X3, `.gbrjob`, and Excellon
-  drills. Select all layers at once, or a `.zip`/`.tgz` of them.
+- **Gerber** layer sets: RS-274X/X1, Gerber X2/X3, `.gbrjob`, Excellon
+  drills, and P-CAD/CAM350 exports (`.pho`, `.art`, `.gdo`). Select all layers
+  at once, or a `.zip`/`.tgz` of them.
 - **PADS ASCII** layouts (`.asc`, optionally with the schematic/netlist `.asc`)
 - **ODB++** archives (`tgz`/`tar`/`zip`) or extracted folders
 - Two designs can be overlaid for comparison; a PADS layout plus its ODB++
@@ -15,9 +16,12 @@ board.
 
 A Gerber drop is assembled into one design. Layer roles come from X2
 `TF.FileFunction`, then `.gbrjob` `FilesAttributes`, then filename conventions
-(Protel, KiCad, Eagle, gEDA), then content. Drill hits, G85 slots and routed
-slots are rendered on the drill layer. Clear polarity (LPC) is composited in
-paint order, so plane clearances and thermal cut-outs are visible.
+(Protel, KiCad, Eagle, gEDA, P-CAD/CAM350), then content. P-CAD concatenated
+names such as `Soldtop`, `Silkbot`, `Pastebot`, `Plotrout`, `TopAssyRef` and
+`Layer2` map to their real roles, including inner copper; the whole set may be
+dropped as a folder or an archive. Drill hits, G85 slots and routed slots are
+rendered on the drill layer. Clear polarity (LPC) is composited in paint order,
+so plane clearances and thermal cut-outs are visible.
 
 Not yet supported (reported as a warning, never silently mis-scaled):
 step-and-repeat (`%SR`), image transforms (`IR/SF/MI/OF/AS/AB/LM/LR/LS`),

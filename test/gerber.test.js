@@ -226,3 +226,67 @@ test('shows a lone, anonymous .gbr as copper', () => {
   assert.equal(M.maxLayer, 1);
   assert.equal(M.layers[1].side, 'top');
 });
+
+test('classifies P-CAD / CAM350 concatenated layer names', () => {
+  const kind = (name) => G.classifyFile(name, null, null);
+  assert.deepEqual([kind('Soldtop.pho').kind, kind('Soldtop.pho').side], ['mask', 'top']);
+  assert.deepEqual([kind('Soldbot.pho').kind, kind('Soldbot.pho').side], ['mask', 'bottom']);
+  assert.deepEqual([kind('Silktop.pho').kind, kind('Silktop.pho').side], ['silk', 'top']);
+  assert.deepEqual([kind('Pastebot.pho').kind, kind('Pastebot.pho').side], ['paste', 'bottom']);
+  assert.deepEqual([kind('TopAssyRef.pho').kind, kind('TopAssyRef.pho').side], ['assembly', 'top']);
+  assert.deepEqual([kind('BotAssyRef.pho').kind, kind('BotAssyRef.pho').side], ['assembly', 'bottom']);
+  assert.equal(kind('Plotrout.pho').kind, 'outline');
+  assert.deepEqual([kind('Layer2.pho').kind, kind('Layer2.pho').order], ['copper', 2]);
+  assert.deepEqual([kind('Top.pho').kind, kind('Top.pho').side], ['copper', 'top']);
+  assert.deepEqual([kind('Bottom.pho').kind, kind('Bottom.pho').side], ['copper', 'bottom']);
+  assert.equal(kind('PCB_Manufacturer_Info.pho').kind, 'other');
+  assert.deepEqual([kind('b_paste.gbr').kind, kind('b_paste.gbr').side], ['paste', 'bottom']);
+  assert.deepEqual([kind('b_silkscreen.gbr').kind, kind('b_silkscreen.gbr').side], ['silk', 'bottom']);
+  assert.deepEqual([kind('f_mask.gbr').kind, kind('f_mask.gbr').side], ['mask', 'top']);
+  assert.equal(kind('PCB_Manufacturer_Info.pho').name, 'PCB_Manufacturer_Info');
+});
+
+test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () => {
+  const flash = (x) => [
+    '%FSLAX33Y33*%', '%MOMM*%', '%SFA1.000B1.000*%', '%MIA0B0*%',
+    '%ADD10C,0.50000*%', 'D10*', `X${x}Y0D03*`, 'M02*',
+  ].join('\n');
+  const outline = [
+    '%FSLAX33Y33*%', '%MOMM*%', '%ADD61C,0.00100*%', 'D61*',
+    'X0Y0D02*', 'G01X99000Y0D01*', 'Y142400D01*', 'X0D01*', 'X0Y0D01*', 'M02*',
+  ].join('\n');
+  const M = G.buildDesign([
+    { name: 'Top.pho', text: flash(0) },
+    { name: 'Bottom.pho', text: flash(10000) },
+    { name: 'Layer2.pho', text: flash(5000) },
+    { name: 'Layer3.pho', text: flash(6000) },
+    { name: 'Silktop.pho', text: flash(1000) },
+    { name: 'Soldtop.pho', text: flash(2000) },
+    { name: 'Soldbot.pho', text: flash(3000) },
+    { name: 'Pastebot.pho', text: flash(4000) },
+    { name: 'TopAssyRef.pho', text: flash(7000) },
+    { name: 'BotAssyRef.pho', text: flash(8000) },
+    { name: 'PCB_Manufacturer_Info.pho', text: flash(9000) },
+    { name: 'Plotrout.pho', text: outline },
+  ]);
+  assert.equal(M.maxLayer, 4);
+  const copper = Object.values(M.layers).filter(l => l.copper).sort((a, b) => a.num - b.num);
+  assert.deepEqual(copper.map(l => l.side), ['top', 'inner', 'inner', 'bottom']);
+  assert.deepEqual(copper.map(l => l.name), ['Top copper', 'Inner 1 copper', 'Inner 2 copper', 'Bottom copper']);
+  const types = Object.values(M.layers).map(l => l.type);
+  for (const t of ['SOLDER_MASK', 'SILK_SCREEN', 'PASTE_MASK', 'ASSEMBLY', 'DOCUMENT']) assert.ok(types.includes(t), t);
+  assert.ok(Object.values(M.layers).some(l => l.name === 'PCB_Manufacturer_Info'));
+  assert.ok(M.layers.BOARD && M.items.some(it => it.L === 'BOARD'));
+  assert.equal(M.warnings.length, 0);
+});
+
+test('ignores identity image transforms but warns on real ones', () => {
+  const base = (xf) => [
+    '%FSLAX33Y33*%', '%MOMM*%', ...xf, '%ADD10C,0.5*%', 'D10*', 'X0Y0D03*', 'M02*',
+  ].join('\n');
+  const identity = G.parseGerber(base(['%SFA1.000B1.000*%', '%MIA0B0*%', '%IR0*%', '%IPPOS*%']), 'id.gbr');
+  assert.equal(identity.warnings.length, 0);
+  const scaled = G.parseGerber(base(['%SFA2.000B2.000*%', '%MIA1B0*%']), 'sf.gbr');
+  assert.ok(scaled.warnings.some(w => /Image scale/.test(w)));
+  assert.ok(scaled.warnings.some(w => /Image mirror/.test(w)));
+});
