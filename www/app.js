@@ -1595,7 +1595,19 @@ const gerberEntries = files => [...files].map(([name, text]) => ({ name, text })
 async function readArchiveText(buf) {
   let u8 = new Uint8Array(buf);
   if (u8[0] === 0x50 && u8[1] === 0x4b) {
-    const files = await unzip(buf), dec = new TextDecoder('latin1');
+    const files = await unzip(buf), names = [...files.keys()];
+    // Backwards compatibility: some ODB++ exports are a .zip wrapping a .tgz.
+    const hasMatrix = names.some(p => p.endsWith('matrix/matrix'));
+    const hasGerber = names.some(p => /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(p));
+    if (!hasMatrix && !hasGerber) {
+      const inner = names.find(p => /\.(tgz|tar\.gz|tar)$/.test(p));
+      if (inner) {
+        let innerU8 = files.get(inner);
+        if (/\.(tgz|tar\.gz)$/.test(inner)) innerU8 = await inflate(innerU8, 'gzip');
+        return untar(innerU8.buffer.slice(innerU8.byteOffset, innerU8.byteOffset + innerU8.byteLength));
+      }
+    }
+    const dec = new TextDecoder('latin1');
     return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
   }
   if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await inflate(u8, 'gzip');
