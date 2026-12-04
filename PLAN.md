@@ -218,8 +218,9 @@ workflow `.gitea/workflows/deploy.yml` builds the image and replaces the
 container on every push to `main`.
 
 Gerber support landed through PRs #1 (format support), #2 (asset
-cache-busting), #3 (verification notes) and #4 (zip-wrapped `.tgz` ODB++
-regression); all merge runs succeeded. The live image was verified both on the
+cache-busting), #3 (verification notes), #4 (zip-wrapped `.tgz` ODB++
+regression) and #6 (P-CAD/CAM350 `.pho` layer mapping, folder drops);
+all merge runs succeeded. The live image was verified both on the
 LAN origin and through Cloudflare. `index.html` references
 `app.js?v=20261204d` / `gerber.js?v=20261204d` because Cloudflare caches JS
 for 4 hours; **bump both query values when either JS file changes**, or the
