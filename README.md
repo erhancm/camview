@@ -46,6 +46,11 @@ keepout hatching and dashed pour outlines are still drawn with Canvas2D and
 composited in their layer. Without WebGL2, after a lost GPU context, or with
 `?renderer=2d`, the original Canvas2D renderer is used.
 
+Gerber sets are parsed in a Web Worker (`www/gerber-worker.js`), so the page
+keeps responding while a large set opens; without workers they are parsed on
+the page as before. Clicking, measure hovering and snapping look up the objects
+near the cursor in a grid index built once per design while the page is idle.
+
 ## Privacy and security
 
 The open designs are kept **in this browser** (IndexedDB for the files,
@@ -98,6 +103,7 @@ node --test test/          # parser + real-corpus structural tests
 | `www/index.html` | app shell and UI |
 | `www/app.js` | PADS/ODB++ loaders, model, renderer, UI logic |
 | `www/gerber.js` | Gerber/Excellon/`.gbrjob` parser (DOM-free) |
+| `www/gerber-worker.js` | runs the Gerber parser off the page's thread |
 | `www/glrender.js` | WebGL2 renderer: tessellation (DOM-free, unit-tested) and GPU drawing |
 | `www/vendor/earcut.js` | polygon triangulation (earcut 2.2.4, ISC) |
 | `www/assets/styles.css` | styles |

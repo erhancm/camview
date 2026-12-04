@@ -132,7 +132,9 @@
   //   extra:   it => bool                   items left to the Canvas2D pass (text, hatches, dashes)
   // }
   // Returns { origin, caps: Float32Array, tris: Float32Array, layers, odb } where
-  //   layers[num] = { lpc, runs: [{ neg, c0, cn, t0, tn }], extras: item[] }
+  //   layers[num] = { lpc, runs: [{ neg, c0, cn, t0, tn }], merged, extras: item[] }
+  //   (merged: the runs joined wherever the polarity stays the same, for drawing
+  //   when paint order between strokes and fills cannot show: one colour)
   //   odb[num]    = { hasNeg, runs }
   // A run is drawn as its triangles, then its capsules. Runs keep the paint
   // order: a new one starts when the polarity changes (clear polarity erases)
@@ -168,7 +170,14 @@
       for (const it of list) { if (src.extra(it)) { if (!(lpc && it.t === 'text')) extras.push(it); } else geo.push(it); }
       const runs = order(geo, (it, r) => emitItem(it, r, src.outline(it), ox, oy, typeOf(it.ot)));
       if (!lpc) for (const r of runs) r.neg = false;
-      out.layers[num] = { lpc, runs, extras };
+      // runs are contiguous in caps/tris, so neighbours of one polarity join into one range
+      const merged = [];
+      for (const r of runs) {
+        const m = merged[merged.length - 1];
+        if (m && m.neg === r.neg) { m.cn = r.c0 + r.cn - m.c0; m.tn = r.t0 + r.tn - m.t0; }
+        else merged.push(Object.assign({}, r));
+      }
+      out.layers[num] = { lpc, runs, merged, extras };
     }
     if (src.odb) for (const num of Object.keys(src.odb)) {
       const ops = src.odb[num].ops;

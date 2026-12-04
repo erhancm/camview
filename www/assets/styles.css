@@ -149,3 +149,6 @@
   #tpReport th, #tpReport td { text-align: left; vertical-align: top; border: 1px solid #555; padding: 5px; white-space: pre-line; overflow-wrap: anywhere; }
   #tpReport th { background: #333; }
   #tpMessage { color: #f48771; }
+
+/* a Gerber set is being parsed in the background */
+body.loading, body.loading * { cursor: progress !important; }

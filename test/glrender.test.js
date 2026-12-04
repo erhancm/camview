@@ -107,3 +107,16 @@ test('colour tables follow TYPES order; missing colours stay transparent (hidden
   assert.deepEqual(Array.from(a.subarray(T.trace * 4, T.trace * 4 + 4)), [1, 0, 0, 1]);
   assert.deepEqual(Array.from(a.subarray(T.pad * 4, T.pad * 4 + 4)), [0, 0, 0, 0]);
 });
+
+test('alternating strokes and fills keep ordered runs; merged joins them except across polarity changes', () => {
+  const fill = (x, neg) => ({ t: 'poly', pts: [x, 0, x + 1, 0, x + 1, 1], w: 0, closed: true, fill: true, neg, ot: 'pad' });
+  const line = (x, neg) => ({ t: 'poly', pts: [x, 0, x, 5], w: 0.2, neg, ot: 'trace' });
+  const t = tess({ 1: [line(0), fill(1), line(2), fill(3), line(4)], 2: [line(0), fill(1), line(2, true), fill(3, true), line(4)], 3: [line(9)] });
+  const L = t.layers[1];
+  assert.equal(L.runs.length, 3);
+  assert.deepEqual(L.merged, [{ neg: false, c0: L.runs[0].c0, cn: 3, t0: L.runs[0].t0, tn: 6 }]);
+  assert.deepEqual(caps(t, L.merged[0]), L.runs.flatMap(r => caps(t, r)));
+  const P = t.layers[2];
+  assert.deepEqual(P.merged.map(r => [r.neg, r.cn, r.tn]), [[false, 1, 3], [true, 1, 3], [false, 1, 0]]);
+  assert.equal(t.layers[3].merged[0].c0, P.merged[2].c0 + P.merged[2].cn); // layers stay contiguous and separate
+});
