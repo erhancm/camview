@@ -994,6 +994,9 @@ const mainCtx = ctx;
 // off-screen layer buffer: dimmed items are drawn opaque here, then composited with one alpha so overlapping segment ends don't show
 const lcv = document.createElement('canvas'), lctx = lcv.getContext('2d');
 const ocv = document.createElement('canvas'), octx = ocv.getContext('2d');
+// scratch buffer for layers that contain LPC (clear-polarity) objects: they
+// must be composited with destination-out in Gerber paint order
+const gcv = document.createElement('canvas'), gctx = gcv.getContext('2d');
 // side = which side of the board is in front; flip = mirrored drawing (bottom side seen from below)
 const view = { s: 5, ox: 0, oy: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
 const state = { odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null, measure: false, dimFar: false, mirrorBottom: true, comparisonOpacity: 0.55, typeVis: {}, bg: '#0b0b0f', selColor: '#ffffff' };
@@ -1050,6 +1053,8 @@ function defaultLayerStyle(l, model = D) {
   else if (t === 'ASSEMBLY') { color = l.side === 'bottom' ? '#7f8fbf' : '#b0b0a0'; }
   else if (t === 'SOLDER_MASK') { color = l.side === 'bottom' ? '#209080' : '#20b0a0'; vis = false; }
   else if (t === 'PASTE_MASK') { color = '#a0a040'; vis = false; }
+  else if (t === 'COMPONENT') { color = l.side === 'bottom' ? '#c0a0e0' : '#a0b0e0'; vis = false; }
+  else if (t === 'DOCUMENT') { color = '#909090'; vis = false; }
   else if (t === 'DRILL') { color = '#909090'; vis = false; }
   else { color = PALETTE[Math.abs(+l.num || 0) % PALETTE.length]; vis = !/glue|info|placement|void|testpoint/.test(n); }
   if (model.comparison) {
@@ -1239,6 +1244,30 @@ function drawModel(model, opacity) {
     const list = model.byLayer[l.num];
     const bright = [];
     let used = false;
+    // Gerber clear polarity (LPC) is compositing, not painting: isolate the
+    // layer, erase with destination-out, then composite the result.
+    if (list.some(it => it.neg)) {
+      if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
+      ctx = gctx;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
+      baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const it of list) {
+        const b = it.bb;
+        if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+        if (it.t === 'text') continue;
+        const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
+        if (!c0) continue;
+        ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+        drawItem(it, c0, minW, scale);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx = targetCtx;
+      // octx is composited later with the comparison opacity; main needs the
+      // dim-far alpha here.
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = targetCtx === octx ? 1 : dimA; ctx.drawImage(gcv, 0, 0); ctx.restore();
+      ctx.globalAlpha = 1;
+      continue;
+    }
     if (dimA < 1) {
       ctx = lctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
@@ -1538,9 +1567,9 @@ function updateFileNames() {
   // the copper source choice only applies to a PADS layout with its ODB++ export; an ODB++ design always shows the exported copper
   $('odbMode').hidden = !Object.values(variants).some(v => v.model && v.model.odb && !v.model.odbDesign);
 }
-const isOdbArchive = name => /\.(tgz|tar\.gz|tar|zip)$/i.test(name);
-// Extracted ODB++ job folder (drag and drop) -> Map like readOdbArchive; only the files the import uses are read
-async function readOdbFolder(dir) {
+// Drag-and-drop folder: read the text files an import can use (Gerber layers,
+// drill files, job files, and ODB++ matrix/step data).
+async function readImportFolder(dir) {
   const files = new Map(), entries = [];
   const walk = async d => {
     const reader = d.createReader();
@@ -1548,12 +1577,45 @@ async function readOdbFolder(dir) {
       for (const e of batch) if (e.isDirectory) await walk(e); else entries.push(e);
   };
   await walk(dir);
+  const wanted = /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|gbrjob|drl|drd|xln|exc|nc|ncd|tap|npt|asc|txt)$/i;
+  const odbPath = /(^|\/)matrix\/matrix$|\/steps\/[^/]+\/(profile|eda\/data|layers\/[^/]+\/components)$|\/features(\.z)?$/;
   for (const e of entries) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
-    if (!/(^|\/)matrix\/matrix$|\/steps\/[^/]+\/(profile|eda\/data|layers\/[^/]+\/components)$|\/features(\.z)?$/.test(p)) continue;
+    if (!wanted.test(p) && !odbPath.test(p)) continue;
     files.set(p, await (await new Promise((ok, ko) => e.file(ok, ko))).text());
   }
   return files;
+}
+const isArchiveName = name => /\.(tgz|tar\.gz|tar|zip)$/i.test(name);
+const hasOdbMatrix = files => [...files.keys()].some(p => p.endsWith('matrix/matrix'));
+const isGerberPackage = files => [...files].some(([name, text]) => typeof text === 'string' && (Gerber.isGerber(text) || Gerber.isExcellon(text) || Gerber.isJob(name, text)));
+const gerberEntries = files => [...files].map(([name, text]) => ({ name, text }));
+// .zip / .tgz / .tar -> Map(lower-case path -> latin-1 text); ODB++ and Gerber
+// packages share the same container formats.
+async function readArchiveText(buf) {
+  let u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) {
+    const files = await unzip(buf), dec = new TextDecoder('latin1');
+    return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
+  }
+  if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await inflate(u8, 'gzip');
+  return untar(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+}
+function gerberSetLabel(entries) {
+  if (entries.length === 1) return entries[0].name;
+  const stem = String(entries[0].name).replace(/\.[^.]+$/, '');
+  return stem + ' + ' + (entries.length - 1) + ' files';
+}
+function loadGerberSet(entries, name, target) {
+  const t0 = performance.now();
+  const model = Gerber.buildDesign(entries);
+  installModel(model, name, target, t0);
+  console.log(`Loaded Gerber ${name}: ${model.items.length} items on ${Object.keys(model.layers).length} layers in ${(performance.now() - t0).toFixed(0)} ms`);
+  if (model.warnings.length) {
+    for (const w of model.warnings) console.warn(w);
+    alert('Gerber ' + name + ':\n' + model.warnings.slice(0, 12).join('\n') + (model.warnings.length > 12 ? '\n…' : ''));
+  }
+  return true;
 }
 // src: an archive File, or { name, files } from a dropped folder.
 // attach: add the exported copper to the PADS layout loaded in target; otherwise the ODB++ job is loaded as the design itself.
@@ -1585,25 +1647,75 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
     return true;
   } catch (e) { console.error(e); alert('Failed to read ODB++ ' + src.name + ':\n' + e.message); return false; }
 }
-// files: File objects (PADS ASCII .asc, ODB++ archives) and/or { name, files } ODB++ folders.
-// An ODB++ job on its own is a design; selected with a PADS layout it adds the exported copper to that layout.
+// files: File objects (PADS ASCII .asc, Gerber layers/drills, ODB++ archives)
+// and/or { name, files } folders. A Gerber selection is one design; an ODB++
+// job on its own is one design; a PADS layout plus its ODB++ export overlays
+// the exported copper on the layout.
 async function openFiles(files, target = 'primary') {
   if (!files.length) return;
-  const isOdb = f => !!f.files || isOdbArchive(f.name);
-  const archives = [...files].filter(isOdb);
-  files = [...files].filter(f => !isOdb(f));
-  if (archives.length > 1) { alert('Choose one ODB++ job at a time.'); return; }
+  if (typeof Gerber === 'undefined') { alert('Gerber parser failed to load.'); return; }
   if (target === 'comparison' && !variants.primary.model) { alert('Open the primary design before adding a comparison.'); return; }
+  const folders = [...files].filter(f => f.files);
+  const archives = [...files].filter(f => !f.files && isArchiveName(f.name));
+  const plain = [...files].filter(f => !f.files && !isArchiveName(f.name));
+  if (folders.length > 1) { alert('Choose one dropped folder at a time.'); return; }
+  if (archives.length > 1) { alert('Choose one archive at a time.'); return; }
+
   const list = [];
-  for (const f of files) {
+  for (const f of plain) {
     try { list.push({ name: f.name, text: await f.text() }); }
     catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
   }
+  let map = null, sourceName = '';
+  try {
+    if (folders.length) { map = await readImportFolder(folders[0]); sourceName = folders[0].name; }
+    else if (archives.length) { map = await readArchiveText(await archives[0].arrayBuffer()); sourceName = archives[0].name; }
+  } catch (e) { console.error(e); alert('Failed to read ' + (sourceName || (folders[0] && folders[0].name) || (archives[0] && archives[0].name) || 'archive') + ':\n' + e.message); return; }
+
   const layouts = list.filter(f => isLayout(f.text));
-  if (layouts.length > (target === 'primary' ? 2 : 1)) { alert('Choose at most ' + (target === 'primary' ? 'two layouts (primary and comparison)' : 'one comparison layout') + ' at a time.'); return; }
-  if (target === 'comparison' && !variants.comparison.model && !layouts.length && !archives.length) { alert('Choose a layout ASCII file or ODB++ export for comparison, not just a schematic/netlist.'); return; }
-  // designs first so schematic cross-ref has something to compare to
-  if (archives.length && !layouts.length && !await loadOdbFile(archives[0], target)) return;
+  const gerberFiles = list.filter(f => Gerber.isGerber(f.text) || Gerber.isExcellon(f.text) || Gerber.isJob(f.name, f.text));
+  const archiveOdb = !!map && hasOdbMatrix(map);
+  const archiveGerber = !!map && !archiveOdb && isGerberPackage(map);
+
+  if ((archiveGerber || gerberFiles.length) && (archiveOdb || layouts.length)) {
+    alert('Choose either Gerber files or PADS ASCII layouts, not both at once.');
+    return;
+  }
+
+  // ---- Gerber package: one design made of all layers/drills in the selection
+  if (archiveGerber || gerberFiles.length) {
+    const entries = archiveGerber ? gerberEntries(map) : [];
+    entries.push(...list);
+    try { loadGerberSet(entries, sourceName || gerberSetLabel(entries), target); }
+    catch (e) { console.error(e); alert('Failed to read Gerber data' + (sourceName ? ' ' + sourceName : '') + ':\n' + e.message); }
+    return;
+  }
+
+  // ---- ODB++ job on its own
+  if (archiveOdb && !layouts.length) {
+    await loadOdbFile({ name: sourceName, files: map }, target, false);
+    return;
+  }
+
+  if (!layouts.length && !archiveOdb) {
+    // A schematic/netlist on its own can be added to an already-open design.
+    const sch = list.filter(f => /^\*NET\*/m.test(f.text) || /^\*PART\*/m.test(f.text));
+    if (sch.length && variants[target].model) {
+      for (const f of sch) {
+        try { loadSchematicText(f.text, f.name, target); }
+        catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
+      }
+      return;
+    }
+    alert('No supported design found. Open PADS ASCII, Gerber, or ODB++.');
+    return;
+  }
+  if (layouts.length > (target === 'primary' ? 2 : 1)) {
+    alert('Choose at most ' + (target === 'primary' ? 'two layouts (primary and comparison)' : 'one comparison layout') + ' at a time.');
+    return;
+  }
+
+  // ---- PADS ASCII layouts (optionally with an ODB++ export to attach)
   list.sort((a, b) => isLayout(b.text) - isLayout(a.text));
   let layoutIndex = 0;
   for (const f of list) {
@@ -1613,7 +1725,7 @@ async function openFiles(files, target = 'primary') {
       else alert(f.name + ': not a recognised PADS ASCII file');
     } catch (e) { console.error(e); alert('Failed to read ' + f.name + ':\n' + e.message); return; }
   }
-  if (archives.length && layouts.length) await loadOdbFile(archives[0], target, true);
+  if (archiveOdb && layouts.length) await loadOdbFile({ name: sourceName, files: map }, target, true);
 }
 const isLayout = t => /^\*PARTDECAL\*|^\*ROUTE\*|^\*LINES\*/m.test(t);
 
@@ -3104,8 +3216,8 @@ window.addEventListener('drop', async e => {
   const dirs = entries.filter(en => en && en.isDirectory);
   const jobs = [];
   for (const d of dirs) {
-    try { jobs.push({ name: d.name, files: await readOdbFolder(d) }); }
-    catch (err) { console.error(err); alert('Failed to read ODB++ folder ' + d.name + ':\n' + err.message); return; }
+    try { jobs.push({ name: d.name, files: await readImportFolder(d) }); }
+    catch (err) { console.error(err); alert('Failed to read folder ' + d.name + ':\n' + err.message); return; }
   }
   await openFiles([...files, ...jobs]);
 });

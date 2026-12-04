@@ -2,3 +2,6 @@
 .dom.html
 .chromium.log
 *.pid
+
+# local real-project corpus and screenshots (test/fetch-corpus.sh)
+.testdata/

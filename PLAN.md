@@ -16,13 +16,12 @@ LAN: <http://<lan-host>:8090> · Public: <https://camview.erhancm.com>
 | one HTML file with 2 inline `<script>` blocks and 1 inline `<style>` | `www/index.html` + `www/app.js` + `www/assets/styles.css` |
 | title "PADS ASCII Viewer" | "CAMView — PCB fabrication data viewer" |
 
-The split is mechanical: the script was moved verbatim into `app.js` (186 KB) and
-the stylesheet into `assets/styles.css` (12 KB). That makes the strict CSP
-possible — `script-src 'self'` with no `unsafe-inline`, no `eval`, no CDN.
+The split is mechanical: the script was moved verbatim into `app.js` and the
+stylesheet into `assets/styles.css`. That makes the strict CSP possible —
+`script-src 'self'` with no `unsafe-inline`, no `eval`, no CDN.
 
 Verified: `node --check` passes, and a headless Chromium run reports zero
-uncaught errors and zero CSP violations, with the app fully initialized
-(canvas sized by `resize()`).
+uncaught errors and zero CSP violations, with the app fully initialized.
 
 ### 2. Static-only, hardened deploy
 
@@ -47,7 +46,42 @@ uncaught errors and zero CSP violations, with the app fully initialized
 - **No Access policy**: anyone can open it, as requested. There is no login.
 - The origin port is not port-forwarded; the only public path is the tunnel.
 
-### 4. Evidence
+### 4. Gerber support (added 2026-12-04)
+
+Gerber was the only missing fabrication format. It is now a first-class input:
+
+- **`www/gerber.js`** — standalone parser (no DOM, no dependencies, no `eval`):
+  - RS-274X / Gerber X1: `%FS`, `%MO`, `%AD` (C/R/O/P), aperture macros
+    (primitives 1, 2/20, 4/22, 5, 6, 7), `D01/D02/D03`, `G01/G02/G03`,
+    `G74/G75`, `G36/G37` regions, `LPD/LPC`, modal coordinates and operations,
+    `G70/G71`, `G90/G91`, `%LPD/%LPC`, zero suppression.
+  - Gerber X2 and X3: `TF/TA/TO/TD` attributes are parsed and tolerated;
+    `TF.FileFunction` and `TA.AperFunction` drive layer typing, `TO.N` is
+    retained as a net name. X3 component/pick-and-place images render as
+    normal images; component metadata is not surfaced in the UI yet.
+  - Gerber job files (`.gbrjob`): `FilesAttributes` maps paths to layer
+    functions and takes precedence over filename guessing.
+  - Gerber drill/rout files (`FileFunction` `Plated...,Drill`,
+    `NonPlated...,Drill`, `...,Route`): retagged as drill holes/slots.
+  - Excellon / NC drill: `M48`, `METRIC`/`INCH`, `TZ`/`LZ`, `;FILE_FORMAT`/
+    `;FORMAT`, decimal and suppressed-zero coordinates, `G81`/`G85` slots,
+    `M15`/`M16` routed slots, plated/non-plated files.
+  - One unknown command warns and is skipped; it never aborts the image.
+- **Loader** (`app.js`): a dropped `.zip`/`.tgz`/`.tar` or a multi-file
+  selection is assembled into one design. The loader sniffs contents instead
+  of trusting extensions, distinguishes ODB++ (`matrix/matrix`) from a Gerber
+  package, and still supports PADS ASCII and ODB++ unchanged. Dropped folders
+  are read generically.
+- **Layer typing** in priority order: X2 `TF.FileFunction` → `.gbrjob`
+  `FilesAttributes` → filename conventions (Protel `.gtl/.gbl/...`, KiCad
+  `F_Cu`/`B_Cu`/`In1_Cu`/`Edge_Cuts`, Eagle `.cmp/.sol/.plc/.pls/.stc/.sts/
+  .drd`, gEDA `front`/`back`/`groupN`) → content sniffing. A lone anonymous
+  `.gbr` is shown as top copper instead of being hidden.
+- **Renderer** (`app.js`): clear-polarity (LPC) objects are composited with
+  `destination-out` in Gerber paint order, so plane clearances and thermal
+  cut-outs look like fabrication data rather than painted-over copper.
+
+### 5. Evidence
 
 | Check | Result |
 |---|---|
@@ -57,58 +91,144 @@ uncaught errors and zero CSP violations, with the app fully initialized
 | `POST /` | 403 |
 | `GET /.git/config` | 403 |
 | Traversal path | app fallback (no file leakage) |
+| Gerber tests | 19/19 pass (`node --test test/`: 13 unit + 6 real-corpus) |
+| Gerber real-project imports | Arduino Uno, Bus Pirate, Ucamco X2, Ucamco X3, gerbv hellboard, pcb-tools: all render, 0 uncaught errors |
+
+---
+
+## Gerber: formats, coverage, and test corpus
+
+The format family is not one format. The list below is ordered by how often it
+appears in real fabrication packages; the two authoritative references are the
+[Ucamco Gerber Layer Format Specification, rev. 2024.05](https://www.ucamco.com/files/downloads/file_en/456/gerber-layer-format-specification-revision-2024-05_en.pdf?278d977fe2cdde8ab640e98569c0f3bb)
+and the [Gerber downloads page](https://www.ucamco.com/en/gerber/downloads).
+
+| Format | What it adds | Prevalence | CAMView now |
+|---|---|---|---|
+| **RS-274X / X1** | Self-contained image, inline apertures | Everywhere | Full render path |
+| **Gerber X2** | File/aperture/object attributes | Very common (KiCad 6+, Ucamco) | Parsed; layer role + nets used |
+| **Excellon** | Drill hits, slots, routed holes | Nearly every package | Parsed (drill + slot) |
+| **Gerber X3** | Component/pin/assembly metadata | Growing, still niche | Image renders; component/pin grouping not implemented |
+| **`.gbrjob`** | JSON job: stackup + path→function map | KiCad default with X2 | Parsed; preferred layer map |
+| **RS-274D** | Coordinates only, external aperture wheel | Legacy archives | Not supported; rejected with a clear unrecognised-format message (no aperture wheel) |
+| **X2 Gerber drill** | Drill as Gerber flashes | Common in X2/X3 exports | Retagged as drill layer |
+
+### Supported input packaging
+
+- A whole layer set selected at once (copper, mask, silk, paste, outline,
+  drills, `.gbrjob`).
+- The same set as `.zip`, `.tgz`, `.tar.gz` or `.tar`.
+- A dropped folder.
+- A single Gerber file (shown as top copper if nothing names the layer).
+- Gerber sets and PADS/ODB++ can be used as primary or comparison; mixing
+  formats inside one selection is rejected with a clear message.
+
+### Feature coverage / known gaps
+
+Supported: units (metric/inch), zero suppression, absolute/incremental,
+modal X/Y and D-codes, aperture macros, circular interpolation multi- and
+single-quadrant, regions, clear polarity, step-and-repeat is detected but not
+expanded, image offset `OF` is warned on when non-zero, negative image
+polarity (`IPNEG`) is warned on and not inverted.
+
+Not yet supported (all warned rather than silently mis-rendered):
+
+1. Step-and-repeat (`%SR`) expansion; image transforms `IR`, `SF`, `MI`,
+   `OF` (non-zero), `AS`, `AB` blocks, `LM/LR/LS`.
+2. Exact aperture-macro clear primitives; currently the positive primitives
+   are drawn and a warning says clear exposure is approximated. Thermal
+   macro gaps are drawn as a plain ring.
+3. RS-274D aperture wheels (obsolete since 2014): files without RS-274X
+   headers are rejected with an explicit message, not silently mis-scaled.
+4. X3 component/pin metadata in the Parts/Nets panels; `TO.C`/`TO.P` are
+   recognised but not grouped into parts. Pick-and-place images render but
+   are hidden by default.
+5. Fidelity comparison against gerbv/KiCad CLI; the current validation is
+   structural (layers, bounds, item counts, screenshots).
+6. A committed regression corpus. The downloads live outside git in
+   `.testdata/`; `test/fetch-corpus.sh` recreates them. See
+   [`docs/gerber.md`](docs/gerber.md).
+
+### Verified example projects
+
+All sets below are openly downloadable; URLs, licences and the exact files are
+in [`docs/gerber.md`](docs/gerber.md). The numbers are the parser's output.
+
+| Project | Source / format | Result |
+|---|---|---|
+| Arduino Uno | tracespace fixtures, Eagle X1 + Excellon, 7 files | 20,392 items, 2 copper, 169 drills, 7 layers |
+| Bus Pirate v3.6a | tracespace fixtures, Eagle X1 + Excellon, 8 files | 32,235 items, 2 copper, 107 drills, 8 layers |
+| Ucamco PCB example 1 | Ucamco X2, 4-layer + Gerber drills, zip | 12,659 items, 4 copper, 717 drills, 10 layers |
+| Ucamco X3 StickHub | KiCad 8.99 X3 + `.gbrjob`, zip | 15,312 items, 2 copper, 88 drills, 12 layers |
+| gerbv hellboard | gEDA/PCB RS-274X, 4-layer + Excellon, 6 files | 10,118 items, 4 copper, 360 drills; 101.6 mm square |
+| pcb-tools board | Altium-style Protel X1 + Excellon, 8 files | 12,232 items, 2 copper, drills, 8 layers |
+
+Headless Chromium screenshots (local, not committed):
+`.testdata/shots/{arduino,buspirate,ucamco1,stickhub,hellboard,pcbtools}.png`.
+
+### Test procedure
+
+```bash
+node --test test/                     # parser unit tests
+./test/fetch-corpus.sh                # optional: download the real examples
+python3 -m http.server 8999 -d www    # local app
+# open http://127.0.0.1:8999/ and drop one of the .testdata sets
+```
+
+The browser checks used a small CDP driver (no npm dependencies) to set the
+file input, wait for `variants.primary.model`, count drawn pixels, capture a
+screenshot, and fail on console exceptions.
+
+### Remaining Gerber work, in order
+
+1. Fidelity pass against gerbv and `kicad-cli pcb render` on the same sets;
+   fix visible differences at matched zoom.
+2. `%SR` step-and-repeat and the deprecated image transforms; these are the
+   largest remaining visual-correctness gaps in modern files.
+3. Exact LPC/macro-clear composition and thermal spokes.
+4. RS-274D: detect the separate aperture wheel and either import it or fail
+   with a precise message.
+5. Surface X2/X3 metadata: `TO.C`/`TO.P`/`TO.N` into Parts/Nets and
+   pick-and-place; this also enables Gerber↔PADS comparison beyond geometry.
+6. Move parsing into a worker if large sets (hellboard is 5.5 MB) start
+   blocking the UI on slower machines; profiling so far is acceptable.
+7. Commit a small permissively licensed fixture subset and run the corpus
+   test in CI.
 
 ---
 
 ## What remains
 
-### A. Gitea repo (blocked on permissions)
+### A. Gitea repo and deploy
 
-The deploy workflow is written and committed (`.gitea/workflows/deploy.yml`:
-build → replace container → wait for healthy), but the repo does not exist yet:
+The repo exists (`origin` → `git.erhancm.com/erhan/camview.git`) and the
+workflow `.gitea/workflows/deploy.yml` builds the image and replaces the
+container on every push to `main`. The earlier permission block is gone; the
+remaining work is only to land changes through a branch/PR and verify the
+Actions run and the live site.
 
-- `POST /user/repos` needs `write:user`; the stored token has only
-  `write:repository` → 403.
-- Push-to-create is disabled on the instance → 403.
-
-Needed: create an **empty** private repo `erhan/camview` (no README, no
-.gitignore). Then:
-
-```
-git -c credential.helper=store push -u origin main
-```
-
-and every later push to `main` deploys itself. Until then the site is up, but
-deploys are manual.
-
-### B. Formats
-
-- The app already parses **PADS ASCII** (layout + schematic) and **ODB++**
-  (tgz/tar/zip and extracted folders, own untar). Gerber is the only target
-  format missing — 0 references in the source.
-- Gerber plan is unchanged: RS-274X + X2 attributes, Excellon, layer typing by
-  extension, fidelity compared side by side against a reference viewer.
-- Optional architecture work (worker isolation, scene-model adapter layer) is
-  only worth doing when Gerber lands; the current monolith is 3.4k lines and
-  works.
-
-### C. Operations
+### B. Operations
 
 - Rename the local folder `PCB Viewer` → `camview` at a session boundary
   (the repo path is unaffected; only the working directory changes).
 - Optional: rate limiting at Cloudflare, `noindex`, uptime check.
 - Rollback: `docker compose up -d` with the previous image tag, or rebuild from
   a known commit.
+- Test corpus is deliberately outside git (`.testdata/`) to keep the image
+  small; only `www/` is baked into the deploy.
 
 ---
 
 ## Security model (unchanged, now enforced)
 
 Files are opened with the File API and parsed in the browser. Nothing is
-uploaded. The server serves three static files and cannot be made to do
+uploaded. The server serves four static files and cannot be made to do
 anything else: no backend, no upload endpoint, no database, no sessions, no
 cookies, no server-side code execution. `connect-src 'none'` means the page
 cannot exfiltrate a visitor's file even if the source were tampered with.
 
-Residual risks: bandwidth (Cloudflare-cached) and a malicious file hanging the
-visitor's own tab. Neither reaches Tower.
+The Gerber parser is deliberately data-only: it evaluates aperture-macro
+arithmetic with a small recursive-descent evaluator and never calls `eval`,
+`Function`, or `innerHTML` with input. A malicious file can still hang the
+visitor's own tab (the same residual risk as any parser); it cannot reach
+Tower.
