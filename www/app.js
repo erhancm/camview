@@ -3300,8 +3300,17 @@ function setSide(side) {
   view.side = side;
   view.flip = side === 'bottom' && state.mirrorBottom;
   view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
-  $('btnFlip').classList.toggle('on', side === 'bottom');
+  syncSideControls();
   requestDraw();
+}
+// "Mirror bottom view" only means something while the bottom side is in front
+function syncSideControls() {
+  const bot = view.side === 'bottom';
+  for (const [id, on] of [['btnTop', !bot], ['btnBottom', bot]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
+  $('chkMirror').disabled = !bot;
+  $('lblMirror').title = bot
+    ? 'Show the bottom side as seen from below, as when you turn the board over. Uncheck to keep the top-view orientation (same X direction as the top and the CAD coordinates).'
+    : 'Applies to the bottom view only: choose Bottom to use it.';
 }
 function toggleFlip() { setSide(view.side === 'bottom' ? 'top' : 'bottom'); }
 // ---------- measuring ----------
@@ -3508,7 +3517,8 @@ $('btnRemoveComparison').onclick = () => {
   requestDraw();
 };
 $('btnFit').onclick = () => fit();
-$('btnFlip').onclick = toggleFlip;
+$('btnTop').onclick = () => setSide('top');
+$('btnBottom').onclick = () => setSide('bottom');
 $('btnMeasure').onclick = () => toggleMeasure();
 $('btnClear').onclick = () => { clearSel(); if (state.measure) clearMeasurements(); };
 $('chkLabels').onchange = e => { state.typeVis.refdes = state.typeVis.attr = e.target.checked; syncLayerChecks(); };
@@ -3680,7 +3690,7 @@ function applySessionView(vs) {
   if (vs.active && vs.active !== activeVariant && variants[vs.active] && variants[vs.active].model) setActiveVariant(vs.active);
   view.side = vs.side === 'bottom' ? 'bottom' : 'top';
   view.flip = view.side === 'bottom' && state.mirrorBottom;
-  $('btnFlip').classList.toggle('on', view.side === 'bottom');
+  syncSideControls();
   if (vs.s > 0 && Array.isArray(vs.center) && vs.center.every(Number.isFinite)) {
     const [cx, cy] = vs.center;
     view.s = vs.s;
