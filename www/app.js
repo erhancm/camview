@@ -1324,6 +1324,11 @@ if (!/[?&]renderer=2d\b/.test(location.search) && typeof GLR !== 'undefined') {
 }
 if (!glr) glcv.hidden = true;
 const GL_ERASE = typeof GLR !== 'undefined' ? GLR.colorTable(() => [1, 1, 1, 1]) : null; // clear polarity: alpha erases
+// A run ends wherever a fill follows strokes, to keep the file's paint order; some
+// sets alternate so often that a layer needs 100+ draw calls. When every object type
+// shown on a layer has the same colour that order cannot show, and the layer is drawn
+// from its merged runs (split only where clear polarity changes).
+const glOneColour = (l, css) => new Set(Object.keys(l.tc || {}).map(css).filter(Boolean)).size <= 1;
 const glIsExtra = it => it.t === 'text' || it.cls === 'keepout' || it.cls === 'pourout';
 function glGeo(model) {
   const scale = modelScale(model), pus = primaryUnitScale(), key = scale + '|' + pus;
@@ -1415,7 +1420,7 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
       // clear polarity: paint order matters, erase inside the isolated layer
       glr.beginLayer(true);
       const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
-      for (const run of L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg);
+      for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg);
       glExtras(L.extras, itemCol, scale, vb, minW);
       glr.endLayer(opacity < 1 ? 1 : dimA);
       continue;
@@ -1430,14 +1435,15 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
       for (const run of odbL.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : copper, run.neg);
     }
     const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
-    for (const run of L.runs) glr.draw(g.h, run, tbl, false);
+    const oneColour = glOneColour(l, ot => !(replace && ODB_REPLACES.has(ot)) && css(ot));
+    for (const run of oneColour ? L.merged : L.runs) glr.draw(g.h, run, tbl, false);
     glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, vb, minW);
     glr.endLayer(dimA);
     const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
     if (BL) {
       glr.beginLayer(false);
       const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-      for (const run of BL.runs) glr.draw(B.h, run, bright, false);
+      for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false);
       glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, vb, minW);
     }
   }
@@ -1559,6 +1565,64 @@ function hitItem(it, x, y, tol) {
   if (it.closed && n >= 4 && distSeg(x, y, p[n - 2], p[n - 1], p[0], p[1]) <= hw) return true;
   return false;
 }
+// ---------- spatial index ----------
+// A uniform grid over item bounding boxes, built on first use and kept with the
+// model (byLayer does not change after installModel). A click, a measure hover or
+// a snap then looks only at the items near the cursor, not every item of every
+// layer: a large board took ~10 ms per mouse event without it.
+function hitGrid(M) {
+  if (M._grid) return M._grid;
+  const keys = Object.keys(M.byLayer), all = [], lay = [];
+  keys.forEach((k, ki) => { for (const it of M.byLayer[k]) if (it.t !== 'text' && it.bb) { all.push(it); lay.push(ki); } });
+  const b = M.bb, w = Math.max(b[2] - b[0], 1e-9), h = Math.max(b[3] - b[1], 1e-9);
+  const cs = Math.sqrt(w * h / Math.min(Math.max(all.length / 2, 16), 1 << 20));
+  const nx = Math.max(1, Math.ceil(w / cs)), ny = Math.max(1, Math.ceil(h / cs));
+  const cx = v => Math.min(nx - 1, Math.max(0, Math.floor((v - b[0]) / cs)));
+  const cy = v => Math.min(ny - 1, Math.max(0, Math.floor((v - b[1]) / cs)));
+  // Items spanning many cells (pours, outlines, planes) go in one list checked every time.
+  const BIG = 64, start = new Int32Array(nx * ny + 1), big = [], span = new Int32Array(all.length * 4);
+  all.forEach((it, i) => {
+    const bb = it.bb;
+    if (!bb.every(Number.isFinite)) { big.push(i); span[i * 4] = -1; return; }
+    const x0 = cx(bb[0]), x1 = cx(bb[2]), y0 = cy(bb[1]), y1 = cy(bb[3]);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > BIG) { big.push(i); span[i * 4] = -1; return; }
+    span.set([x0, x1, y0, y1], i * 4);
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) start[gy * nx + gx + 1]++;
+  });
+  for (let c = 0; c < nx * ny; c++) start[c + 1] += start[c];
+  const ids = new Int32Array(start[nx * ny]), fill = start.slice(0, nx * ny);
+  all.forEach((it, i) => {
+    if (span[i * 4] < 0) return;
+    const x0 = span[i * 4], x1 = span[i * 4 + 1], y0 = span[i * 4 + 2], y1 = span[i * 4 + 3];
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) ids[fill[gy * nx + gx]++] = i;
+  });
+  const ki = new Map(keys.map((k, i) => [k, i]));
+  return (M._grid = { keys, ki, all, lay, nx, ny, cx, cy, start, ids, big, seen: new Uint32Array(all.length), stamp: 0 });
+}
+// The non-text items whose bounding box is within t of (x, y), on visible layers, as
+// [item, index in order] in the order a full scan of order/byLayer would visit them.
+function nearItems(M, x, y, t, order) {
+  const G = hitGrid(M), pos = new Int32Array(G.keys.length).fill(-1);
+  order.forEach((l, li) => { if (l.vis) { const k = G.ki.get(String(l.num)); if (k != null) pos[k] = li; } });
+  if (++G.stamp === 0xffffffff) { G.seen.fill(0); G.stamp = 1; }
+  const st = G.stamp, seen = G.seen, out = [];
+  const take = i => {
+    if (seen[i] === st) return; seen[i] = st;
+    if (pos[G.lay[i]] < 0) return;
+    const b = G.all[i].bb;
+    if (x < b[0] - t || x > b[2] + t || y < b[1] - t || y > b[3] + t) return;
+    out.push(i);
+  };
+  const x0 = G.cx(x - t), x1 = G.cx(x + t), y0 = G.cy(y - t), y1 = G.cy(y + t);
+  for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+    const c = gy * G.nx + gx;
+    for (let j = G.start[c], e = G.start[c + 1]; j < e; j++) take(G.ids[j]);
+  }
+  for (const i of G.big) take(i);
+  out.sort((a, b) => pos[G.lay[a]] - pos[G.lay[b]] || a - b);
+  return out.map(i => [G.all[i], pos[G.lay[i]]]);
+}
+
 const RANK = { via: 0, pad: 1, drill: 1, trace: 2, copper: 3, outline: 4, line: 5, board: 6, pour: 7, pourout: 8, void: 8 };
 // x, y are in active-layout units; the tested design may use other units
 function hitTest(x, y, id = activeVariant) {
@@ -1566,16 +1630,12 @@ function hitTest(x, y, id = activeVariant) {
   const M = variants[id].model, sc = modelScale(M);
   x /= sc; y /= sc;
   const tol = 3 / (view.s * sc);
-  const order = layerOrder(M);
   let best = null, bestKey = null;
-  order.forEach((l, li) => {
-    if (!l.vis) return;
-    for (const it of M.byLayer[l.num]) {
-      if (it.t === 'text' || !itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
-      const key = [RANK[it.cls] ?? 5, -li];
-      if (!best || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) { best = it; bestKey = key; }
-    }
-  });
+  for (const [it, li] of nearItems(M, x, y, tol, layerOrder(M))) {
+    if (!itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
+    const key = [RANK[it.cls] ?? 5, -li];
+    if (!best || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) { best = it; bestKey = key; }
+  }
   // part body (inside its bounding box) beats generic outlines / pours
   if (!best || bestKey[0] >= 4) {
     let bp = null, area = Infinity;
@@ -1767,6 +1827,8 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   const v = variants[target];
   v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = null;
   invalidateTestpointReport();
+  // build the hit-test grid while idle, so the first click or hover does not pay for it
+  (window.requestIdleCallback || (f => setTimeout(f, 200)))(() => { if (variants[target].model === model) hitGrid(model); }, { timeout: 2000 });
   console.log(`Loaded ${target} ${name}: ${model.items.length} items, ${Object.keys(model.parts).length} parts, ${Object.keys(model.nets).length} nets in ${(performance.now() - t0).toFixed(0)} ms`);
   $('drop').style.display = 'none';
   if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
@@ -1866,9 +1928,43 @@ function gerberSetLabel(entries) {
   }
   return 'Gerber set (' + entries.length + ' files)';
 }
-function loadGerberSet(entries, name, target, opts = {}) {
+// Gerber sets are parsed in www/gerber-worker.js, so a large set does not freeze the
+// page; without workers, or if the worker fails, they are parsed here as before.
+let gerberWorker = null, gerberJob = 0, gerberLoads = 0;
+const gerberJobs = new Map(), gerberBusy = {};
+function buildGerberDesign(entries) {
+  const local = () => new Promise((resolve, reject) => { try { resolve(Gerber.buildDesign(entries)); } catch (e) { reject(e); } });
+  if (gerberWorker === false || typeof Worker === 'undefined') return local();
+  if (!gerberWorker) {
+    try {
+      const tag = document.querySelector('script[src^="gerber.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
+      gerberWorker = new Worker('gerber-worker.js' + (q ? '?' + q : ''));
+    } catch (e) { console.warn('Gerber worker unavailable:', e); gerberWorker = false; return local(); }
+    gerberWorker.onmessage = e => {
+      const job = gerberJobs.get(e.data.id); if (!job) return;
+      gerberJobs.delete(e.data.id);
+      if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data.model);
+    };
+    // The worker script failed to load or crashed: parse the waiting sets here instead.
+    gerberWorker.onerror = e => {
+      e.preventDefault(); console.warn('Gerber worker failed, parsing on the page:', e.message);
+      gerberWorker.terminate(); gerberWorker = false;
+      for (const job of gerberJobs.values()) { try { job.resolve(Gerber.buildDesign(job.entries)); } catch (err) { job.reject(err); } }
+      gerberJobs.clear();
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++gerberJob;
+    gerberJobs.set(id, { resolve, reject, entries });
+    gerberWorker.postMessage({ id, entries });
+  });
+}
+async function loadGerberSet(entries, name, target, opts = {}) {
   const t0 = performance.now();
-  const model = Gerber.buildDesign(entries);
+  document.body.classList.add('loading'); gerberLoads++;
+  let model;
+  try { model = await buildGerberDesign(entries); }
+  finally { if (!--gerberLoads) document.body.classList.remove('loading'); }
   installModel(model, name, target, t0, opts);
   variants[target].gerberSources = entries.slice();
   variants[target].source = { kind: 'gerber', name, entries: entries.slice() };
@@ -1957,6 +2053,8 @@ async function openFiles(files, target = 'primary', opts = {}) {
 
   // ---- Gerber package: one design made of all layers/drills in the selection
   if (archiveGerber || gerberFiles.length) {
+    // A drop while a set is still being parsed adds to that set: wait for it first.
+    while (gerberBusy[target]) await gerberBusy[target];
     const entries = archiveGerber ? gerberEntries(map) : [];
     entries.push(...list);
     const old = variants[target];
@@ -1966,7 +2064,9 @@ async function openFiles(files, target = 'primary', opts = {}) {
     const all = addToDesign ? mergeGerberEntries(old.gerberSources, entries) : entries;
     // Keep the board's original name when data is added to it.
     const label = addToDesign ? mergeSetLabel(old.files.layout, all) : (sourceName || gerberSetLabel(entries));
-    try { loadGerberSet(all, label, target, { preserveView: addToDesign, keepStyling: addToDesign }); }
+    const load = loadGerberSet(all, label, target, { preserveView: addToDesign, keepStyling: addToDesign });
+    const busy = gerberBusy[target] = load.catch(() => {}).then(() => { if (gerberBusy[target] === busy) gerberBusy[target] = null; });
+    try { await load; }
     catch (e) { console.error(e); alert('Failed to read Gerber data' + (sourceName ? ' ' + sourceName : '') + ':\n' + e.message); }
     return;
   }
@@ -3242,34 +3342,30 @@ function measSnap(wx, wy) {
   const ep = (x, y, e) => { if (e < ed) { ed = e; edge = { p: [x, y], kind: 'edge' }; } };
   for (const [, v] of shownVariants()) {
     const M = v.model, k = unitMM(M.units), x = X / k, y = Y / k, t = tol / k;
-    for (const l of layerOrder(M)) {
-      if (!l.vis) continue;
-      for (const it of M.byLayer[l.num]) {
-        const b = it.bb;
-        if (it.t === 'text' || x < b[0] - t || x > b[2] + t || y < b[1] - t || y > b[3] + t || !itemColor(it, M)) continue;
-        if (it.t === 'circ') {
-          if (sn.center) pt(it.cx * k, it.cy * k, 'center');
-          if (sn.edge) {
-            const dc = Math.hypot(x - it.cx, y - it.cy), w = it.w || 0;
-            const rr = it.fill || Math.abs(dc - it.r - w / 2) < Math.abs(dc - it.r + w / 2) ? it.r + w / 2 : it.r - w / 2;
-            const ux = dc > 1e-12 ? (x - it.cx) / dc : 1, uy = dc > 1e-12 ? (y - it.cy) / dc : 0;
-            ep((it.cx + ux * rr) * k, (it.cy + uy * rr) * k, Math.abs(dc - rr) * k);
-          }
-          continue;
+    for (const [it] of nearItems(M, x, y, t, layerOrder(M))) {
+      if (!itemColor(it, M)) continue;
+      if (it.t === 'circ') {
+        if (sn.center) pt(it.cx * k, it.cy * k, 'center');
+        if (sn.edge) {
+          const dc = Math.hypot(x - it.cx, y - it.cy), w = it.w || 0;
+          const rr = it.fill || Math.abs(dc - it.r - w / 2) < Math.abs(dc - it.r + w / 2) ? it.r + w / 2 : it.r - w / 2;
+          const ux = dc > 1e-12 ? (x - it.cx) / dc : 1, uy = dc > 1e-12 ? (y - it.cy) / dc : 0;
+          ep((it.cx + ux * rr) * k, (it.cy + uy * rr) * k, Math.abs(dc - rr) * k);
         }
-        const p = it.pts, n = p.length, coarse = it.cls !== 'pad' || n <= 10, hw = (it.w || 0) / 2;
-        if (sn.center && it.cls === 'pad' && it.wx != null) pt(it.wx * k, it.wy * k, 'center');
-        if (sn.vertex && coarse) for (let i = 0; i + 1 < n; i += 2) pt(p[i] * k, p[i + 1] * k, 'vertex');
-        const segs = (it.closed || itemFilled(it)) && n >= 6 ? n : n - 2;
-        for (let i = 0; i < segs; i += 2) {
-          const x1 = p[i], y1 = p[i + 1], x2 = p[(i + 2) % n], y2 = p[(i + 3) % n];
-          if (sn.mid && coarse) pt((x1 + x2) / 2 * k, (y1 + y2) / 2 * k, 'mid');
-          if (sn.edge) {
-            const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, s = L2 ? clamp01(((x - x1) * dx + (y - y1) * dy) / L2) : 0;
-            const qx = x1 + s * dx, qy = y1 + s * dy, dq = Math.hypot(x - qx, y - qy), L = Math.sqrt(L2);
-            const ux = dq > 1e-12 ? (x - qx) / dq : L ? -dy / L : 1, uy = dq > 1e-12 ? (y - qy) / dq : L ? dx / L : 0;
-            ep((qx + ux * hw) * k, (qy + uy * hw) * k, Math.abs(dq - hw) * k);
-          }
+        continue;
+      }
+      const p = it.pts, n = p.length, coarse = it.cls !== 'pad' || n <= 10, hw = (it.w || 0) / 2;
+      if (sn.center && it.cls === 'pad' && it.wx != null) pt(it.wx * k, it.wy * k, 'center');
+      if (sn.vertex && coarse) for (let i = 0; i + 1 < n; i += 2) pt(p[i] * k, p[i + 1] * k, 'vertex');
+      const segs = (it.closed || itemFilled(it)) && n >= 6 ? n : n - 2;
+      for (let i = 0; i < segs; i += 2) {
+        const x1 = p[i], y1 = p[i + 1], x2 = p[(i + 2) % n], y2 = p[(i + 3) % n];
+        if (sn.mid && coarse) pt((x1 + x2) / 2 * k, (y1 + y2) / 2 * k, 'mid');
+        if (sn.edge) {
+          const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, s = L2 ? clamp01(((x - x1) * dx + (y - y1) * dy) / L2) : 0;
+          const qx = x1 + s * dx, qy = y1 + s * dy, dq = Math.hypot(x - qx, y - qy), L = Math.sqrt(L2);
+          const ux = dq > 1e-12 ? (x - qx) / dq : L ? -dy / L : 1, uy = dq > 1e-12 ? (y - qy) / dq : L ? dx / L : 0;
+          ep((qx + ux * hw) * k, (qy + uy * hw) * k, Math.abs(dq - hw) * k);
         }
       }
     }
@@ -3612,7 +3708,7 @@ async function restoreSession() {
       if (!s || !s.source || (id === 'comparison' && !variants.primary.model)) continue;
       try {
         const src = s.source;
-        if (src.kind === 'gerber') loadGerberSet(src.entries, src.name, id);
+        if (src.kind === 'gerber') await loadGerberSet(src.entries, src.name, id);
         else if (src.kind === 'odb') await loadOdbFile({ name: src.name, files: src.files }, id, false);
         else if (src.kind === 'pads') {
           loadLayoutText(src.text, src.name, id);

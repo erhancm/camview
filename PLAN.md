@@ -175,6 +175,33 @@ faithful: P-CAD pours read solid instead of striped, sub-pixel annular rings
 are blended rather than drawn as hard 1 px rings, and a zero-length Gerber
 draw produces its dot as the specification requires.
 
+**Follow-up (2026-12-04): the rest of the speed plan.** Measured on nine sets
+(the large P-CAD board, an ODB++ job, hellboard, arduino-uno, bus-pirate, pcb-tools,
+ucamco1, ucamco3 and the synthetic polarity set):
+
+- **Hit testing** (click, measure hover, point snap) scanned every object of
+  every visible layer: 12-14 ms per mouse event on the large board with all layers
+  on. A uniform grid over the item bounding boxes, built when the page is idle
+  after a design opens (80-110 ms on the large board), brings it to 0.1 ms median.
+  The candidates are sorted back into layer/file order before the unchanged
+  selection rules run; old and new agreed on all 13,500 sampled points.
+- **Gerber parsing in a Web Worker.** The longest freeze while opening the large board
+  went from 783 ms to ~450 ms, hellboard from 683 ms to ~250 ms. What is left is
+  the structured clone of the parsed model arriving on the page (~300 ms for
+  the large board) and tessellation on the first draw (hellboard's pours: ~250 ms
+  of earcut). Moving those too would need the model as flat typed arrays.
+- **Draw calls.** A run ended wherever a fill followed strokes, to keep paint
+  order; ucamco3 alternates so often that a frame took ~1,260 draw calls and
+  panned at 46-48 fps. When every object type shown on a layer has one colour
+  (the default) order between them cannot show, and the layer is drawn from
+  runs merged up to polarity changes: 30 calls, 60 fps, identical parity. After
+  recolouring one object type the ordered runs are used again.
+
+All nine sets now pan at 59-60 fps with WebGL at fit and 6x zoom (Canvas2D:
+4-38 fps at fit). Pixel parity against Canvas2D is 0.02-0.9% zoomed in and
+0.3-8% at fit, all anti-aliased edges (pixels off by more than 96/255: at most
+0.47%).
+
 ## Gerber: formats, coverage, and test corpus
 
 The format family is not one format. The list below is ordered by how often it
