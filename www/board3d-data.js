@@ -239,6 +239,11 @@
   // Which layers form each surface. Copper is the outer layer of that side;
   // soldermask and silkscreen are the layers typed so on that side. Without a
   // soldermask layer the openings are taken from the pads (`maskFromPads`).
+  // Without a silkscreen layer (`silkFrom`): a layer of that side named as
+  // silkscreen ('named', e.g. an ODB++ document layer "silkscreen_top.doc"),
+  // else what a fab prints by default, the part outlines and reference
+  // designators of the parts on that side ('parts', see silkPartItems).
+  const SILK_NAME = /silk|legend|overlay|nomenclature/i;
   function sideLayers(model, side) {
     const byLayer = model.byLayer || {};
     const has = n => (byLayer[n] || []).length > 0;
@@ -247,7 +252,36 @@
     const typed = t => Object.values(model.layers).filter(l => !l.copper && !l.pseudo && (l.type || '').toUpperCase() === t && l.side === side && has(l.num)).map(l => l.num);
     const copper = copperNum != null && model.layers[copperNum] && (has(copperNum) || (model.odb && model.odb.layers[copperNum])) ? copperNum : null;
     const mask = typed('SOLDER_MASK');
-    return { copper, mask, silk: typed('SILK_SCREEN'), maskFromPads: !mask.length };
+    const own = silkLayers(model, side);
+    // the parts stand in only for a design with no silkscreen at all: one with
+    // silkscreen on the other side only has none printed on this one
+    const silkFrom = own.from || (!silkLayers(model, side === 'top' ? 'bottom' : 'top').from && silkPartItems(model, side).length ? 'parts' : null);
+    return { copper, mask, silk: own.silk, silkFrom, maskFromPads: !mask.length };
+  }
+  function silkLayers(model, side) {
+    const byLayer = model.byLayer || {};
+    const ok = l => !l.copper && !l.pseudo && l.side === side && (byLayer[l.num] || []).length > 0;
+    const typed = Object.values(model.layers).filter(l => ok(l) && (l.type || '').toUpperCase() === 'SILK_SCREEN').map(l => l.num);
+    if (typed.length) return { silk: typed, from: 'layer' };
+    const named = Object.values(model.layers).filter(l => ok(l) && SILK_NAME.test(l.name || '') && !/assembl/i.test(l.name || '')).map(l => l.num);
+    return { silk: named, from: named.length ? 'named' : null };
+  }
+
+  // The default silkscreen of one side: outlines, texts and reference
+  // designators of the parts on that side, on the outer copper, the
+  // component or an untyped layer (not assembly, documentation, mask or paste).
+  const NOT_SILK = new Set(['ASSEMBLY', 'DOCUMENT', 'SOLDER_MASK', 'PASTE_MASK', 'DRILL', 'ROUT']);
+  function silkPartItems(model, side) {
+    const parts = model.parts || {}, max = model.maxLayer || 1, outer = side === 'top' ? 1 : max;
+    return (model.items || []).filter(it => {
+      const p = it.part && parts[it.part];
+      if (!p || !!p.mir !== (side === 'bottom')) return false;
+      if (!(it.cls === 'outline' || it.cls === 'text' || (it.cls === 'label' && it.ref))) return false;
+      const l = model.layers[it.L];
+      if (!l || l.pseudo) return false;
+      if (l.copper) return l.num === outer;
+      return !NOT_SILK.has((l.type || '').toUpperCase());
+    });
   }
 
   // Objects of a copper layer that are metal on the board: not pour
@@ -317,5 +351,5 @@
     return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, holeGrid, isCopperMetal, isPad, extract };
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, extract };
 });

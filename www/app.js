@@ -3957,7 +3957,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261206f';
+const BOARD3D_VERSION = '20261206g';
 let mode3d = false, view3d = null, tabBefore3d = 'parts';
 const CONTROLS_2D = ['btnFit', 'btnMeasure', 'btnClear', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', 'search'];
 window.CAMView3D = {

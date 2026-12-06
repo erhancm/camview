@@ -111,10 +111,44 @@ test('side layers: outer copper, mask and silk of that side; no mask layer means
   };
   const x = [{}];
   const model = { maxLayer: 3, layers, byLayer: { 1: x, 2: x, 3: x, 101: x, 102: x, 103: x } }; // 104 is empty
-  assert.deepEqual(B.sideLayers(model, 'top'), { copper: 1, mask: [101], silk: [102], maskFromPads: false });
-  assert.deepEqual(B.sideLayers(model, 'bottom'), { copper: 3, mask: [], silk: [103], maskFromPads: true });
+  assert.deepEqual(B.sideLayers(model, 'top'), { copper: 1, mask: [101], silk: [102], silkFrom: 'layer', maskFromPads: false });
+  assert.deepEqual(B.sideLayers(model, 'bottom'), { copper: 3, mask: [], silk: [103], silkFrom: 'layer', maskFromPads: true });
   const single = { maxLayer: 1, layers: { 1: layers[1] }, byLayer: { 1: x } };
   assert.equal(B.sideLayers(single, 'bottom').copper, null, 'a single-sided board has no bottom copper');
+});
+
+test('silkscreen without a silkscreen layer: a layer named so, else the parts of that side', () => {
+  const x = [{}];
+  // an ODB++ export whose only silkscreen is a documentation layer
+  const odb = {
+    maxLayer: 2, byLayer: { 1: x, 2: x, 101: x, 102: x, 103: x },
+    layers: { 1: { num: 1, copper: true, side: 'top' }, 2: { num: 2, copper: true, side: 'bottom' },
+      101: { num: 101, name: 'silkscreen_top.doc', type: 'DOCUMENT', side: 'top' },
+      102: { num: 102, name: 'assembly_top.doc', type: 'DOCUMENT', side: 'top' },
+      103: { num: 103, name: 'silkscreen_assembly_bot.doc', type: 'DOCUMENT', side: 'bottom' } },
+  };
+  assert.deepEqual(B.sideLayers(odb, 'top').silk, [101]);
+  assert.equal(B.sideLayers(odb, 'top').silkFrom, 'named');
+  assert.equal(B.sideLayers(odb, 'bottom').silkFrom, null, 'an assembly drawing is not silkscreen');
+  // with silkscreen on the top only, a bottom part prints nothing
+  odb.items = [{ L: 2, cls: 'outline', part: 'R1' }]; odb.parts = { R1: { mir: true } };
+  assert.equal(B.sideLayers(odb, 'bottom').silkFrom, null, 'silkscreen on the other side only: none here');
+
+  // a layout with part outlines on the outer copper and labels on an assembly layer
+  const layers = { 1: { num: 1, copper: true, side: 'top' }, 2: { num: 2, copper: true, side: 'inner' }, 3: { num: 3, copper: true, side: 'bottom' },
+    0: { num: 0, name: 'Layer 0', type: '' }, 120: { num: 120, name: 'Assembly top', type: 'ASSEMBLY', side: 'top' } };
+  const items = [
+    { L: 1, cls: 'outline', part: 'U1' }, { L: 0, cls: 'outline', part: 'U1' }, { L: 1, cls: 'label', ref: true, part: 'U1' },
+    { L: 1, cls: 'label', ref: false, part: 'U1' },  // a value label: not printed
+    { L: 120, cls: 'outline', part: 'U1' },           // assembly outline
+    { L: 2, cls: 'outline', part: 'U1' },             // inner copper
+    { L: 1, cls: 'pad', part: 'U1' }, { L: 1, cls: 'trace' },
+    { L: 3, cls: 'outline', part: 'R1' }, { L: 1, cls: 'outline', part: 'R1' },
+  ];
+  const pads = { maxLayer: 3, layers, items, parts: { U1: { mir: false }, R1: { mir: true } }, byLayer: { 1: x, 2: x, 3: x } };
+  assert.equal(B.sideLayers(pads, 'top').silkFrom, 'parts');
+  assert.deepEqual(B.silkPartItems(pads, 'top'), items.slice(0, 3));
+  assert.deepEqual(B.silkPartItems(pads, 'bottom'), [items[8]], 'a bottom part prints on the bottom copper side only');
 });
 
 test('hole grid: every hole is listed in each cell it touches, and only there', () => {

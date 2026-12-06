@@ -277,7 +277,8 @@ function rasterSide(snap, sideInfo, tex) {
       if (sideInfo.copper == null) return false;
       drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad);
     }],
-    ['#00f', sideInfo.silk.length && ((c, minW) => { for (const n of sideInfo.silk) drawItems(c, byLayer[n] || [], minW); })],
+    ['#00f', sideInfo.silkFrom === 'parts' ? ((c, minW) => drawItems(c, D3.silkPartItems(snap.model, sideInfo.side), minW))
+      : sideInfo.silk.length && ((c, minW) => { for (const n of sideInfo.silk) drawItems(c, byLayer[n] || [], minW); })],
   ]);
   return { canvas: r.canvas, stats: { copper: r.used[0], mask: r.used[1], silk: r.used[2] } };
 }
@@ -693,6 +694,7 @@ async function build(reason) {
   const tm = { extract: performance.now() - t0 };
   await step('Painting the top side…', 0.15);
   let t1 = performance.now();
+  data.top.side = 'top'; data.bottom.side = 'bottom';
   const top = rasterSide(snap, data.top, texInfo);
   tm.top = performance.now() - t1;
   await step('Painting the bottom side…', 0.5);
@@ -924,6 +926,8 @@ function updateStatus(ms) {
   for (const side of ['top', 'bottom']) {
     const info = b.data[side];
     if (info.copper != null && info.maskFromPads && MASKS[settings.mask].c) notes.push(`no ${side} soldermask layer: openings taken from the pads`);
+    if (info.silkFrom === 'named') notes.push(`${side} silkscreen from ${info.silk.map(n => b.snap.model.layers[n].name).join(', ')}`);
+    else if (info.silkFrom === 'parts') notes.push(`no ${side} silkscreen layer: printed from the part outlines and reference designators`);
   }
   if (b.data.edgeRoutes) notes.push(`${b.data.edgeRoutes} routing stroke${b.data.edgeRoutes === 1 ? '' : 's'} along the edge taken as the outline`);
   if (b.data.skippedDrills) notes.push(`${b.data.skippedDrills} drill shape${b.data.skippedDrills === 1 ? '' : 's'} not cut`);
