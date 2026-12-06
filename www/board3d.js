@@ -1,9 +1,10 @@
 // CAMView 3D view: the open design as a physical board.
 //
-// Opened by the "3D view" button in its own window (3d.html). It reads the
-// primary design straight from the CAMView window that opened it
-// (window.opener.CAMView3D) and rebuilds when that window says the design
-// changed. Nothing is uploaded or fetched: three.js is vendored.
+// Loaded by app.js the first time the "3D view" button is pressed; the board
+// is drawn in the canvas area and its settings live in the right column's 3D
+// tab. It reads the primary design from window.CAMView3D (app.js) and
+// rebuilds when app.js says the design changed. It only renders while shown.
+// Nothing is uploaded or fetched: three.js is vendored.
 //
 // How the board is made:
 //   * The outline regions (board3d-data.js) are extruded to the thickness of
@@ -70,7 +71,7 @@ const LIGHT_KEYS = ['type', 'place', 'az', 'el', 'intensity', 'color', 'cone', '
 
 const SETTINGS_KEY = 'camview.3d.v2';
 const defaults = { mask: 'green', finish: 'enig', silk: 'auto', quality: 'standard', shadow: true, spin: false, projection: 'persp',
-  panel: true, fab: 'jlcpcb', stackPref: {}, envFollow: true, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
+  fab: 'jlcpcb', stackPref: {}, envFollow: true, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
 const settings = (() => {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
@@ -156,9 +157,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(
 async function step(msg, p) { showOverlay(msg, false, p); await nextFrame(); }
 
 // ---------------------------------------------------------------- source
-function source() {
-  try { return window.opener && !window.opener.closed && window.opener.CAMView3D ? window.opener.CAMView3D : null; } catch (e) { return null; }
-}
+const source = () => window.CAMView3D || null;
 
 // ---------------------------------------------------------------- rasterising
 // Draw objects as white on a transparent canvas, in model units through the
@@ -668,8 +667,7 @@ async function build(reason) {
   const snap = src && src.snapshot();
   if (!snap) {
     disposeBoard(); board = null; requestRender();
-    showOverlay(src ? 'Open a design in the CAMView window, then press 3D view there (or Reload here).' : 'This window shows the 3D view of the design open in CAMView. Open CAMView, load a design and press 3D view.', true);
-    $('title').textContent = 'CAMView 3D';
+    showOverlay('Open a design to see it in 3D.', true);
     return;
   }
   const t0 = performance.now();
@@ -731,8 +729,6 @@ async function build(reason) {
   tm.firstFrame = performance.now() - t1;
   console.log(`3D view: ${snap.name}: ${W}x${H} texture, ${holes.length} holes, ${copper} copper layers, stackup ${board.stack.id}; ` + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)} ms`).join(', '));
   showOverlay(null);
-  $('title').textContent = (snap.name || 'Design') + ' — CAMView 3D';
-  document.title = (snap.name || 'Design') + ' — CAMView 3D';
   renderStackPanel();
   if (explodeTarget > 0) await ensureExplode();
   updateStatus(performance.now() - t0);
@@ -887,15 +883,23 @@ const _p = new THREE.Vector3();
 function placeLabels() {
   if ($('labels').hidden || !board) return;
   const w = canvas.clientWidth, h = canvas.clientHeight;
-  // anchor at the board corner that is furthest right on screen
+  // anchor at the board corner that is furthest right on screen, or furthest
+  // left when the names would not fit on the right
   const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [sx * board.Wmm / 2, sy * board.Hmm / 2]);
-  let best = corners[0], bx = -Infinity;
-  for (const c of corners) { _p.set(c[0], c[1], 0).project(camera); if (_p.x > bx) { bx = _p.x; best = c; } }
+  let right = corners[0], left = corners[0], rx = -Infinity, lx = Infinity;
+  for (const c of corners) { _p.set(c[0], c[1], 0).project(camera); if (_p.x > rx) { rx = _p.x; right = c; } if (_p.x < lx) { lx = _p.x; left = c; } }
+  const box = $('labels'), need = Math.max(0, ...explodeGroup.children.map(g => (g.userData.label && g.userData.label.offsetWidth) || 0)) + 16;
+  const roomR = w - (rx + 1) / 2 * w, roomL = (lx + 1) / 2 * w;
+  const onLeft = roomR < need && (roomL >= need || roomL > roomR);
+  box.classList.toggle('left', onLeft);
+  const best = onLeft ? left : right;
+  // where neither side has room, the names overlap the board rather than leave the view
+  const clampX = x => (onLeft ? Math.max(x, need) : Math.min(x, w - need));
   for (const g of explodeGroup.children) {
     const d = g.userData.label;
     if (!d) continue;
     _p.set(best[0], best[1], g.position.z).project(camera);
-    d.style.left = ((_p.x + 1) / 2 * w) + 'px';
+    d.style.left = clampX((_p.x + 1) / 2 * w) + 'px';
     d.style.top = ((1 - _p.y) / 2 * h) + 'px';
     d.style.display = _p.z > 1 ? 'none' : '';
   }
@@ -911,7 +915,7 @@ async function setExplode(v, animate) {
 // ---------------------------------------------------------------- status
 function updateStatus(ms) {
   const b = board;
-  if (!b) { $('status').textContent = ''; return; }
+  if (!b) { $('st3d').textContent = ''; return; }
   const notes = [];
   notes.push(`${b.Wmm.toFixed(2)} × ${b.Hmm.toFixed(2)} × ${stackTotal().toFixed(2)} mm`);
   notes.push(`${b.copper} copper layer${b.copper === 1 ? '' : 's'}`);
@@ -926,7 +930,7 @@ function updateStatus(ms) {
   if (b.grid.overflow) notes.push('some holes in very dense areas are not cut');
   if (ms != null) b.buildMs = ms;
   if (b.buildMs != null) notes.push(`built in ${(b.buildMs / 1000).toFixed(1)} s`);
-  $('status').textContent = notes.join(' · ');
+  $('st3d').textContent = notes.join(' · ');
 }
 
 // ---------------------------------------------------------------- camera
@@ -1025,7 +1029,9 @@ function resize() {
     requestRender();
   }
 }
+let active = false, looping = false, stale = true;
 function loop(now) {
+  if (!active) { looping = false; return; }
   requestAnimationFrame(loop);
   resize();
   stepTween(now);
@@ -1048,7 +1054,6 @@ function loop(now) {
   renderer.render(scene, camera);
   placeLabels();
 }
-requestAnimationFrame(loop);
 
 // ---------------------------------------------------------------- UI
 function fillSelect(sel, entries, value) {
@@ -1077,18 +1082,9 @@ for (const v of ['top', 'bottom', 'angled']) $('v_' + v).addEventListener('click
 $('p_persp').addEventListener('click', () => setProjection('persp'));
 $('p_ortho').addEventListener('click', () => setProjection('ortho'));
 $('rngExplode').addEventListener('input', e => setExplode(e.target.value / 100, true));
-$('btnReload').addEventListener('click', () => rebuild('reload'));
 $('btnShot').addEventListener('click', screenshot);
-function showPanel(on) {
-  settings.panel = on; saveSettings();
-  $('panel').hidden = !on;
-  $('btnPanel').classList.toggle('on', on);
-  $('btnPanel').setAttribute('aria-expanded', String(on));
-  requestRender();
-}
-$('btnPanel').addEventListener('click', () => showPanel(!settings.panel));
 addEventListener('keydown', e => {
-  if (e.target.closest('select, input') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled');
   else if (k === 'p') setProjection(settings.projection === 'ortho' ? 'persp' : 'ortho');
@@ -1233,20 +1229,24 @@ function rebuild(reason) {
   return building;
 }
 
-// The CAMView window posts this when its design changes.
-addEventListener('message', e => {
-  if (e.origin !== location.origin || !e.data || e.data.type !== 'camview:design') return;
-  rebuild('design');
-});
-
 syncLightUI();
-showPanel(settings.panel);
 setProjection(settings.projection);
 applyLook();
 applyLighting();
-rebuild('open');
 
-// for tests: the scene state, without exposing internals to the opener
+// Shown and hidden by app.js; a design change while hidden is built on the next show.
+export function show() {
+  active = true;
+  if (stale) { stale = false; rebuild(board ? 'design' : 'open'); }
+  requestRender();
+  if (!looping) { looping = true; requestAnimationFrame(loop); }
+}
+export function hide() { active = false; tween = null; }
+export function designChanged() {
+  if (active) rebuild('design'); else stale = true;
+}
+
+// for tests: the scene state, without exposing internals to app.js
 window.CAMView3DView = {
   ready: () => !building && !!board,
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },

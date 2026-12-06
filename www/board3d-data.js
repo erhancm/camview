@@ -1,4 +1,4 @@
-// Board data for the 3D view (3d.html).
+// Board data for the 3D view (board3d.js).
 //
 // Turns a CAMView design model (Gerber, PADS ASCII or ODB++, after
 // installModel) into what a physical board is made of:

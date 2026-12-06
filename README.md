@@ -81,10 +81,12 @@ that was exported from the same design and you see exactly what the fab will bui
 
 ### See it in 3D
 
-Press **3D view** and the board opens in its own window as a physical board:
-soldermask over copper, gold or tin finish on the pads, silkscreen, drilled
-and plated holes, and the board edge at its real thickness. Turn it, zoom in
-on a pad, or look at it from below.
+Press **3D view** and the board is shown as a physical board, in place of the
+2D view: soldermask over copper, gold or tin finish on the pads, silkscreen,
+drilled and plated holes, and the board edge at its real thickness. Turn it,
+zoom in on a pad, or look at it from below. Its settings are in the **3D** tab
+of the right-hand column, which appears while the 3D view is on. Press
+**3D view** again, or Esc, to go back.
 
 <p align="center"><img src="docs/img/3d.png" alt="An Arduino Uno shown as a 3D board" width="640"></p>
 
@@ -106,8 +108,8 @@ on a pad, or look at it from below.
 
 <p align="center"><img src="docs/img/3d-explode.png" alt="A 4-layer board pulled apart into its layers" width="640"></p>
 
-The 3D window reads the design straight from the CAMView window that opened
-it, and follows along when you open another one.
+The 3D view follows along when you open another design, and remembers its
+settings in your browser.
 
 ### And a few more things
 

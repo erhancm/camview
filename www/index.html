@@ -5,7 +5,7 @@
 <title>CAMView — PCB fabrication data viewer</title>
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="assets/styles.css?v=20261206c">
+<link rel="stylesheet" href="assets/styles.css?v=20261206f">
 </head>
 <body>
 <div id="toolbar">
@@ -22,7 +22,7 @@
   <button id="btnFit" title="Fit board (F)">Fit</button>
   <button id="btnMeasure" title="Measure distance (M)">Measure</button>
   <button id="btnClear" title="Clear selection / highlight (Esc)">Clear</button>
-  <button id="btn3d" disabled title="Open the board in 3D, in its own window: soldermask, surface finish, silkscreen and drill holes, with the colours you choose there. It follows the design open here.">3D view</button>
+  <button id="btn3d" disabled aria-pressed="false" title="Show the board in 3D here: soldermask, surface finish, silkscreen and drill holes, with its settings in the 3D tab on the right. Press again (or Esc) to go back to the 2D view.">3D view</button>
   <span class="sep"></span>
   <div id="sideGroup" role="group" aria-label="Board side in front">
     <span class="groupLabel">View</span>
@@ -109,14 +109,94 @@
       <button id="measClear" title="Remove all measurements">Clear</button>
       <span id="measHint"></span>
     </div>
+    <div id="view3d">
+      <canvas id="view" tabindex="0" aria-label="3D view of the board"></canvas>
+      <div id="labels" aria-hidden="true"></div>
+      <div id="overlay" hidden>
+        <div id="overlayMsg"></div>
+        <div id="overlayBar" hidden><div id="overlayBarFill"></div></div>
+      </div>
+    </div>
     <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or a .zip), PADS layout ASCII (.asc), or ODB++ (.tgz/.zip or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">With a board open, dropping more Gerber layers or drills adds them to it; Import design... starts a new design</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
   </div>
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
     <div id="info"><i style="color:#777">Click an item to see its properties.</i></div>
-    <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button></div>
+    <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button><button data-tab="v3d" id="tab3d" hidden title="3D view settings">3D</button></div>
     <input id="listFilter" placeholder="Filter…">
     <div id="list"></div>
+    <div id="panel3d">
+      <details open>
+        <summary>View</summary>
+        <div class="grid">
+          <span class="lbl3">Look at</span>
+          <span class="seg" role="group" aria-label="3D view direction">
+            <button id="v_top" title="Look straight down on the top side (T)">Top</button>
+            <button id="v_bottom" title="Look straight up at the bottom side, mirrored as when you turn the board over (B)">Bottom</button>
+            <button id="v_angled" title="Angled overview, whole board in view (A)">Angled</button>
+          </span>
+          <span class="lbl3">Projection</span>
+          <span class="seg" role="group" aria-label="Projection">
+            <button id="p_persp" title="Perspective projection: near things look bigger (P toggles)">Perspective</button>
+            <button id="p_ortho" title="Orthographic projection: no foreshortening, sizes compare directly (P toggles)">Orthographic</button>
+          </span>
+          <label for="rngExplode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores (E: in / out)">Explode</label>
+          <span class="rng"><input type="range" id="rngExplode" min="0" max="100" value="0"><output id="outExplode">0%</output></span>
+        </div>
+        <div class="checks">
+          <label title="Soft shadow under the board"><input type="checkbox" id="chkShadow">Shadow</label>
+          <label title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin">Spin</label>
+          <button id="btnShot" class="mini" title="Save the current 3D view as a PNG">Screenshot</button>
+        </div>
+      </details>
+      <details open>
+        <summary>Appearance</summary>
+        <div class="grid">
+          <label for="selMask">Soldermask</label><select id="selMask"></select>
+          <label for="selFinish">Finish</label><select id="selFinish"></select>
+          <label for="selSilk">Silkscreen</label><select id="selSilk"></select>
+          <label for="selQuality">Detail</label><select id="selQuality" title="Texture resolution for copper, mask and silkscreen; High uses more graphics memory"></select>
+        </div>
+      </details>
+      <details open>
+        <summary>Lighting</summary>
+        <div class="grid">
+          <label for="selLightPreset">Preset</label><select id="selLightPreset"></select>
+          <label for="selLightType">Light</label>
+          <select id="selLightType" title="Directional: parallel light like the sun. Spot: a cone from a point, brightest in the middle. Uniform: no main light, even light from every side">
+            <option value="directional">Directional</option><option value="spot">Spot</option><option value="uniform">Uniform (no main light)</option>
+          </select>
+          <label for="selLightPlace">Placement</label>
+          <select id="selLightPlace" title="Fixed to the board: the light stays put as you turn the board. Follows the view: the light keeps its place relative to you, so every side is lit the same">
+            <option value="camera">Follows the view</option><option value="board">Fixed to the board</option>
+          </select>
+          <label for="rngAz">Direction</label><span class="rng"><input type="range" id="rngAz" min="-180" max="180" step="1"><output id="outAz"></output></span>
+          <label for="rngEl">Height</label><span class="rng"><input type="range" id="rngEl" min="-90" max="90" step="1" title="Above (+) or below (−) the board, or the view"><output id="outEl"></output></span>
+          <label for="rngIntensity">Brightness</label><span class="rng"><input type="range" id="rngIntensity" min="0" max="400" step="5"><output id="outIntensity"></output></span>
+          <label for="inpColor">Colour</label><span class="rng"><input type="color" id="inpColor"><button id="btnWhite" class="mini" title="Neutral white">White</button></span>
+          <label for="rngCone" class="spotOnly">Spot cone</label><span class="rng spotOnly"><input type="range" id="rngCone" min="5" max="80" step="1"><output id="outCone"></output></span>
+          <label for="rngSoft" class="spotOnly">Spot edge</label><span class="rng spotOnly"><input type="range" id="rngSoft" min="0" max="100" step="1" title="Hard to soft edge of the spot"><output id="outSoft"></output></span>
+          <label for="rngAmbient">Fill light</label><span class="rng"><input type="range" id="rngAmbient" min="0" max="200" step="5" title="Even light from above and below"><output id="outAmbient"></output></span>
+          <label for="rngEnv">Reflections</label><span class="rng"><input type="range" id="rngEnv" min="0" max="150" step="5" title="Strength of the studio surroundings mirrored in metal and mask"><output id="outEnv"></output></span>
+          <label for="rngGlare">Mask gloss</label><span class="rng"><input type="range" id="rngGlare" min="0" max="100" step="5" title="Glossy clear-coat highlight on the soldermask"><output id="outGlare"></output></span>
+          <label for="rngExposure">Exposure</label><span class="rng"><input type="range" id="rngExposure" min="30" max="200" step="5"><output id="outExposure"></output></span>
+        </div>
+        <div class="checks">
+          <label title="Turn the studio surroundings with the view, so the top and the bottom show the same reflections"><input type="checkbox" id="chkEnvFollow">Reflections follow the view</label>
+        </div>
+      </details>
+      <details open>
+        <summary>Stackup</summary>
+        <div class="grid">
+          <label for="selFab">Manufacturer</label><select id="selFab"></select>
+          <label for="selStack">Build</label><select id="selStack"></select>
+        </div>
+        <p id="stackNote" class="note"></p>
+        <table id="stackTable"></table>
+        <p id="stackTotal" class="note"></p>
+        <button id="btnStackReset" class="mini" hidden title="Back to the build as listed">Undo my changes</button>
+      </details>
+    </div>
   </div>
 </div>
 <div id="presetMenu" role="menu" hidden></div>
@@ -169,11 +249,13 @@
   <p id="tpMessage" role="status" aria-live="polite"></p>
   <div id="tpReport"></div>
 </dialog>
-<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
-<!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=); Cloudflare caches JS for 4h -->
+<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Drag: rotate · Right-drag: pan · Wheel: zoom at cursor · T / B / A views · P projection · E explode · R spin · Esc back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
+<!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
 <script src="gerber.js?v=20261206e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
-<script src="app.js?v=20261206e"></script>
+<script src="board3d-data.js?v=20261206f"></script>
+<script src="board3d-stackup.js?v=20261206f"></script>
+<script src="app.js?v=20261206f"></script>
 </body>
 </html>

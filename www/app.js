@@ -3389,7 +3389,13 @@ for (const el of [$('info'), $('list')]) el.addEventListener('click', e => {
 });
 
 // ---------- lists ----------
-$('tabs').onclick = e => { const t = e.target.dataset.tab; if (!t) return; curTab = t; for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t); renderList(); };
+function selectTab(t) {
+  curTab = t;
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t);
+  $('right').classList.toggle('tab3d', t === 'v3d');
+  renderList();
+}
+$('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) selectTab(t); };
 $('listFilter').oninput = () => renderList();
 const listCollapsed = new Set();
 function renderList() {
@@ -3397,7 +3403,7 @@ function renderList() {
   // Plain Gerber sets have no parts or nets: give the panel to the item properties
   const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
   $('right').classList.toggle('noList', !!D && !hasList);
-  if (!D) { box.innerHTML = ''; return; }
+  if (!D || curTab === 'v3d') { if (!D) box.innerHTML = ''; return; }
   const f = $('listFilter').value.trim().toLowerCase();
   const m = s => !f || s.toLowerCase().includes(f);
   let h = '';
@@ -3793,6 +3799,7 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
   const k = e.key.toLowerCase();
+  if (mode3d) { if (k === 'escape' && !e.target.closest?.('dialog')) set3D(false); return; } // board3d.js has the 3D keys
   if (k === 'f') fit();
   else if (k === 'b') toggleFlip();
   else if (k === 'm') toggleMeasure();
@@ -3947,9 +3954,12 @@ async function restoreSession() {
   if (vs) applySessionView(vs);
 }
 // ======================= 3D VIEW =======================
-// 3d.html runs in its own window and reads the primary design from here
-// through window.opener.CAMView3D; it is told to rebuild when that changes.
-let win3d = null;
+// The 3D view takes over the canvas area; its settings are the right
+// column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
+// on first use and reads the primary design through window.CAMView3D.
+const BOARD3D_VERSION = '20261206f';
+let mode3d = false, view3d = null, tabBefore3d = 'parts';
+const CONTROLS_2D = ['btnFit', 'btnMeasure', 'btnClear', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', 'search'];
 window.CAMView3D = {
   snapshot() {
     const v = variants.primary;
@@ -3958,14 +3968,36 @@ window.CAMView3D = {
   },
 };
 function notify3D() {
-  try { if (win3d && !win3d.closed) win3d.postMessage({ type: 'camview:design' }, location.origin); } catch (e) { /* window gone */ }
+  if (!variants.primary.model && mode3d) { set3D(false); return; }
+  if (view3d) view3d.designChanged();
 }
-$('btn3d').onclick = () => {
-  if (win3d && !win3d.closed) { win3d.focus(); return; }
-  // A named window: pressing again after a reload of this page reuses (and reloads) it.
-  win3d = window.open('3d.html', 'camview3d', 'popup,width=1280,height=860');
-  if (!win3d) alert('The 3D view opens in a new window. Allow pop-ups for this site and press 3D view again.');
-};
+async function set3D(on) {
+  on = !!on && !!variants.primary.model;
+  if (on === mode3d) return;
+  mode3d = on;
+  if (on && state.measure) toggleMeasure(false);
+  document.body.classList.toggle('mode3d', on);
+  $('btn3d').classList.toggle('on', on);
+  $('btn3d').setAttribute('aria-pressed', String(on));
+  // the 2D view's own controls do nothing here; remember which were already off
+  for (const id of CONTROLS_2D) {
+    const el = $(id);
+    if (on) { el.dataset.off3d = el.disabled ? '' : '1'; el.disabled = true; }
+    else { if (el.dataset.off3d) el.disabled = false; delete el.dataset.off3d; }
+  }
+  $('tab3d').hidden = !on;
+  $('right').classList.toggle('has3d', on);
+  if (on) { if (curTab !== 'v3d') tabBefore3d = curTab; selectTab('v3d'); }
+  else if (curTab === 'v3d') selectTab(tabBefore3d);
+  if (!on) { if (view3d) view3d.hide(); requestDraw(); return; }
+  if (!view3d) {
+    $('overlay').hidden = false; $('overlayMsg').textContent = 'Loading the 3D view…';
+    try { view3d = await import('./board3d.js?v=' + BOARD3D_VERSION); }
+    catch (e) { console.error(e); $('overlay').classList.add('error'); $('overlayMsg').textContent = 'Could not load the 3D view: ' + (e && e.message || e); return; }
+  }
+  if (mode3d) view3d.show();
+}
+$('btn3d').onclick = () => set3D(!mode3d);
 
 $('btnCloseAll').onclick = async () => {
   if (!confirm('Close all open designs and forget them in this browser?')) return;
