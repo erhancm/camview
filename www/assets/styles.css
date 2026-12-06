@@ -52,7 +52,13 @@
   #measHint { color: #999; margin-left: auto; }
   h3 { margin: 4px 0 6px; font-size: 12px; text-transform: uppercase; color: #aaa; letter-spacing: .5px; }
   #layerBtns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  #layerBtns { align-items: center; }
   #layerBtns button { padding: 2px 6px; }
+  #layerBtns .groupLabel { min-width: 66px; font-size: 11px; color: #999; }
+  .panelHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 6px; }
+  .panelHead h3 { margin: 0; }
+  .panelHead button { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 2px 6px; cursor: pointer; font: inherit; font-size: 11px; }
+  .panelHead button:hover { background: #505050; }
   #layerBulkControls { margin-bottom: 6px; }
   #layerBulkControls [role=group] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
   #layerBulkControls [role=group] > span { min-width: 66px; font-size: 11px; }

@@ -2953,6 +2953,7 @@ function syncLayerChecks() {
   for (const row of $('layers').querySelectorAll('.lrow')) row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === row.dataset.layer);
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();
+  updatePresetButtons();
   requestDraw();
 }
 
@@ -3097,16 +3098,57 @@ $('layerBulkControls').onclick = e => {
   if (!button || button.disabled) return;
   changeLayerVisibility(button.closest('[data-layer-variant]').dataset.layerVariant, button.dataset.layerAction);
 };
-$('layerBtns').onclick = e => {
-  const p = e.target.dataset.p; if (!p || !D) return;
-  for (const l of Object.values(D.layers)) {
-    const def = defaultLayerStyle(l).vis;
-    if (p === 'copper') l.vis = !!l.copper || !!l.pseudo;
-    else if (p === 'top') l.vis = l.pseudo ? def : l.side === 'top' && def;
-    else if (p === 'bottom') l.vis = l.pseudo ? def : l.side === 'bottom' && def;
+// Layer presets. Each answers "should this layer be on?"; Mask and Silk follow the side in view.
+const SIDE_PRESETS = new Set(['mask', 'silk']);
+function presetVis(p, l, side = view.side) {
+  const t = (l.type || '').toUpperCase(), def = defaultLayerStyle(l).vis;
+  switch (p) {
+    case 'copper': return !!l.copper || !!l.pseudo;
+    case 'top': case 'bottom': return l.pseudo ? def : l.side === p && def;
+    case 'inner': return l.copper ? l.side === 'inner' : l.num === 'BOARD' || l.num === 'DRILL';
+    case 'mask': return l.num === 'BOARD' || (l.side === side && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+    case 'silk': return l.num === 'BOARD' || (l.side === side && (t === 'SILK_SCREEN' || t === 'SOLDER_MASK'));
+    case 'drill': return l.num === 'BOARD' || l.num === 'DRILL' || t === 'DRILL';
   }
-  if (p === 'top' || p === 'bottom') setSide(p);
+  return !!l.vis;
+}
+// A preset is offered only when the design has the layers it is about
+function presetAvailable(p, side = view.side) {
+  const has = f => Object.values(D.layers).some(l => D.byLayer[l.num] && f(l, (l.type || '').toUpperCase()));
+  switch (p) {
+    case 'inner': return has(l => l.copper && l.side === 'inner');
+    case 'mask': return has((l, t) => l.side === side && (t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+    case 'silk': return has((l, t) => l.side === side && t === 'SILK_SCREEN');
+    case 'drill': return has((l, t) => l.num === 'DRILL' || t === 'DRILL');
+  }
+  return true;
+}
+function activePreset() {
+  if (!D) return null;
+  const layers = Object.values(D.layers);
+  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
+    const p = b.dataset.p;
+    if (presetAvailable(p) && layers.every(l => !!l.vis === presetVis(p, l))) return p;
+  }
+  return null;
+}
+function updatePresetButtons() {
+  const on = activePreset();
+  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
+    b.disabled = !D || !presetAvailable(b.dataset.p);
+    b.classList.toggle('on', b.dataset.p === on);
+    b.setAttribute('aria-pressed', String(b.dataset.p === on));
+  }
+}
+function applyPreset(p) {
+  for (const l of Object.values(D.layers)) l.vis = presetVis(p, l);
   syncLayerChecks();
+}
+$('layerBtns').onclick = e => {
+  const b = e.target.closest('button[data-p]'); if (!b || b.disabled || !D) return;
+  const p = b.dataset.p;
+  if (p === 'top' || p === 'bottom') setSide(p);
+  applyPreset(p);
 };
 
 // ---------- selection / info ----------
@@ -3348,11 +3390,14 @@ $('search').addEventListener('change', e => doSearch(e.target.value));
 
 // ---------- toolbar ----------
 function setSide(side) {
+  const was = side !== view.side && D ? activePreset() : null;
+  const follow = SIDE_PRESETS.has(was) && presetAvailable(was, side) ? was : null;
   const [cx] = s2w(view.W / 2, view.H / 2);
   view.side = side;
   view.flip = side === 'bottom' && state.mirrorBottom;
   view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
   syncSideControls();
+  if (follow) applyPreset(follow); else if (D) updatePresetButtons();
   requestDraw();
 }
 // "Mirror bottom view" only means something while the bottom side is in front
@@ -3798,6 +3843,7 @@ window.addEventListener('pagehide', saveSessionView);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSessionView(); });
 
 updateVariantControls();
+updatePresetButtons();
 resize();
 renderList();
 restoreSession();

@@ -5,7 +5,7 @@
 <title>CAMView — PCB fabrication data viewer</title>
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="assets/styles.css?v=20261205e">
+<link rel="stylesheet" href="assets/styles.css?v=20261206a">
 </head>
 <body>
 <div id="toolbar">
@@ -55,7 +55,7 @@
       <label id="variantEditor" hidden title="Layer presets, Display colors, search, selection and schematic checks apply to this variant">Inspect / edit <select id="activeVariant"><option value="primary">Primary</option><option value="comparison">Comparison</option></select></label>
       <p class="hint">The comparison uses a separate cyan / magenta palette. Select a variant to edit its layer colors.</p>
     </div>
-    <h3>Layers</h3>
+    <div class="panelHead"><h3>Layers</h3><button id="btnColors" title="Per-layer / per-object-type colors and visibility (C)">Display colors…</button></div>
     <div id="layerBulkControls">
       <div role="group" aria-label="Primary layers" data-layer-variant="primary">
         <span>Primary</span><button data-layer-action="all" disabled>All</button><button data-layer-action="none" disabled>None</button><button data-layer-action="selected" disabled>Disable selected</button>
@@ -64,9 +64,15 @@
         <span>Comparison</span><button data-layer-action="all">All</button><button data-layer-action="none">None</button><button data-layer-action="selected">Disable selected</button>
       </div>
     </div>
-    <div id="layerBtns">
-      <button data-p="top">Top</button><button data-p="bottom">Bottom</button><button data-p="copper">Copper</button>
-      <button id="btnColors" title="Per-layer / per-object-type colors and visibility (C)">Display colors…</button>
+    <div id="layerBtns" role="group" aria-label="Layer presets">
+      <span class="groupLabel">Presets</span>
+      <button data-p="top" title="Everything on the top side, plus outline and drills; turns the view to the top">Top</button>
+      <button data-p="bottom" title="Everything on the bottom side, plus outline and drills; turns the view to the bottom">Bottom</button>
+      <button data-p="copper" title="All copper layers, plus outline and drills">Copper</button>
+      <button data-p="inner" title="Inner copper layers only, plus outline and drills">Inner</button>
+      <button data-p="mask" title="Solder mask and paste over the copper of the side in view: check mask openings and paste apertures against the pads">Mask</button>
+      <button data-p="silk" title="Silkscreen over the solder mask of the side in view: check that legend ink stays off exposed pads">Silk</button>
+      <button data-p="drill" title="Board outline and drill holes only: mechanical check">Drill</button>
     </div>
     <p id="layerHint" hidden>Toggle either design independently. Disable selected remembers the checked layers; Re-enable selected restores that exact set. Presets and Display colors apply to Inspect / edit.</p>
     <div id="layers"></div>
@@ -164,6 +170,6 @@
 <script src="gerber.js?v=20261204e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
-<script src="app.js?v=20261205f"></script>
+<script src="app.js?v=20261206a"></script>
 </body>
 </html>
