@@ -100,6 +100,9 @@ of the right-hand column, which appears while the 3D view is on. Press
   top or bottom view. **Bottom** turns the board over in a short animation
   (pulls back, turns it, comes back in), so both sides are seen in the same
   light; **Top** turns it back.
+- The **Top** and **Bottom** buttons above the layer list put the 3D view
+  back to its default: the realistic layers, the board turned to that side
+  and fitted.
 - **Perspective or orthographic** projection, with one button (or **P**).
 - **Stackup:** choose a manufacturer (JLCPCB, PCBWay, OSH Park, Eurocircuits
   or generic) and a build. CAMView picks the usual build for the number of

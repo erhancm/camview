@@ -3225,7 +3225,12 @@ function applyPreset(p) {
   if (D.disabledLayerSelection) D.disabledLayerSelection = null; // a new choice replaces the remembered set
   lastPreset = p;
   const [a, kind] = p.split(':');
-  if (a === 'top' || a === 'bottom') setSide(a);
+  // in 3D the side presets turn the board to that side; Top and Bottom themselves
+  // also bring back the realistic 3D layers (the 3D default view)
+  if (mode3d && (a === 'top' || a === 'bottom')) {
+    if (view3d) view3d.goTo(a);
+    if (!kind && variants.primary.model) { realistic3dVis(variants.primary.model); syncLayerChecks(); return; }
+  } else if (a === 'top' || a === 'bottom') setSide(a);
   else if (a === 'cu') { const l = D.layers[kind]; if (l && (l.side === 'top' || l.side === 'bottom')) setSide(l.side); }
   for (const l of Object.values(D.layers)) l.vis = presetVis(p, l);
   syncLayerChecks();
@@ -3970,7 +3975,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261206l';
+const BOARD3D_VERSION = '20261206m';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
