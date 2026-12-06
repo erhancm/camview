@@ -175,7 +175,7 @@
 
   // P-CAD (and Altium/CAM350 exports of P-CAD boards) name layers with
   // concatenated words: Soldtop, Silkbot, Pastebot, Plotrout, TopAssyRef,
-  // Layer2, PCB_Manufacturer_Info. The generic rules below expect separators
+  // Layer2, Fabrication_Notes. The generic rules below expect separators
   // between words, so match the compact name first.
   function fromConcatenatedName(low) {
     const stem = low.replace(/\.[a-z0-9]+$/, '');
@@ -301,7 +301,7 @@
     if ((!info || /^other/i.test(fn)) && fromName) info = fromName;
     if (!info) info = { kind: 'other', side: '' };
     // Documentation layers have no role of their own: keep the filename so the
-    // Display Colors list says "PCB_Manufacturer_Info", not ten times "Other".
+    // Display Colors list says "Fabrication_Notes", not ten times "Other".
     if (info.kind === 'other' && !info.name) info.name = String(info.innerName || name || '').split('/').pop().replace(/\.[^.]+$/, '');
     if (info.kind === 'drill' && info.plated === undefined) info.plated = !/npth|non.?plated/i.test(name);
     if (info.kind === 'copper') {

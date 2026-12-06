@@ -77,7 +77,7 @@ Gerber was the only missing fabrication format. It is now a first-class input:
 - **Layer typing** in priority order: X2 `TF.FileFunction` → `.gbrjob`
   `FilesAttributes` → filename conventions (Protel `.gtl/.gbl/...`, P-CAD/
   CAM350 `Top`/`Bottom`/`LayerN`/`Soldtop`/`Silkbot`/`Pastebot`/`Plotrout`/
-  `TopAssyRef`/`PCB_Manufacturer_Info`, KiCad `F_Cu`/`B_Cu`/`In1_Cu`/
+  `TopAssyRef`/`Fabrication_Notes`, KiCad `F_Cu`/`B_Cu`/`In1_Cu`/
   `Edge_Cuts`, Eagle `.cmp/.sol/.plc/.pls/.stc/.sts/.drd`, gEDA `front`/
   `back`/`groupN`) → content sniffing. A lone anonymous `.gbr` is shown as top
   copper instead of being hidden.

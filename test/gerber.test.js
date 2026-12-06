@@ -286,11 +286,11 @@ test('classifies P-CAD / CAM350 concatenated layer names', () => {
   assert.deepEqual([kind('Layer2.pho').kind, kind('Layer2.pho').order], ['copper', 2]);
   assert.deepEqual([kind('Top.pho').kind, kind('Top.pho').side], ['copper', 'top']);
   assert.deepEqual([kind('Bottom.pho').kind, kind('Bottom.pho').side], ['copper', 'bottom']);
-  assert.equal(kind('PCB_Manufacturer_Info.pho').kind, 'other');
+  assert.equal(kind('Fabrication_Notes.pho').kind, 'other');
   assert.deepEqual([kind('b_paste.gbr').kind, kind('b_paste.gbr').side], ['paste', 'bottom']);
   assert.deepEqual([kind('b_silkscreen.gbr').kind, kind('b_silkscreen.gbr').side], ['silk', 'bottom']);
   assert.deepEqual([kind('f_mask.gbr').kind, kind('f_mask.gbr').side], ['mask', 'top']);
-  assert.equal(kind('PCB_Manufacturer_Info.pho').name, 'PCB_Manufacturer_Info');
+  assert.equal(kind('Fabrication_Notes.pho').name, 'Fabrication_Notes');
 });
 
 test('classifies variant silkscreen, assembly, mask and copper names', () => {
@@ -345,7 +345,7 @@ test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () =
     { name: 'Pastebot.pho', text: flash(4000) },
     { name: 'TopAssyRef.pho', text: flash(7000) },
     { name: 'BotAssyRef.pho', text: flash(8000) },
-    { name: 'PCB_Manufacturer_Info.pho', text: flash(9000) },
+    { name: 'Fabrication_Notes.pho', text: flash(9000) },
     { name: 'Plotrout.pho', text: outline },
   ]);
   assert.equal(M.maxLayer, 4);
@@ -354,7 +354,7 @@ test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () =
   assert.deepEqual(copper.map(l => l.name), ['Top copper', 'Inner 1 copper', 'Inner 2 copper', 'Bottom copper']);
   const types = Object.values(M.layers).map(l => l.type);
   for (const t of ['SOLDER_MASK', 'SILK_SCREEN', 'PASTE_MASK', 'ASSEMBLY', 'DOCUMENT']) assert.ok(types.includes(t), t);
-  assert.ok(Object.values(M.layers).some(l => l.name === 'PCB_Manufacturer_Info'));
+  assert.ok(Object.values(M.layers).some(l => l.name === 'Fabrication_Notes'));
   assert.ok(M.layers.BOARD && M.items.some(it => it.L === 'BOARD'));
   assert.equal(M.warnings.length, 0);
 });

@@ -36,13 +36,13 @@ schemes seen in real exports:
 | Tool / family | Examples | Rule |
 |---|---|---|
 | Protel / Altium | `Board.GTL`, `.GBL`, `.GTS`, `.GBS`, `.GTO`, `.GBO`, `.GTP`, `.GBP`, `.GKO` | extension |
-| P-CAD / CAM350 | `Top.pho`, `Bottom.pho`, `Layer2.pho`, `Silktop.pho`, `Soldbot.pho`, `Pastebot.pho`, `Plotrout.pho`, `TopAssyRef.pho`, `PCB_Manufacturer_Info.pho` | concatenated words, matched before the separator-based rules |
+| P-CAD / CAM350 | `Top.pho`, `Bottom.pho`, `Layer2.pho`, `Silktop.pho`, `Soldbot.pho`, `Pastebot.pho`, `Plotrout.pho`, `TopAssyRef.pho`, `Fabrication_Notes.pho` | concatenated words, matched before the separator-based rules |
 | KiCad | `F_Cu`, `B_Cu`, `In1_Cu`, `F_Mask`, `B_SilkScreen`, `F_Paste`, `Edge_Cuts` | descriptive tokens |
 | Eagle | `board.cmp`, `.sol`, `.stc`, `.sts`, `.plc`, `.pls`, `.crc`, `.crs` | extension |
 | gEDA / gerbv | `front`, `back`, `group2` | word or group number |
 
 `LayerN` names are treated as inner copper (P-CAD's inner-layer convention),
-ordered between top and bottom. Documentation names (`PCB_Manufacturer_Info`,
+ordered between top and bottom. Documentation names (`Fabrication_Notes`,
 `*_drawing`, `*_dimension`) become a hidden DOCUMENT layer that keeps its
 filename, rather than an anonymous "Other".
 
