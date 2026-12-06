@@ -3975,7 +3975,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261206m';
+const BOARD3D_VERSION = '20261206q';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -4014,7 +4014,18 @@ window.CAMView3D = {
     if (!p) { clearSel(); return; }
     if (!variants.primary.model) return;
     if (activeVariant !== 'primary') setActiveVariant('primary');
+    // a copper sheet of the exploded stack: its objects and nets only, no parts
+    if (p.L != null) {
+      const h = hitLayer3d(p.x, p.y, p.L, p.tol);
+      if (!h) return false;
+      if (!p.add) state.hiNets.clear();
+      state.selItem = h; state.selPart = null;
+      if (h.net) state.hiNets.add(h.net);
+      showItem(h); requestDraw();
+      return true;
+    }
     selectHit(hitTest3d(p.x, p.y, p.side, p.tol), p.add);
+    return true;
   },
   focusSelection() {
     if (activeVariant !== 'primary') return;
@@ -4047,6 +4058,17 @@ function hitTest3d(x, y, side, tol) {
     if (bp) return { part: bp };
   }
   return best ? { item: best } : null;
+}
+function hitLayer3d(x, y, L, tol) {
+  const M = variants.primary.model, l = M.layers[L];
+  if (!l || !l.vis) return null;
+  let best = null, bestRank = Infinity;
+  for (const [it] of nearItems(M, x, y, tol, [l])) {
+    if (!itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
+    const r = RANK[it.cls] ?? 5;
+    if (r < bestRank) { best = it; bestRank = r; }
+  }
+  return best;
 }
 function notify3D() {
   if (!variants.primary.model && mode3d) { set3D(false); return; }

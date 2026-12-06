@@ -566,8 +566,10 @@ const FACE_NORMAL = /* glsl */`
 const SHEET_PARS = HOLE_PARS + /* glsl */`
 uniform sampler2D pcbSheetTex;
 uniform vec4 pcbChan;
-uniform float pcbInvert, pcbSolid, pcbSheetRough, pcbSheetMetal;
+uniform float pcbInvert, pcbSolid, pcbSheetRough, pcbSheetMetal, pcbSelOn, pcbDim, pcbDecalGlow, pcbFade;
 uniform vec3 pcbSheetColor;
+uniform sampler2D pcbSel;
+vec3 pcbGlow = vec3(0.0);
 `;
 const SHEET_MAP = /* glsl */`
 vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
@@ -576,9 +578,19 @@ vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
   if (pcbInvert > 0.5) a = 1.0 - a;
   float cov = min(pcbHoleAlpha(), smoothstep(0.3, 0.7, a));
   if (cov <= 0.02) discard;
-  diffuseColor.a = cov;
-  diffuseColor.rgb *= pcbSheetColor;
+  // with nets highlighted, the soldermask and silkscreen sheets thin out so the copper under them shows
+  diffuseColor.a = cov * mix(1.0, pcbDim * 0.6, pcbFade);
+  vec3 pcbC = pcbSheetColor * pcbDim;
   pcbRough = pcbSheetRough; pcbMetal = pcbSheetMetal; pcbCoat = 0.0;
+  // highlighted nets on a copper sheet, as on the board's faces
+  if (pcbSelOn > 0.5) {
+    vec4 pcbD = texture2D(pcbSel, pcbUv);
+    pcbC = mix(pcbC, pcbD.rgb, pcbD.a);
+    pcbRough = mix(pcbRough, 0.8, pcbD.a);
+    pcbMetal *= 1.0 - pcbD.a;
+    pcbGlow = pcbD.rgb * pcbD.a * pcbDecalGlow;
+  }
+  diffuseColor.rgb *= pcbC;
 }
 `;
 
@@ -619,8 +631,10 @@ function sheetMaterial(opts) {
     pcbSheetTex: { value: opts.tex || null }, pcbChan: { value: new THREE.Vector4(...(opts.chan || [1, 0, 0, 0])) },
     pcbInvert: { value: opts.invert ? 1 : 0 }, pcbSolid: { value: opts.solid ? 1 : 0 },
     pcbSheetColor: { value: new THREE.Color(opts.color || '#ffffff') }, pcbSheetRough: { value: opts.rough ?? 0.6 }, pcbSheetMetal: { value: opts.metal ?? 0 },
+    pcbSel: { value: opts.sel || null }, pcbSelOn: { value: 0 }, pcbFade: { value: opts.fade ? 1 : 0 },
   };
-  return patchShader(m, 'pcb-sheet', Object.assign({}, U, m.userData.u), SHEET_PARS, SHEET_MAP, null);
+  return patchShader(m, 'pcb-sheet', Object.assign({}, U, m.userData.u), SHEET_PARS, SHEET_MAP, null,
+    [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']]);
 }
 const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.75, metalness: 0 });
 const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1 });
@@ -651,7 +665,7 @@ function applyLook() {
     U.pcbMaskRough.value = mk.rough; U.pcbMaskCoat.value = mk.coat;
   }
   U.pcbFinish.value.set(fin.c); U.pcbFinishRough.value = fin.rough;
-  platedMaterial.color.set(fin.c).multiplyScalar(0.75); platedMaterial.roughness = fin.rough + 0.15;
+  platedMaterial.color.set(fin.c).multiplyScalar(0.75); platedMaterial.userData.base = platedMaterial.color.clone(); platedMaterial.userData.dim = 1; platedMaterial.roughness = fin.rough + 0.15;
   const silk = silkColor();
   U.pcbSilkOn.value = silk ? 1 : 0;
   if (silk) U.pcbSilk.value.set(silk);
@@ -933,8 +947,8 @@ function explodeLayers() {
   const surface = (side, z, dir) => {
     const face = side === 'top' ? board.tex.top : board.tex.bottom, st = board.stats[side], on = sideOn(side);
     const list = [];
-    if (mask.c && on.mask) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough }, swatch: mask.c });
-    if (silk && st.silk && on.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85 }, swatch: silk });
+    if (mask.c && on.mask) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough, fade: true }, swatch: mask.c });
+    if (silk && st.silk && on.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85, fade: true }, swatch: silk });
     if (dir > 0) list.reverse(); // top: silkscreen above the mask
     let zz = z;
     for (const l of (dir > 0 ? list.slice().reverse() : list)) { l.z = zz + dir * l.t / 2; zz += dir * l.t; }
@@ -948,6 +962,7 @@ function explodeLayers() {
     if (l.kind === 'copper') {
       const L = designLayerFor(l.index, nStack, board.maxLayer);
       const src = L === 1 ? { tex: board.tex.top, chan: [1, 0, 0, 0] } : L === board.maxLayer && L > 1 ? { tex: board.tex.bottom, chan: [1, 0, 0, 0] } : L != null && board.innerTex ? board.innerTex.find(p => p.L === L) : null;
+      e.L = L;
       if (L == null) e.detail += ' · not in the design';
       else if (!layerVis(L)) e.detail += ' · hidden';
       e.sheet = src && layerVis(L) ? { tex: src.tex, chan: src.chan, color: COPPER, rough: 0.33, metal: 1 } : null;
@@ -991,6 +1006,7 @@ function buildExplode() {
       const m = new THREE.Mesh(faceGeometry(board.regions, 0, true), sheetMaterial(l.sheet));
       m.castShadow = true;
       g.add(m);
+      if (l.kind === 'copper' && l.L != null) g.userData.sheetU = m.material.userData.u;
     } else if (l.slab) {
       const mat = sheetMaterial({ solid: true, color: l.slab.color, rough: 0.7 });
       const top = new THREE.Mesh(faceGeometry(board.regions, l.t / 2, true), mat);
@@ -1004,6 +1020,7 @@ function buildExplode() {
   }
   buildLabels();
   layoutExplode();
+  selKey = null; paintDecal();
 }
 // Spread the sheets evenly over a height comparable to the board, at the
 // explode fraction; the barrels stretch from the top to the bottom copper.
@@ -1029,7 +1046,7 @@ function layoutExplode() {
     if (cu.length) { zTop = cu[0].position.z; zBot = cu[cu.length - 1].position.z; }
   }
   const plated = barrelGroup.getObjectByName('plated');
-  for (const m of [plated, bare]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
+  for (const m of [plated, bare, barrelGroup.getObjectByName('sel')]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
   // shadow catcher under whatever is lowest
   // under whatever is lowest, with the board either way up
   let zExt = T / 2;
@@ -1373,7 +1390,79 @@ function paintDecal() {
     faces[side].u.pcbDecalOn.value = any ? 1 : 0;
     d.tex.needsUpdate = true;
   }
+  if (board.explodeBuilt) paintSheets(sel);
+  paintBarrels(sel);
+  // the other barrels step back, as the rest of the copper does
+  if (platedMaterial.userData.base) platedMaterial.color.copy(platedMaterial.userData.base).multiplyScalar(dim ? 0.3 : 1);
   requestRender();
+}
+// The highlighted nets on each copper sheet of the exploded stack, and the
+// selected object in cyan on its own sheet.
+function paintSheets(sel) {
+  const M = board.snap.model, info = board.decalInfo, lw = Math.max(2.5 / info.s, 0.05 / board.k);
+  board.sheetSel = board.sheetSel || {};
+  for (const g of explodeGroup.children) {
+    const u = g.userData.sheetU, L = g.userData.layer.L;
+    if (!u) continue;
+    const items = M.byLayer[L] || [];
+    const nets = sel && sel.nets.size ? items.filter(it => it.net && sel.nets.has(it.net) && it.t !== 'text') : [];
+    const item = sel && sel.item && String(sel.item.L) === String(L) && sel.item.t !== 'text' ? sel.item : null;
+    if (!nets.length && !item) { u.pcbSelOn.value = 0; continue; }
+    let d = board.sheetSel[L];
+    if (!d) {
+      const cv = document.createElement('canvas'); cv.width = info.W; cv.height = info.H;
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      d = board.sheetSel[L] = { cv, tex };
+    }
+    const c = d.cv.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, info.W, info.H);
+    toDecal(c);
+    c.fillStyle = c.strokeStyle = sel.lighten(sel.layerColor(L));
+    for (const it of nets) drawItem(c, it, lw);
+    if (item) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(item)); }
+    d.tex.needsUpdate = true;
+    u.pcbSel.value = d.tex; u.pcbSelOn.value = 1;
+  }
+}
+// The net of each plated hole: a copper pad or via with a net around its centre.
+function holeNets() {
+  if (board.holeNets) return board.holeNets;
+  const M = board.snap.model, hs = board.data.holes, out = board.holeNets = new Array(hs.length).fill(null);
+  const cell = Math.max(1e-9, Math.max(board.Wmm, board.Hmm) / board.k / 256), grid = new Map(), key = (i, j) => i + ',' + j;
+  hs.forEach((h, n) => { if (h.plated) { const k = key(Math.floor(h.x1 / cell), Math.floor(h.y1 / cell)); (grid.get(k) || grid.set(k, []).get(k)).push(n); } });
+  for (const l of Object.values(M.layers)) {
+    if (!l.copper || l.pseudo) continue;
+    for (const it of M.byLayer[l.num] || []) {
+      const b = it.bb;
+      if (!it.net || !b || it.t === 'text' || (it.cls !== 'via' && it.cls !== 'pad' && it.t !== 'circ' && it.t !== 'flash')) continue;
+      if ((b[2] - b[0]) > cell * 40 || (b[3] - b[1]) > cell * 40) continue;
+      for (let i = Math.floor(b[0] / cell); i <= Math.floor(b[2] / cell); i++) for (let j = Math.floor(b[1] / cell); j <= Math.floor(b[3] / cell); j++) {
+        for (const n of grid.get(key(i, j)) || []) {
+          const h = hs[n];
+          if (out[n] == null && h.x1 >= b[0] && h.x1 <= b[2] && h.y1 >= b[1] && h.y1 <= b[3]) out[n] = it.net;
+        }
+      }
+    }
+  }
+  return out;
+}
+// The barrels of the highlighted nets' vias and plated holes, lit in the net colour.
+const selBarrelMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveIntensity: 0.55 });
+function paintBarrels(sel) {
+  const old = barrelGroup.getObjectByName('sel');
+  if (old) { barrelGroup.remove(old); old.geometry.dispose(); }
+  if (!sel || !sel.nets.size || !board.holes.length) return;
+  const nets = holeNets(), list = board.holes.filter((h, i) => h.plated && nets[i] && sel.nets.has(nets[i]));
+  if (!list.length) return;
+  const outer = board.data.top.copper ?? board.data.bottom.copper;
+  const col = new THREE.Color(sel.lighten(sel.layerColor(outer)));
+  selBarrelMaterial.color.copy(col); selBarrelMaterial.emissive.copy(col);
+  // a hair inside the plated barrel: its walls face into the hole, so the nearer surface wins from any side
+  const m = new THREE.Mesh(wallGeometry(list.map(h => holeRing({ ...h, r: Math.max(h.r * 0.5, h.r * 0.96 - 0.005) })), -0.5, 0.5), selBarrelMaterial);
+  m.name = 'sel';
+  barrelGroup.add(m);
+  layoutExplode();
 }
 let selQueued = false, selKey = null;
 function selectionChanged() {
@@ -1440,7 +1529,12 @@ function focus(bb, side) {
   const k = board.k, T = stackTotal(), to = side === 'bottom' ? 1 : side === 'top' ? 0 : flipTo;
   const local = new THREE.Vector3(((bb[0] + bb[2]) / 2 - board.cx) * k, ((bb[1] + bb[3]) / 2 - board.cy) * k, (side || (to ? 'bottom' : 'top')) === 'bottom' ? -T / 2 : T / 2);
   const target = local.applyMatrix4(new THREE.Matrix4().makeRotationY(to * Math.PI));
-  const half = Math.max((bb[2] - bb[0]) * k, (bb[3] - bb[1]) * k, 3) / 2 * 1.6;
+  let half = Math.max((bb[2] - bb[0]) * k, (bb[3] - bb[1]) * k, 3) / 2 * 1.6;
+  if (explode > 0.001 && board.explodeBuilt) {
+    // exploded: the middle of the stack, high enough to take in every sheet
+    const zs = explodeGroup.children.map(g => g.position.z);
+    target.z = 0; half = Math.max(half, (Math.max(...zs) - Math.min(...zs)) / 2 * 1.3);
+  }
   // keep the way the view is turned if it looks down on the board, else look straight down
   const look = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const q = look.z < -0.3 ? camera.quaternion.clone() : quatFrom(Z, Y);
@@ -1460,14 +1554,29 @@ canvas.addEventListener('pointerup', e => {
 canvas.addEventListener('dblclick', () => { const src = source(); if (src && src.focusSelection) src.focusSelection(); });
 function pickAt(clientX, clientY, add) {
   const src = source();
-  if (!board || !src || !src.pick || (explode > 0.001 && board.explodeBuilt)) return;
+  if (!board || !src || !src.pick) return;
   const r = canvas.getBoundingClientRect();
   _ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(_ndc, camera);
+  const pxAt = d => camera.isPerspectiveCamera ? d * 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / r.height : (camera.top - camera.bottom) / camera.zoom / r.height;
+  if (explode > 0.001 && board.explodeBuilt) {
+    // exploded: the copper sheets the ray passes, nearest first, until a solid
+    // core or prepreg; nets and copper objects only, no parts
+    for (const hit of raycaster.intersectObjects(explodeGroup.children, true)) {
+      const l = hit.object.parent.userData.layer;
+      if (!l) continue;
+      if (l.slab) break;
+      if (l.kind !== 'copper' || !l.sheet || l.L == null) continue;
+      const p = hit.object.worldToLocal(hit.point.clone());
+      if (src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, L: l.L, tol: 4 * pxAt(hit.distance) / board.k, add, miss: false })) return;
+    }
+    src.pick(null);
+    return;
+  }
   const hit = raycaster.intersectObjects(board.faceMeshes, false)[0];
   if (!hit) { src.pick(null); return; }
   const p = hit.object.worldToLocal(hit.point.clone());
-  const pxMM = camera.isPerspectiveCamera ? hit.distance * 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / r.height : (camera.top - camera.bottom) / camera.zoom / r.height;
+  const pxMM = pxAt(hit.distance);
   src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, side: hit.object.userData.side, tol: 4 * pxMM / board.k, add });
 }
 
@@ -1673,7 +1782,12 @@ window.CAMView3DView = {
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   goTo, settings, applyLook, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
-  pickAt, focus, applyLayers, decalOn: () => board && [faces.top.u.pcbDecalOn.value, faces.bottom.u.pcbDecalOn.value],
+  // screen position of a model point on a copper sheet of the exploded stack
+  projectSheet: (x, y, L) => { const g = explodeGroup.children.find(g => String(g.userData.layer.L) === String(L)); if (!g) return null; const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, 0).applyMatrix4(g.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
+  boardHoles: () => board && board.holes,
+  pickAt, focus, applyLayers, holeNets: () => board && holeNets(), selBarrels: () => { const m = barrelGroup.getObjectByName('sel'); return m ? m.geometry.attributes.position.count : 0; },
+  selBarrelInfo: () => { const m = barrelGroup.getObjectByName('sel'), p = barrelGroup.getObjectByName('plated'); return m && { vis: barrelGroup.visible && m.visible, z: m.position.z, sz: m.scale.z, pz: p.scale.z, col: m.material.color.getHexString(), bb: (m.geometry.computeBoundingBox(), m.geometry.boundingBox) }; },
+  sheetSel: () => board && explodeGroup.children.filter(g => g.userData.sheetU).map(g => [g.userData.layer.L, g.userData.sheetU.pcbSelOn.value]), decalOn: () => board && [faces.top.u.pcbDecalOn.value, faces.bottom.u.pcbDecalOn.value],
   sideOn: s => board && sideOn(s), drawings: () => board && drawingLayers().filter(l => l.vis).map(l => [l.name, drawingSide(l)]),
   project: (x, y, side) => { const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, (side === 'bottom' ? -1 : 1) * stackTotal() / 2).applyMatrix4(boardRoot.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
   setFab: fab => { $('selFab').value = fab; $('selFab').dispatchEvent(new Event('change')); },

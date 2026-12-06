@@ -118,10 +118,14 @@ of the right-hand column, which appears while the 3D view is on. Press
   choose. A drawing plotted to be read from the other side can be mirrored.
 - **Select and highlight:** click the board to select a pad, trace or part as
   in 2D, with the same highlights; picking a part or net in the lists, or
-  searching, turns the board and zooms to it.
+  searching, turns the board and zooms to it. The vias and plated holes of a
+  highlighted net light up too, and the rest of the board steps back.
 - **Explode:** a slider pulls the board apart along its thickness, so you can
   see how it's made: silkscreen, soldermask, every copper layer including the
   inner ones, prepreg and core, with the plated holes running through.
+  Click copper on any layer of the exploded stack to highlight its net on
+  every copper layer, through its vias; soldermask and silkscreen thin out
+  while a net is lit.
 
 <p align="center"><img src="docs/img/3d-explode.png" alt="A 4-layer board pulled apart into its layers" width="640"></p>
 
