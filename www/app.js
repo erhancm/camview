@@ -1004,7 +1004,10 @@ const state = { odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null,
 // cur = { mode, a, b, pa, pb, res, preview }; kept = finished measurements kept on screen
 const meas = { mode: 'pp', snap: { center: true, vertex: true, mid: true, edge: true }, ortho: false, keep: false, unit: 'layout', cur: null, kept: [], cursor: null, snapPt: null, hover: null };
 let drawQueued = false;
-const requestDraw = () => { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } };
+// The 3D view (see 3D VIEW below) replaces the 2D drawing while it is on; a
+// redraw request then means the selection may have changed.
+let mode3d = false, view3d = null;
+const requestDraw = () => { if (mode3d) { if (view3d) view3d.selectionChanged(); return; } if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } };
 
 const w2s = (x, y) => [(view.flip ? -x : x) * view.s + view.ox, -y * view.s + view.oy];
 const s2w = (sx, sy) => [((sx - view.ox) / view.s) * (view.flip ? -1 : 1), -(sy - view.oy) / view.s];
@@ -1798,7 +1801,7 @@ function loadLayoutText(text, name, target = 'primary') {
 function modelStyleConfig(model) {
   const layers = {};
   for (const l of Object.values(model.layers))
-    layers[String(layerKey(l)).toLowerCase()] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
+    layers[String(layerKey(l)).toLowerCase()] = { vis: !!(l.vis2d !== undefined ? l.vis2d : l.vis), color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
   return layers;
 }
 function applyStyleConfig(model, keep) {
@@ -2980,6 +2983,7 @@ function syncLayerChecks() {
   if (!$('dlgColors').hidden) buildColorGrid();
   updatePresetButtons();
   requestDraw();
+  if (mode3d && view3d) view3d.layersChanged();
 }
 
 // ---------- display colors dialog (layer x object type) ----------
@@ -3357,7 +3361,7 @@ function selectPart(ref, zoom) {
   const p = D.parts[ref]; if (!p) return;
   state.selPart = ref; state.selItem = null; state.hiNets.clear();
   showPart(ref);
-  if (zoom) zoomTo(p.bb, 12);
+  if (zoom) zoomTo(p.bb, 12, p.mir ? 'bottom' : 'top');
   requestDraw();
 }
 function highlightNet(name, zoom, add) {
@@ -3368,11 +3372,13 @@ function highlightNet(name, zoom, add) {
   if (zoom) zoomTo(D.nets[name].bb, 5);
   requestDraw();
 }
-function zoomTo(bb, minSize) {
+// side: the board side the box is on, for the 3D view (turns the board over if needed)
+function zoomTo(bb, minSize, side) {
   if (!bb) return;
   minSize *= primaryUnitScale();
   const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
   const w = Math.max(bb[2] - bb[0], minSize), h = Math.max(bb[3] - bb[1], minSize);
+  if (mode3d) { if (view3d && D === variants.primary.model) view3d.focus([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], side); return; }
   fit([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
 }
 function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); requestDraw(); }
@@ -3734,7 +3740,7 @@ function removeComparison() {
   requestDraw();
 }
 $('btnRemoveComparison').onclick = removeComparison;
-$('btnFit').onclick = () => fit();
+$('btnFit').onclick = () => (mode3d && view3d ? view3d.goTo('angled') : fit());
 $('btnTop').onclick = () => setSide('top');
 $('btnBottom').onclick = () => setSide('bottom');
 $('btnMeasure').onclick = () => toggleMeasure();
@@ -3757,16 +3763,20 @@ window.addEventListener('mouseup', e => {
   const order = e.altKey && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
   let h = null, hitId = null;
   for (const id of order) if ((h = hitTest(wx, wy, id))) { hitId = id; break; }
+  if (h && hitId !== activeVariant) setActiveVariant(hitId);
+  selectHit(h, e.ctrlKey);
+});
+// Select what a click hit, in 2D or 3D: a part, or an object and its net (Ctrl adds the net).
+function selectHit(h, add) {
   if (!h) { clearSel(); return; }
-  if (hitId !== activeVariant) setActiveVariant(hitId);
   if (h.part) return selectPart(h.part.ref);
   const it = h.item;
-  if (!e.ctrlKey) state.hiNets.clear();
+  if (!add) state.hiNets.clear();
   state.selItem = it; state.selPart = it.part || null;
   if (it.net) state.hiNets.add(it.net);
   showItem(it);
   requestDraw();
-});
+}
 cv.addEventListener('mousemove', e => {
   if (!D) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
@@ -3799,7 +3809,10 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
   const k = e.key.toLowerCase();
-  if (mode3d) { if (k === 'escape' && !e.target.closest?.('dialog')) set3D(false); return; } // board3d.js has the 3D keys
+  if (mode3d) { // board3d.js has the 3D keys; Esc clears the selection, then leaves 3D
+    if (k === 'escape' && !e.target.closest?.('dialog')) { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
+    return;
+  }
   if (k === 'f') fit();
   else if (k === 'b') toggleFlip();
   else if (k === 'm') toggleMeasure();
@@ -3957,25 +3970,94 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261206g';
-let mode3d = false, view3d = null, tabBefore3d = 'parts';
-const CONTROLS_2D = ['btnFit', 'btnMeasure', 'btnClear', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', 'search'];
+const BOARD3D_VERSION = '20261206j';
+let tabBefore3d = 'parts', model3d = null;
+const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
+// The layer list drives the 3D board, with a set of its own: the 2D set is
+// kept aside while 3D is on (vis2d) and the 3D one while it is off (vis3d).
+// The first time, the 3D set is what a finished board shows.
+function realistic3dVis(M) {
+  const roles = new Set();
+  for (const side of ['top', 'bottom']) { const i = Board3DData.sideLayers(M, side); for (const n of [...i.mask, ...i.silk]) roles.add(String(n)); }
+  for (const l of Object.values(M.layers)) l.vis = l.copper ? true : l.pseudo ? l.num !== 'KEEPOUT' : roles.has(String(l.num));
+}
+function enter3dLayers(M) {
+  if (!M || M._in3d) return;
+  M._in3d = true;
+  for (const l of Object.values(M.layers)) { l.vis2d = l.vis; if (l.vis3d !== undefined) l.vis = l.vis3d; }
+  if (!M._has3dSet) { M._has3dSet = true; realistic3dVis(M); }
+}
+function leave3dLayers(M) {
+  if (!M || !M._in3d) return;
+  M._in3d = false;
+  for (const l of Object.values(M.layers)) { l.vis3d = l.vis; l.vis = l.vis2d; delete l.vis2d; }
+}
 window.CAMView3D = {
   snapshot() {
-    const v = variants.primary;
-    if (!v.model) return null;
-    return { model: v.model, name: v.files.layout, odbMode: v.model.odbDesign ? 'odb' : state.odbMode };
+    const v = variants.primary, M = v.model;
+    if (!M) return null;
+    return { model: M, name: v.files.layout, odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it, M), typeVis: state.typeVis };
+  },
+  // what is selected in the primary design, for the 3D highlight
+  selection() {
+    if (activeVariant !== 'primary' || !variants.primary.model) return null;
+    const M = variants.primary.model;
+    return { part: state.selPart, item: state.selItem, nets: state.hiNets, lighten, layerColor: n => (M.layers[n] && /^#[0-9a-f]{6}$/i.test(M.layers[n].color) ? M.layers[n].color : '#ffffff') };
+  },
+  // a click on one face of the 3D board, in primary model units; null: off the board
+  pick(p) {
+    if (!p) { clearSel(); return; }
+    if (!variants.primary.model) return;
+    if (activeVariant !== 'primary') setActiveVariant('primary');
+    selectHit(hitTest3d(p.x, p.y, p.side, p.tol), p.add);
+  },
+  focusSelection() {
+    if (activeVariant !== 'primary') return;
+    const M = variants.primary.model, it = state.selItem;
+    if (it && it.net && M.nets[it.net]) { const l = M.layers[it.L]; zoomTo(M.nets[it.net].bb, 5, l && (l.side === 'top' || l.side === 'bottom') ? l.side : undefined); }
+    else if (state.selPart && M.parts[state.selPart]) { const p = M.parts[state.selPart]; zoomTo(p.bb, 12, p.mir ? 'bottom' : 'top'); }
   },
 };
+// The objects on one face of the board: its outer copper, and the checked
+// layers shown on that side (mask, silkscreen, drawings), as hitTest ranks them.
+function hitTest3d(x, y, side, tol) {
+  const M = variants.primary.model, outer = Board3DData.sideLayers(M, side).copper;
+  const order = Object.values(M.layers).filter(l => M.byLayer[l.num] && l.vis && !l.pseudo &&
+    (l.copper ? outer != null && String(l.num) === String(outer) : !l.mirror3d && (l.side3d || (l.side === 'bottom' ? 'bottom' : 'top')) === side));
+  order.sort((a, b) => (a.copper ? 1 : 0) - (b.copper ? 1 : 0)); // copper last: it wins ties, as the near side does in 2D
+  let best = null, bestKey = null;
+  for (const [it, li] of nearItems(M, x, y, tol, order)) {
+    if (!itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
+    const key = [RANK[it.cls] ?? 5, -li];
+    if (!best || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) { best = it; bestKey = key; }
+  }
+  if (!best || bestKey[0] >= 4) {
+    let bp = null, area = Infinity;
+    for (const p of Object.values(M.parts)) {
+      const b = p.bb;
+      if (!b || !!p.mir !== (side === 'bottom') || x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+      const a = (b[2] - b[0]) * (b[3] - b[1]);
+      if (a < area) { area = a; bp = p; }
+    }
+    if (bp) return { part: bp };
+  }
+  return best ? { item: best } : null;
+}
 function notify3D() {
   if (!variants.primary.model && mode3d) { set3D(false); return; }
+  if (mode3d && variants.primary.model !== model3d) {
+    leave3dLayers(model3d);
+    model3d = variants.primary.model;
+    enter3dLayers(model3d);
+    syncLayerChecks();
+  }
   if (view3d) view3d.designChanged();
 }
 async function set3D(on) {
   on = !!on && !!variants.primary.model;
   if (on === mode3d) return;
-  mode3d = on;
   if (on && state.measure) toggleMeasure(false);
+  mode3d = on;
   document.body.classList.toggle('mode3d', on);
   $('btn3d').classList.toggle('on', on);
   $('btn3d').setAttribute('aria-pressed', String(on));
@@ -3985,6 +4067,9 @@ async function set3D(on) {
     if (on) { el.dataset.off3d = el.disabled ? '' : '1'; el.disabled = true; }
     else { if (el.dataset.off3d) el.disabled = false; delete el.dataset.off3d; }
   }
+  if (on) { model3d = variants.primary.model; enter3dLayers(model3d); }
+  else { leave3dLayers(model3d); model3d = null; }
+  syncLayerChecks();
   $('tab3d').hidden = !on;
   $('right').classList.toggle('has3d', on);
   if (on) { if (curTab !== 'v3d') tabBefore3d = curTab; selectTab('v3d'); }
@@ -3997,6 +4082,7 @@ async function set3D(on) {
   }
   if (mode3d) view3d.show();
 }
+$('btnRealistic').onclick = () => { const M = variants.primary.model; if (M && mode3d) { realistic3dVis(M); syncLayerChecks(); } };
 $('btn3d').onclick = () => set3D(!mode3d);
 
 $('btnCloseAll').onclick = async () => {

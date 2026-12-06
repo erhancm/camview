@@ -5,7 +5,7 @@
 <title>CAMView — PCB fabrication data viewer</title>
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="assets/styles.css?v=20261206f">
+<link rel="stylesheet" href="assets/styles.css?v=20261206j">
 </head>
 <body>
 <div id="toolbar">
@@ -148,6 +148,13 @@
           <label title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin">Spin</label>
           <button id="btnShot" class="mini" title="Save the current 3D view as a PNG">Screenshot</button>
         </div>
+        <p class="note">The layer list on the left chooses what is on the board; click the board to select as in 2D, double-click to zoom to the selection.</p>
+        <button id="btnRealistic" class="mini" title="Check the layers a finished board shows: outer copper, soldermask, silkscreen, drills; hide documentation, assembly and paste">Realistic layers</button>
+      </details>
+      <details open id="drawSection">
+        <summary>Drawings</summary>
+        <p id="drawNote" class="note"></p>
+        <div id="drawList"></div>
       </details>
       <details open>
         <summary>Appearance</summary>
@@ -249,13 +256,13 @@
   <p id="tpMessage" role="status" aria-live="polite"></p>
   <div id="tpReport"></div>
 </dialog>
-<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Drag: rotate · Right-drag: pan · Wheel: zoom at cursor · T / B / A views · P projection · E explode · R spin · Esc back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
+<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: rotate · Right-drag: pan · Wheel: zoom · T / B / A views · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
 <script src="gerber.js?v=20261206e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
 <script src="board3d-data.js?v=20261206g"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
-<script src="app.js?v=20261206g"></script>
+<script src="app.js?v=20261206j"></script>
 </body>
 </html>

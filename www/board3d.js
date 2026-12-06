@@ -184,19 +184,24 @@ function pathOf(it) {
 }
 const HJ = { LEFT: 'left', CENTER: 'center', RIGHT: 'right' }, VJ = { UP: 1, CENTER: 0.5, DOWN: 0 };
 const CAP = 7.16, CAP_RATIO = 0.7; // as in app.js drawText: Arial 10px cap height, PADS caps ~0.7 x height
-function drawText(c, it) {
+// readFrom: for drawings, the side the text must read from (texts are
+// mirrored about their anchor when placed the other way round); mirrored: the
+// whole drawing is drawn mirrored
+function drawText(c, it, readFrom, mirrored) {
   if (!it.str || !it.m) return;
   c.save();
   c.transform(it.m[0], it.m[1], it.m[2], it.m[3], it.m[4], it.m[5]);
   const k = it.h * CAP_RATIO / CAP;
   c.scale(k, -k); // the text as placed on the board, mirrored on the bottom: this is the copper/ink, not a screen label
-  c.textAlign = HJ[it.hj] || 'left'; c.textBaseline = 'alphabetic';
+  const m = it.m, flip = !!readFrom && ((m[0] * m[3] - m[1] * m[2] > 0) !== !!mirrored) !== (readFrom === 'top');
+  if (flip) c.scale(-1, 1);
+  c.textAlign = flip ? ({ LEFT: 'right', RIGHT: 'left' }[it.hj] || HJ[it.hj] || 'right') : HJ[it.hj] || 'left'; c.textBaseline = 'alphabetic';
   c.font = '10px Arial, sans-serif';
   c.fillText(it.str, 0, (VJ[it.vj] ?? 0) * CAP);
   c.restore();
 }
-function drawItem(c, it, minW) {
-  if (it.t === 'text') return drawText(c, it);
+function drawItem(c, it, minW, readFrom, mirrored) {
+  if (it.t === 'text') return drawText(c, it, readFrom, mirrored);
   if (it.t !== 'circ' && !(it.pts && it.pts.length >= 2)) return;
   const p = pathOf(it);
   if (it.fill) { c.fill(p, 'evenodd'); if (it.w > 0) { c.lineWidth = it.w; c.stroke(p); } }
@@ -305,6 +310,7 @@ const U = {
   pcbHoles: { value: null }, pcbCells: { value: null }, pcbIndex: { value: null },
   pcbGridO: { value: new THREE.Vector2() }, pcbGridCell: { value: new THREE.Vector2(1, 1) }, pcbGridN: { value: new THREE.Vector2(1, 1) },
   pcbHoleCount: { value: 0 },
+  pcbDim: { value: 1 }, pcbDecalGlow: { value: 0.45 },
 };
 const GRID_MAX = 48;
 const TEXW = 2048; // width of the hole data textures
@@ -345,8 +351,9 @@ float pcbHoleAlpha() {
 `;
 
 const FACE_PARS = HOLE_PARS + /* glsl */`
-uniform sampler2D pcbMask;
-uniform float pcbSide;
+uniform sampler2D pcbMask, pcbDecal;
+uniform float pcbSide, pcbCuOn, pcbMaskOn, pcbSilkSide, pcbDecalOn, pcbDim, pcbDecalGlow;
+vec3 pcbGlow = vec3(0.0);
 uniform vec3 pcbMaskOnSub, pcbMaskOnCu, pcbFinish, pcbFr4, pcbSilk;
 uniform float pcbMaskRough, pcbMaskCoat, pcbHasMask, pcbFinishRough, pcbSilkOn, pcbRelief, pcbGlare;
 // surface height (mm) above the laminate from the layer masks; under the mask
@@ -354,9 +361,9 @@ uniform float pcbMaskRough, pcbMaskCoat, pcbHasMask, pcbFinishRough, pcbSilkOn, 
 float pcbHeight(vec2 uv) {
   vec4 m = texture2D(pcbMask, uv);
   vec4 mb = texture(pcbMask, uv, 2.0);
-  float mask = pcbHasMask * (1.0 - m.g);
-  float cu = mix(m.r, mb.r, mask);
-  float silk = pcbSilkOn * m.b * mix(1.0 - pcbHasMask, 1.0, mask);
+  float mask = pcbHasMask * pcbMaskOn * (1.0 - m.g);
+  float cu = mix(m.r, mb.r, mask) * pcbCuOn;
+  float silk = pcbSilkOn * pcbSilkSide * m.b * mix(1.0 - pcbHasMask * pcbMaskOn, 1.0, mask);
   return cu * ${H_CU} + mask * ${H_MASK} + silk * ${H_SILK};
 }
 `;
@@ -369,10 +376,10 @@ vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
   diffuseColor.a = ha;
 }
 vec4 pcbM = texture2D(pcbMask, pcbUv);
-float pcbCu = pcbM.r;
-float pcbMaskA = pcbHasMask * (1.0 - pcbM.g);
+float pcbCu = pcbM.r * pcbCuOn;
+float pcbMaskA = pcbHasMask * pcbMaskOn * (1.0 - pcbM.g);
 // silkscreen is printed on the soldermask: where the mask is open the ink is not applied
-float pcbSilkA = pcbSilkOn * pcbM.b * mix(1.0 - pcbHasMask, 1.0, pcbMaskA);
+float pcbSilkA = pcbSilkOn * pcbSilkSide * pcbM.b * mix(1.0 - pcbHasMask * pcbMaskOn, 1.0, pcbMaskA);
 vec3 pcbExposed = mix(pcbFr4, pcbFinish, pcbCu);
 vec3 pcbCoated = mix(pcbMaskOnSub, pcbMaskOnCu, pcbCu);
 vec3 pcbColor = mix(pcbExposed, pcbCoated, pcbMaskA);
@@ -383,6 +390,16 @@ pcbColor = mix(pcbColor, pcbSilk, pcbSilkA);
 pcbRough = mix(pcbRough, 0.85, pcbSilkA);
 pcbMetal *= 1.0 - pcbSilkA;
 pcbCoat *= 1.0 - pcbSilkA;
+// drawings and the selection, painted over everything; a net highlight dims the rest
+pcbColor *= pcbDim;
+if (pcbDecalOn > 0.5) {
+  vec4 pcbD = texture2D(pcbDecal, pcbUv);
+  pcbColor = mix(pcbColor, pcbD.rgb, pcbD.a);
+  pcbRough = mix(pcbRough, 0.8, pcbD.a);
+  pcbMetal *= 1.0 - pcbD.a;
+  pcbCoat *= 1.0 - pcbD.a;
+  pcbGlow = pcbD.rgb * pcbD.a * pcbDecalGlow;
+}
 diffuseColor.rgb *= pcbColor;
 `;
 
@@ -418,7 +435,7 @@ vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
 }
 `;
 
-function patchShader(m, cacheKey, uniforms, pars, map, normal) {
+function patchShader(m, cacheKey, uniforms, pars, map, normal, extra = []) {
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
@@ -433,6 +450,7 @@ function patchShader(m, cacheKey, uniforms, pars, map, normal) {
       ['#include <metalnessmap_fragment>', 'float metalnessFactor = pcbMetal;'],
       ...(normal ? [['#include <normal_fragment_maps>', normal]] : []),
       ['material.clearcoat = clearcoat;', 'material.clearcoat = clearcoat * pcbCoat;'],
+      ...extra,
     ].reduce((src, [from, to]) => {
       if (!src.includes(from)) throw new Error('3D view: three.js shader has no "' + from + '" to patch');
       return src.replace(from, to);
@@ -444,7 +462,8 @@ function patchShader(m, cacheKey, uniforms, pars, map, normal) {
 
 function boardFaceMaterial(face) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.12, alphaToCoverage: true });
-  return patchShader(m, 'pcb-face', Object.assign({}, U, { pcbMask: face.maskUniform, pcbSide: { value: face.sign } }), FACE_PARS, FACE_MAP, FACE_NORMAL);
+  return patchShader(m, 'pcb-face', Object.assign({}, U, { pcbMask: face.maskUniform, pcbSide: { value: face.sign } }, face.u), FACE_PARS, FACE_MAP, FACE_NORMAL,
+    [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']]);
 }
 // opts: { tex, chan: [r, g, b, a], invert, solid, color, rough, metal }
 function sheetMaterial(opts) {
@@ -459,9 +478,11 @@ function sheetMaterial(opts) {
 const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.75, metalness: 0 });
 const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1 });
 const barrelMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.85, metalness: 0 });
+// per side: which of its layers are shown, and its drawing / selection texture
+const faceUniforms = () => ({ pcbCuOn: { value: 1 }, pcbMaskOn: { value: 1 }, pcbSilkSide: { value: 1 }, pcbDecal: { value: null }, pcbDecalOn: { value: 0 } });
 const faces = {
-  top: { sign: 1, maskUniform: { value: null } },
-  bottom: { sign: -1, maskUniform: { value: null } },
+  top: { sign: 1, maskUniform: { value: null }, u: faceUniforms() },
+  bottom: { sign: -1, maskUniform: { value: null }, u: faceUniforms() },
 };
 faces.top.material = boardFaceMaterial(faces.top);
 faces.bottom.material = boardFaceMaterial(faces.bottom);
@@ -659,7 +680,7 @@ function designLayerFor(stackIndex, stackCopper, designMax) {
 function disposeBoard() {
   clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
   if (!board) return;
-  const t = [board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...(board.innerTex || []).map(p => p.tex)];
+  const t = [board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)];
   for (const x of t) if (x) x.dispose();
 }
 
@@ -719,9 +740,11 @@ async function build(reason) {
   U.pcbHoleCount.value = holes.length;
 
   const copper = designCopper(model);
-  board = { snap, data, regions, holes, Wmm, Hmm, k, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid,
+  board = { snap, data, regions, holes, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid,
     stats: { top: top.stats, bottom: bottom.stats }, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
+  setupDecals();
+  applyLayers(true);
   tm.meshes = performance.now() - t1;
   t1 = performance.now();
   if (reason !== 'refresh') goTo('angled', true);
@@ -745,6 +768,8 @@ function buildMeshes() {
   const bot = new THREE.Mesh(faceGeometry(regions, z0, false), faces.bottom.material);
   const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), z0, z1), edgeMaterial);
   for (const m of [top, bot, edges]) { m.castShadow = true; boardGroup.add(m); }
+  top.userData.side = 'top'; bot.userData.side = 'bottom';
+  board.faceMeshes = [top, bot];
   const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
   // barrels are built one unit tall around z = 0 and stretched to the stack they pass through
   if (plated.length) { const m = new THREE.Mesh(wallGeometry(plated.map(holeRing), -0.5, 0.5), platedMaterial); m.name = 'plated'; barrelGroup.add(m); }
@@ -759,10 +784,10 @@ function buildMeshes() {
 function explodeLayers() {
   const out = [], T = stackTotal(), silk = silkColor(), mask = MASKS[settings.mask] || MASKS.green;
   const surface = (side, z, dir) => {
-    const face = side === 'top' ? board.tex.top : board.tex.bottom, st = board.stats[side];
+    const face = side === 'top' ? board.tex.top : board.tex.bottom, st = board.stats[side], on = sideOn(side);
     const list = [];
-    if (mask.c) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough }, swatch: mask.c });
-    if (silk && st.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85 }, swatch: silk });
+    if (mask.c && on.mask) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough }, swatch: mask.c });
+    if (silk && st.silk && on.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85 }, swatch: silk });
     if (dir > 0) list.reverse(); // top: silkscreen above the mask
     let zz = z;
     for (const l of (dir > 0 ? list.slice().reverse() : list)) { l.z = zz + dir * l.t / 2; zz += dir * l.t; }
@@ -777,7 +802,8 @@ function explodeLayers() {
       const L = designLayerFor(l.index, nStack, board.maxLayer);
       const src = L === 1 ? { tex: board.tex.top, chan: [1, 0, 0, 0] } : L === board.maxLayer && L > 1 ? { tex: board.tex.bottom, chan: [1, 0, 0, 0] } : L != null && board.innerTex ? board.innerTex.find(p => p.L === L) : null;
       if (L == null) e.detail += ' · not in the design';
-      e.sheet = src ? { tex: src.tex, chan: src.chan, color: COPPER, rough: 0.33, metal: 1 } : null;
+      else if (!layerVis(L)) e.detail += ' · hidden';
+      e.sheet = src && layerVis(L) ? { tex: src.tex, chan: src.chan, color: COPPER, rough: 0.33, metal: 1 } : null;
       e.swatch = COPPER;
     } else {
       e.slab = { color: l.kind === 'core' ? FR4.core : FR4.prepreg };
@@ -972,13 +998,17 @@ function goTo(name, instant) {
   controls.maxDistance = boardRadius() * 12;
   controls.minZoom = 0.08; controls.maxZoom = 400;
   if (instant) { controls.target.set(0, 0, 0); camera.position.copy(to); if (camera.isOrthographicCamera) { camera.zoom = 1; camera.updateProjectionMatrix(); } controls.update(); requestRender(); return; }
+  tweenTo(new THREE.Vector3(), to, 1);
+}
+// Move the camera to look at `toT` from the offset `to`, orbiting on the way; zoom1 for the orthographic camera.
+function tweenTo(toT, to, zoom1) {
   const from = camera.position.clone().sub(controls.target), fromT = controls.target.clone();
   // three's Spherical is Y-up; the scene is Z-up: (x, y, z) -> (x, z, -y)
   const s0 = new THREE.Spherical().setFromVector3(new THREE.Vector3(from.x, from.z, -from.y));
   const s1 = new THREE.Spherical().setFromVector3(new THREE.Vector3(to.x, to.z, -to.y));
   // shortest way round in azimuth
   let dth = s1.theta - s0.theta; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI;
-  tween = { t0: performance.now(), dur: 650, s0, s1, dth, fromT, zoom0: camera.zoom };
+  tween = { t0: performance.now(), dur: 650, s0, s1, dth, fromT, toT: toT.clone(), zoom0: camera.zoom, zoom1 };
 }
 function stepTween(now) {
   if (!tween) return;
@@ -987,10 +1017,10 @@ function stepTween(now) {
   const { s0, s1, dth, fromT } = tween;
   const sp = new THREE.Spherical(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + dth * e);
   const v = new THREE.Vector3().setFromSpherical(sp);
-  controls.target.copy(fromT).multiplyScalar(1 - e);
+  controls.target.lerpVectors(fromT, tween.toT, e);
   camera.position.set(v.x, -v.z, v.y).add(controls.target);
   camera.lookAt(controls.target);
-  if (camera.isOrthographicCamera) { camera.zoom = tween.zoom0 + (1 - tween.zoom0) * e; camera.updateProjectionMatrix(); }
+  if (camera.isOrthographicCamera) { camera.zoom = tween.zoom0 + (tween.zoom1 - tween.zoom0) * e; camera.updateProjectionMatrix(); }
   requestRender();
   if (t >= 1) { tween = null; controls.update(); }
 }
@@ -1057,6 +1087,220 @@ function loop(now) {
   placeEnvironment();
   renderer.render(scene, camera);
   placeLabels();
+}
+
+// ---------------------------------------------------------------- layers, drawings and selection
+// The layer list in CAMView drives the board: the outer copper, soldermask and
+// silkscreen of each side switch on and off in the shader, inner copper in the
+// exploded stack, the drill layer cuts the holes. Every other checked layer
+// (documentation, assembly, paste, ...) is a drawing: printed in its layer
+// colours on the side chosen for it, like silkscreen. The selection in
+// CAMView is painted over the same texture, the way the 2D view shows it.
+const layerVis = n => { const l = board.snap.model.layers[n]; return !!(l && l.vis); };
+function boardRoles() {
+  const r = new Set();
+  for (const side of ['top', 'bottom']) {
+    const i = board.data[side];
+    if (i.copper != null) r.add(String(i.copper));
+    for (const n of [...i.mask, ...i.silk]) r.add(String(n));
+  }
+  return r;
+}
+function sideOn(side) {
+  const i = board.data[side];
+  return {
+    cu: i.copper != null && layerVis(i.copper),
+    mask: !i.mask.length || i.mask.some(layerVis),
+    silk: i.silkFrom === 'parts' || i.silk.some(layerVis),
+  };
+}
+const drawingSide = l => l.side3d || (l.side === 'bottom' ? 'bottom' : 'top');
+function drawingLayers() {
+  const M = board.snap.model, roles = boardRoles();
+  return Object.values(M.layers).filter(l => !l.copper && !l.pseudo && !roles.has(String(l.num)) && (M.byLayer[l.num] || []).length);
+}
+function setupDecals() {
+  const { W, H, s, bb } = board.texInfo, f = settings.quality === 'high' ? 1 : 0.5;
+  const info = board.decalInfo = { W: Math.max(2, Math.round(W * f)), H: Math.max(2, Math.round(H * f)), s: s * f, bb };
+  board.decal = {};
+  for (const side of ['top', 'bottom']) {
+    const cv = document.createElement('canvas'); cv.width = info.W; cv.height = info.H;
+    const overlay = document.createElement('canvas'); overlay.width = info.W; overlay.height = info.H;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    board.decal[side] = { cv, ctx: cv.getContext('2d'), overlay, tex, hasOverlay: false };
+    faces[side].u.pcbDecal.value = tex;
+    faces[side].u.pcbDecalOn.value = 0;
+  }
+  board.drawSig = board.explodeSig = null;
+}
+const toDecal = c => { const i = board.decalInfo; c.setTransform(i.s, 0, 0, -i.s, -i.bb[0] * i.s, i.bb[3] * i.s); c.lineCap = 'round'; c.lineJoin = 'round'; };
+// the drawings of each side, kept apart so a selection change only repaints the selection
+function paintOverlay() {
+  const M = board.snap.model, info = board.decalInfo, colorOf = board.snap.colorOf || (() => '#ffffff');
+  const list = drawingLayers().filter(l => l.vis);
+  for (const side of ['top', 'bottom']) {
+    const d = board.decal[side], c = d.overlay.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, info.W, info.H);
+    toDecal(c);
+    let any = false;
+    for (const l of list) {
+      if (drawingSide(l) !== side) continue;
+      // mirrored left-right about the board's centre line, for drawings plotted to read from the other side
+      c.save();
+      if (l.mirror3d) c.transform(-1, 0, 0, 1, 2 * board.cx, 0);
+      for (const it of M.byLayer[l.num]) {
+        const col = colorOf(it);
+        if (!col) continue;
+        c.fillStyle = c.strokeStyle = col;
+        c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+        drawItem(c, it, 1 / info.s, side, l.mirror3d);
+        any = true;
+      }
+      c.restore();
+    }
+    c.globalCompositeOperation = 'source-over';
+    d.hasOverlay = any;
+  }
+}
+function paintSelection(c, side, sel) {
+  if (!sel) return false;
+  const M = board.snap.model, info = board.decalInfo, outer = board.data[side].copper, roles = boardRoles();
+  const lw = Math.max(2.5 / info.s, 0.05 / board.k);
+  const onSide = it => {
+    const l = M.layers[it.L];
+    if (!l || l.pseudo) return false;
+    if (l.copper) return outer != null && String(l.num) === String(outer);
+    return roles.has(String(l.num)) ? l.side === side : !!l.vis && !l.mirror3d && drawingSide(l) === side;
+  };
+  toDecal(c);
+  let any = false;
+  // highlighted nets: their copper on this side, brightened as in 2D
+  if (sel.nets.size && outer != null && layerVis(outer)) {
+    const col = sel.lighten(sel.layerColor(outer));
+    c.fillStyle = c.strokeStyle = col;
+    for (const it of M.byLayer[outer] || []) if (it.net && sel.nets.has(it.net) && it.t !== 'text') { drawItem(c, it, lw); any = true; }
+  }
+  // the selected part: its objects outlined in white and its extent dashed, on its own side
+  const p = sel.part && M.parts[sel.part];
+  if (p && !!p.mir === (side === 'bottom')) {
+    c.strokeStyle = '#ffffff'; c.lineWidth = lw;
+    for (const it of p.items) if (it.t !== 'text' && onSide(it)) c.stroke(pathOf(it));
+    if (p.bb) { c.setLineDash([lw * 4, lw * 3]); c.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); c.setLineDash([]); }
+    any = true;
+  }
+  // the selected object, in cyan
+  if (sel.item && sel.item.t !== 'text' && onSide(sel.item)) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(sel.item)); any = true; }
+  return any;
+}
+function paintDecal() {
+  if (!board || !board.decal) return;
+  const src = source(), sel = src && src.selection ? src.selection() : null, info = board.decalInfo;
+  const dim = !!(sel && sel.nets.size);
+  U.pcbDim.value = dim ? 0.4 : 1;
+  for (const side of ['top', 'bottom']) {
+    const d = board.decal[side], c = d.ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, info.W, info.H);
+    if (d.hasOverlay) { c.globalAlpha = dim ? 0.4 : 1; c.drawImage(d.overlay, 0, 0); c.globalAlpha = 1; }
+    const any = paintSelection(c, side, sel) || d.hasOverlay;
+    faces[side].u.pcbDecalOn.value = any ? 1 : 0;
+    d.tex.needsUpdate = true;
+  }
+  requestRender();
+}
+let selQueued = false, selKey = null;
+function selectionChanged() {
+  if (!board || selQueued) return;
+  selQueued = true;
+  requestAnimationFrame(() => {
+    selQueued = false;
+    const src = source(), sel = src && src.selection ? src.selection() : null;
+    const key = sel ? [sel.part, sel.item, [...sel.nets].join('\u0001')] : [];
+    if (selKey && key.length === selKey.length && key.every((v, i) => v === selKey[i])) return;
+    selKey = key;
+    paintDecal();
+  });
+}
+// Bring the layer list's state onto the board.
+function applyLayers(force) {
+  if (!board) return;
+  for (const side of ['top', 'bottom']) {
+    const on = sideOn(side), u = faces[side].u;
+    u.pcbCuOn.value = on.cu ? 1 : 0; u.pcbMaskOn.value = on.mask ? 1 : 0; u.pcbSilkSide.value = on.silk ? 1 : 0;
+  }
+  const drill = layerVis('DRILL');
+  U.pcbHoleCount.value = drill ? board.holes.length : 0;
+  barrelGroup.visible = drill;
+  const draw = drawingLayers();
+  const drawSig = JSON.stringify(draw.filter(l => l.vis).map(l => [l.num, drawingSide(l), !!l.mirror3d, l.color, l.oc])) + JSON.stringify(board.snap.typeVis || {});
+  if (force || drawSig !== board.drawSig) { board.drawSig = drawSig; paintOverlay(); selKey = null; paintDecal(); }
+  const exSig = JSON.stringify([sideOn('top'), sideOn('bottom'), Object.values(board.snap.model.layers).filter(l => l.copper).map(l => !!l.vis)]);
+  if (board.explodeBuilt && exSig !== board.explodeSig) buildExplode();
+  board.explodeSig = exSig;
+  renderDrawingsPanel(draw);
+  requestRender();
+}
+function renderDrawingsPanel(draw) {
+  const box = $('drawList');
+  if (!box) return;
+  box.innerHTML = '';
+  const shown = draw.filter(l => l.vis);
+  $('drawNote').textContent = shown.length ? 'Printed on the board in their layer colours, on the side you choose. Mirror a drawing that was plotted to be read from the other side.'
+    : draw.length ? 'Check a layer in the layer list on the left (documentation, assembly, paste, ...) to print it on the board like silkscreen.'
+      : 'This design has no documentation or other drawing layers.';
+  for (const l of shown) {
+    const row = document.createElement('div'); row.className = 'drawRow';
+    row.innerHTML = '<span class="sw"></span><span class="nm"></span><span class="seg"><button data-s="top">Top</button><button data-s="bottom">Bottom</button></span><button class="mir">Mirror</button>';
+    row.children[0].style.background = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#888';
+    row.children[1].textContent = l.name; row.children[1].title = l.name;
+    for (const b of row.querySelectorAll('button')) {
+      b.classList.toggle('on', drawingSide(l) === b.dataset.s);
+      b.title = 'Print ' + l.name + ' on the ' + b.dataset.s + ' side; its texts read from that side';
+      b.onclick = () => { l.side3d = b.dataset.s; applyLayers(); };
+    }
+    const mir = row.querySelector('.mir');
+    mir.classList.toggle('on', !!l.mirror3d);
+    mir.setAttribute('aria-pressed', String(!!l.mirror3d));
+    mir.title = 'Mirror ' + l.name + ' left to right about the board centre, so a drawing plotted to be read from the other side reads from this one (it then no longer lines up with the board, and cannot be clicked)';
+    mir.onclick = () => { l.mirror3d = !l.mirror3d; applyLayers(); };
+    box.appendChild(row);
+  }
+}
+// Frame a model-unit box on the given side of the board, turning over if needed.
+function focus(bb, side) {
+  if (!board || !bb || !bb.every(Number.isFinite)) return;
+  const k = board.k, T = stackTotal();
+  const to = new THREE.Vector3(((bb[0] + bb[2]) / 2 - board.cx) * k, ((bb[1] + bb[3]) / 2 - board.cy) * k, side === 'bottom' ? -T / 2 : T / 2);
+  const half = Math.max((bb[2] - bb[0]) * k, (bb[3] - bb[1]) * k, 3) / 2 * 1.6;
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  if (side && (dir.z > 0) !== (side === 'top')) dir.z = -dir.z;
+  if (Math.abs(dir.z) < 0.35) { dir.z = (dir.z < 0 ? -1 : 1) * 0.35; dir.normalize(); }
+  const tanH = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+  const dist = camera.isPerspectiveCamera ? half / tanH * (aspect() < 1 ? 1 / aspect() : 1) : camera.position.distanceTo(controls.target);
+  tweenTo(to, dir.multiplyScalar(dist), camera.isOrthographicCamera ? orthoHalf / half : camera.zoom);
+}
+// A click on the board (not a drag) selects in CAMView, as a click in 2D does.
+const raycaster = new THREE.Raycaster(), _ndc = new THREE.Vector2();
+let downAt = null;
+canvas.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, t: performance.now(), b: e.button }; });
+canvas.addEventListener('pointerup', e => {
+  const d = downAt; downAt = null;
+  if (!d || d.b !== 0 || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || performance.now() - d.t > 800) return;
+  pickAt(e.clientX, e.clientY, e.ctrlKey || e.metaKey);
+});
+canvas.addEventListener('dblclick', () => { const src = source(); if (src && src.focusSelection) src.focusSelection(); });
+function pickAt(clientX, clientY, add) {
+  const src = source();
+  if (!board || !src || !src.pick || (explode > 0.001 && board.explodeBuilt)) return;
+  const r = canvas.getBoundingClientRect();
+  _ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(_ndc, camera);
+  const hit = raycaster.intersectObjects(board.faceMeshes, false)[0];
+  if (!hit) { src.pick(null); return; }
+  const p = hit.object.worldToLocal(hit.point.clone());
+  const pxMM = camera.isPerspectiveCamera ? hit.distance * 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / r.height : (camera.top - camera.bottom) / camera.zoom / r.height;
+  src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, side: hit.object.userData.side, tol: 4 * pxMM / board.k, add });
 }
 
 // ---------------------------------------------------------------- UI
@@ -1246,6 +1490,8 @@ export function show() {
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
 export function hide() { active = false; tween = null; }
+export function layersChanged() { if (board) applyLayers(); }
+export { selectionChanged, focus, goTo };
 export function designChanged() {
   if (active) rebuild('design'); else stale = true;
 }
@@ -1258,6 +1504,9 @@ window.CAMView3DView = {
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   goTo, settings, applyLook, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
+  pickAt, focus, applyLayers, decalOn: () => board && [faces.top.u.pcbDecalOn.value, faces.bottom.u.pcbDecalOn.value],
+  sideOn: s => board && sideOn(s), drawings: () => board && drawingLayers().filter(l => l.vis).map(l => [l.name, drawingSide(l)]),
+  project: (x, y, side) => { const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, (side === 'bottom' ? -1 : 1) * stackTotal() / 2).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
   setFab: fab => { $('selFab').value = fab; $('selFab').dispatchEvent(new Event('change')); },
   layers: () => board && board.layers && board.layers.map(l => ({ kind: l.kind, name: l.name, t: l.t, z: l.z, hasSheet: !!(l.sheet || l.slab) })),
 };

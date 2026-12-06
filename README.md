@@ -102,6 +102,16 @@ of the right-hand column, which appears while the 3D view is on. Press
   copper layers in your design, and you can change any layer's thickness.
   Builds that a manufacturer publishes layer by layer use their numbers;
   the others are marked as nominal.
+- **Layers:** the layer list on the left chooses what is on the 3D board, with
+  a selection of its own: entering 3D checks what a finished board shows
+  (outer copper, soldermask, silkscreen, drills), and your 2D selection comes
+  back when you leave. Uncheck the soldermask to see the bare copper.
+- **Drawings:** check a documentation, assembly or other layer and it is
+  printed on the board like silkscreen, in its layer colour, on the side you
+  choose. A drawing plotted to be read from the other side can be mirrored.
+- **Select and highlight:** click the board to select a pad, trace or part as
+  in 2D, with the same highlights; picking a part or net in the lists, or
+  searching, turns the board and zooms to it.
 - **Explode:** a slider pulls the board apart along its thickness, so you can
   see how it's made: silkscreen, soldermask, every copper layer including the
   inner ones, prepreg and core, with the plated holes running through.

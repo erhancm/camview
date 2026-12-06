@@ -228,7 +228,12 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #right.noList #tabs button:not(#tab3d) { display: none; }
 #panel3d { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }
 #right.tab3d #panel3d { display: block; }
-#right.tab3d #info, #right.tab3d #listFilter, #right.tab3d #list { display: none; }
+#right.tab3d #listFilter, #right.tab3d #list { display: none; }
+#right.tab3d #info { max-height: 35%; }
+#drawList .drawRow { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+#drawList .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; border: 1px solid rgba(255, 255, 255, .3); }
+#drawList .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drawList .seg button, #drawList .mir { padding: 1px 6px; font-size: 11px; }
 #panel3d details { border-bottom: 1px solid #3a3a3a; padding: 4px 10px 8px; }
 #panel3d summary { cursor: pointer; font-weight: 600; color: #eee; padding: 4px 0; }
 #panel3d button, #panel3d select { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 9px; cursor: pointer; font: inherit; }
