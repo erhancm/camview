@@ -1877,10 +1877,19 @@ async function readImportFolder(dir) {
   await walk(dir);
   const wanted = /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|pho|art|gdo|gbrjob|drl|drd|xln|exc|nc|ncd|tap|npt|asc|txt)$/i;
   const odbPath = /(^|\/)matrix\/matrix$|\/steps\/[^/]+\/(profile|eda\/data|layers\/[^/]+\/components)$|\/features(\.z)?$/;
+  // CAM tools use many other extensions (.plc, .sst, .lgr, .top, .ph1...):
+  // read any other small file that is not plainly a document or an image,
+  // and let the content say whether it is Gerber or Excellon.
+  const notCam = /\.(pdf|png|jpe?g|gif|bmp|tiff?|svg|webp|zip|7z|rar|tgz|gz|tar|docx?|xlsx?|pptx?|odt|ods|csv|html?|xml|json|exe|dll|bin|step|stp|wrl|iges?|dxf|dwg|pcbdoc|schdoc|kicad_\w+|brd|sch|lib|log|bak)$/i;
   for (const e of entries) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
-    if (!wanted.test(p) && !odbPath.test(p)) continue;
-    files.set(p, await (await new Promise((ok, ko) => e.file(ok, ko))).text());
+    const known = wanted.test(p) || odbPath.test(p);
+    if (!known && (notCam.test(p) || p.includes('/matrix/') || p.includes('/steps/'))) continue;
+    const file = await new Promise((ok, ko) => e.file(ok, ko));
+    if (!known && file.size > 64 << 20) continue;
+    const text = await file.text();
+    if (!known && !Gerber.isGerber(text) && !Gerber.isExcellon(text)) continue;
+    files.set(p, text);
   }
   return files;
 }

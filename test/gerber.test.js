@@ -293,6 +293,38 @@ test('classifies P-CAD / CAM350 concatenated layer names', () => {
   assert.equal(kind('PCB_Manufacturer_Info.pho').name, 'PCB_Manufacturer_Info');
 });
 
+test('classifies variant silkscreen, assembly, mask and copper names', () => {
+  const k = (name) => { const r = G.classifyFile(name, null, null); return r.kind + ':' + (r.side || ''); };
+  const cases = {
+    'Silk Top.pho': 'silk:top', 'TopSilk.gbr': 'silk:top', 'Silkscreen_Bot.gbr': 'silk:bottom', 'SilkBottom.pho': 'silk:bottom',
+    'SST.pho': 'silk:top', 'SSB.pho': 'silk:bottom', 'Top Overlay.gbr': 'silk:top', 'Legend_Top.gbr': 'silk:top',
+    'Assy_Top.pho': 'assembly:top', 'AssyBot.pho': 'assembly:bottom', 'Bottom Assy Ref.pho': 'assembly:bottom',
+    'RefDesTop.pho': 'assembly:top', 'Top_Ref.pho': 'assembly:top', 'BotRef.pho': 'assembly:bottom', 'AssyDrawingTop.pho': 'assembly:top',
+    'Topmask.pho': 'mask:top', 'Bottom Mask.gbr': 'mask:bottom', 'TopSolderResist.gbr': 'mask:top', 'SMB.pho': 'mask:bottom',
+    'Paste Mask Top.gbr': 'paste:top', 'SolderPasteTop.gbr': 'paste:top',
+    'TopLayer.gbr': 'copper:top', 'BottomLayer.gbr': 'copper:bottom', 'Inner1.gbr': 'copper:inner', 'Signal2.gbr': 'copper:inner',
+    'Drill Drawing.pho': 'other:',
+  };
+  for (const [name, want] of Object.entries(cases)) assert.equal(k(name), want, name);
+});
+
+test('a renamed file is classified by the layer name written inside it', () => {
+  const body = (head) => [...head, '%FSLAX33Y33*%', '%MOMM*%', '%ADD10C,0.2*%', 'D10*', 'X0Y0D02*', 'X1000Y0D01*', 'M02*'].join('\n');
+  const cls = (name, head) => { const g = G.parseGerber(body(head), name); const r = G.classifyFile(name, g.attrs, null); return r.kind + ':' + (r.side || ''); };
+  // CAM350 / P-CAD: %LN and "G04 Layer N: ..." both carry the original name
+  assert.equal(cls('export_3.gbr', ['G04 Layer 3: Silktop.pho *', '%LNSilktop.pho*%']), 'silk:top');
+  assert.equal(cls('export1.pho', ['G04 Layer 5: AssyBot.pho *']), 'assembly:bottom');
+  assert.equal(cls('job.art', ['G04 Layer: Silkscreen Bottom*']), 'silk:bottom');
+  assert.equal(cls('x.gbr', ['%INTOPASSY*%']), 'assembly:top');
+  // a bare side word in the filename is only a guess; the inside name wins
+  assert.equal(cls('Top_2.gbr', ['%LNAssyTop.pho*%']), 'assembly:top');
+  // a descriptive filename still wins over the inside name
+  assert.equal(cls('Soldtop.pho', ['%LNTop.pho*%']), 'mask:top');
+  // documentation layers keep their own name, not the renamed file's
+  const g = G.parseGerber(body(['%LNFabrication_Notes.pho*%']), 'export_7.gbr');
+  assert.equal(G.classifyFile('export_7.gbr', g.attrs, null).name, 'Fabrication_Notes');
+});
+
 test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () => {
   const flash = (x) => [
     '%FSLAX33Y33*%', '%MOMM*%', '%SFA1.000B1.000*%', '%MIA0B0*%',
@@ -300,7 +332,7 @@ test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () =
   ].join('\n');
   const outline = [
     '%FSLAX33Y33*%', '%MOMM*%', '%ADD61C,0.00100*%', 'D61*',
-    'X0Y0D02*', 'G01X99000Y0D01*', 'Y142400D01*', 'X0D01*', 'X0Y0D01*', 'M02*',
+    'X0Y0D02*', 'G01X80000Y0D01*', 'Y120000D01*', 'X0D01*', 'X0Y0D01*', 'M02*',
   ].join('\n');
   const M = G.buildDesign([
     { name: 'Top.pho', text: flash(0) },

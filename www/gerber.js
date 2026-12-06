@@ -185,16 +185,19 @@
     const side = /(?:^|[-_.])(bottom|bot|b)(?:[-_.]|$)/.test(low) ? 'bottom'
       : /(?:^|[-_.])(top|t)(?:[-_.]|$)/.test(low) ? 'top'
       : /bottom|bot/.test(c) ? 'bottom' : /top/.test(c) ? 'top' : '';
-    if (/soldermask|solder(?:top|bot|bottom)|sold(?:top|bot|bottom)/.test(c)) return { kind: 'mask', side: side || 'top' };
-    if (/silkscreen|silk|legend|overlay/.test(c)) return { kind: 'silk', side: side || 'top' };
-    if (/paste|stencil/.test(c)) return { kind: 'paste', side: side || 'top' };
-    if (/assy|assembly|assref/.test(c)) return { kind: 'assembly', side };
-    if (/manufacturer|fabrication|fabdoc|drawing|dimension|titleblock/.test(c)) return { kind: 'other', side: '' };
+    // Short CAM names: SST/SSB silk, SMT/SMB mask, SPT/SPB paste.
+    const short = /^(ss|sm|sp)(t|b|top|bot)$/.exec(c);
+    if (short) return { kind: { ss: 'silk', sm: 'mask', sp: 'paste' }[short[1]], side: short[2][0] === 'b' ? 'bottom' : 'top' };
+    if (/assy|assembly|assref|refdes|placement/.test(c) || /^(?:top|bot|bottom)ref$|^ref(?:top|bot|bottom)$/.test(c)) return { kind: 'assembly', side };
+    if (/drill(?:drawing|dwg|chart|map|guide)|drawing|manufacturer|fabrication|fabdoc|dimension|titleblock/.test(c)) return { kind: 'other', side: '' };
+    if (/paste|stencil|cream/.test(c)) return { kind: 'paste', side: side || 'top' };
+    if (/soldermask|solder(?:top|bot|bottom)|sold(?:top|bot|bottom)|(?:top|bot|bottom)(?:solder|sold)?(?:mask|resist)|(?:mask|resist)(?:top|bot|bottom)/.test(c)) return { kind: 'mask', side: side || 'top' };
+    if (/silkscreen|silk|legend|overlay|nomenclature/.test(c)) return { kind: 'silk', side: side || 'top' };
     if (/plotrout|boardrout|outline$|rout$/.test(c)) return { kind: 'outline', side: '' };
-    const lyr = /^l(?:ayer)?(\d{1,2})$/.exec(c);
+    const lyr = /^(?:l|layer|inner|in|mid|midlayer|signal|sig|internalplane|plane|innerlayer)(\d{1,2})$/.exec(c);
     if (lyr) return { kind: 'copper', side: 'inner', order: +lyr[1] || 1 };
-    if (/^(top|upper|bottom|lower|bot)$/.test(c)) {
-      const sd = /^(top|upper)$/.test(c) ? 'top' : 'bottom';
+    if (/^(top|upper|bottom|lower|bot)(layer|copper|side|signal)?$/.test(c)) {
+      const sd = /^(top|upper)/.test(c) ? 'top' : 'bottom';
       return { kind: 'copper', side: sd, order: sd === 'top' ? 0 : 1e6 };
     }
     return null;
@@ -235,15 +238,16 @@
       const side = /(?:^|[-_.])(bottom|bot|b)(?:[-_.]|$)/i.test(low) ? 'bottom' : /(?:^|[-_.])(top|t)(?:[-_.]|$)/i.test(low) ? 'top' : '';
       return { kind: 'copper', side, order: side === 'bottom' ? 1e6 : side === 'top' ? 0 : 500 };
     }
-    if (/(?:^|[-_.])(top|upper)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'top', order: 0 };
-    if (/(?:^|[-_.])(bottom|lower|bot)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'bottom', order: 1e6 };
+    // A bare side word is only a guess: a name the file carries inside wins.
+    if (/(?:^|[-_.])(top|upper)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'top', order: 0, weak: true };
+    if (/(?:^|[-_.])(bottom|lower|bot)(?:[-_.]|$)/i.test(low)) return { kind: 'copper', side: 'bottom', order: 1e6, weak: true };
     if (EXT[ext]) {
       const [kind, side] = EXT[ext];
       if (kind === 'copper') return { kind, side, order: side === 'top' ? 0 : 1e6 };
       return { kind, side };
     }
     const g = /\.g(\d+)$/.exec(low);
-    if (g) return { kind: 'copper', side: 'inner', order: +g[1] || 1, num: +g[1] };
+    if (g) return { kind: 'copper', side: 'inner', order: +g[1] || 1, num: +g[1], weak: true };
     return null;
   }
 
@@ -271,16 +275,34 @@
     return null;
   }
 
+  // Layer names written inside a Gerber file, most specific first.
+  function innerNames(attrs) {
+    if (!attrs) return [];
+    const list = [attrs.LN, ...(attrs.commentNames || []), attrs.IN].filter(v => v && String(v).trim());
+    // "Silktop.pho", "Silkscreen Top", "C:\\job\\AssyTop.pho": make each one a filename.
+    return list.map(v => String(v).trim().replace(/\\/g, '/').replace(/\s+/g, '_'));
+  }
+
   function classifyFile(name, attrs, jobFn) {
     const fn = jobFn || (attrs && attrs.FileFunction) || '';
     let info = layerFromFunction(fn);
-    const fromName = layerFromFilename(name);
+    let fromName = layerFromFilename(name);
+    // A renamed file still carries its layer name inside: %LN, %IN or a header
+    // comment ("Layer 3: Silktop.pho"). Use it when the filename says nothing
+    // or only guesses from a bare side word.
+    if (!fromName || fromName.weak) {
+      for (const n of innerNames(attrs)) {
+        const r = layerFromFilename(n);
+        if (r && !r.weak) { fromName = Object.assign({ innerName: n.split('/').pop() }, r); break; }
+      }
+    }
+    if (fromName) { fromName = Object.assign({}, fromName); delete fromName.weak; }
     // A FileFunction of "Other" is not useful; fall back to the filename.
     if ((!info || /^other/i.test(fn)) && fromName) info = fromName;
     if (!info) info = { kind: 'other', side: '' };
     // Documentation layers have no role of their own: keep the filename so the
     // Display Colors list says "PCB_Manufacturer_Info", not ten times "Other".
-    if (info.kind === 'other' && !info.name) info.name = String(name || '').split('/').pop().replace(/\.[^.]+$/, '');
+    if (info.kind === 'other' && !info.name) info.name = String(info.innerName || name || '').split('/').pop().replace(/\.[^.]+$/, '');
     if (info.kind === 'drill' && info.plated === undefined) info.plated = !/npth|non.?plated/i.test(name);
     if (info.kind === 'copper') {
       if (info.order === undefined) info.order = fromName && fromName.order !== undefined ? fromName.order : (info.side === 'top' ? 0 : info.side === 'bottom' ? 1e6 : 500);
@@ -595,6 +617,8 @@
             handleAttr(b);
           } else if (/^LN/.test(b)) {
             attrs.LN = b.slice(2);
+          } else if (/^IN/.test(b)) {
+            attrs.IN = b.slice(2);
           } else if (/^SR/.test(b)) {
             warn('Step-and-repeat (SR) is not supported yet; the unrepeated image is shown.');
           } else if (/^IP/.test(b)) {
@@ -641,6 +665,12 @@
       if (/^G04/.test(body)) {
         const c = body.replace(/^G04\s*/, '').replace(/^#@!\s*/, '');
         if (/^(TF\.|TA\.|TO\.|TD)/.test(c)) handleAttr(c);
+        else {
+          // CAD/CAM headers name the layer in a comment: CAM350 "Layer 3:
+          // Silktop.pho", others "Layer: Silkscreen Top", "File name: ...".
+          const m = /^(?:layer(?:\s*\d+)?|layer[\s_]*name|file[\s_]*name|film|artwork)\s*[:=]\s*(.+?)\s*$/i.exec(c);
+          if (m && !/^(layer_)?(color|physical_order)/i.test(c)) (attrs.commentNames ||= []).push(m[1]);
+        }
         continue;
       }
       if (/^M0?[02]/.test(body)) break;
@@ -1001,7 +1031,7 @@
         for (const it of f.items) { it.cls = 'drill'; emit(it, 'DRILL'); }
       } else if (f.kind === 'mask' || f.kind === 'silk' || f.kind === 'paste' || f.kind === 'assembly' || f.kind === 'component' || f.kind === 'other') {
         const type = f.kind === 'mask' ? 'SOLDER_MASK' : f.kind === 'silk' ? 'SILK_SCREEN' : f.kind === 'paste' ? 'PASTE_MASK' : f.kind === 'assembly' ? 'ASSEMBLY' : f.kind === 'component' ? 'COMPONENT' : 'DOCUMENT';
-        const side = f.info.side || (/(^|\/)[^/]*b(ot|ottom)?[-_.]/.test(f.name.toLowerCase()) ? 'bottom' : 'top');
+        const side = f.info.side || (/(^|[\/_.-])b(ot|ottom)?[-_.]/.test(f.name.toLowerCase()) ? 'bottom' : 'top');
         const num = 101 + Object.keys(layers).filter(n => +n >= 101).length;
         addLayer({ num, name: friendlyName(Object.assign({}, f.info, { kind: f.kind, side }), ''), type, side, copper: false, synthetic: true });
         for (const it of f.items) { if (it.cls === 'trace' || it.cls === 'pad' || it.cls === 'via' || it.cls === 'copper') it.cls = 'line'; emit(it, num); }
