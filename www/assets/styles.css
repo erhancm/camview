@@ -59,7 +59,24 @@
   #right.noList #info { flex: 1 1 auto; max-height: none; border-bottom: 0; }
   #right.noList #tabs, #right.noList #listFilter, #right.noList #list { display: none; }
   #layerBtns button { padding: 2px 6px; }
-  #layerBtns .groupLabel { min-width: 66px; font-size: 11px; color: #999; }
+  #layerBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #layerBtns .split { display: flex; }
+  #layerBtns .split button:first-child { flex: 1; text-align: left; }
+  #layerBtns .split button:first-child { border-radius: 3px 0 0 3px; }
+  #layerBtns .split .caret { border-radius: 0 3px 3px 0; border-left: 1px solid #2a2a2a; padding: 0 7px; color: #ccc; font-size: 15px; line-height: 1; }
+  #layerBtns > button { text-align: left; }
+  #layerBtns .split .caret[aria-expanded=true] { background: #505050; color: #fff; }
+  .headBtns { display: inline-flex; gap: 4px; }
+  .headBtns button + #btnColors { margin-left: 6px; }
+  .panelHead button.on { background: #0e639c; border-color: #1177bb; color: #fff; }
+  #presetMenu { position: fixed; z-index: 20; min-width: 170px; padding: 4px 0; background: #2d2d30; border: 1px solid #555; border-radius: 4px; box-shadow: 0 4px 14px rgba(0, 0, 0, .5); }
+  #presetMenu[hidden] { display: none; }
+  #presetMenu button { display: flex; width: 100%; gap: 6px; align-items: baseline; padding: 4px 10px 4px 6px; background: none; border: 0; color: #ddd; font: inherit; text-align: left; cursor: pointer; }
+  #presetMenu button:hover:not(:disabled), #presetMenu button:focus-visible { background: #094771; outline: none; }
+  #presetMenu button:disabled { color: #666; cursor: default; }
+  #presetMenu .tick { width: 12px; flex: none; color: #4fc1ff; }
+  #presetMenu .sub { color: #888; font-size: 11px; margin-left: auto; padding-left: 10px; }
+  #presetMenu hr { border: 0; border-top: 1px solid #444; margin: 4px 0; }
   .panelHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 6px; }
   .panelHead h3 { margin: 0; }
   .panelHead button { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 2px 6px; cursor: pointer; font: inherit; font-size: 11px; }
