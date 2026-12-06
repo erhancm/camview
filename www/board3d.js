@@ -1,0 +1,1259 @@
+// CAMView 3D view: the open design as a physical board.
+//
+// Opened by the "3D view" button in its own window (3d.html). It reads the
+// primary design straight from the CAMView window that opened it
+// (window.opener.CAMView3D) and rebuilds when that window says the design
+// changed. Nothing is uploaded or fetched: three.js is vendored.
+//
+// How the board is made:
+//   * The outline regions (board3d-data.js) are extruded to the thickness of
+//     the chosen stackup (board3d-stackup.js): two faces plus side walls.
+//   * Each face is painted from one RGBA texture rasterised here from the
+//     model: R = outer copper, G = soldermask opening, B = silkscreen. A
+//     physically based material (three.js MeshPhysicalMaterial, patched in
+//     onBeforeCompile) turns those masks into soldermask over laminate or over
+//     copper, exposed surface finish, and silkscreen, and derives a normal from
+//     the layer heights, so copper under the mask catches the light.
+//   * Drill holes are cut analytically in the shaders (a hole grid in data
+//     textures), so they stay round at any zoom; their walls are real geometry,
+//     plated or bare laminate.
+//   * Exploded, the board is drawn as one sheet per physical layer instead:
+//     silkscreen, soldermask, every copper layer (inner ones rasterised on
+//     first use, three to a texture) and each prepreg and core as a slab,
+//     pulled apart along Z, with plated barrels stretched through the stack.
+import * as THREE from './vendor/three-r187.min.js';
+
+const D3 = window.Board3DData, SU = window.Board3DStackup;
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- settings
+// show: how much of the copper colour shows through the coating where it
+// covers copper; lift: how much lighter the coating looks there.
+const MASKS = {
+  green: { name: 'Green', c: '#0d5a26', rough: 0.42, coat: 0.35, show: 0.08, lift: 1.45 },
+  matteGreen: { name: 'Matte green', c: '#1b5e2b', rough: 0.75, coat: 0.0, show: 0.07, lift: 1.35 },
+  black: { name: 'Black', c: '#141414', rough: 0.38, coat: 0.4, show: 0.012, lift: 1.5 },
+  matteBlack: { name: 'Matte black', c: '#181818', rough: 0.8, coat: 0.0, show: 0.01, lift: 1.35 },
+  blue: { name: 'Blue', c: '#123d8c', rough: 0.4, coat: 0.35, show: 0.05, lift: 1.4 },
+  red: { name: 'Red', c: '#8a0f14', rough: 0.4, coat: 0.35, show: 0.05, lift: 1.3 },
+  purple: { name: 'Purple', c: '#4a1d6e', rough: 0.4, coat: 0.35, show: 0.05, lift: 1.35 },
+  yellow: { name: 'Yellow', c: '#d4ad0c', rough: 0.4, coat: 0.3, show: 0.03, lift: 1.08 },
+  white: { name: 'White', c: '#e9e9e4', rough: 0.45, coat: 0.3, show: 0.03, lift: 1.0 },
+  none: { name: 'None (bare board)', c: null },
+};
+const FINISHES = {
+  enig: { name: 'ENIG (gold)', c: '#f0c46e', rough: 0.32 },
+  hasl: { name: 'HASL (tin)', c: '#d6d8da', rough: 0.36 },
+  copper: { name: 'Bare copper', c: '#e0956a', rough: 0.3 },
+};
+const SILKS = { auto: 'Auto', white: 'White', black: 'Black', yellow: 'Yellow', off: 'Off' };
+const SILK_COLORS = { white: '#f2f2ec', black: '#181818', yellow: '#e8d23a' };
+const QUALITY = { standard: { name: 'Standard', px: 4096 }, high: { name: 'High (more memory)', px: 8192 } };
+const FR4 = { face: '#b9a36a', edge: '#cfc199', core: '#c4b27a', prepreg: '#ddd2a4' };
+const COPPER = '#d98b5f';
+const H_CU = 0.035, H_MASK = 0.02, H_SILK = 0.012; // surface relief in mm (1 oz copper)
+
+// Lighting presets. type: directional | spot | uniform; place: camera (the
+// light keeps its place relative to the view) | board (fixed to the board).
+// az / el: direction in degrees (az 0 = from the front / from the viewer,
+// el > 0 above, el < 0 below); intensity of the main light; ambient: even fill
+// from every side; env: strength of the reflected studio; glare: clear-coat
+// gloss on the mask; exposure: overall brightness.
+const LIGHTS = {
+  studio: { name: 'Studio', type: 'directional', place: 'camera', az: -35, el: 40, intensity: 1.5, color: '#ffffff', cone: 35, soft: 40, ambient: 0.35, env: 0.45, glare: 0.45, exposure: 1.0 },
+  soft: { name: 'Soft, even', type: 'uniform', place: 'camera', az: 0, el: 45, intensity: 0, color: '#ffffff', cone: 35, soft: 40, ambient: 1.25, env: 0.55, glare: 0.2, exposure: 1.0 },
+  spot: { name: 'Spotlight', type: 'spot', place: 'camera', az: -25, el: 35, intensity: 3.2, color: '#fff4e0', cone: 22, soft: 55, ambient: 0.12, env: 0.15, glare: 0.4, exposure: 1.0 },
+  raking: { name: 'Low angle (inspection)', type: 'directional', place: 'board', az: -70, el: 10, intensity: 2.4, color: '#ffffff', cone: 35, soft: 40, ambient: 0.15, env: 0.2, glare: 0.3, exposure: 1.05 },
+  headlight: { name: 'Headlight', type: 'directional', place: 'camera', az: 0, el: 0, intensity: 1.4, color: '#ffffff', cone: 35, soft: 40, ambient: 0.3, env: 0.3, glare: 0.25, exposure: 1.0 },
+};
+const LIGHT_KEYS = ['type', 'place', 'az', 'el', 'intensity', 'color', 'cone', 'soft', 'ambient', 'env', 'glare', 'exposure'];
+
+const SETTINGS_KEY = 'camview.3d.v2';
+const defaults = { mask: 'green', finish: 'enig', silk: 'auto', quality: 'standard', shadow: true, spin: false, projection: 'persp',
+  panel: true, fab: 'jlcpcb', stackPref: {}, envFollow: true, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
+const settings = (() => {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
+  const o = Object.assign({}, defaults, s);
+  o.light = Object.assign({}, LIGHTS.studio, s.light || {});
+  delete o.name;
+  return o;
+})();
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* storage unavailable */ } };
+
+// ---------------------------------------------------------------- renderer
+const canvas = $('view');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: false });
+} catch (e) {
+  showOverlay('This browser could not start WebGL 2, which the 3D view needs.', true);
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.setClearColor(0x000000, 0);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+
+// Two cameras share one set of controls; the projection buttons swap them.
+const FOV = 35;
+const perspCam = new THREE.PerspectiveCamera(FOV, 1, 0.1, 10000);
+const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 10000);
+for (const c of [perspCam, orthoCam]) c.up.set(0, 0, 1);
+let camera = settings.projection === 'ortho' ? orthoCam : perspCam;
+let orthoHalf = 50; // half the height orthoCam shows at zoom 1
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.09;
+controls.screenSpacePanning = true;
+controls.zoomToCursor = true;
+controls.autoRotateSpeed = 1.2;
+
+// lights: one main light (directional or spot), an even fill, the studio reflections
+const key = new THREE.DirectionalLight(0xffffff, 1.5);
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0005;
+const spot = new THREE.SpotLight(0xffffff, 3, 0, Math.PI / 6, 0.4, 0);
+spot.shadow.mapSize.set(2048, 2048);
+spot.shadow.bias = -0.0005;
+const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+scene.add(key, key.target, spot, spot.target, ambient);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.32 }));
+ground.receiveShadow = true;
+scene.add(ground);
+
+const boardGroup = new THREE.Group();     // the assembled board
+const barrelGroup = new THREE.Group();    // plated barrels, shown assembled and exploded
+const explodeGroup = new THREE.Group();   // one sheet per physical layer
+explodeGroup.visible = false;
+scene.add(boardGroup, barrelGroup, explodeGroup);
+
+// ---------------------------------------------------------------- state
+let board = null;     // the design on screen: data, geometry inputs, textures, stackup
+let building = null;  // promise of the build in progress
+let dirty = true;
+let explode = 0, explodeTarget = 0; // 0 assembled .. 1 fully apart
+const requestRender = () => { dirty = true; };
+controls.addEventListener('change', requestRender);
+
+// ---------------------------------------------------------------- overlay / status
+function showOverlay(msg, isError, progress) {
+  const o = $('overlay');
+  o.hidden = !msg;
+  $('overlayMsg').textContent = msg || '';
+  o.classList.toggle('error', !!isError);
+  $('overlayBar').hidden = progress == null;
+  if (progress != null) $('overlayBarFill').style.width = Math.round(progress * 100) + '%';
+}
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+async function step(msg, p) { showOverlay(msg, false, p); await nextFrame(); }
+
+// ---------------------------------------------------------------- source
+function source() {
+  try { return window.opener && !window.opener.closed && window.opener.CAMView3D ? window.opener.CAMView3D : null; } catch (e) { return null; }
+}
+
+// ---------------------------------------------------------------- rasterising
+// Draw objects as white on a transparent canvas, in model units through the
+// canvas transform; clear-polarity objects erase.
+const pathCache = new WeakMap();
+function pathOf(it) {
+  let p = pathCache.get(it);
+  if (p) return p;
+  p = new Path2D();
+  if (it.t === 'circ') p.arc(it.cx, it.cy, it.r, 0, Math.PI * 2);
+  else {
+    const q = it.pts;
+    p.moveTo(q[0], q[1]);
+    for (let k = 2; k < q.length; k += 2) p.lineTo(q[k], q[k + 1]);
+    if (it.closed) p.closePath();
+    if (it.holes) for (const h of it.holes) {
+      p.moveTo(h[0], h[1]);
+      for (let k = 2; k < h.length; k += 2) p.lineTo(h[k], h[k + 1]);
+      p.closePath();
+    }
+  }
+  pathCache.set(it, p);
+  return p;
+}
+const HJ = { LEFT: 'left', CENTER: 'center', RIGHT: 'right' }, VJ = { UP: 1, CENTER: 0.5, DOWN: 0 };
+const CAP = 7.16, CAP_RATIO = 0.7; // as in app.js drawText: Arial 10px cap height, PADS caps ~0.7 x height
+function drawText(c, it) {
+  if (!it.str || !it.m) return;
+  c.save();
+  c.transform(it.m[0], it.m[1], it.m[2], it.m[3], it.m[4], it.m[5]);
+  const k = it.h * CAP_RATIO / CAP;
+  c.scale(k, -k); // the text as placed on the board, mirrored on the bottom: this is the copper/ink, not a screen label
+  c.textAlign = HJ[it.hj] || 'left'; c.textBaseline = 'alphabetic';
+  c.font = '10px Arial, sans-serif';
+  c.fillText(it.str, 0, (VJ[it.vj] ?? 0) * CAP);
+  c.restore();
+}
+function drawItem(c, it, minW) {
+  if (it.t === 'text') return drawText(c, it);
+  if (it.t !== 'circ' && !(it.pts && it.pts.length >= 2)) return;
+  const p = pathOf(it);
+  if (it.fill) { c.fill(p, 'evenodd'); if (it.w > 0) { c.lineWidth = it.w; c.stroke(p); } }
+  else { c.lineWidth = Math.max(it.w || 0, minW); c.stroke(p); }
+}
+function drawItems(c, list, minW, pred) {
+  c.fillStyle = c.strokeStyle = '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const it of list) {
+    if (pred && !pred(it)) continue;
+    c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+    drawItem(c, it, minW);
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+function drawOdb(c, ol, minW) {
+  c.fillStyle = c.strokeStyle = '#fff'; c.lineJoin = 'round';
+  for (const op of ol.ops) {
+    c.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
+    let p = pathCache.get(op);
+    if (!p) {
+      p = new Path2D();
+      for (const r of op.rings || [op.pts]) {
+        p.moveTo(r[0], r[1]);
+        for (let k = 2; k < r.length; k += 2) p.lineTo(r[k], r[k + 1]);
+        if (op.rings) p.closePath();
+      }
+      pathCache.set(op, p);
+    }
+    if (op.rings) c.fill(p, 'evenodd');
+    else { c.lineCap = op.cap || 'round'; c.lineWidth = Math.max(op.w, minW); c.stroke(p); }
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+const ODB_REPLACES = new Set(['pad', 'trace', 'via', 'copper']);
+// One copper layer: the ODB++ export where there is one (as the 2D view's copper source), else the objects.
+function drawCopper(c, snap, L, minW) {
+  const model = snap.model;
+  const odbMode = model.odbDesign ? 'odb' : snap.odbMode;
+  const ol = odbMode !== 'asc' && model.odb && model.odb.layers[L];
+  const replace = ol && odbMode === 'odb';
+  if (ol) drawOdb(c, ol, minW);
+  drawItems(c, (model.byLayer || {})[L] || [], minW, it => D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)));
+}
+
+// Paint layers into the channels of one texture: each paint() draws white,
+// which is tinted to its channel colour and added. Software canvases: at
+// texture size a GPU-backed canvas spends ~0.5 s per layer flushing.
+function rasterChannels(tex, paints) {
+  const { W, H, s, bb } = tex;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const oc = out.getContext('2d', { willReadFrequently: true });
+  oc.fillStyle = '#000'; oc.fillRect(0, 0, W, H);
+  const scratch = tex.scratch || (tex.scratch = document.createElement('canvas'));
+  if (scratch.width !== W || scratch.height !== H) { scratch.width = W; scratch.height = H; }
+  const sc = scratch.getContext('2d', { willReadFrequently: true });
+  const minW = 1 / s;
+  const used = paints.map(([color, paint]) => {
+    if (!paint) return false;
+    sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, W, H);
+    sc.setTransform(s, 0, 0, -s, -bb[0] * s, bb[3] * s);
+    if (paint(sc, minW) === false) return false;
+    sc.setTransform(1, 0, 0, 1, 0, 0);
+    sc.globalCompositeOperation = 'source-in'; sc.fillStyle = color; sc.fillRect(0, 0, W, H);
+    sc.globalCompositeOperation = 'source-over';
+    oc.globalCompositeOperation = 'lighter'; oc.drawImage(scratch, 0, 0); oc.globalCompositeOperation = 'source-over';
+    return true;
+  });
+  return { canvas: out, used };
+}
+// One face texture: copper in red, mask openings in green, silkscreen in blue.
+function rasterSide(snap, sideInfo, tex) {
+  const byLayer = snap.model.byLayer || {};
+  const r = rasterChannels(tex, [
+    ['#f00', sideInfo.copper != null && ((c, minW) => drawCopper(c, snap, sideInfo.copper, minW))],
+    // soldermask openings: the mask layers, or the pads when the design has none
+    ['#0f0', (c, minW) => {
+      if (sideInfo.mask.length) { for (const n of sideInfo.mask) drawItems(c, byLayer[n] || [], minW); return true; }
+      if (sideInfo.copper == null) return false;
+      drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad);
+    }],
+    ['#00f', sideInfo.silk.length && ((c, minW) => { for (const n of sideInfo.silk) drawItems(c, byLayer[n] || [], minW); })],
+  ]);
+  return { canvas: r.canvas, stats: { copper: r.used[0], mask: r.used[1], silk: r.used[2] } };
+}
+function mkTex(c) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  return t;
+}
+
+// ---------------------------------------------------------------- shaders
+// Shared uniforms (values are shared objects, so a colour change needs no
+// recompilation): texture placement, look, and the hole grid.
+const U = {
+  pcbUvMin: { value: new THREE.Vector2() }, pcbUvSize: { value: new THREE.Vector2(1, 1) },
+  pcbTexel: { value: new THREE.Vector2(1 / 4096, 1 / 4096) },
+  pcbMaskOnSub: { value: new THREE.Color() }, pcbMaskOnCu: { value: new THREE.Color() },
+  pcbMaskRough: { value: 0.4 }, pcbMaskCoat: { value: 0.5 }, pcbHasMask: { value: 1 }, pcbGlare: { value: 0.45 },
+  pcbFinish: { value: new THREE.Color() }, pcbFinishRough: { value: 0.25 },
+  pcbFr4: { value: new THREE.Color(FR4.face) },
+  pcbSilk: { value: new THREE.Color() }, pcbSilkOn: { value: 1 },
+  pcbRelief: { value: 1.0 },
+  pcbHoles: { value: null }, pcbCells: { value: null }, pcbIndex: { value: null },
+  pcbGridO: { value: new THREE.Vector2() }, pcbGridCell: { value: new THREE.Vector2(1, 1) }, pcbGridN: { value: new THREE.Vector2(1, 1) },
+  pcbHoleCount: { value: 0 },
+};
+const GRID_MAX = 48;
+const TEXW = 2048; // width of the hole data textures
+
+const HOLE_PARS = /* glsl */`
+varying vec2 vPcbXY;
+uniform vec2 pcbUvMin, pcbUvSize, pcbTexel;
+uniform highp sampler2D pcbHoles, pcbCells, pcbIndex;
+uniform vec2 pcbGridO, pcbGridCell, pcbGridN;
+uniform float pcbHoleCount;
+float pcbRough, pcbMetal, pcbCoat;
+vec4 pcbTexel4(highp sampler2D t, int i) { return texelFetch(t, ivec2(i % ${TEXW}, i / ${TEXW}), 0); }
+// signed distance (mm) from p to the nearest drill hole, negative inside
+float pcbHoleDist(vec2 p) {
+  if (pcbHoleCount < 0.5) return 1e6;
+  vec2 g = floor((p - pcbGridO) / pcbGridCell);
+  if (g.x < 0.0 || g.y < 0.0 || g.x >= pcbGridN.x || g.y >= pcbGridN.y) return 1e6;
+  vec4 cell = pcbTexel4(pcbCells, int(g.y * pcbGridN.x + g.x));
+  int start = int(cell.x), count = int(cell.y);
+  float d = 1e6;
+  for (int k = 0; k < ${GRID_MAX}; k++) {
+    if (k >= count) break;
+    int h = int(pcbTexel4(pcbIndex, start + k).x);
+    vec4 seg = pcbTexel4(pcbHoles, h * 2);
+    float r = pcbTexel4(pcbHoles, h * 2 + 1).x;
+    vec2 a = seg.xy, ab = seg.zw - seg.xy;
+    float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+    d = min(d, length(p - a - ab * t) - r);
+  }
+  return d;
+}
+// coverage of this pixel by board material (holes cut, edges anti-aliased)
+float pcbHoleAlpha() {
+  float hd = pcbHoleDist(vPcbXY);
+  float px = max(length(fwidth(vPcbXY)) * 0.7, 1e-6);
+  return clamp(hd / px + 0.5, 0.0, 1.0);
+}
+`;
+
+const FACE_PARS = HOLE_PARS + /* glsl */`
+uniform sampler2D pcbMask;
+uniform float pcbSide;
+uniform vec3 pcbMaskOnSub, pcbMaskOnCu, pcbFinish, pcbFr4, pcbSilk;
+uniform float pcbMaskRough, pcbMaskCoat, pcbHasMask, pcbFinishRough, pcbSilkOn, pcbRelief, pcbGlare;
+// surface height (mm) above the laminate from the layer masks; under the mask
+// the copper edges are softened, as the coating levels them
+float pcbHeight(vec2 uv) {
+  vec4 m = texture2D(pcbMask, uv);
+  vec4 mb = texture(pcbMask, uv, 2.0);
+  float mask = pcbHasMask * (1.0 - m.g);
+  float cu = mix(m.r, mb.r, mask);
+  float silk = pcbSilkOn * m.b * mix(1.0 - pcbHasMask, 1.0, mask);
+  return cu * ${H_CU} + mask * ${H_MASK} + silk * ${H_SILK};
+}
+`;
+
+const FACE_MAP = /* glsl */`
+vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
+{
+  float ha = pcbHoleAlpha();
+  if (ha <= 0.0) discard;
+  diffuseColor.a = ha;
+}
+vec4 pcbM = texture2D(pcbMask, pcbUv);
+float pcbCu = pcbM.r;
+float pcbMaskA = pcbHasMask * (1.0 - pcbM.g);
+// silkscreen is printed on the soldermask: where the mask is open the ink is not applied
+float pcbSilkA = pcbSilkOn * pcbM.b * mix(1.0 - pcbHasMask, 1.0, pcbMaskA);
+vec3 pcbExposed = mix(pcbFr4, pcbFinish, pcbCu);
+vec3 pcbCoated = mix(pcbMaskOnSub, pcbMaskOnCu, pcbCu);
+vec3 pcbColor = mix(pcbExposed, pcbCoated, pcbMaskA);
+pcbRough = mix(mix(0.65, pcbFinishRough, pcbCu), pcbMaskRough, pcbMaskA);
+pcbMetal = (1.0 - pcbMaskA) * pcbCu;
+pcbCoat = pcbMaskA * pcbMaskCoat * pcbGlare * 2.0;
+pcbColor = mix(pcbColor, pcbSilk, pcbSilkA);
+pcbRough = mix(pcbRough, 0.85, pcbSilkA);
+pcbMetal *= 1.0 - pcbSilkA;
+pcbCoat *= 1.0 - pcbSilkA;
+diffuseColor.rgb *= pcbColor;
+`;
+
+const FACE_NORMAL = /* glsl */`
+{
+  // height gradient in mm per mm, from central differences on the layer texture
+  float hx = pcbHeight(pcbUv + vec2(pcbTexel.x, 0.0)) - pcbHeight(pcbUv - vec2(pcbTexel.x, 0.0));
+  float hy = pcbHeight(pcbUv + vec2(0.0, pcbTexel.y)) - pcbHeight(pcbUv - vec2(0.0, pcbTexel.y));
+  vec2 grad = vec2(hx / (2.0 * pcbTexel.x * pcbUvSize.x), hy / (2.0 * pcbTexel.y * pcbUvSize.y)) * pcbRelief;
+  vec3 nObj = normalize(vec3(-grad, 1.0) * vec3(1.0, 1.0, pcbSide));
+  normal = normalize((viewMatrix * vec4(nObj, 0.0)).xyz);
+}
+`;
+
+// One layer sheet of the exploded board: coverage from one channel of a
+// layer texture (or solid), holes cut, one colour and finish.
+const SHEET_PARS = HOLE_PARS + /* glsl */`
+uniform sampler2D pcbSheetTex;
+uniform vec4 pcbChan;
+uniform float pcbInvert, pcbSolid, pcbSheetRough, pcbSheetMetal;
+uniform vec3 pcbSheetColor;
+`;
+const SHEET_MAP = /* glsl */`
+vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
+{
+  float a = pcbSolid > 0.5 ? 1.0 : dot(texture2D(pcbSheetTex, pcbUv), pcbChan);
+  if (pcbInvert > 0.5) a = 1.0 - a;
+  float cov = min(pcbHoleAlpha(), smoothstep(0.3, 0.7, a));
+  if (cov <= 0.02) discard;
+  diffuseColor.a = cov;
+  diffuseColor.rgb *= pcbSheetColor;
+  pcbRough = pcbSheetRough; pcbMetal = pcbSheetMetal; pcbCoat = 0.0;
+}
+`;
+
+function patchShader(m, cacheKey, uniforms, pars, map, normal) {
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPcbXY;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbXY = position.xy;');
+    // lights_physical_fragment is pulled in by an #include, so expand it before patching the clearcoat line
+    const frag = sh.fragmentShader.replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment);
+    sh.fragmentShader = [
+      ['#include <common>', '#include <common>\n' + pars],
+      ['#include <map_fragment>', map],
+      ['#include <roughnessmap_fragment>', 'float roughnessFactor = pcbRough;'],
+      ['#include <metalnessmap_fragment>', 'float metalnessFactor = pcbMetal;'],
+      ...(normal ? [['#include <normal_fragment_maps>', normal]] : []),
+      ['material.clearcoat = clearcoat;', 'material.clearcoat = clearcoat * pcbCoat;'],
+    ].reduce((src, [from, to]) => {
+      if (!src.includes(from)) throw new Error('3D view: three.js shader has no "' + from + '" to patch');
+      return src.replace(from, to);
+    }, frag);
+  };
+  m.customProgramCacheKey = () => cacheKey;
+  return m;
+}
+
+function boardFaceMaterial(face) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.12, alphaToCoverage: true });
+  return patchShader(m, 'pcb-face', Object.assign({}, U, { pcbMask: face.maskUniform, pcbSide: { value: face.sign } }), FACE_PARS, FACE_MAP, FACE_NORMAL);
+}
+// opts: { tex, chan: [r, g, b, a], invert, solid, color, rough, metal }
+function sheetMaterial(opts) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0, clearcoat: 0, alphaToCoverage: true, side: THREE.DoubleSide });
+  m.userData.u = {
+    pcbSheetTex: { value: opts.tex || null }, pcbChan: { value: new THREE.Vector4(...(opts.chan || [1, 0, 0, 0])) },
+    pcbInvert: { value: opts.invert ? 1 : 0 }, pcbSolid: { value: opts.solid ? 1 : 0 },
+    pcbSheetColor: { value: new THREE.Color(opts.color || '#ffffff') }, pcbSheetRough: { value: opts.rough ?? 0.6 }, pcbSheetMetal: { value: opts.metal ?? 0 },
+  };
+  return patchShader(m, 'pcb-sheet', Object.assign({}, U, m.userData.u), SHEET_PARS, SHEET_MAP, null);
+}
+const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.75, metalness: 0 });
+const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1 });
+const barrelMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.85, metalness: 0 });
+const faces = {
+  top: { sign: 1, maskUniform: { value: null } },
+  bottom: { sign: -1, maskUniform: { value: null } },
+};
+faces.top.material = boardFaceMaterial(faces.top);
+faces.bottom.material = boardFaceMaterial(faces.bottom);
+
+const silkColor = () => {
+  const s = settings.silk === 'auto' ? (settings.mask === 'white' || settings.mask === 'yellow' ? 'black' : 'white') : settings.silk;
+  return s === 'off' ? null : SILK_COLORS[s];
+};
+function applyLook() {
+  const mk = MASKS[settings.mask] || MASKS.green, fin = FINISHES[settings.finish] || FINISHES.enig;
+  const fr4 = new THREE.Color(FR4.face);
+  U.pcbHasMask.value = mk.c ? 1 : 0;
+  if (mk.c) {
+    const base = new THREE.Color(mk.c);
+    // the coating is translucent: over bare laminate it darkens toward the
+    // laminate, over copper it lifts toward the copper beneath
+    U.pcbMaskOnSub.value.copy(base).lerp(fr4, 0.08).multiplyScalar(0.85);
+    U.pcbMaskOnCu.value.copy(base).lerp(new THREE.Color('#b88a4a'), mk.show).multiplyScalar(mk.lift);
+    U.pcbMaskRough.value = mk.rough; U.pcbMaskCoat.value = mk.coat;
+  }
+  U.pcbFinish.value.set(fin.c); U.pcbFinishRough.value = fin.rough;
+  platedMaterial.color.set(fin.c).multiplyScalar(0.75); platedMaterial.roughness = fin.rough + 0.15;
+  const silk = silkColor();
+  U.pcbSilkOn.value = silk ? 1 : 0;
+  if (silk) U.pcbSilk.value.set(silk);
+  if (board && board.explodeBuilt) buildExplode(); // sheet colours follow the look
+  requestRender();
+}
+
+// ---------------------------------------------------------------- lighting
+function applyLighting() {
+  const L = settings.light;
+  const col = new THREE.Color(L.color);
+  key.color.copy(col); spot.color.copy(col);
+  key.intensity = L.intensity; spot.intensity = L.intensity * 1.6;
+  key.visible = L.type === 'directional' && L.intensity > 0;
+  spot.visible = L.type === 'spot' && L.intensity > 0;
+  spot.angle = THREE.MathUtils.degToRad(L.cone); spot.penumbra = L.soft / 100;
+  ambient.intensity = L.ambient;
+  scene.environmentIntensity = L.env;
+  U.pcbGlare.value = L.glare;
+  renderer.toneMappingExposure = L.exposure;
+  updateShadows();
+  placeLights();
+  requestRender();
+}
+// Direction of the main light: fixed to the board (az around the board's
+// normal, 0 = from the front edge), or relative to the view (az 0 = from the
+// viewer, el up the screen).
+const _v = new THREE.Vector3();
+function placeLights() {
+  const L = settings.light, R = boardRadius();
+  const az = THREE.MathUtils.degToRad(L.az), el = THREE.MathUtils.degToRad(L.el);
+  if (L.place === 'board') _v.set(Math.cos(el) * Math.sin(az), -Math.cos(el) * Math.cos(az), Math.sin(el));
+  else _v.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).applyQuaternion(camera.quaternion);
+  const t = controls.target;
+  key.position.copy(_v).multiplyScalar(R * 4).add(t); key.target.position.copy(t);
+  spot.position.copy(_v).multiplyScalar(R * 3).add(t); spot.target.position.copy(t);
+  key.target.updateMatrixWorld(); spot.target.updateMatrixWorld();
+}
+function updateShadows() {
+  const on = settings.shadow && settings.light.type !== 'uniform';
+  key.castShadow = on && key.visible; spot.castShadow = on && spot.visible;
+  ground.visible = on;
+  const R = boardRadius(), sc = key.shadow.camera;
+  sc.left = -R * 1.3; sc.right = R * 1.3; sc.top = R * 1.3; sc.bottom = -R * 1.3; sc.near = 0.1; sc.far = R * 10; sc.updateProjectionMatrix();
+  spot.shadow.camera.near = R * 0.5; spot.shadow.camera.far = R * 8;
+}
+// Reflections that follow the view: turn the studio with the camera, so every
+// side of the board sees it as the angled overview does.
+const refQuat = (() => {
+  const c = new THREE.PerspectiveCamera(); c.up.set(0, 0, 1);
+  c.position.copy(viewDir('angled')); c.lookAt(0, 0, 0);
+  return c.quaternion.clone().invert();
+})();
+const _q = new THREE.Quaternion();
+function placeEnvironment() {
+  if (settings.envFollow) scene.environmentRotation.setFromQuaternion(_q.copy(camera.quaternion).multiply(refQuat));
+  else scene.environmentRotation.set(0, 0, 0);
+}
+
+// ---------------------------------------------------------------- geometry (mm, board centred)
+function faceGeometry(regions, z, up) {
+  const pos = [], nrm = [], idx = [];
+  for (const r of regions) {
+    const toV = ring => { const o = []; for (let i = 0; i < ring.length; i += 2) o.push(new THREE.Vector2(ring[i], ring[i + 1])); return o; };
+    const contour = toV(r.outer), holes = r.holes.map(toV);
+    const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
+    const base = pos.length / 3;
+    for (const v of contour.concat(...holes)) { pos.push(v.x, v.y, z); nrm.push(0, 0, up ? 1 : -1); }
+    for (const [a, b, c] of tris) {
+      // triangulateShape winds like the contour (counter-clockwise): flip for the bottom face
+      if (up) idx.push(base + a, base + b, base + c); else idx.push(base + a, base + c, base + b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setIndex(idx);
+  return g;
+}
+// Vertical walls along rings, facing away from the material: outer rings come
+// counter-clockwise and holes clockwise, so the right-hand normal of each edge
+// points out of the board. Normals are smoothed across shallow corners only.
+function wallGeometry(rings, z0, z1) {
+  let quads = 0;
+  for (const r of rings) quads += r.length / 2;
+  const pos = new Float32Array(quads * 18), nrm = new Float32Array(quads * 18);
+  const cosSmooth = Math.cos(35 * Math.PI / 180);
+  let o = 0;
+  for (const r of rings) {
+    const n = r.length / 2;
+    if (n < 3) continue;
+    const en = []; // edge normals
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], l = Math.hypot(dx, dy) || 1;
+      en.push([dy / l, -dx / l]);
+    }
+    const vn = (i, e) => { // normal at vertex i for edge e (e = i or i-1)
+      const p = en[(i - 1 + n) % n], q = en[i % n];
+      if (p[0] * q[0] + p[1] * q[1] < cosSmooth) return en[e];
+      const x = p[0] + q[0], y = p[1] + q[1], l = Math.hypot(x, y) || 1;
+      return [x / l, y / l];
+    };
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
+      const na = vn(i, i), nb = vn(j, i);
+      const V = [[ax, ay, z0, na], [bx, by, z0, nb], [bx, by, z1, nb], [ax, ay, z0, na], [bx, by, z1, nb], [ax, ay, z1, na]];
+      for (const [x, y, z, nn] of V) { pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nn[0]; nrm[o + 1] = nn[1]; nrm[o + 2] = 0; o += 3; }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, o), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nrm.subarray(0, o), 3));
+  return g;
+}
+// A hole's wall as a clockwise ring (a circle, or a stadium for a slot).
+function holeRing(h) {
+  const n = Math.max(12, Math.min(48, Math.round(2 * Math.PI * h.r / 0.05)));
+  const dx = h.x2 - h.x1, dy = h.y2 - h.y1, len = Math.hypot(dx, dy);
+  const out = [];
+  if (len < 1e-9) {
+    for (let i = 0; i < n; i++) { const a = -i / n * 2 * Math.PI; out.push(h.x1 + h.r * Math.cos(a), h.y1 + h.r * Math.sin(a)); }
+    return out;
+  }
+  const a0 = Math.atan2(dy, dx), half = Math.max(6, n >> 1);
+  // clockwise: around the end cap at (x2, y2), then back around (x1, y1)
+  for (let i = 0; i <= half; i++) { const a = a0 + Math.PI / 2 - i / half * Math.PI; out.push(h.x2 + h.r * Math.cos(a), h.y2 + h.r * Math.sin(a)); }
+  for (let i = 0; i <= half; i++) { const a = a0 - Math.PI / 2 - i / half * Math.PI; out.push(h.x1 + h.r * Math.cos(a), h.y1 + h.r * Math.sin(a)); }
+  return out;
+}
+function dataTexture(arr, rows) {
+  const t = new THREE.DataTexture(arr, TEXW, rows, THREE.RGBAFormat, THREE.FloatType);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
+}
+function holeTextures(holes, grid) {
+  const hr = Math.max(1, Math.ceil(holes.length * 2 / TEXW));
+  const H = new Float32Array(TEXW * hr * 4);
+  holes.forEach((h, i) => { H.set([h.x1, h.y1, h.x2, h.y2], i * 8); H[i * 8 + 4] = h.r; });
+  const cells = grid.nx * grid.ny, cr = Math.max(1, Math.ceil(cells / TEXW));
+  const C = new Float32Array(TEXW * cr * 4);
+  for (let k = 0; k < cells; k++) { C[k * 4] = grid.start[k]; C[k * 4 + 1] = grid.count[k]; }
+  const ir = Math.max(1, Math.ceil(grid.index.length / TEXW));
+  const I = new Float32Array(TEXW * ir * 4);
+  grid.index.forEach((v, k) => { I[k * 4] = v; });
+  return { holes: dataTexture(H, hr), cells: dataTexture(C, cr), index: dataTexture(I, ir) };
+}
+function clearGroup(g) {
+  for (const o of g.children.slice()) {
+    g.remove(o);
+    o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && x.material.userData.u) x.material.dispose(); });
+  }
+}
+
+// ---------------------------------------------------------------- stackup
+const designCopper = model => Object.values(model.layers).filter(l => l.copper && !l.pseudo).length || model.maxLayer || 1;
+const stackTotal = () => SU.total(board.stack);
+function chooseStack(copper) {
+  const pref = (settings.stackPref || {})[settings.fab + ':' + copper];
+  const list = SU.presets(settings.fab);
+  return clone(list.find(s => s.id === pref) || SU.pick(settings.fab, copper));
+}
+const clone = s => JSON.parse(JSON.stringify(s));
+// The design copper layer that a stackup copper layer shows: outer to outer,
+// inner layers in order; none when the stackup has more layers than the design.
+function designLayerFor(stackIndex, stackCopper, designMax) {
+  if (stackIndex === 1) return 1;
+  if (stackIndex === stackCopper) return designMax > 1 ? designMax : null;
+  return stackIndex < designMax ? stackIndex : null;
+}
+
+// ---------------------------------------------------------------- build
+function disposeBoard() {
+  clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
+  if (!board) return;
+  const t = [board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...(board.innerTex || []).map(p => p.tex)];
+  for (const x of t) if (x) x.dispose();
+}
+
+async function build(reason) {
+  const src = source();
+  const snap = src && src.snapshot();
+  if (!snap) {
+    disposeBoard(); board = null; requestRender();
+    showOverlay(src ? 'Open a design in the CAMView window, then press 3D view there (or Reload here).' : 'This window shows the 3D view of the design open in CAMView. Open CAMView, load a design and press 3D view.', true);
+    $('title').textContent = 'CAMView 3D';
+    return;
+  }
+  const t0 = performance.now();
+  const model = snap.model;
+  await step('Reading the board outline and drill data…', 0.05);
+  const data = D3.extract(model);
+  const k = data.mmPerUnit;
+  const [bx0, by0, bx1, by1] = data.bb;
+  const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+  const toMM = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = (r[i] - cx) * k; o[i + 1] = (r[i + 1] - cy) * k; } return o; };
+  const regions = data.regions.map(r => ({ outer: toMM(r.outer), holes: r.holes.map(toMM) }));
+  const holes = data.holes.map(h => ({ x1: (h.x1 - cx) * k, y1: (h.y1 - cy) * k, x2: (h.x2 - cx) * k, y2: (h.y2 - cy) * k, r: h.r * k, plated: h.plated }));
+  const Wmm = (bx1 - bx0) * k, Hmm = (by1 - by0) * k;
+
+  // texture covering the board's extent, longest side at the chosen detail
+  const maxTex = Math.min(renderer.capabilities.maxTextureSize, (QUALITY[settings.quality] || QUALITY.standard).px);
+  const pad = Math.max(bx1 - bx0, by1 - by0) * 0.002;
+  const tbb = [bx0 - pad, by0 - pad, bx1 + pad, by1 + pad];
+  const s = Math.min(maxTex / (tbb[2] - tbb[0]), maxTex / (tbb[3] - tbb[1]), 80 / k); // at most 80 px per mm
+  const W = Math.max(2, Math.ceil((tbb[2] - tbb[0]) * s)), H = Math.max(2, Math.ceil((tbb[3] - tbb[1]) * s));
+  const texInfo = { W, H, s, bb: tbb };
+
+  const tm = { extract: performance.now() - t0 };
+  await step('Painting the top side…', 0.15);
+  let t1 = performance.now();
+  const top = rasterSide(snap, data.top, texInfo);
+  tm.top = performance.now() - t1;
+  await step('Painting the bottom side…', 0.5);
+  t1 = performance.now();
+  const bottom = rasterSide(snap, data.bottom, texInfo);
+  tm.bottom = performance.now() - t1;
+
+  await step('Building the board…', 0.8);
+  t1 = performance.now();
+  disposeBoard();
+  const texTop = mkTex(top.canvas), texBot = mkTex(bottom.canvas);
+  faces.top.maskUniform.value = texTop; faces.bottom.maskUniform.value = texBot;
+  U.pcbUvMin.value.set((tbb[0] - cx) * k, (tbb[1] - cy) * k);
+  U.pcbUvSize.value.set(W / s * k, H / s * k);
+  U.pcbTexel.value.set(1 / W, 1 / H);
+
+  const gbb = [-Wmm / 2 - 1, -Hmm / 2 - 1, Wmm / 2 + 1, Hmm / 2 + 1];
+  const grid = D3.holeGrid(holes, gbb, { maxPerCell: GRID_MAX });
+  const holeTex = holeTextures(holes, grid);
+  U.pcbHoles.value = holeTex.holes; U.pcbCells.value = holeTex.cells; U.pcbIndex.value = holeTex.index;
+  U.pcbGridO.value.set(grid.x0, grid.y0); U.pcbGridCell.value.set(grid.cw, grid.ch); U.pcbGridN.value.set(grid.nx, grid.ny);
+  U.pcbHoleCount.value = holes.length;
+
+  const copper = designCopper(model);
+  board = { snap, data, regions, holes, Wmm, Hmm, k, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid,
+    stats: { top: top.stats, bottom: bottom.stats }, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
+  buildMeshes();
+  tm.meshes = performance.now() - t1;
+  t1 = performance.now();
+  if (reason !== 'refresh') goTo('angled', true);
+  updateShadows(); placeLights(); placeEnvironment();
+  renderer.compile(scene, camera);
+  renderer.render(scene, camera); // first frame: texture upload and shader compile
+  tm.firstFrame = performance.now() - t1;
+  console.log(`3D view: ${snap.name}: ${W}x${H} texture, ${holes.length} holes, ${copper} copper layers, stackup ${board.stack.id}; ` + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)} ms`).join(', '));
+  showOverlay(null);
+  $('title').textContent = (snap.name || 'Design') + ' — CAMView 3D';
+  document.title = (snap.name || 'Design') + ' — CAMView 3D';
+  renderStackPanel();
+  if (explodeTarget > 0) await ensureExplode();
+  updateStatus(performance.now() - t0);
+}
+
+// The assembled board at the stackup's thickness, and the barrels.
+function buildMeshes() {
+  clearGroup(boardGroup); clearGroup(barrelGroup);
+  const T = stackTotal(), z1 = T / 2, z0 = -T / 2;
+  const { regions, holes } = board;
+  const top = new THREE.Mesh(faceGeometry(regions, z1, true), faces.top.material);
+  const bot = new THREE.Mesh(faceGeometry(regions, z0, false), faces.bottom.material);
+  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), z0, z1), edgeMaterial);
+  for (const m of [top, bot, edges]) { m.castShadow = true; boardGroup.add(m); }
+  const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
+  // barrels are built one unit tall around z = 0 and stretched to the stack they pass through
+  if (plated.length) { const m = new THREE.Mesh(wallGeometry(plated.map(holeRing), -0.5, 0.5), platedMaterial); m.name = 'plated'; barrelGroup.add(m); }
+  if (bare.length) { const m = new THREE.Mesh(wallGeometry(bare.map(holeRing), -0.5, 0.5), barrelMaterial); m.name = 'bare'; barrelGroup.add(m); }
+  if (board.explodeBuilt) buildExplode();
+  layoutExplode();
+  requestRender();
+}
+
+// ---------------------------------------------------------------- explode
+// Sheets top to bottom: silkscreen, soldermask, the stackup, soldermask, silkscreen.
+function explodeLayers() {
+  const out = [], T = stackTotal(), silk = silkColor(), mask = MASKS[settings.mask] || MASKS.green;
+  const surface = (side, z, dir) => {
+    const face = side === 'top' ? board.tex.top : board.tex.bottom, st = board.stats[side];
+    const list = [];
+    if (mask.c) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough }, swatch: mask.c });
+    if (silk && st.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85 }, swatch: silk });
+    if (dir > 0) list.reverse(); // top: silkscreen above the mask
+    let zz = z;
+    for (const l of (dir > 0 ? list.slice().reverse() : list)) { l.z = zz + dir * l.t / 2; zz += dir * l.t; }
+    return list;
+  };
+  out.push(...surface('top', T / 2, 1));
+  let z = T / 2;
+  const nStack = board.stack.copper;
+  for (const l of board.stack.layers) {
+    const e = { kind: l.kind, name: l.name, detail: `${l.t.toFixed(3)} mm` + (l.kind === 'copper' ? ` · ${l.weight}` : l.material ? ` · ${l.material}` : ''), t: l.t, z: z - l.t / 2 };
+    if (l.kind === 'copper') {
+      const L = designLayerFor(l.index, nStack, board.maxLayer);
+      const src = L === 1 ? { tex: board.tex.top, chan: [1, 0, 0, 0] } : L === board.maxLayer && L > 1 ? { tex: board.tex.bottom, chan: [1, 0, 0, 0] } : L != null && board.innerTex ? board.innerTex.find(p => p.L === L) : null;
+      if (L == null) e.detail += ' · not in the design';
+      e.sheet = src ? { tex: src.tex, chan: src.chan, color: COPPER, rough: 0.33, metal: 1 } : null;
+      e.swatch = COPPER;
+    } else {
+      e.slab = { color: l.kind === 'core' ? FR4.core : FR4.prepreg };
+      e.swatch = e.slab.color;
+    }
+    out.push(e);
+    z -= l.t;
+  }
+  out.push(...surface('bottom', -T / 2, -1));
+  return out;
+}
+// Inner copper layers, three to a texture (red, green, blue), painted on first use.
+async function ensureExplode() {
+  if (!board) return;
+  const inner = [];
+  for (let L = 2; L < board.maxLayer; L++) inner.push(L);
+  if (!board.innerTex && inner.length) {
+    board.innerTex = [];
+    for (let i = 0; i < inner.length; i += 3) {
+      await step(`Painting inner copper layers ${inner[i]}–${inner[Math.min(i + 2, inner.length - 1)]}…`, i / inner.length);
+      const group = inner.slice(i, i + 3);
+      const r = rasterChannels(board.texInfo, group.map((L, j) => [['#f00', '#0f0', '#00f'][j], (c, minW) => drawCopper(c, board.snap, L, minW)]));
+      const tex = mkTex(r.canvas);
+      group.forEach((L, j) => board.innerTex.push({ L, tex, chan: [j === 0 ? 1 : 0, j === 1 ? 1 : 0, j === 2 ? 1 : 0, 0] }));
+    }
+    if (board.texInfo.scratch) board.texInfo.scratch.width = board.texInfo.scratch.height = 1;
+    showOverlay(null);
+  } else if (!board.innerTex) board.innerTex = [];
+  if (!board.explodeBuilt) { board.explodeBuilt = true; buildExplode(); }
+}
+function buildExplode() {
+  clearGroup(explodeGroup);
+  const rings = board.regions.flatMap(r => [r.outer, ...r.holes]);
+  board.layers = explodeLayers();
+  for (const l of board.layers) {
+    const g = new THREE.Group();
+    if (l.sheet) {
+      const m = new THREE.Mesh(faceGeometry(board.regions, 0, true), sheetMaterial(l.sheet));
+      m.castShadow = true;
+      g.add(m);
+    } else if (l.slab) {
+      const mat = sheetMaterial({ solid: true, color: l.slab.color, rough: 0.7 });
+      const top = new THREE.Mesh(faceGeometry(board.regions, l.t / 2, true), mat);
+      const bot = new THREE.Mesh(faceGeometry(board.regions, -l.t / 2, false), mat);
+      const wall = new THREE.Mesh(wallGeometry(rings, -l.t / 2, l.t / 2), new THREE.MeshPhysicalMaterial({ color: l.slab.color, roughness: 0.75 }));
+      wall.material.userData.u = {}; // disposed with the group
+      for (const m of [top, bot, wall]) { m.castShadow = true; g.add(m); }
+    }
+    g.userData.layer = l;
+    explodeGroup.add(g);
+  }
+  buildLabels();
+  layoutExplode();
+}
+// Spread the sheets evenly over a height comparable to the board, at the
+// explode fraction; the barrels stretch from the top to the bottom copper.
+function layoutExplode() {
+  if (!board) return;
+  const e = explode, exploded = e > 0.001 && board.explodeBuilt;
+  boardGroup.visible = !exploded;
+  explodeGroup.visible = exploded;
+  const T = stackTotal();
+  const bare = barrelGroup.getObjectByName('bare');
+  if (bare) bare.visible = !exploded;
+  let zTop = T / 2, zBot = -T / 2;
+  if (exploded) {
+    const layers = explodeGroup.children, n = layers.length;
+    const spacing = Math.max(explodeHeight() / Math.max(1, n - 1), T * 1.5);
+    const zc = []; // exploded centres
+    layers.forEach((g, i) => {
+      const l = g.userData.layer, zE = ((n - 1) / 2 - i) * spacing;
+      g.position.z = l.z + (zE - l.z) * e;
+      zc.push(g.position.z);
+    });
+    const cu = layers.filter(g => g.userData.layer.kind === 'copper');
+    if (cu.length) { zTop = cu[0].position.z; zBot = cu[cu.length - 1].position.z; }
+  }
+  const plated = barrelGroup.getObjectByName('plated');
+  for (const m of [plated, bare]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
+  // shadow catcher under whatever is lowest
+  let zMin = -T / 2;
+  if (exploded) for (const g of explodeGroup.children) zMin = Math.min(zMin, g.position.z - g.userData.layer.t);
+  ground.position.set(0, 0, zMin - Math.max(2, Math.max(board.Wmm, board.Hmm) * 0.06));
+  const size = Math.max(board.Wmm, board.Hmm);
+  ground.scale.set(size * 4, size * 4, 1);
+  $('labels').hidden = !exploded || e < 0.15;
+  requestRender();
+}
+// Layer names beside the exploded stack, kept next to the board's right-hand edge on screen.
+function buildLabels() {
+  const box = $('labels');
+  box.innerHTML = '';
+  for (const g of explodeGroup.children) {
+    const l = g.userData.layer, d = document.createElement('div');
+    d.className = 'lbl';
+    d.innerHTML = '<span class="sw"></span><span></span><i></i>';
+    d.children[0].style.background = l.swatch;
+    d.children[1].textContent = l.name;
+    d.children[2].textContent = l.detail;
+    g.userData.label = d;
+    box.appendChild(d);
+  }
+}
+const _p = new THREE.Vector3();
+function placeLabels() {
+  if ($('labels').hidden || !board) return;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  // anchor at the board corner that is furthest right on screen
+  const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [sx * board.Wmm / 2, sy * board.Hmm / 2]);
+  let best = corners[0], bx = -Infinity;
+  for (const c of corners) { _p.set(c[0], c[1], 0).project(camera); if (_p.x > bx) { bx = _p.x; best = c; } }
+  for (const g of explodeGroup.children) {
+    const d = g.userData.label;
+    if (!d) continue;
+    _p.set(best[0], best[1], g.position.z).project(camera);
+    d.style.left = ((_p.x + 1) / 2 * w) + 'px';
+    d.style.top = ((1 - _p.y) / 2 * h) + 'px';
+    d.style.display = _p.z > 1 ? 'none' : '';
+  }
+}
+async function setExplode(v, animate) {
+  explodeTarget = Math.max(0, Math.min(1, v));
+  $('rngExplode').value = Math.round(explodeTarget * 100);
+  $('outExplode').textContent = Math.round(explodeTarget * 100) + '%';
+  if (explodeTarget > 0) await ensureExplode();
+  if (!animate) { explode = explodeTarget; layoutExplode(); }
+}
+
+// ---------------------------------------------------------------- status
+function updateStatus(ms) {
+  const b = board;
+  if (!b) { $('status').textContent = ''; return; }
+  const notes = [];
+  notes.push(`${b.Wmm.toFixed(2)} × ${b.Hmm.toFixed(2)} × ${stackTotal().toFixed(2)} mm`);
+  notes.push(`${b.copper} copper layer${b.copper === 1 ? '' : 's'}`);
+  notes.push(`${b.holes.length} hole${b.holes.length === 1 ? '' : 's'}`);
+  if (!b.data.outlineFound) notes.push('no closed board outline: showing the bounding box');
+  for (const side of ['top', 'bottom']) {
+    const info = b.data[side];
+    if (info.copper != null && info.maskFromPads && MASKS[settings.mask].c) notes.push(`no ${side} soldermask layer: openings taken from the pads`);
+  }
+  if (b.data.edgeRoutes) notes.push(`${b.data.edgeRoutes} routing stroke${b.data.edgeRoutes === 1 ? '' : 's'} along the edge taken as the outline`);
+  if (b.data.skippedDrills) notes.push(`${b.data.skippedDrills} drill shape${b.data.skippedDrills === 1 ? '' : 's'} not cut`);
+  if (b.grid.overflow) notes.push('some holes in very dense areas are not cut');
+  if (ms != null) b.buildMs = ms;
+  if (b.buildMs != null) notes.push(`built in ${(b.buildMs / 1000).toFixed(1)} s`);
+  $('status').textContent = notes.join(' · ');
+}
+
+// ---------------------------------------------------------------- camera
+function boardRadius() { return board ? Math.hypot(board.Wmm, board.Hmm) / 2 : 50; }
+// height of the fully exploded stack, and the radius that frames it at the current explode
+const explodeHeight = () => boardRadius() * 0.6;
+const frameRadius = () => Math.hypot(boardRadius(), explodeHeight() / 2 * explodeTarget);
+// unit direction from the board centre to the camera for a named view
+function viewDir(name) {
+  const eps = 1e-4;
+  // spherical about +Z: polar from +Z, azimuth from -Y (front) toward +X
+  const at = (polar, az) => new THREE.Vector3(Math.sin(polar) * Math.sin(az), -Math.sin(polar) * Math.cos(az), Math.cos(polar));
+  switch (name) {
+    case 'top': return at(eps, 0);
+    case 'bottom': return at(Math.PI - eps, Math.PI); // seen from below with +Y up: mirrored left-right, as the 2D bottom view
+    default: return at(THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(-28));
+  }
+}
+const aspect = () => (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
+function fitDistance(name) {
+  const R = frameRadius() * (name === 'angled' ? 0.92 : 1);
+  return R / Math.sin(THREE.MathUtils.degToRad(FOV / 2)) * (aspect() < 1 ? 1.15 / aspect() : 1.05);
+}
+function setOrthoFrustum() {
+  const a = aspect();
+  orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a; orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
+  orthoCam.updateProjectionMatrix();
+}
+let tween = null;
+function goTo(name, instant) {
+  const d = fitDistance(name), to = viewDir(name).multiplyScalar(d);
+  orthoHalf = d * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+  setOrthoFrustum();
+  controls.minDistance = boardRadius() * 0.01;
+  controls.maxDistance = boardRadius() * 12;
+  controls.minZoom = 0.08; controls.maxZoom = 400;
+  if (instant) { controls.target.set(0, 0, 0); camera.position.copy(to); if (camera.isOrthographicCamera) { camera.zoom = 1; camera.updateProjectionMatrix(); } controls.update(); requestRender(); return; }
+  const from = camera.position.clone().sub(controls.target), fromT = controls.target.clone();
+  // three's Spherical is Y-up; the scene is Z-up: (x, y, z) -> (x, z, -y)
+  const s0 = new THREE.Spherical().setFromVector3(new THREE.Vector3(from.x, from.z, -from.y));
+  const s1 = new THREE.Spherical().setFromVector3(new THREE.Vector3(to.x, to.z, -to.y));
+  // shortest way round in azimuth
+  let dth = s1.theta - s0.theta; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI;
+  tween = { t0: performance.now(), dur: 650, s0, s1, dth, fromT, zoom0: camera.zoom };
+}
+function stepTween(now) {
+  if (!tween) return;
+  const t = Math.min(1, (now - tween.t0) / tween.dur);
+  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const { s0, s1, dth, fromT } = tween;
+  const sp = new THREE.Spherical(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + dth * e);
+  const v = new THREE.Vector3().setFromSpherical(sp);
+  controls.target.copy(fromT).multiplyScalar(1 - e);
+  camera.position.set(v.x, -v.z, v.y).add(controls.target);
+  camera.lookAt(controls.target);
+  if (camera.isOrthographicCamera) { camera.zoom = tween.zoom0 + (1 - tween.zoom0) * e; camera.updateProjectionMatrix(); }
+  requestRender();
+  if (t >= 1) { tween = null; controls.update(); }
+}
+// Swap cameras keeping what is on screen: the same direction, and the same
+// visible height at the target.
+function setProjection(p) {
+  const next = p === 'ortho' ? orthoCam : perspCam;
+  settings.projection = p; saveSettings();
+  $('p_persp').classList.toggle('on', p !== 'ortho'); $('p_ortho').classList.toggle('on', p === 'ortho');
+  if (next === camera) return;
+  tween = null;
+  const t = controls.target, dir = camera.position.clone().sub(t), dist = dir.length(), tanH = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+  dir.normalize();
+  if (next === orthoCam) {
+    const half = dist * tanH; // visible half-height now
+    const d = Math.max(dist, fitDistance('angled'));
+    orthoCam.position.copy(dir).multiplyScalar(d).add(t);
+    orthoHalf = d * tanH; setOrthoFrustum();
+    orthoCam.zoom = orthoHalf / half;
+  } else {
+    const half = orthoHalf / orthoCam.zoom;
+    perspCam.position.copy(dir).multiplyScalar(half / tanH).add(t);
+  }
+  next.quaternion.copy(camera.quaternion);
+  next.updateProjectionMatrix();
+  camera = next;
+  controls.object = camera;
+  controls.update();
+  requestRender();
+}
+
+// ---------------------------------------------------------------- loop
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) {
+    renderer.setSize(w, h, false);
+    perspCam.aspect = w / h; perspCam.updateProjectionMatrix();
+    setOrthoFrustum();
+    requestRender();
+  }
+}
+function loop(now) {
+  requestAnimationFrame(loop);
+  resize();
+  stepTween(now);
+  if (Math.abs(explodeTarget - explode) > 1e-3) {
+    explode += (explodeTarget - explode) * 0.18;
+    if (Math.abs(explodeTarget - explode) <= 1e-3) explode = explodeTarget;
+    layoutExplode();
+  }
+  controls.autoRotate = settings.spin && !tween;
+  if (!tween && controls.update()) dirty = true;
+  if (controls.autoRotate) dirty = true;
+  if (!dirty || !board) return;
+  dirty = false;
+  const dist = camera.position.distanceTo(controls.target);
+  if (camera.isPerspectiveCamera) { camera.near = Math.max(0.002, dist * 0.01); camera.far = dist + boardRadius() * 20; }
+  else { camera.near = 0.01; camera.far = dist + boardRadius() * 20; }
+  camera.updateProjectionMatrix();
+  placeLights();
+  placeEnvironment();
+  renderer.render(scene, camera);
+  placeLabels();
+}
+requestAnimationFrame(loop);
+
+// ---------------------------------------------------------------- UI
+function fillSelect(sel, entries, value) {
+  sel.innerHTML = '';
+  for (const [v, label] of entries) { const o = document.createElement('option'); o.value = v; o.textContent = label; sel.appendChild(o); }
+  if (value != null) sel.value = String(value);
+}
+fillSelect($('selMask'), Object.entries(MASKS).map(([k, v]) => [k, v.name]), settings.mask);
+fillSelect($('selFinish'), Object.entries(FINISHES).map(([k, v]) => [k, v.name]), settings.finish);
+fillSelect($('selSilk'), Object.entries(SILKS), settings.silk);
+fillSelect($('selQuality'), Object.entries(QUALITY).map(([k, v]) => [k, v.name]), settings.quality);
+fillSelect($('selFab'), Object.entries(SU.FABS).map(([k, v]) => [k, v.name]), settings.fab);
+$('chkShadow').checked = settings.shadow; $('chkSpin').checked = settings.spin; $('chkEnvFollow').checked = settings.envFollow;
+const onSet = (id, keyName, after, conv = v => v) => $(id).addEventListener('change', e => {
+  settings[keyName] = e.target.type === 'checkbox' ? e.target.checked : conv(e.target.value);
+  saveSettings(); after();
+});
+onSet('selMask', 'mask', () => { applyLook(); updateStatus(); });
+onSet('selFinish', 'finish', applyLook);
+onSet('selSilk', 'silk', applyLook);
+onSet('selQuality', 'quality', () => rebuild('refresh'));
+onSet('chkShadow', 'shadow', applyLighting);
+onSet('chkSpin', 'spin', requestRender);
+onSet('chkEnvFollow', 'envFollow', requestRender);
+for (const v of ['top', 'bottom', 'angled']) $('v_' + v).addEventListener('click', () => goTo(v));
+$('p_persp').addEventListener('click', () => setProjection('persp'));
+$('p_ortho').addEventListener('click', () => setProjection('ortho'));
+$('rngExplode').addEventListener('input', e => setExplode(e.target.value / 100, true));
+$('btnReload').addEventListener('click', () => rebuild('reload'));
+$('btnShot').addEventListener('click', screenshot);
+function showPanel(on) {
+  settings.panel = on; saveSettings();
+  $('panel').hidden = !on;
+  $('btnPanel').classList.toggle('on', on);
+  $('btnPanel').setAttribute('aria-expanded', String(on));
+  requestRender();
+}
+$('btnPanel').addEventListener('click', () => showPanel(!settings.panel));
+addEventListener('keydown', e => {
+  if (e.target.closest('select, input') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled');
+  else if (k === 'p') setProjection(settings.projection === 'ortho' ? 'persp' : 'ortho');
+  else if (k === 'e') setExplode(explodeTarget > 0 ? 0 : 0.7, true);
+  else if (k === 'r') { settings.spin = !settings.spin; $('chkSpin').checked = settings.spin; saveSettings(); requestRender(); }
+});
+
+// lighting panel
+fillSelect($('selLightPreset'), [...Object.entries(LIGHTS).map(([k, v]) => [k, v.name]), ['custom', 'Custom']], settings.lightPreset);
+const LIGHT_UI = {
+  az: ['rngAz', v => v + '°'], el: ['rngEl', v => v + '°'], intensity: ['rngIntensity', v => (v / 100).toFixed(2), 100],
+  cone: ['rngCone', v => v + '°'], soft: ['rngSoft', v => v + '%'], ambient: ['rngAmbient', v => (v / 100).toFixed(2), 100],
+  env: ['rngEnv', v => v + '%', 100], glare: ['rngGlare', v => v + '%', 100], exposure: ['rngExposure', v => (v / 100).toFixed(2), 100],
+};
+function syncLightUI() {
+  const L = settings.light;
+  $('selLightPreset').value = settings.lightPreset;
+  $('selLightType').value = L.type; $('selLightPlace').value = L.place; $('inpColor').value = L.color;
+  for (const [k, [id, fmt, scale]] of Object.entries(LIGHT_UI)) {
+    const raw = Math.round(L[k] * (scale || 1));
+    $(id).value = raw;
+    $(id).nextElementSibling.textContent = fmt(raw);
+  }
+  const uniform = L.type === 'uniform';
+  for (const el of document.querySelectorAll('.spotOnly')) el.classList.toggle('hide', L.type !== 'spot');
+  for (const id of ['selLightPlace', 'rngAz', 'rngEl', 'rngIntensity', 'inpColor']) $(id).disabled = uniform;
+}
+function lightChanged() {
+  // a preset stays named only while it is untouched
+  const p = LIGHTS[settings.lightPreset];
+  if (p && LIGHT_KEYS.some(k => p[k] !== settings.light[k])) settings.lightPreset = 'custom';
+  saveSettings(); syncLightUI(); applyLighting();
+}
+$('selLightPreset').addEventListener('change', e => {
+  settings.lightPreset = e.target.value;
+  if (LIGHTS[e.target.value]) settings.light = Object.assign({}, LIGHTS[e.target.value]);
+  lightChanged();
+});
+$('selLightType').addEventListener('change', e => { settings.light.type = e.target.value; lightChanged(); });
+$('selLightPlace').addEventListener('change', e => { settings.light.place = e.target.value; lightChanged(); });
+$('inpColor').addEventListener('input', e => { settings.light.color = e.target.value; lightChanged(); });
+$('btnWhite').addEventListener('click', () => { settings.light.color = '#ffffff'; lightChanged(); });
+for (const [k, [id, , scale]] of Object.entries(LIGHT_UI)) $(id).addEventListener('input', e => { settings.light[k] = e.target.value / (scale || 1); lightChanged(); });
+
+// stackup panel
+const KIND_COLOR = { copper: COPPER, prepreg: FR4.prepreg, core: FR4.core };
+function renderStackPanel() {
+  if (!board) return;
+  const n = board.copper, all = SU.presets(settings.fab);
+  const sel = $('selStack');
+  sel.innerHTML = '';
+  const group = (label, list) => {
+    if (!list.length) return;
+    const g = document.createElement('optgroup'); g.label = label;
+    for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name + (s.verified ? '' : ' · nominal'); g.appendChild(o); }
+    sel.appendChild(g);
+  };
+  const fits = all.filter(s => s.copper === n);
+  if (!all.some(s => s.id === board.stack.id) && !board.stackEdited) group('For this board', [board.stack]);
+  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, fits);
+  group('Other layer counts', all.filter(s => s.copper !== n));
+  if (board.stackEdited) { const o = document.createElement('option'); o.value = '__custom'; o.textContent = 'Custom (edited)'; sel.prepend(o); }
+  sel.value = board.stackEdited ? '__custom' : board.stack.id;
+  const s = board.stack;
+  const note = $('stackNote');
+  note.textContent = s.note + (s.copper !== n ? ` This build has ${s.copper} copper layers; the design has ${n}.` : '');
+  note.className = 'note' + (s.copper !== n ? ' warn' : '');
+  const tb = $('stackTable');
+  tb.innerHTML = '';
+  for (const [i, l] of s.layers.entries()) {
+    const tr = tb.insertRow();
+    tr.className = l.kind;
+    tr.insertCell().innerHTML = `<span style="background:${KIND_COLOR[l.kind]}"></span>`;
+    tr.cells[0].className = 'sw';
+    tr.insertCell().textContent = l.name;
+    const m = tr.insertCell(); m.className = 'mat'; m.textContent = l.kind === 'copper' ? l.weight : (l.material || l.kind); m.title = m.textContent + (l.er ? `, εr ${l.er}` : '');
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.min = '0.005'; inp.max = '5'; inp.step = l.kind === 'copper' ? '0.0005' : '0.005'; inp.value = +l.t.toFixed(4);
+    inp.title = 'Thickness in mm';
+    inp.addEventListener('change', () => {
+      const v = parseFloat(inp.value);
+      if (!(v > 0 && v < 10)) { inp.value = +l.t.toFixed(4); return; }
+      board.stack.layers[i].t = v; board.stackEdited = true;
+      stackChanged();
+    });
+    tr.insertCell().appendChild(inp);
+  }
+  const T = SU.total(s);
+  $('stackTotal').textContent = `Laminate ${T.toFixed(3)} mm, about ${(T + 2 * H_MASK).toFixed(2)} mm with soldermask · ${s.verified ? 'published build' : 'nominal build'}, sold as ${s.thickness} mm`;
+  $('btnStackReset').hidden = !board.stackEdited;
+}
+function stackChanged() {
+  renderStackPanel();
+  buildMeshes();
+  updateShadows();
+  updateStatus();
+}
+$('selFab').addEventListener('change', e => {
+  settings.fab = e.target.value; saveSettings();
+  if (!board) return;
+  board.stack = chooseStack(board.copper); board.stackEdited = false;
+  stackChanged();
+});
+$('selStack').addEventListener('change', e => {
+  const s = SU.presets(settings.fab).find(x => x.id === e.target.value);
+  if (!s || !board) return;
+  board.stack = clone(s); board.stackEdited = false;
+  if (s.copper === board.copper) { settings.stackPref = Object.assign({}, settings.stackPref, { [settings.fab + ':' + board.copper]: s.id }); saveSettings(); }
+  stackChanged();
+});
+$('btnStackReset').addEventListener('click', () => {
+  const s = SU.presets(settings.fab).find(x => x.id === board.stack.id);
+  board.stack = clone(s || chooseStack(board.copper)); board.stackEdited = false;
+  stackChanged();
+});
+
+function screenshot() {
+  if (!board) return;
+  renderer.render(scene, camera); // the drawing buffer is not preserved: read it in the same task
+  canvas.toBlob(b => {
+    if (!b) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = (board.snap.name || 'board').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_') + '-3d.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
+}
+
+function rebuild(reason) {
+  if (building) { building.again = reason; return building; }
+  const run = async r => {
+    try { await build(r); }
+    catch (e) { console.error(e); showOverlay('Could not build the 3D board: ' + (e && e.message || e), true); }
+  };
+  building = (async () => {
+    let r = reason;
+    for (;;) { await run(r); if (!building.again) break; r = building.again; building.again = null; }
+  })();
+  building.again = null;
+  building.finally(() => { building = null; });
+  return building;
+}
+
+// The CAMView window posts this when its design changes.
+addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'camview:design') return;
+  rebuild('design');
+});
+
+syncLightUI();
+showPanel(settings.panel);
+setProjection(settings.projection);
+applyLook();
+applyLighting();
+rebuild('open');
+
+// for tests: the scene state, without exposing internals to the opener
+window.CAMView3DView = {
+  ready: () => !building && !!board,
+  capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
+  look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); controls.update(); requestRender(); },
+  stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
+  goTo, settings, applyLook, rebuild, setProjection, setExplode,
+  setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
+  setFab: fab => { $('selFab').value = fab; $('selFab').dispatchEvent(new Event('change')); },
+  layers: () => board && board.layers && board.layers.map(l => ({ kind: l.kind, name: l.name, t: l.t, z: l.z, hasSheet: !!(l.sheet || l.slab) })),
+};

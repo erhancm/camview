@@ -79,6 +79,36 @@ red.
 It works across formats too. Put a PADS Layout ASCII file next to the ODB++
 that was exported from the same design and you see exactly what the fab will build.
 
+### See it in 3D
+
+Press **3D view** and the board opens in its own window as a physical board:
+soldermask over copper, gold or tin finish on the pads, silkscreen, drilled
+and plated holes, and the board edge at its real thickness. Turn it, zoom in
+on a pad, or look at it from below.
+
+<p align="center"><img src="docs/img/3d.png" alt="An Arduino Uno shown as a 3D board" width="640"></p>
+
+- **Looks:** soldermask color (glossy or matte), surface finish, silkscreen
+  color, and a high-detail mode for close-ups.
+- **Lighting:** directional, spot or even (uniform) light, its direction,
+  height, color and brightness, fixed to the board or following your view.
+  Reflections and mask gloss have their own sliders, and there are presets,
+  including a low-angle light for inspecting relief.
+- **Perspective or orthographic** projection, with one button (or **P**).
+- **Stackup:** choose a manufacturer (JLCPCB, PCBWay, OSH Park, Eurocircuits
+  or generic) and a build. CAMView picks the usual build for the number of
+  copper layers in your design, and you can change any layer's thickness.
+  Builds that a manufacturer publishes layer by layer use their numbers;
+  the others are marked as nominal.
+- **Explode:** a slider pulls the board apart along its thickness, so you can
+  see how it's made: silkscreen, soldermask, every copper layer including the
+  inner ones, prepreg and core, with the plated holes running through.
+
+<p align="center"><img src="docs/img/3d-explode.png" alt="A 4-layer board pulled apart into its layers" width="640"></p>
+
+The 3D window reads the design straight from the CAMView window that opened
+it, and follows along when you open another one.
+
 ### And a few more things
 
 - Cross-check a schematic against its layout, so you see parts that are
@@ -122,6 +152,10 @@ A few parts that were fun to build:
   it falls back to a regular canvas.
 - Layers are recognized from file attributes, job files, the file naming
   habits of common CAD tools, and finally the file contents.
+- The 3D view uses [three.js](https://threejs.org), bundled with the site.
+  The copper, mask and silkscreen are painted into textures, and a custom
+  shader turns them into materials and surface relief. Holes are cut in the
+  shader, so they stay round however far you zoom in.
 - The tests run against real boards, including the official Ucamco
   examples and several open-hardware projects.
 
@@ -162,8 +196,9 @@ These are reported as a warning when a file uses them:
 
 Boards in the screenshots: Bus Pirate v3.6a by Dangerous Prototypes (public
 domain), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
-published by Ucamco. Triangulation by [earcut](https://github.com/mapbox/earcut)
-(ISC).
+published by Ucamco. The exploded board is the `video` demo from
+[KiCad](https://gitlab.com/kicad/code/kicad) (GPL). Triangulation by [earcut](https://github.com/mapbox/earcut)
+(ISC). 3D rendering by [three.js](https://threejs.org) (MIT).
 
 ## License
 

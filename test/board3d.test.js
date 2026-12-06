@@ -1,0 +1,150 @@
+'use strict';
+// Board data for the 3D view (www/board3d-data.js): outline chaining, cutout
+// nesting, drill capsules, the surface layers of each side and the hole grid.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const B = require('../www/board3d-data.js');
+
+const seg = (x1, y1, x2, y2) => ({ t: 'poly', pts: [x1, y1, x2, y2], w: 0.1, closed: false, fill: false });
+const rect = (x0, y0, x1, y1, extra = {}) => Object.assign({ t: 'poly', pts: [x0, y0, x1, y0, x1, y1, x0, y1], closed: true, w: 0 }, extra);
+const area = r => Math.abs(B.ringArea(r));
+
+test('loose outline segments in any order and direction join into one loop', () => {
+  // a 40 x 30 rectangle drawn as four segments, shuffled, two of them reversed
+  const items = [seg(40, 0, 40, 30), seg(0, 0, 40, 0), seg(0, 0, 0, 30), seg(40, 30, 0, 30)];
+  const loops = B.outlineLoops(items, 1e-3);
+  assert.equal(loops.length, 1);
+  assert.equal(loops[0].length, 8, 'four corners, no repeated closing point');
+  assert.ok(Math.abs(area(loops[0]) - 1200) < 1e-9);
+});
+
+test('endpoints a little apart still join; a chain that never closes is dropped', () => {
+  const items = [seg(0, 0, 10, 0), seg(10.0004, 0, 10, 10), seg(10, 10, 0, 10.0003), seg(0, 10, 0, 0), seg(50, 50, 60, 50)];
+  const loops = B.outlineLoops(items, 1e-3);
+  assert.equal(loops.length, 1);
+  assert.ok(Math.abs(area(loops[0]) - 100) < 0.01);
+});
+
+test('rounded corners that stop short of the edges close in the loose pass only', () => {
+  // a 10 x 10 square: four straight edges, and four corner pieces that stop 0.2 short of them, as an Eagle export does
+  const g = 0.2;
+  const pieces = [
+    seg(1, 0, 9, 0), seg(10, 1, 10, 9), seg(9, 10, 1, 10), seg(0, 9, 0, 1),
+    seg(9 + g, 0, 10, 1 - g), seg(10, 9 + g, 9 + g, 10), seg(1 - g, 10, 0, 9 + g), seg(0, 1 - g, 1 - g, 0),
+  ];
+  assert.equal(B.outlineLoops(pieces, 0.001).length, 0, 'the strict pass leaves it open');
+  const loops = B.outlineLoops(pieces, 0.001, 0.5);
+  assert.equal(loops.length, 1);
+  assert.ok(Math.abs(area(loops[0]) - 98) < 1, 'the square less its four corners');
+});
+
+test('extract: loops far smaller than the design (mounting holes on the outline layer) become cutouts, not boards', () => {
+  const circ = (cx, cy) => ({ t: 'circ', cx, cy, r: 1.5 });
+  const model = { units: 1, maxLayer: 1, bb: [0, 0, 80, 60], layers: { 1: { num: 1, copper: true, side: 'top' } },
+    byLayer: { BOARD: [seg(0, 0, 80, 0), circ(5, 5), circ(75, 5), circ(5, 55), circ(75, 55)], 1: [{}] } };
+  const d = B.extract(model);
+  assert.equal(d.outlineFound, false);
+  assert.equal(d.regions.length, 1);
+  assert.equal(d.regions[0].holes.length, 4);
+  for (const h of d.regions[0].holes) assert.ok(B.ringArea(h) < 0, 'cutouts clockwise');
+});
+
+test('segments drawn twice, and a chain started mid-path, still make one loop', () => {
+  // the square's bottom edge and one corner are drawn twice, and the first piece listed is mid-way along an edge
+  const items = [seg(10, 3, 10, 7), seg(0, 0, 10, 0), seg(10, 0, 0, 0), seg(10, 0, 10, 3), seg(10, 3, 10, 0), seg(10, 7, 10, 10), seg(10, 10, 0, 10), seg(0, 10, 0, 0)];
+  const loops = B.outlineLoops(items, 1e-3);
+  assert.equal(loops.length, 1);
+  assert.ok(Math.abs(area(loops[0]) - 100) < 1e-9);
+});
+
+test('an outline drawn twice counts once; circles are loops', () => {
+  const loops = B.outlineLoops([rect(0, 0, 10, 10), rect(0, 0, 10, 10), { t: 'circ', cx: 5, cy: 5, r: 1 }], 1e-3);
+  assert.equal(loops.length, 2);
+});
+
+test('nesting: cutouts belong to the board around them, an island inside a cutout is board again', () => {
+  const loops = [[0, 0, 100, 0, 100, 100, 0, 100], [10, 10, 40, 10, 40, 40, 10, 40], [20, 20, 30, 20, 30, 30, 20, 30], [60, 60, 70, 60, 70, 70, 60, 70]];
+  const regions = B.boardRegions(loops);
+  assert.equal(regions.length, 2, 'the board, and the island in the first cutout');
+  const big = regions.find(r => area(r.outer) === 10000);
+  assert.equal(big.holes.length, 2);
+  assert.ok(B.ringArea(big.outer) > 0, 'outer rings counter-clockwise');
+  for (const h of big.holes) assert.ok(B.ringArea(h) < 0, 'cutouts clockwise');
+  const island = regions.find(r => area(r.outer) === 100);
+  assert.equal(island.holes.length, 0);
+});
+
+test('drills: hits are zero-length capsules, slots one capsule per stroke, duplicates merged, plating kept', () => {
+  const items = [
+    { t: 'circ', cx: 1, cy: 2, r: 0.4, plated: true },
+    { t: 'circ', cx: 1, cy: 2, r: 0.4, plated: true },
+    { t: 'circ', cx: 5, cy: 5, r: 1.6, plated: false },
+    { t: 'poly', pts: [0, 0, 3, 0], w: 1, closed: false, fill: false },
+    { t: 'poly', pts: [0, 0, 1, 0, 1, 1], closed: true, fill: true, w: 0 },
+  ];
+  const { holes, skipped } = B.drillHoles(items, 1e-4);
+  assert.equal(holes.length, 3);
+  assert.deepEqual(holes[0], { x1: 1, y1: 2, x2: 1, y2: 2, r: 0.4, plated: true });
+  assert.equal(holes[1].plated, false);
+  assert.deepEqual(holes[2], { x1: 0, y1: 0, x2: 3, y2: 0, r: 0.5, plated: true });
+  assert.equal(skipped, 1, 'the filled drill polygon is reported, not cut');
+});
+
+test('routing strokes along the outline are the edge, not slots; slots inside and round hits stay', () => {
+  const ring = [0, 0, 50, 0, 50, 40, 0, 40];
+  const holes = [
+    { x1: 0, y1: 10, x2: 0, y2: 30, r: 1.2, plated: false },    // route along the left edge
+    { x1: 20, y1: 20, x2: 30, y2: 20, r: 0.5, plated: false },  // a milled slot inside the board
+    { x1: 50, y1: 20, x2: 50, y2: 20, r: 0.6, plated: true },   // castellated hole on the edge: a hit
+    { x1: 0, y1: 5, x2: 10, y2: 5, r: 0.5, plated: false },     // slot starting at the edge and running inward
+  ];
+  const kept = B.dropEdgeRoutes(holes, [ring], 1e-3);
+  assert.deepEqual(kept, holes.slice(1));
+});
+
+test('side layers: outer copper, mask and silk of that side; no mask layer means openings from pads', () => {
+  const layers = {
+    1: { num: 1, copper: true, side: 'top' }, 2: { num: 2, copper: true, side: 'inner' }, 3: { num: 3, copper: true, side: 'bottom' },
+    101: { num: 101, type: 'SOLDER_MASK', side: 'top' }, 102: { num: 102, type: 'SILK_SCREEN', side: 'top' },
+    103: { num: 103, type: 'SILK_SCREEN', side: 'bottom' }, 104: { num: 104, type: 'SOLDER_MASK', side: 'bottom' },
+    BOARD: { num: 'BOARD', pseudo: true },
+  };
+  const x = [{}];
+  const model = { maxLayer: 3, layers, byLayer: { 1: x, 2: x, 3: x, 101: x, 102: x, 103: x } }; // 104 is empty
+  assert.deepEqual(B.sideLayers(model, 'top'), { copper: 1, mask: [101], silk: [102], maskFromPads: false });
+  assert.deepEqual(B.sideLayers(model, 'bottom'), { copper: 3, mask: [], silk: [103], maskFromPads: true });
+  const single = { maxLayer: 1, layers: { 1: layers[1] }, byLayer: { 1: x } };
+  assert.equal(B.sideLayers(single, 'bottom').copper, null, 'a single-sided board has no bottom copper');
+});
+
+test('hole grid: every hole is listed in each cell it touches, and only there', () => {
+  const holes = [{ x1: 1, y1: 1, x2: 1, y2: 1, r: 0.3 }, { x1: 9, y1: 9, x2: 9, y2: 9, r: 0.3 }, { x1: 0.5, y1: 5, x2: 9.5, y2: 5, r: 0.5 }];
+  const g = B.holeGrid(holes, [0, 0, 10, 10], { maxCells: 4, perCell: 0.1 });
+  assert.equal(g.nx, 4);
+  const at = (x, y) => { const i = Math.floor(x / g.cw), j = Math.floor(y / g.ch), k = j * g.nx + i; return Array.from(g.index.subarray(g.start[k], g.start[k] + g.count[k])); };
+  assert.ok(at(1, 1).includes(0));
+  assert.ok(!at(1, 1).includes(1));
+  assert.ok(at(9, 9).includes(1));
+  for (let x = 0.5; x < 10; x += g.cw) assert.ok(at(x, 5).includes(2), 'the slot is in every cell along it');
+  assert.equal(g.overflow, 0);
+});
+
+test('extract: a Gerber-like model with a loose outline, in mm', () => {
+  const items = [seg(0, 0, 20, 0), seg(20, 0, 20, 10), seg(20, 10, 0, 10), seg(0, 10, 0, 0)];
+  const model = { units: 1, maxLayer: 2, bb: [0, 0, 20, 10], layers: { 1: { num: 1, copper: true, side: 'top' }, 2: { num: 2, copper: true, side: 'bottom' } },
+    byLayer: { BOARD: items, DRILL: [{ t: 'circ', cx: 5, cy: 5, r: 0.5 }], 1: [{}], 2: [{}] } };
+  const d = B.extract(model);
+  assert.equal(d.outlineFound, true);
+  assert.equal(d.regions.length, 1);
+  assert.deepEqual(d.bb, [0, 0, 20, 10]);
+  assert.equal(d.holes.length, 1);
+  assert.equal(d.mmPerUnit, 1);
+});
+
+test('extract: no outline falls back to the design bounds', () => {
+  const model = { units: 0, maxLayer: 1, bb: [0, 0, 1000, 500], layers: { 1: { num: 1, copper: true, side: 'top' } }, byLayer: { 1: [{}] } };
+  const d = B.extract(model);
+  assert.equal(d.outlineFound, false);
+  assert.deepEqual(d.regions[0].outer, [0, 0, 1000, 0, 1000, 500, 0, 500]);
+  assert.equal(d.mmPerUnit, 0.0254, 'PADS mils');
+});
