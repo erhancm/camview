@@ -3112,65 +3112,146 @@ $('layerBulkControls').onclick = e => {
   if (!button || button.disabled) return;
   changeLayerVisibility(button.closest('[data-layer-variant]').dataset.layerVariant, button.dataset.layerAction);
 };
-// Layer presets. Each answers "should this layer be on?"; Mask and Silk follow the side in view.
-const SIDE_PRESETS = new Set(['mask', 'silk']);
-function presetVis(p, l, side = view.side) {
-  const t = (l.type || '').toUpperCase(), def = defaultLayerStyle(l).vis;
+// Layer presets. A preset id answers "should this layer be on?" for every layer:
+//   all | none | top | bottom | copper | drill          (buttons)
+//   top:<kind> | bottom:<kind>, kind = fab|copper|mask|silk   (Top / Bottom menus)
+//   inner | cu:<layer num>                                (Copper menu)
+const T_ = l => (l.type || '').toUpperCase();
+const isMech = l => l.num === 'BOARD' || l.num === 'DRILL';
+function presetVis(p, l) {
+  const t = T_(l);
+  const [a, kind] = p.split(':');
+  if (a === 'cu') return isMech(l) || String(l.num) === kind;
+  if ((a === 'top' || a === 'bottom') && kind) {
+    const on = l.side === a;
+    switch (kind) {
+      case 'fab': return isMech(l) || (on && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK' || t === 'SILK_SCREEN'));
+      case 'copper': return isMech(l) || (on && !!l.copper);
+      case 'mask': return l.num === 'BOARD' || (on && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+      case 'silk': return l.num === 'BOARD' || (on && (t === 'SILK_SCREEN' || t === 'SOLDER_MASK'));
+    }
+  }
+  const def = defaultLayerStyle(l).vis;
   switch (p) {
     case 'all': return true;
     case 'none': return false;
     case 'copper': return !!l.copper || !!l.pseudo;
     case 'top': case 'bottom': return l.pseudo ? def : l.side === p && def;
-    case 'inner': return l.copper ? l.side === 'inner' : l.num === 'BOARD' || l.num === 'DRILL';
-    case 'mask': return l.num === 'BOARD' || (l.side === side && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
-    case 'silk': return l.num === 'BOARD' || (l.side === side && (t === 'SILK_SCREEN' || t === 'SOLDER_MASK'));
-    case 'drill': return l.num === 'BOARD' || l.num === 'DRILL' || t === 'DRILL';
+    case 'inner': return l.copper ? l.side === 'inner' : isMech(l);
+    case 'drill': return isMech(l) || t === 'DRILL';
   }
   return !!l.vis;
 }
-// A preset is offered only when the design has the layers it is about
-function presetAvailable(p, side = view.side) {
-  const has = f => Object.values(D.layers).some(l => D.byLayer[l.num] && f(l, (l.type || '').toUpperCase()));
-  switch (p) {
-    case 'inner': return has(l => l.copper && l.side === 'inner');
-    case 'mask': return has((l, t) => l.side === side && (t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
-    case 'silk': return has((l, t) => l.side === side && t === 'SILK_SCREEN');
-    case 'drill': return has((l, t) => l.num === 'DRILL' || t === 'DRILL');
-  }
+const presentLayers = () => Object.values(D.layers).filter(l => D.byLayer[l.num]);
+function presetAvailable(p) {
+  const has = f => presentLayers().some(f);
+  const [a, kind] = p.split(':');
+  if (a === 'cu') return has(l => String(l.num) === kind);
+  if (kind === 'fab') return has(l => l.side === a && /^(SOLDER_MASK|PASTE_MASK|SILK_SCREEN)$/.test(T_(l)));
+  if (kind === 'copper') return has(l => l.side === a && l.copper);
+  if (kind === 'mask') return has(l => l.side === a && (T_(l) === 'SOLDER_MASK' || T_(l) === 'PASTE_MASK'));
+  if (kind === 'silk') return has(l => l.side === a && T_(l) === 'SILK_SCREEN');
+  if (p === 'inner') return presentLayers().filter(l => l.copper && l.side === 'inner').length > 1;
+  if (p === 'drill') return has(l => l.num === 'DRILL' || T_(l) === 'DRILL');
   return true;
 }
+// Menu entries for the ▾ next to Top, Bottom and Copper
+function presetMenuItems(group) {
+  if (group === 'top' || group === 'bottom') {
+    const S = group === 'top' ? 'Top' : 'Bottom';
+    return [
+      { p: group, label: S + ' side', sub: 'default view' },
+      { p: group + ':fab', label: 'Fabrication', sub: 'copper, mask, paste, silk' },
+      { p: group + ':copper', label: S + ' copper only' },
+      { p: group + ':mask', label: 'Solder mask + paste', sub: 'over copper' },
+      { p: group + ':silk', label: 'Silkscreen', sub: 'over mask' },
+    ];
+  }
+  const cu = presentLayers().filter(l => l.copper).sort((a, b) => a.num - b.num);
+  const items = [{ p: 'copper', label: 'All copper' }];
+  if (cu.some(l => l.side === 'inner')) items.push({ p: 'inner', label: 'All inner layers' });
+  items.push('-');
+  for (const l of cu) items.push({ p: 'cu:' + l.num, label: l.name, sub: 'L' + l.num });
+  return items;
+}
+const presetGroup = p => p.startsWith('cu:') || p === 'inner' ? 'copper' : p.split(':')[0];
+const allPresetIds = () => ['all', 'none', 'drill', ...['top', 'bottom', 'copper'].flatMap(g => presetMenuItems(g).filter(i => i !== '-').map(i => i.p))];
+let lastPreset = null; // several presets can give the same layers (Top copper only = L1 alone); prefer the one picked
 function activePreset() {
   if (!D) return null;
   const layers = Object.values(D.layers);
-  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
-    const p = b.dataset.p;
-    if (presetAvailable(p) && layers.every(l => !!l.vis === presetVis(p, l))) return p;
-  }
-  return null;
+  const matches = p => presetAvailable(p) && layers.every(l => !!l.vis === presetVis(p, l));
+  if (lastPreset && matches(lastPreset)) return lastPreset;
+  return allPresetIds().find(matches) || null;
 }
 function updatePresetButtons() {
-  const on = activePreset(), restoring = !!(D && D.disabledLayerSelection);
-  const none = $('layerBtns').querySelector('[data-p=none]');
+  const on = activePreset(), group = on && presetGroup(on), restoring = !!(D && D.disabledLayerSelection);
+  const none = document.querySelector('.headBtns [data-p=none]');
   none.textContent = restoring ? 'Restore' : 'None';
   none.title = restoring ? 'Bring back the layers that were checked before None' : 'Hide every layer; the checked layers are remembered so Restore brings them back';
-  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
-    b.disabled = !D || !presetAvailable(b.dataset.p);
-    b.classList.toggle('on', b.dataset.p === on);
-    b.setAttribute('aria-pressed', String(b.dataset.p === on));
+  for (const b of document.querySelectorAll('#left button[data-p], #left button[data-menu]')) {
+    const p = b.dataset.p || b.dataset.menu;
+    b.disabled = !D || (b.dataset.p ? !presetAvailable(p) : false);
+    const lit = b.dataset.p ? (presetGroup(p) === p ? group === p : on === p) : group === p;
+    b.classList.toggle('on', !!lit);
+    if (b.dataset.p) b.setAttribute('aria-pressed', String(!!lit));
   }
+  // name the sub-preset in use on its group button's tooltip
+  for (const g of ['top', 'bottom', 'copper']) {
+    const b = $('layerBtns').querySelector(`[data-p=${g}]`);
+    const item = group === g && on !== g && presetMenuItems(g).find(i => i.p === on);
+    b.dataset.base = b.dataset.base || b.title;
+    b.title = item ? `Showing: ${item.label} · click: ${b.dataset.base}` : b.dataset.base;
+  }
+  if (!$('presetMenu').hidden) openPresetMenu(openMenuFor, false);
 }
 function applyPreset(p) {
+  if (p === 'none') { lastPreset = null; return changeLayerVisibility(activeVariant, 'selected'); } // hide and remember, or restore
+  if (D.disabledLayerSelection) D.disabledLayerSelection = null; // a new choice replaces the remembered set
+  lastPreset = p;
+  const [a, kind] = p.split(':');
+  if (a === 'top' || a === 'bottom') setSide(a);
+  else if (a === 'cu') { const l = D.layers[kind]; if (l && (l.side === 'top' || l.side === 'bottom')) setSide(l.side); }
   for (const l of Object.values(D.layers)) l.vis = presetVis(p, l);
   syncLayerChecks();
 }
-$('layerBtns').onclick = e => {
+let openMenuFor = null;
+function closePresetMenu() {
+  $('presetMenu').hidden = true; openMenuFor = null;
+  for (const c of $('layerBtns').querySelectorAll('[data-menu]')) c.setAttribute('aria-expanded', 'false');
+}
+function openPresetMenu(group, focus = true) {
+  const menu = $('presetMenu'), caret = $('layerBtns').querySelector(`[data-menu=${group}]`), on = activePreset();
+  menu.innerHTML = presetMenuItems(group).map(i => i === '-' ? '<hr>' :
+    `<button role="menuitemradio" aria-checked="${i.p === on}" data-p="${esc(i.p)}"${presetAvailable(i.p) ? '' : ' disabled title="This design has no layers for it"'}><span class="tick">${i.p === on ? '✓' : ''}</span>${esc(i.label)}${i.sub ? `<span class="sub">${esc(i.sub)}</span>` : ''}</button>`).join('');
+  menu.setAttribute('aria-label', { top: 'Top side presets', bottom: 'Bottom side presets', copper: 'Copper layers' }[group]);
+  openMenuFor = group;
+  for (const c of $('layerBtns').querySelectorAll('[data-menu]')) c.setAttribute('aria-expanded', String(c === caret));
+  menu.hidden = false;
+  const r = caret.closest('.split').getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.min(r.bottom + 2, innerHeight - menu.offsetHeight - 4) + 'px';
+  if (focus) (menu.querySelector('[aria-checked=true]:not(:disabled)') || menu.querySelector('button:not(:disabled)'))?.focus();
+}
+$('left').addEventListener('click', e => {
+  const caret = e.target.closest('button[data-menu]');
+  if (caret) { if (!caret.disabled) openMenuFor === caret.dataset.menu ? closePresetMenu() : openPresetMenu(caret.dataset.menu); return; }
+  const b = e.target.closest('#layerBtns button[data-p], .headBtns button[data-p]');
+  if (b && !b.disabled && D) { closePresetMenu(); applyPreset(b.dataset.p); }
+});
+$('presetMenu').addEventListener('click', e => {
   const b = e.target.closest('button[data-p]'); if (!b || b.disabled || !D) return;
-  const p = b.dataset.p;
-  if (p === 'none') return changeLayerVisibility(activeVariant, 'selected'); // hide and remember, or restore
-  if (D.disabledLayerSelection) D.disabledLayerSelection = null; // a new choice replaces the remembered set
-  if (p === 'top' || p === 'bottom') setSide(p);
-  applyPreset(p);
-};
+  const caret = $('layerBtns').querySelector(`[data-menu=${openMenuFor}]`);
+  closePresetMenu(); applyPreset(b.dataset.p); caret && caret.focus();
+});
+$('presetMenu').addEventListener('keydown', e => {
+  e.stopPropagation(); // keep the board shortcuts (B, F, M, C, Esc) out of the menu
+  const items = [...$('presetMenu').querySelectorAll('button:not(:disabled)')], k = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(k + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
+  else if (e.key === 'Escape' || e.key === 'Tab') { const g = openMenuFor; closePresetMenu(); if (e.key === 'Escape') { e.preventDefault(); $('layerBtns').querySelector(`[data-menu=${g}]`)?.focus(); } }
+});
+document.addEventListener('pointerdown', e => { if (openMenuFor && !e.target.closest('#presetMenu, [data-menu]')) closePresetMenu(); }, true);
+window.addEventListener('resize', () => openMenuFor && closePresetMenu());
 
 // ---------- selection / info ----------
 function setInfo(html) {
@@ -3414,14 +3495,12 @@ $('search').addEventListener('change', e => doSearch(e.target.value));
 
 // ---------- toolbar ----------
 function setSide(side) {
-  const was = side !== view.side && D ? activePreset() : null;
-  const follow = SIDE_PRESETS.has(was) && presetAvailable(was, side) ? was : null;
   const [cx] = s2w(view.W / 2, view.H / 2);
   view.side = side;
   view.flip = side === 'bottom' && state.mirrorBottom;
   view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
   syncSideControls();
-  if (follow) applyPreset(follow); else if (D) updatePresetButtons();
+  if (D) updatePresetButtons();
   requestDraw();
 }
 // "Mirror bottom view" only means something while the bottom side is in front
