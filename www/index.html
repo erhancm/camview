@@ -11,7 +11,7 @@
 <div id="toolbar">
   <button id="btnOpen" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or a .zip of it); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (.tgz/.tar/.zip, or its extracted folder by drag and drop). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them.">Import design…</button>
   <button id="btnCloseAll" disabled title="Close the open designs. Opened files are kept in this browser (never uploaded) so a reload restores them; this forgets them.">Close all</button>
-  <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.g5,.g6,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
+  <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
   <select id="odbMode" hidden title="Copper source for layers covered by the ODB++ export">
     <option value="odb">Copper: ODB++</option>
     <option value="both">Copper: ODB++ + ASCII</option>
@@ -48,7 +48,7 @@
       <details id="compareSection">
       <summary title="Overlay a second design, or compare testpoints">Compare</summary>
       <button id="btnCompare" disabled title="Add or replace a comparison design: Gerber layers/drills, a PADS layout .asc (optionally with its schematic/netlist and/or ODB++ export), or an ODB++ export">Add comparison design...</button>
-      <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.g5,.g6,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
+      <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
       <button id="btnTestpoints" title="Compare testpoints independently of the layout overlay">Compare testpoints...</button>
       <div id="comparisonTools" hidden>
         <label>Opacity <input type="range" id="comparisonOpacity" min="0" max="100" value="55"><output id="comparisonOpacityValue" for="comparisonOpacity">55%</output></label>
@@ -171,9 +171,9 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=); Cloudflare caches JS for 4h -->
-<script src="gerber.js?v=20261206a"></script>
+<script src="gerber.js?v=20261206e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
-<script src="app.js?v=20261206d"></script>
+<script src="app.js?v=20261206e"></script>
 </body>
 </html>
