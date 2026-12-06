@@ -809,14 +809,14 @@ function buildOdbDesign(files) {
     const row = +l.ROW || 0, nm = l.NAME.toLowerCase();
     const side = l.CONTEXT === 'BOARD' && l.TYPE !== 'ROUT' ? (row < firstRow ? 'top' : row > lastRow ? 'bottom' : 'none') : /bot/.test(nm) ? 'bottom' : /top/.test(nm) ? 'top' : 'none';
     const num = next++;
-    M.layers[num] = { num, name: l.NAME, type: TYPES[l.TYPE] || (/assembl/.test(nm) ? 'ASSEMBLY' : l.TYPE || ''), side, copper: false, assoc: {} };
+    M.layers[num] = { num, name: l.NAME, type: TYPES[l.TYPE] || (/assembl/.test(nm) ? 'ASSEMBLY' : l.TYPE || ''), side, copper: false, synthetic: true, assoc: {} };
     others.push([l, num]);
   }
   const compLayer = {};
   for (const [side, nm, label] of [['T', 'comp_+_top', 'Components top'], ['B', 'comp_+_bot', 'Components bottom']]) {
     const o = others.find(([l]) => l.NAME.toLowerCase() === nm);
     compLayer[side] = o ? o[1] : next;
-    if (!o) M.layers[next++] = { num: compLayer[side], name: label, type: 'COMPONENT', side: side === 'T' ? 'top' : 'bottom', copper: false, assoc: {} };
+    if (!o) M.layers[next++] = { num: compLayer[side], name: label, type: 'COMPONENT', side: side === 'T' ? 'top' : 'bottom', copper: false, synthetic: true, assoc: {} };
   }
   const flipMap = {};
   for (let k = 1; k <= max; k++) flipMap[k] = max + 1 - k;
@@ -1777,6 +1777,7 @@ function updateVariantControls() {
   $('btnCloseAll').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
+  if (compared) $('compareSection').open = true; // keep the opacity / remove controls in reach
   $('activeVariant').value = activeVariant;
   $('comparisonOpacity').value = Math.round(state.comparisonOpacity * 100);
   $('comparisonOpacityValue').textContent = Math.round(state.comparisonOpacity * 100) + '%';
@@ -2845,6 +2846,7 @@ function changeLayerVisibility(id, action) {
   syncLayerChecks();
 }
 function updateLayerBulkControls() {
+  $('layerBulkControls').hidden = !variants.comparison.model;
   for (const row of $('layerBulkControls').querySelectorAll('[data-layer-variant]')) {
     const id = row.dataset.layerVariant, model = variants[id].model;
     const label = id === 'primary' ? 'Primary' : 'Comparison';
@@ -2860,6 +2862,18 @@ function updateLayerBulkControls() {
         : (button.dataset.layerAction === 'all' ? 'Enable' : 'Disable') + ' every ' + id + ' layer';
     }
   }
+}
+// Layer list order follows the board stackup, top to bottom:
+// documentation, silk, paste, mask, copper 1..n, then the same mirrored for the bottom;
+// layers without a side follow, and outline / keepouts / drills close the list.
+const STACK_TYPE = { COMPONENT: 0, ASSEMBLY: 1, DOCUMENT: 1, SILK_SCREEN: 2, PASTE_MASK: 3, SOLDER_MASK: 4 };
+function stackRank(l) {
+  if (l.pseudo) return 900 + ({ BOARD: 0, KEEPOUT: 1, DRILL: 2 }[l.num] || 0);
+  if (l.copper) return 200 + (+l.num || 0);
+  const t = STACK_TYPE[(l.type || '').toUpperCase()], k = t == null ? 5 : t;
+  if (l.side === 'top') return 100 + k;
+  if (l.side === 'bottom') return 700 - k;
+  return 800;
 }
 function buildLayerPanel() {
   const box = $('layers'); box.innerHTML = '';
@@ -2892,7 +2906,7 @@ function buildLayerPanel() {
   const ls = Object.values({ ...primary.layers, ...(comparison ? comparison.layers : {}) })
     .map(l => primary.byLayer[l.num] ? primary.layers[l.num] : l)
     .filter(l => primary.byLayer[l.num] || (comparison && comparison.byLayer[l.num]));
-  ls.sort((a, b) => (a.pseudo - b.pseudo) || (!!b.copper - !!a.copper) || (a.num - b.num));
+  ls.sort((a, b) => stackRank(a) - stackRank(b) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
   for (const l of ls) {
     const row = document.createElement('div'); row.className = 'lrow';
     row.dataset.layer = l.num;
@@ -2926,7 +2940,7 @@ function buildLayerPanel() {
     };
     addControls('primary');
     const label = document.createElement('span'); label.className = 'layerLabel';
-    label.innerHTML = `<span class="ln">${esc(l.pseudo ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
+    label.innerHTML = `<span class="ln">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
     const activeLayer = D.byLayer[l.num] && D.layers[l.num];
     const name = label.querySelector('.ln');
     name.title = `${l.name} (${l.num}) - click: draw on top of all layers (click again for normal order) · double-click: show only this layer · checkbox: show / hide · in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
@@ -2953,6 +2967,7 @@ function syncLayerChecks() {
   for (const row of $('layers').querySelectorAll('.lrow')) row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === row.dataset.layer);
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();
+  updatePresetButtons();
   requestDraw();
 }
 
@@ -3097,16 +3112,64 @@ $('layerBulkControls').onclick = e => {
   if (!button || button.disabled) return;
   changeLayerVisibility(button.closest('[data-layer-variant]').dataset.layerVariant, button.dataset.layerAction);
 };
-$('layerBtns').onclick = e => {
-  const p = e.target.dataset.p; if (!p || !D) return;
-  for (const l of Object.values(D.layers)) {
-    const def = defaultLayerStyle(l).vis;
-    if (p === 'copper') l.vis = !!l.copper || !!l.pseudo;
-    else if (p === 'top') l.vis = l.pseudo ? def : l.side === 'top' && def;
-    else if (p === 'bottom') l.vis = l.pseudo ? def : l.side === 'bottom' && def;
+// Layer presets. Each answers "should this layer be on?"; Mask and Silk follow the side in view.
+const SIDE_PRESETS = new Set(['mask', 'silk']);
+function presetVis(p, l, side = view.side) {
+  const t = (l.type || '').toUpperCase(), def = defaultLayerStyle(l).vis;
+  switch (p) {
+    case 'all': return true;
+    case 'none': return false;
+    case 'copper': return !!l.copper || !!l.pseudo;
+    case 'top': case 'bottom': return l.pseudo ? def : l.side === p && def;
+    case 'inner': return l.copper ? l.side === 'inner' : l.num === 'BOARD' || l.num === 'DRILL';
+    case 'mask': return l.num === 'BOARD' || (l.side === side && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+    case 'silk': return l.num === 'BOARD' || (l.side === side && (t === 'SILK_SCREEN' || t === 'SOLDER_MASK'));
+    case 'drill': return l.num === 'BOARD' || l.num === 'DRILL' || t === 'DRILL';
   }
-  if (p === 'top' || p === 'bottom') setSide(p);
+  return !!l.vis;
+}
+// A preset is offered only when the design has the layers it is about
+function presetAvailable(p, side = view.side) {
+  const has = f => Object.values(D.layers).some(l => D.byLayer[l.num] && f(l, (l.type || '').toUpperCase()));
+  switch (p) {
+    case 'inner': return has(l => l.copper && l.side === 'inner');
+    case 'mask': return has((l, t) => l.side === side && (t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+    case 'silk': return has((l, t) => l.side === side && t === 'SILK_SCREEN');
+    case 'drill': return has((l, t) => l.num === 'DRILL' || t === 'DRILL');
+  }
+  return true;
+}
+function activePreset() {
+  if (!D) return null;
+  const layers = Object.values(D.layers);
+  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
+    const p = b.dataset.p;
+    if (presetAvailable(p) && layers.every(l => !!l.vis === presetVis(p, l))) return p;
+  }
+  return null;
+}
+function updatePresetButtons() {
+  const on = activePreset(), restoring = !!(D && D.disabledLayerSelection);
+  const none = $('layerBtns').querySelector('[data-p=none]');
+  none.textContent = restoring ? 'Restore' : 'None';
+  none.title = restoring ? 'Bring back the layers that were checked before None' : 'Hide every layer; the checked layers are remembered so Restore brings them back';
+  for (const b of $('layerBtns').querySelectorAll('button[data-p]')) {
+    b.disabled = !D || !presetAvailable(b.dataset.p);
+    b.classList.toggle('on', b.dataset.p === on);
+    b.setAttribute('aria-pressed', String(b.dataset.p === on));
+  }
+}
+function applyPreset(p) {
+  for (const l of Object.values(D.layers)) l.vis = presetVis(p, l);
   syncLayerChecks();
+}
+$('layerBtns').onclick = e => {
+  const b = e.target.closest('button[data-p]'); if (!b || b.disabled || !D) return;
+  const p = b.dataset.p;
+  if (p === 'none') return changeLayerVisibility(activeVariant, 'selected'); // hide and remember, or restore
+  if (D.disabledLayerSelection) D.disabledLayerSelection = null; // a new choice replaces the remembered set
+  if (p === 'top' || p === 'bottom') setSide(p);
+  applyPreset(p);
 };
 
 // ---------- selection / info ----------
@@ -3239,6 +3302,9 @@ $('listFilter').oninput = () => renderList();
 const listCollapsed = new Set();
 function renderList() {
   const box = $('list');
+  // Plain Gerber sets have no parts or nets: give the panel to the item properties
+  const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
+  $('right').classList.toggle('noList', !!D && !hasList);
   if (!D) { box.innerHTML = ''; return; }
   const f = $('listFilter').value.trim().toLowerCase();
   const m = s => !f || s.toLowerCase().includes(f);
@@ -3348,11 +3414,14 @@ $('search').addEventListener('change', e => doSearch(e.target.value));
 
 // ---------- toolbar ----------
 function setSide(side) {
+  const was = side !== view.side && D ? activePreset() : null;
+  const follow = SIDE_PRESETS.has(was) && presetAvailable(was, side) ? was : null;
   const [cx] = s2w(view.W / 2, view.H / 2);
   view.side = side;
   view.flip = side === 'bottom' && state.mirrorBottom;
   view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
   syncSideControls();
+  if (follow) applyPreset(follow); else if (D) updatePresetButtons();
   requestDraw();
 }
 // "Mirror bottom view" only means something while the bottom side is in front
@@ -3798,6 +3867,7 @@ window.addEventListener('pagehide', saveSessionView);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSessionView(); });
 
 updateVariantControls();
+updatePresetButtons();
 resize();
 renderList();
 restoreSession();
