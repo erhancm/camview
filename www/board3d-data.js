@@ -1,0 +1,321 @@
+// Board data for the 3D view (3d.html).
+//
+// Turns a CAMView design model (Gerber, PADS ASCII or ODB++, after
+// installModel) into what a physical board is made of:
+//   * outline regions: closed outer contours with their cutouts, chained from
+//     the board-outline objects, whatever form the format left them in
+//     (closed polygons, or loose segments and arcs as in most Gerber profiles);
+//   * drill holes and slots as capsules (a segment plus a radius), plated or not;
+//   * per side, the layers that make up the surface: outer copper, soldermask
+//     openings and silkscreen;
+//   * a uniform grid over the holes, so the board shader can cut every hole
+//     exactly while testing only the few near each pixel.
+//
+// Everything here is pure and runs in Node for the unit tests; the
+// rasterising and the WebGL scene live in board3d.js.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Board3DData = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const mmPerUnit = units => units === 1 ? 1 : units === 2 ? 25.4 : 0.0254;
+
+  function ringArea(r) {
+    let a = 0;
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += (r[j] - r[i]) * (r[j + 1] + r[i + 1]);
+    return a / 2; // > 0 counter-clockwise
+  }
+
+  function inRing(x, y, r) {
+    let c = false;
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  }
+
+  function ringBB(r) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < r.length; i += 2) {
+      if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i];
+      if (r[i + 1] < y0) y0 = r[i + 1]; if (r[i + 1] > y1) y1 = r[i + 1];
+    }
+    return [x0, y0, x1, y1];
+  }
+
+  function circleRing(cx, cy, r, n = 64) {
+    const p = [];
+    for (let i = 0; i < n; i++) { const a = i / n * 2 * Math.PI; p.push(cx + r * Math.cos(a), cy + r * Math.sin(a)); }
+    return p;
+  }
+
+  // A ring without the repeated closing vertex, and without consecutive duplicates.
+  function cleanRing(pts, tol) {
+    const out = [];
+    for (let i = 0; i < pts.length; i += 2) {
+      const n = out.length;
+      if (n && Math.abs(out[n - 2] - pts[i]) <= tol && Math.abs(out[n - 1] - pts[i + 1]) <= tol) continue;
+      out.push(pts[i], pts[i + 1]);
+    }
+    while (out.length >= 4 && Math.abs(out[0] - out[out.length - 2]) <= tol && Math.abs(out[1] - out[out.length - 1]) <= tol) out.length -= 2;
+    return out;
+  }
+
+  // Join open polylines end to end (in either direction, nearest end first)
+  // until each comes back to its start; a chain that cannot grow at its end is
+  // turned round once and grown from its start. Polylines drawn twice (Eagle
+  // exports draw rounded corners twice) are joined once: a duplicate would
+  // send the chain back the way it came. Returns the closed loops and the
+  // chains that stayed open.
+  function chainPolylines(input, tol) {
+    const loops = [], left = [];
+    const q = Math.max(tol, 1e-9), sig = p => { let f = ''; for (let i = 0; i < p.length; i++) f += Math.round(p[i] / q) + ','; return f; };
+    const seen = new Set(), open = [];
+    for (const p of input) {
+      const f = sig(p), r = sig(reverseRing(p));
+      if (seen.has(f) || seen.has(r)) continue;
+      seen.add(f);
+      open.push(p);
+    }
+    const d2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+    const t2 = tol * tol;
+    // endpoint index on a grid of cells one tolerance wide, so joining stays fast on long outlines
+    const cell = Math.max(tol, 1e-9), grid = new Map();
+    const key = (i, j) => i + ',' + j;
+    const index = (k, x, y) => { const g = key(Math.floor(x / cell), Math.floor(y / cell)); (grid.get(g) || grid.set(g, []).get(g)).push(k); };
+    open.forEach((p, k) => { index(k, p[0], p[1]); index(k, p[p.length - 2], p[p.length - 1]); });
+    const used = new Uint8Array(open.length);
+    const find = (x, y) => {
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      let best = null, bd = t2;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        for (const k of grid.get(key(cx + dx, cy + dy)) || []) {
+          if (used[k]) continue;
+          const p = open[k], n = p.length;
+          const a = d2(p[0], p[1], x, y), b = d2(p[n - 2], p[n - 1], x, y);
+          if (a <= bd) { bd = a; best = [k, false]; }
+          if (b < bd) { bd = b; best = [k, true]; }
+        }
+      }
+      return best;
+    };
+    for (let s = 0; s < open.length; s++) {
+      if (used[s]) continue;
+      used[s] = 1;
+      let chain = open[s].slice(), turned = false;
+      for (;;) {
+        const n = chain.length;
+        const hit = find(chain[n - 2], chain[n - 1]);
+        // close when the start is at least as near as any piece left to join
+        const home = d2(chain[0], chain[1], chain[n - 2], chain[n - 1]);
+        if (n >= 6 && home <= t2) {
+          if (!hit) { loops.push(chain); break; }
+          const p = open[hit[0]], q = hit[1] ? [p[p.length - 2], p[p.length - 1]] : [p[0], p[1]];
+          if (home <= d2(q[0], q[1], chain[n - 2], chain[n - 1])) { loops.push(chain); break; }
+        }
+        if (!hit) {
+          if (!turned) { turned = true; chain = reverseRing(chain); continue; }
+          left.push(chain); break;
+        }
+        const [k, rev] = hit, p = open[k];
+        used[k] = 1;
+        if (rev) for (let i = p.length - 4; i >= 0; i -= 2) chain.push(p[i], p[i + 1]);
+        else for (let i = 2; i < p.length; i += 2) chain.push(p[i], p[i + 1]);
+      }
+    }
+    return { loops, open: left };
+  }
+
+  // Closed loops from the board-outline objects. Closed polygons and circles
+  // are loops as they stand; open polylines are chained, first with the tight
+  // tolerance, then whatever stayed open with `looseTol`: CAD exports often
+  // approximate rounded corners with arcs that stop a fraction of a millimetre
+  // short of the straight edges. Chains that still never close are dropped:
+  // they are dimension marks or a broken outline, not an edge.
+  function outlineLoops(items, tol, looseTol = tol) {
+    const loops = [], open = [];
+    for (const it of items) {
+      if (it.t === 'circ') { if (it.r > 0) loops.push(circleRing(it.cx, it.cy, it.r)); continue; }
+      if (it.t !== 'poly' || !it.pts || it.pts.length < 4) continue;
+      const p = it.pts, n = p.length;
+      const shut = Math.hypot(p[0] - p[n - 2], p[1] - p[n - 1]) <= tol;
+      if ((it.closed || it.fill || shut) && n >= 6) {
+        loops.push(p.slice());
+        if (it.holes) for (const h of it.holes) if (h && h.length >= 6) loops.push(h.slice());
+      } else open.push(p.slice());
+    }
+    const strict = chainPolylines(open, tol);
+    loops.push(...strict.loops);
+    if (looseTol > tol && strict.open.length) loops.push(...chainPolylines(strict.open, looseTol).loops);
+    // clean, drop slivers and duplicates (an outline drawn twice, or on two layers)
+    const out = [], seen = [];
+    for (const l of loops) {
+      const r = cleanRing(l, tol / 4);
+      if (r.length < 6) continue;
+      const a = Math.abs(ringArea(r));
+      if (a <= tol * tol * 4) continue;
+      const b = ringBB(r);
+      if (seen.some(([sa, sb]) => Math.abs(sa - a) <= a * 1e-4 && sb.every((v, i) => Math.abs(v - b[i]) <= tol))) continue;
+      seen.push([a, b]);
+      out.push(r);
+    }
+    return out;
+  }
+
+  // Loops nested by containment: even depth is solid board, odd depth a cutout
+  // of the board loop around it. Outer rings come back counter-clockwise and
+  // cutouts clockwise, as earcut and the side walls expect.
+  function boardRegions(loops) {
+    const L = loops.map(r => ({ r, a: Math.abs(ringArea(r)), bb: ringBB(r) })).sort((p, q) => q.a - p.a);
+    const regions = [];
+    L.forEach((l, i) => {
+      // a vertex can sit on a shared edge, so test the midpoint of the first edge too
+      const px = (l.r[0] + l.r[2]) / 2, py = (l.r[1] + l.r[3]) / 2;
+      let depth = 0, parent = null;
+      for (let j = 0; j < i; j++) {
+        const o = L[j];
+        if (px < o.bb[0] || px > o.bb[2] || py < o.bb[1] || py > o.bb[3]) continue;
+        if (inRing(px, py, o.r)) { depth++; if (!parent || o.a < parent.a) parent = o; }
+      }
+      l.depth = depth;
+      if (depth % 2 === 0) { l.region = { outer: orient(l.r, true), holes: [] }; regions.push(l.region); }
+      else if (parent && parent.region) parent.region.holes.push(orient(l.r, false));
+    });
+    return regions;
+  }
+  const orient = (r, ccw) => ((ringArea(r) > 0) === ccw ? r : reverseRing(r));
+  function reverseRing(r) {
+    const o = new Array(r.length);
+    for (let i = 0; i < r.length; i += 2) { o[r.length - 2 - i] = r[i]; o[r.length - 1 - i] = r[i + 1]; }
+    return o;
+  }
+
+  // Drill holes and slots as capsules { x1, y1, x2, y2, r, plated }. A round
+  // hit is a capsule of zero length. Filled drill polygons (rare ODB++ routs)
+  // are not cut: they are counted so the view can say so.
+  function drillHoles(items, tol) {
+    const holes = [], seen = new Set();
+    let skipped = 0;
+    const add = (x1, y1, x2, y2, r, plated) => {
+      if (!(r > tol)) return;
+      const k = [x1, y1, x2, y2, r].map(v => Math.round(v / tol)).join(',');
+      if (seen.has(k)) return;
+      seen.add(k);
+      holes.push({ x1, y1, x2, y2, r, plated });
+    };
+    for (const it of items) {
+      const plated = it.plated !== false;
+      if (it.t === 'circ') add(it.cx, it.cy, it.cx, it.cy, it.r, plated);
+      else if (it.t === 'poly' && it.pts && it.pts.length >= 4 && !it.fill && it.w > 0) {
+        const p = it.pts, n = it.closed ? p.length : p.length - 2;
+        for (let i = 0; i < n; i += 2) { const j = (i + 2) % p.length; add(p[i], p[i + 1], p[j], p[j + 1], it.w / 2, plated); }
+      } else skipped++;
+    }
+    return { holes, skipped };
+  }
+
+  // A routing path along the outline (an NPTH "Route" file) is the board edge
+  // itself, not a slot in the board: cutting it would trim the faces back from
+  // the edge walls. Drop unplated slot strokes whose ends both lie within the
+  // cutter radius of an outline or cutout edge; round hits always stay.
+  function dropEdgeRoutes(holes, rings, tol) {
+    const segDist = (px, py, ax, ay, bx, by) => {
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+      return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+    };
+    const nearEdge = (x, y, lim) => {
+      for (const r of rings) for (let i = 0; i < r.length; i += 2) {
+        const j = (i + 2) % r.length;
+        if (segDist(x, y, r[i], r[i + 1], r[j], r[j + 1]) <= lim) return true;
+      }
+      return false;
+    };
+    return holes.filter(h => h.plated || (h.x1 === h.x2 && h.y1 === h.y2) || !(nearEdge(h.x1, h.y1, h.r + tol) && nearEdge(h.x2, h.y2, h.r + tol)));
+  }
+
+  // Which layers form each surface. Copper is the outer layer of that side;
+  // soldermask and silkscreen are the layers typed so on that side. Without a
+  // soldermask layer the openings are taken from the pads (`maskFromPads`).
+  function sideLayers(model, side) {
+    const byLayer = model.byLayer || {};
+    const has = n => (byLayer[n] || []).length > 0;
+    const max = model.maxLayer || 1;
+    const copperNum = side === 'top' ? 1 : (max > 1 ? max : null);
+    const typed = t => Object.values(model.layers).filter(l => !l.copper && !l.pseudo && (l.type || '').toUpperCase() === t && l.side === side && has(l.num)).map(l => l.num);
+    const copper = copperNum != null && model.layers[copperNum] && (has(copperNum) || (model.odb && model.odb.layers[copperNum])) ? copperNum : null;
+    const mask = typed('SOLDER_MASK');
+    return { copper, mask, silk: typed('SILK_SCREEN'), maskFromPads: !mask.length };
+  }
+
+  // Objects of a copper layer that are metal on the board: not pour
+  // boundaries, void or keepout areas, and not part labels (PADS keeps a part's
+  // labels with the part, whichever layer they name).
+  const COPPER_SKIP = new Set(['pourout', 'void', 'keepout', 'label']);
+  const isCopperMetal = it => !COPPER_SKIP.has(it.cls) && !(it.t === 'text' && it.part);
+  // Pads that open the soldermask when no mask layer exists.
+  const isPad = it => it.cls === 'pad' || it.ot === 'pad';
+
+  // Uniform grid over the holes for the board shader: cell -> list of hole
+  // indices. A cell keeps at most maxPerCell holes (the shader's loop bound);
+  // `overflow` counts holes that did not fit in some cell.
+  function holeGrid(holes, bb, opts = {}) {
+    const maxCells = opts.maxCells || 256, maxPerCell = opts.maxPerCell || 48;
+    const W = Math.max(bb[2] - bb[0], 1e-9), H = Math.max(bb[3] - bb[1], 1e-9);
+    // about perCell holes per cell on average (4), never more than maxCells across
+    const target = Math.max(1, Math.sqrt(holes.length / (opts.perCell || 4)));
+    const nx = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(W / H))));
+    const ny = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(H / W))));
+    const cw = W / nx, ch = H / ny;
+    const cells = Array.from({ length: nx * ny }, () => []);
+    let overflow = 0;
+    holes.forEach((h, i) => {
+      const x0 = Math.min(h.x1, h.x2) - h.r, x1 = Math.max(h.x1, h.x2) + h.r;
+      const y0 = Math.min(h.y1, h.y2) - h.r, y1 = Math.max(h.y1, h.y2) + h.r;
+      const i0 = Math.max(0, Math.floor((x0 - bb[0]) / cw)), i1 = Math.min(nx - 1, Math.floor((x1 - bb[0]) / cw));
+      const j0 = Math.max(0, Math.floor((y0 - bb[1]) / ch)), j1 = Math.min(ny - 1, Math.floor((y1 - bb[1]) / ch));
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+        const c = cells[j * nx + k];
+        if (c.length < maxPerCell) c.push(i); else overflow++;
+      }
+    });
+    const start = new Uint32Array(nx * ny), count = new Uint32Array(nx * ny);
+    let total = 0;
+    cells.forEach((c, k) => { start[k] = total; count[k] = c.length; total += c.length; });
+    const index = new Uint32Array(Math.max(total, 1));
+    cells.forEach((c, k) => index.set(c, start[k]));
+    return { nx, ny, x0: bb[0], y0: bb[1], cw, ch, start, count, index, overflow, maxPerCell };
+  }
+
+  // Everything the scene needs from a model, in model units. `tol` is the
+  // joining tolerance: a micrometre, or 1e-6 of the board size if larger.
+  function extract(model) {
+    const k = mmPerUnit(model.units);
+    const byLayer = model.byLayer || {};
+    const bb0 = model.bb || model.allBB;
+    const tol = Math.max(0.001 / k, Math.hypot(bb0[2] - bb0[0], bb0[3] - bb0[1]) * 1e-6);
+    const diag = Math.hypot(bb0[2] - bb0[0], bb0[3] - bb0[1]);
+    const loops = outlineLoops(byLayer.BOARD || [], tol, Math.max(tol, Math.min(0.5 / k, diag * 0.005)));
+    let regions = boardRegions(loops);
+    // Loops that cover only a small part of the design are holes or marks
+    // drawn on the outline layer (mounting holes, slots), not the board edge:
+    // keep them as cutouts of a board the size of the design.
+    const bbArea = (bb0[2] - bb0[0]) * (bb0[3] - bb0[1]);
+    const largest = regions.reduce((m, r) => Math.max(m, Math.abs(ringArea(r.outer))), 0);
+    const outlineFound = largest >= bbArea * 0.25;
+    if (!outlineFound) {
+      const [x0, y0, x1, y1] = bb0;
+      const outer = [x0, y0, x1, y0, x1, y1, x0, y1];
+      const holes = loops.filter(l => { const b = ringBB(l); return b[0] > x0 && b[1] > y0 && b[2] < x1 && b[3] < y1; }).map(l => orient(l, false));
+      regions = [{ outer, holes }];
+    }
+    const bb = ringBB([].concat(...regions.map(r => r.outer)));
+    const drills = drillHoles(byLayer.DRILL || [], tol);
+    const holes = dropEdgeRoutes(drills.holes, regions.flatMap(r => [r.outer, ...r.holes]), tol);
+    return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
+  }
+
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, holeGrid, isCopperMetal, isPad, extract };
+});

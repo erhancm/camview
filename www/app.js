@@ -1775,6 +1775,7 @@ function updateVariantControls() {
   const compared = !!variants.comparison.model;
   $('btnCompare').disabled = !variants.primary.model;
   $('btnCloseAll').disabled = !variants.primary.model;
+  $('btn3d').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   if (compared) $('compareSection').open = true; // keep the opacity / remove controls in reach
@@ -1838,6 +1839,7 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
   else { updateFileNames(); updateVariantControls(); renderList(); }
   if (opts.preserveView) requestDraw(); else fit();
+  if (target === 'primary') notify3D();
 }
 function loadSchematicText(text, name, target = 'primary') {
   const v = variants[target];
@@ -3699,7 +3701,7 @@ $('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); upd
 $('measClear').onclick = clearMeasurements;
 $('btnOpen').onclick = () => $('file').click();
 $('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'primary', { replace: true, ask: true }); };
-$('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); };
+$('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); notify3D(); };
 $('btnCompare').onclick = () => $('comparisonFile').click();
 $('comparisonFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'comparison', { replace: true }); };
 $('activeVariant').onchange = e => setActiveVariant(e.target.value);
@@ -3935,6 +3937,27 @@ async function restoreSession() {
   try { vs = JSON.parse(localStorage.getItem(SESSION_VIEW_KEY) || 'null'); } catch (e) { vs = null; }
   if (vs) applySessionView(vs);
 }
+// ======================= 3D VIEW =======================
+// 3d.html runs in its own window and reads the primary design from here
+// through window.opener.CAMView3D; it is told to rebuild when that changes.
+let win3d = null;
+window.CAMView3D = {
+  snapshot() {
+    const v = variants.primary;
+    if (!v.model) return null;
+    return { model: v.model, name: v.files.layout, odbMode: v.model.odbDesign ? 'odb' : state.odbMode };
+  },
+};
+function notify3D() {
+  try { if (win3d && !win3d.closed) win3d.postMessage({ type: 'camview:design' }, location.origin); } catch (e) { /* window gone */ }
+}
+$('btn3d').onclick = () => {
+  if (win3d && !win3d.closed) { win3d.focus(); return; }
+  // A named window: pressing again after a reload of this page reuses (and reloads) it.
+  win3d = window.open('3d.html', 'camview3d', 'popup,width=1280,height=860');
+  if (!win3d) alert('The 3D view opens in a new window. Allow pop-ups for this site and press 3D view again.');
+};
+
 $('btnCloseAll').onclick = async () => {
   if (!confirm('Close all open designs and forget them in this browser?')) return;
   sessionCleared = true;

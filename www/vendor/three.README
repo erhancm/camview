@@ -1,0 +1,11 @@
+three-r187.min.js: three.js r187 (npm three@0.187.0, MIT, see three.LICENSE)
+bundled with its OrbitControls and RoomEnvironment add-ons into one ES module,
+so the 3D view needs no import map (the CSP forbids inline scripts):
+
+  // entry.js
+  export * from 'three';
+  export { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+  export { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+  esbuild entry.js --bundle --format=esm --minify --legal-comments=inline \
+    --outfile=three-r187.min.js
