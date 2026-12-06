@@ -5,7 +5,7 @@
 <title>CAMView — PCB fabrication data viewer</title>
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="assets/styles.css?v=20261206a">
+<link rel="stylesheet" href="assets/styles.css?v=20261206b">
 </head>
 <body>
 <div id="toolbar">
@@ -44,6 +44,8 @@
       <h3>Layouts</h3>
       <label class="vrow"><input type="checkbox" id="showPrimary" checked disabled><span id="primaryName">Primary (not loaded)</span></label>
       <label class="vrow" id="comparisonRow" hidden><input type="checkbox" id="showComparison" checked><span id="comparisonName">Comparison</span></label>
+      <details id="compareSection">
+      <summary title="Overlay a second design, or compare testpoints">Compare</summary>
       <button id="btnCompare" disabled title="Add or replace a comparison design: Gerber layers/drills, a PADS layout .asc (optionally with its schematic/netlist and/or ODB++ export), or an ODB++ export">Add comparison design...</button>
       <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.g1,.g2,.g3,.g4,.g5,.g6,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
       <button id="btnTestpoints" title="Compare testpoints independently of the layout overlay">Compare testpoints...</button>
@@ -52,11 +54,12 @@
         <button id="btnRemoveComparison">Remove comparison</button>
         <p class="hint">Overlaid at the original file coordinates; units are converted automatically. Export both boards with matching origins.</p>
       </div>
-      <label id="variantEditor" hidden title="Layer presets, Display colors, search, selection and schematic checks apply to this variant">Inspect / edit <select id="activeVariant"><option value="primary">Primary</option><option value="comparison">Comparison</option></select></label>
       <p class="hint">The comparison uses a separate cyan / magenta palette. Select a variant to edit its layer colors.</p>
+      </details>
+      <label id="variantEditor" hidden title="Layer presets, Display colors, search, selection and schematic checks apply to this variant">Inspect / edit <select id="activeVariant"><option value="primary">Primary</option><option value="comparison">Comparison</option></select></label>
     </div>
     <div class="panelHead"><h3>Layers</h3><button id="btnColors" title="Per-layer / per-object-type colors and visibility (C)">Display colors…</button></div>
-    <div id="layerBulkControls">
+    <div id="layerBulkControls" hidden>
       <div role="group" aria-label="Primary layers" data-layer-variant="primary">
         <span>Primary</span><button data-layer-action="all" disabled>All</button><button data-layer-action="none" disabled>None</button><button data-layer-action="selected" disabled>Disable selected</button>
       </div>
@@ -66,6 +69,8 @@
     </div>
     <div id="layerBtns" role="group" aria-label="Layer presets">
       <span class="groupLabel">Presets</span>
+      <button data-p="all" title="Show every layer">All</button>
+      <button data-p="none" title="Hide every layer; the checked layers are remembered so Restore brings them back">None</button>
       <button data-p="top" title="Everything on the top side, plus outline and drills; turns the view to the top">Top</button>
       <button data-p="bottom" title="Everything on the bottom side, plus outline and drills; turns the view to the bottom">Bottom</button>
       <button data-p="copper" title="All copper layers, plus outline and drills">Copper</button>
@@ -167,9 +172,9 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=); Cloudflare caches JS for 4h -->
-<script src="gerber.js?v=20261204e"></script>
+<script src="gerber.js?v=20261206a"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
-<script src="app.js?v=20261206a"></script>
+<script src="app.js?v=20261206b"></script>
 </body>
 </html>
