@@ -93,9 +93,13 @@ of the right-hand column, which appears while the 3D view is on. Press
 - **Looks:** soldermask color (glossy or matte), surface finish, silkscreen
   color, and a high-detail mode for close-ups.
 - **Lighting:** directional, spot or even (uniform) light, its direction,
-  height, color and brightness, fixed to the board or following your view.
+  height, color and brightness, fixed in place or following your view.
   Reflections and mask gloss have their own sliders, and there are presets,
   including a low-angle light for inspecting relief.
+- **Turn it any way:** drag to tumble the board freely, past the straight
+  top or bottom view. **Bottom** turns the board over in a short animation
+  (pulls back, turns it, comes back in), so both sides are seen in the same
+  light; **Top** turns it back.
 - **Perspective or orthographic** projection, with one button (or **P**).
 - **Stackup:** choose a manufacturer (JLCPCB, PCBWay, OSH Park, Eurocircuits
   or generic) and a build. CAMView picks the usual build for the number of

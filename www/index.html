@@ -132,7 +132,7 @@
           <span class="lbl3">Look at</span>
           <span class="seg" role="group" aria-label="3D view direction">
             <button id="v_top" title="Look straight down on the top side (T)">Top</button>
-            <button id="v_bottom" title="Look straight up at the bottom side, mirrored as when you turn the board over (B)">Bottom</button>
+            <button id="v_bottom" title="Turn the board over and look down on the bottom side, mirrored left to right as in the 2D bottom view; the light stays the same (B)">Bottom</button>
             <button id="v_angled" title="Angled overview, whole board in view (A)">Angled</button>
           </span>
           <span class="lbl3">Projection</span>
@@ -174,8 +174,8 @@
             <option value="directional">Directional</option><option value="spot">Spot</option><option value="uniform">Uniform (no main light)</option>
           </select>
           <label for="selLightPlace">Placement</label>
-          <select id="selLightPlace" title="Fixed to the board: the light stays put as you turn the board. Follows the view: the light keeps its place relative to you, so every side is lit the same">
-            <option value="camera">Follows the view</option><option value="board">Fixed to the board</option>
+          <select id="selLightPlace" title="Fixed in place: the light stays put as you turn the view, and when the board is turned over. Follows the view: the light keeps its place relative to you, so every side is lit the same">
+            <option value="camera">Follows the view</option><option value="board">Fixed in place</option>
           </select>
           <label for="rngAz">Direction</label><span class="rng"><input type="range" id="rngAz" min="-180" max="180" step="1"><output id="outAz"></output></span>
           <label for="rngEl">Height</label><span class="rng"><input type="range" id="rngEl" min="-90" max="90" step="1" title="Above (+) or below (−) the board, or the view"><output id="outEl"></output></span>
@@ -256,13 +256,13 @@
   <p id="tpMessage" role="status" aria-live="polite"></p>
   <div id="tpReport"></div>
 </dialog>
-<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: rotate · Right-drag: pan · Wheel: zoom · T / B / A views · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
+<div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: turn freely · Right-drag: pan · Wheel: zoom · T / B / A views · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
 <script src="gerber.js?v=20261206e"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261205b"></script>
 <script src="board3d-data.js?v=20261206g"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
-<script src="app.js?v=20261206j"></script>
+<script src="app.js?v=20261206l"></script>
 </body>
 </html>

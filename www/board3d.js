@@ -55,7 +55,7 @@ const COPPER = '#d98b5f';
 const H_CU = 0.035, H_MASK = 0.02, H_SILK = 0.012; // surface relief in mm (1 oz copper)
 
 // Lighting presets. type: directional | spot | uniform; place: camera (the
-// light keeps its place relative to the view) | board (fixed to the board).
+// light keeps its place relative to the view) | board (fixed in place, also when the board is turned over).
 // az / el: direction in degrees (az 0 = from the front / from the viewer,
 // el > 0 above, el < 0 below); intensity of the main light; ambient: even fill
 // from every side; env: strength of the reflected studio; glare: clear-coat
@@ -109,12 +109,143 @@ const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 10000);
 for (const c of [perspCam, orthoCam]) c.up.set(0, 0, 1);
 let camera = settings.projection === 'ortho' ? orthoCam : perspCam;
 let orthoHalf = 50; // half the height orthoCam shows at zoom 1
-const controls = new THREE.OrbitControls(camera, canvas);
-controls.enableDamping = true;
-controls.dampingFactor = 0.09;
-controls.screenSpacePanning = true;
-controls.zoomToCursor = true;
-controls.autoRotateSpeed = 1.2;
+// Camera controls: a drag turns the board freely around the target, like a
+// trackball (no stop at the straight top or bottom view: keep dragging and it
+// tumbles over); right-drag, middle-drag or Shift-drag pans; the wheel zooms
+// at the cursor; two fingers pinch and pan. The camera keeps its own
+// orientation, so every attitude can be reached. Same surface as three's
+// OrbitControls where the view uses it: target, update(), autoRotate, limits.
+class TrackControls extends THREE.EventDispatcher {
+  constructor(object, dom) {
+    super();
+    this.object = object; this.dom = dom; this.target = new THREE.Vector3();
+    this.minDistance = 0; this.maxDistance = Infinity; this.minZoom = 0; this.maxZoom = Infinity;
+    this.rotateSpeed = 3.4; // radians for a drag across the canvas height
+    this.autoRotate = false; this.autoRotateSpeed = 1.2; // as OrbitControls: 30 s a turn at 2
+    this.inertia = 0.9;
+    this._ptrs = new Map(); this._mode = null; this._spin = null; this._lastStep = null; this._ray = new THREE.Raycaster();
+    dom.addEventListener('pointerdown', e => this._down(e));
+    dom.addEventListener('pointermove', e => this._move(e));
+    for (const t of ['pointerup', 'pointercancel']) dom.addEventListener(t, e => this._up(e));
+    dom.addEventListener('wheel', e => this._wheel(e), { passive: false });
+    dom.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  _changed() { this.dispatchEvent({ type: 'change' }); }
+  // turn the camera about the target by `angle` around a world axis (the board turns the other way)
+  turn(axis, angle) {
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, angle), o = this.object;
+    o.position.sub(this.target).applyQuaternion(q).add(this.target);
+    o.quaternion.premultiply(q);
+    o.up.set(0, 1, 0).applyQuaternion(o.quaternion);
+    this._changed();
+  }
+  rotate(dx, dy) {
+    const len = Math.hypot(dx, dy);
+    if (!len) return;
+    const axis = new THREE.Vector3(dy / len, dx / len, 0).applyQuaternion(this.object.quaternion);
+    const angle = -this.rotateSpeed * len / (this.dom.clientHeight || 1);
+    this.turn(axis, angle);
+    this._lastStep = { axis, angle, t: performance.now() };
+  }
+  // world size of one pixel at the target
+  pixel() {
+    const o = this.object, h = this.dom.clientHeight || 1;
+    return o.isPerspectiveCamera ? o.position.distanceTo(this.target) * 2 * Math.tan(THREE.MathUtils.degToRad(o.fov / 2)) / h : (o.top - o.bottom) / o.zoom / h;
+  }
+  pan(dx, dy) {
+    const px = this.pixel(), o = this.object;
+    const d = new THREE.Vector3(1, 0, 0).applyQuaternion(o.quaternion).multiplyScalar(-dx * px)
+      .add(new THREE.Vector3(0, 1, 0).applyQuaternion(o.quaternion).multiplyScalar(dy * px));
+    o.position.add(d); this.target.add(d);
+    this._changed();
+  }
+  // the point under the cursor on the plane through the target, facing the camera
+  _cursorPoint(clientX, clientY) {
+    const r = this.dom.getBoundingClientRect(), o = this.object;
+    const ndc = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this._ray.setFromCamera(ndc, o);
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion);
+    const p = new THREE.Vector3();
+    return this._ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, this.target), p) ? p : this.target.clone();
+  }
+  // f > 1 zooms out; the point under the cursor stays put
+  zoomAt(f, clientX, clientY) {
+    const o = this.object, P = this._cursorPoint(clientX, clientY);
+    let k;
+    if (o.isPerspectiveCamera) {
+      const dist = o.position.distanceTo(this.target), nd = THREE.MathUtils.clamp(dist * f, this.minDistance, this.maxDistance);
+      k = nd / dist;
+      const off = o.position.clone().sub(this.target).multiplyScalar(k);
+      this.target.sub(P).multiplyScalar(k).add(P);
+      o.position.copy(this.target).add(off);
+    } else {
+      const nz = THREE.MathUtils.clamp(o.zoom / f, this.minZoom, this.maxZoom);
+      k = o.zoom / nz;
+      const d = this.target.clone().sub(P).multiplyScalar(k).add(P).sub(this.target);
+      this.target.add(d); o.position.add(d);
+      o.zoom = nz; o.updateProjectionMatrix();
+    }
+    this._changed();
+  }
+  _down(e) {
+    if (this._ptrs.size === 0) this.dispatchEvent({ type: 'start' });
+    try { this.dom.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+    this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this._spin = null;
+    if (this._ptrs.size === 1) this._mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
+    else if (this._ptrs.size === 2) { this._mode = 'two'; this._two = this._pair(); }
+  }
+  _pair() {
+    const [a, b] = [...this._ptrs.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+  _move(e) {
+    const p = this._ptrs.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (this._mode === 'rotate') this.rotate(dx, dy);
+    else if (this._mode === 'pan') this.pan(dx, dy);
+    else if (this._mode === 'two' && this._ptrs.size === 2) {
+      const n = this._pair(), o = this._two;
+      this.zoomAt(o.d / n.d, n.x, n.y);
+      this.pan(n.x - o.x, n.y - o.y);
+      this._two = n;
+    }
+  }
+  _up(e) {
+    if (!this._ptrs.delete(e.pointerId)) return;
+    try { this.dom.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+    if (this._ptrs.size === 1) { this._mode = 'rotate'; return; }
+    if (this._ptrs.size) return;
+    // a flick keeps turning and slows down
+    const s = this._lastStep;
+    if (this._mode === 'rotate' && s && performance.now() - s.t < 60 && Math.abs(s.angle) > 1e-3) this._spin = { axis: s.axis, angle: s.angle };
+    this._mode = null; this._lastStep = null;
+    this.dispatchEvent({ type: 'end' });
+  }
+  _wheel(e) {
+    e.preventDefault();
+    this._spin = null;
+    this.dispatchEvent({ type: 'start' });
+    this.zoomAt(Math.exp(e.deltaY * 0.0012 * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1)), e.clientX, e.clientY);
+    this.dispatchEvent({ type: 'end' });
+  }
+  stop() { this._spin = null; }
+  // inertia and auto-rotation; true when the view moved
+  update() {
+    let moved = false;
+    if (this._spin && !this._mode) {
+      this.turn(this._spin.axis, this._spin.angle);
+      this._spin.angle *= this.inertia;
+      if (Math.abs(this._spin.angle) < 2e-4) this._spin = null;
+      moved = true;
+    }
+    if (this.autoRotate && !this._mode) { this.turn(new THREE.Vector3(0, 0, 1), -2 * Math.PI / 3600 * this.autoRotateSpeed); moved = true; }
+    return moved;
+  }
+}
+const controls = new TrackControls(camera, canvas);
 
 // lights: one main light (directional or spot), an even fill, the studio reflections
 const key = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -134,7 +265,19 @@ const boardGroup = new THREE.Group();     // the assembled board
 const barrelGroup = new THREE.Group();    // plated barrels, shown assembled and exploded
 const explodeGroup = new THREE.Group();   // one sheet per physical layer
 explodeGroup.visible = false;
-scene.add(boardGroup, barrelGroup, explodeGroup);
+// The board turns over on this pivot (Bottom view): the camera, the lights and
+// the shadow stay where they are, so both sides are seen in the same light.
+const boardRoot = new THREE.Group();
+boardRoot.add(boardGroup, barrelGroup, explodeGroup);
+scene.add(boardRoot);
+let flipNow = 0, flipTo = 0; // 0: top side up, 1: turned over (about the board's Y axis, mirrored left-right as in 2D)
+function setFlip(v) {
+  flipNow = v;
+  boardRoot.rotation.y = v * Math.PI;
+  boardRoot.updateMatrixWorld(true);
+  U.pcbBoardRot.value.setFromMatrix4(boardRoot.matrixWorld);
+  requestRender();
+}
 
 // ---------------------------------------------------------------- state
 let board = null;     // the design on screen: data, geometry inputs, textures, stackup
@@ -143,6 +286,8 @@ let dirty = true;
 let explode = 0, explodeTarget = 0; // 0 assembled .. 1 fully apart
 const requestRender = () => { dirty = true; };
 controls.addEventListener('change', requestRender);
+// grabbing the view ends an animation where it is, with the board settled on a side
+controls.addEventListener('start', () => { if (tween) { tween = null; flipTo = Math.round(flipNow); setFlip(flipTo); updateViewButtons(); } });
 
 // ---------------------------------------------------------------- overlay / status
 function showOverlay(msg, isError, progress) {
@@ -311,6 +456,7 @@ const U = {
   pcbGridO: { value: new THREE.Vector2() }, pcbGridCell: { value: new THREE.Vector2(1, 1) }, pcbGridN: { value: new THREE.Vector2(1, 1) },
   pcbHoleCount: { value: 0 },
   pcbDim: { value: 1 }, pcbDecalGlow: { value: 0.45 },
+  pcbBoardRot: { value: new THREE.Matrix3() }, // the board's turn (Bottom view): board to scene directions
 };
 const GRID_MAX = 48;
 const TEXW = 2048; // width of the hole data textures
@@ -352,6 +498,7 @@ float pcbHoleAlpha() {
 
 const FACE_PARS = HOLE_PARS + /* glsl */`
 uniform sampler2D pcbMask, pcbDecal;
+uniform mat3 pcbBoardRot;
 uniform float pcbSide, pcbCuOn, pcbMaskOn, pcbSilkSide, pcbDecalOn, pcbDim, pcbDecalGlow;
 vec3 pcbGlow = vec3(0.0);
 uniform vec3 pcbMaskOnSub, pcbMaskOnCu, pcbFinish, pcbFr4, pcbSilk;
@@ -410,7 +557,7 @@ const FACE_NORMAL = /* glsl */`
   float hy = pcbHeight(pcbUv + vec2(0.0, pcbTexel.y)) - pcbHeight(pcbUv - vec2(0.0, pcbTexel.y));
   vec2 grad = vec2(hx / (2.0 * pcbTexel.x * pcbUvSize.x), hy / (2.0 * pcbTexel.y * pcbUvSize.y)) * pcbRelief;
   vec3 nObj = normalize(vec3(-grad, 1.0) * vec3(1.0, 1.0, pcbSide));
-  normal = normalize((viewMatrix * vec4(nObj, 0.0)).xyz);
+  normal = normalize((viewMatrix * vec4(pcbBoardRot * nObj, 0.0)).xyz);
 }
 `;
 
@@ -529,9 +676,9 @@ function applyLighting() {
   placeLights();
   requestRender();
 }
-// Direction of the main light: fixed to the board (az around the board's
-// normal, 0 = from the front edge), or relative to the view (az 0 = from the
-// viewer, el up the screen).
+// Direction of the main light: fixed in place (az around the vertical, 0 =
+// from the front; it stays put when the board is turned over), or relative to
+// the view (az 0 = from the viewer, el up the screen).
 const _v = new THREE.Vector3();
 function placeLights() {
   const L = settings.light, R = boardRadius();
@@ -884,9 +1031,10 @@ function layoutExplode() {
   const plated = barrelGroup.getObjectByName('plated');
   for (const m of [plated, bare]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
   // shadow catcher under whatever is lowest
-  let zMin = -T / 2;
-  if (exploded) for (const g of explodeGroup.children) zMin = Math.min(zMin, g.position.z - g.userData.layer.t);
-  ground.position.set(0, 0, zMin - Math.max(2, Math.max(board.Wmm, board.Hmm) * 0.06));
+  // under whatever is lowest, with the board either way up
+  let zExt = T / 2;
+  if (exploded) for (const g of explodeGroup.children) zExt = Math.max(zExt, Math.abs(g.position.z) + g.userData.layer.t);
+  ground.position.set(0, 0, -zExt - Math.max(2, Math.max(board.Wmm, board.Hmm) * 0.06));
   const size = Math.max(board.Wmm, board.Hmm);
   ground.scale.set(size * 4, size * 4, 1);
   $('labels').hidden = !exploded || e < 0.15;
@@ -915,7 +1063,7 @@ function placeLabels() {
   // left when the names would not fit on the right
   const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [sx * board.Wmm / 2, sy * board.Hmm / 2]);
   let right = corners[0], left = corners[0], rx = -Infinity, lx = Infinity;
-  for (const c of corners) { _p.set(c[0], c[1], 0).project(camera); if (_p.x > rx) { rx = _p.x; right = c; } if (_p.x < lx) { lx = _p.x; left = c; } }
+  for (const c of corners) { _p.set(c[0], c[1], 0).applyMatrix4(boardRoot.matrixWorld).project(camera); if (_p.x > rx) { rx = _p.x; right = c; } if (_p.x < lx) { lx = _p.x; left = c; } }
   const box = $('labels'), need = Math.max(0, ...explodeGroup.children.map(g => (g.userData.label && g.userData.label.offsetWidth) || 0)) + 16;
   const roomR = w - (rx + 1) / 2 * w, roomL = (lx + 1) / 2 * w;
   const onLeft = roomR < need && (roomL >= need || roomL > roomR);
@@ -926,7 +1074,7 @@ function placeLabels() {
   for (const g of explodeGroup.children) {
     const d = g.userData.label;
     if (!d) continue;
-    _p.set(best[0], best[1], g.position.z).project(camera);
+    _p.set(best[0], best[1], g.position.z).applyMatrix4(boardRoot.matrixWorld).project(camera);
     d.style.left = clampX((_p.x + 1) / 2 * w) + 'px';
     d.style.top = ((1 - _p.y) / 2 * h) + 'px';
     d.style.display = _p.z > 1 ? 'none' : '';
@@ -975,7 +1123,6 @@ function viewDir(name) {
   const at = (polar, az) => new THREE.Vector3(Math.sin(polar) * Math.sin(az), -Math.sin(polar) * Math.cos(az), Math.cos(polar));
   switch (name) {
     case 'top': return at(eps, 0);
-    case 'bottom': return at(Math.PI - eps, Math.PI); // seen from below with +Y up: mirrored left-right, as the 2D bottom view
     default: return at(THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(-28));
   }
 }
@@ -990,39 +1137,58 @@ function setOrthoFrustum() {
   orthoCam.updateProjectionMatrix();
 }
 let tween = null;
+const Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0), _m4 = new THREE.Matrix4();
+// camera orientation looking at the origin from `dir`
+const quatFrom = (dir, up) => new THREE.Quaternion().setFromRotationMatrix(_m4.lookAt(dir, new THREE.Vector3(), up));
+function setCamera(target, q, dist, zoom) {
+  controls.target.copy(target);
+  camera.quaternion.copy(q);
+  camera.up.set(0, 1, 0).applyQuaternion(q);
+  camera.position.set(0, 0, dist).applyQuaternion(q).add(target);
+  if (camera.isOrthographicCamera && zoom != null) { camera.zoom = zoom; camera.updateProjectionMatrix(); }
+  requestRender();
+}
+function updateViewButtons() {
+  $('v_top').classList.toggle('on', flipTo === 0);
+  $('v_bottom').classList.toggle('on', flipTo === 1);
+}
+// Top: straight down on the top side. Bottom: the board turned over, seen the
+// same way. Angled: the overview, whichever side is up.
 function goTo(name, instant) {
-  const d = fitDistance(name), to = viewDir(name).multiplyScalar(d);
+  const to = name === 'bottom' ? 1 : name === 'top' ? 0 : flipTo;
+  const d = fitDistance(name === 'angled' ? 'angled' : 'top');
   orthoHalf = d * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   setOrthoFrustum();
   controls.minDistance = boardRadius() * 0.01;
   controls.maxDistance = boardRadius() * 12;
   controls.minZoom = 0.08; controls.maxZoom = 400;
-  if (instant) { controls.target.set(0, 0, 0); camera.position.copy(to); if (camera.isOrthographicCamera) { camera.zoom = 1; camera.updateProjectionMatrix(); } controls.update(); requestRender(); return; }
-  tweenTo(new THREE.Vector3(), to, 1);
+  const q = name === 'angled' ? quatFrom(viewDir('angled'), Z) : quatFrom(Z, Y);
+  if (instant) { tween = null; controls.stop(); flipTo = to; setFlip(to); setCamera(new THREE.Vector3(), q, d, 1); updateViewButtons(); return; }
+  animateTo({ target: new THREE.Vector3(), q, dist: d, zoom: 1, flip: to });
 }
-// Move the camera to look at `toT` from the offset `to`, orbiting on the way; zoom1 for the orthographic camera.
-function tweenTo(toT, to, zoom1) {
-  const from = camera.position.clone().sub(controls.target), fromT = controls.target.clone();
-  // three's Spherical is Y-up; the scene is Z-up: (x, y, z) -> (x, z, -y)
-  const s0 = new THREE.Spherical().setFromVector3(new THREE.Vector3(from.x, from.z, -from.y));
-  const s1 = new THREE.Spherical().setFromVector3(new THREE.Vector3(to.x, to.z, -to.y));
-  // shortest way round in azimuth
-  let dth = s1.theta - s0.theta; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI;
-  tween = { t0: performance.now(), dur: 650, s0, s1, dth, fromT, toT: toT.clone(), zoom0: camera.zoom, zoom1 };
+// Animate the camera (target, orientation, distance, orthographic zoom) and
+// the board's side. Turning the board over pulls back first, turns it in the
+// middle and comes back in.
+function animateTo(to) {
+  controls.stop();
+  const turning = to.flip !== flipNow;
+  flipTo = to.flip; updateViewButtons();
+  tween = {
+    t0: performance.now(), dur: turning ? 1600 : 700, bulge: turning ? 0.85 : 0,
+    from: { target: controls.target.clone(), q: camera.quaternion.clone(), dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipNow }, to,
+  };
 }
+const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 function stepTween(now) {
   if (!tween) return;
-  const t = Math.min(1, (now - tween.t0) / tween.dur);
-  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-  const { s0, s1, dth, fromT } = tween;
-  const sp = new THREE.Spherical(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + dth * e);
-  const v = new THREE.Vector3().setFromSpherical(sp);
-  controls.target.lerpVectors(fromT, tween.toT, e);
-  camera.position.set(v.x, -v.z, v.y).add(controls.target);
-  camera.lookAt(controls.target);
-  if (camera.isOrthographicCamera) { camera.zoom = tween.zoom0 + (tween.zoom1 - tween.zoom0) * e; camera.updateProjectionMatrix(); }
-  requestRender();
-  if (t >= 1) { tween = null; controls.update(); }
+  const { from, to, bulge } = tween, t = Math.min(1, (now - tween.t0) / tween.dur), e = ease(t);
+  const out = 1 + bulge * Math.sin(Math.PI * t); // pulled back in the middle
+  const fe = ease(THREE.MathUtils.clamp((t - 0.2) / 0.6, 0, 1)); // the board turns in the middle part
+  setFlip(from.flip + (to.flip - from.flip) * fe);
+  const q = new THREE.Quaternion().slerpQuaternions(from.q, to.q, e);
+  setCamera(new THREE.Vector3().lerpVectors(from.target, to.target, e), q, (from.dist + (to.dist - from.dist) * e) * out,
+    camera.isOrthographicCamera ? (from.zoom + ((to.zoom ?? from.zoom) - from.zoom) * e) / out : null);
+  if (t >= 1) tween = null;
 }
 // Swap cameras keeping what is on screen: the same direction, and the same
 // visible height at the target.
@@ -1045,10 +1211,10 @@ function setProjection(p) {
     perspCam.position.copy(dir).multiplyScalar(half / tanH).add(t);
   }
   next.quaternion.copy(camera.quaternion);
+  next.up.copy(camera.up);
   next.updateProjectionMatrix();
   camera = next;
   controls.object = camera;
-  controls.update();
   requestRender();
 }
 
@@ -1267,18 +1433,20 @@ function renderDrawingsPanel(draw) {
     box.appendChild(row);
   }
 }
-// Frame a model-unit box on the given side of the board, turning over if needed.
+// Frame a model-unit box on the given side of the board, turning the board
+// over if that side is down.
 function focus(bb, side) {
   if (!board || !bb || !bb.every(Number.isFinite)) return;
-  const k = board.k, T = stackTotal();
-  const to = new THREE.Vector3(((bb[0] + bb[2]) / 2 - board.cx) * k, ((bb[1] + bb[3]) / 2 - board.cy) * k, side === 'bottom' ? -T / 2 : T / 2);
+  const k = board.k, T = stackTotal(), to = side === 'bottom' ? 1 : side === 'top' ? 0 : flipTo;
+  const local = new THREE.Vector3(((bb[0] + bb[2]) / 2 - board.cx) * k, ((bb[1] + bb[3]) / 2 - board.cy) * k, (side || (to ? 'bottom' : 'top')) === 'bottom' ? -T / 2 : T / 2);
+  const target = local.applyMatrix4(new THREE.Matrix4().makeRotationY(to * Math.PI));
   const half = Math.max((bb[2] - bb[0]) * k, (bb[3] - bb[1]) * k, 3) / 2 * 1.6;
-  const dir = camera.position.clone().sub(controls.target).normalize();
-  if (side && (dir.z > 0) !== (side === 'top')) dir.z = -dir.z;
-  if (Math.abs(dir.z) < 0.35) { dir.z = (dir.z < 0 ? -1 : 1) * 0.35; dir.normalize(); }
+  // keep the way the view is turned if it looks down on the board, else look straight down
+  const look = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const q = look.z < -0.3 ? camera.quaternion.clone() : quatFrom(Z, Y);
   const tanH = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   const dist = camera.isPerspectiveCamera ? half / tanH * (aspect() < 1 ? 1 / aspect() : 1) : camera.position.distanceTo(controls.target);
-  tweenTo(to, dir.multiplyScalar(dist), camera.isOrthographicCamera ? orthoHalf / half : camera.zoom);
+  animateTo({ target, q, dist, zoom: camera.isOrthographicCamera ? orthoHalf / half : camera.zoom, flip: to });
 }
 // A click on the board (not a drag) selects in CAMView, as a click in 2D does.
 const raycaster = new THREE.Raycaster(), _ndc = new THREE.Vector2();
@@ -1500,13 +1668,14 @@ export function designChanged() {
 window.CAMView3DView = {
   ready: () => !building && !!board,
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
-  look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); controls.update(); requestRender(); },
+  look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
+  flip: () => flipNow, controls, tweening: () => !!tween,
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   goTo, settings, applyLook, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   pickAt, focus, applyLayers, decalOn: () => board && [faces.top.u.pcbDecalOn.value, faces.bottom.u.pcbDecalOn.value],
   sideOn: s => board && sideOn(s), drawings: () => board && drawingLayers().filter(l => l.vis).map(l => [l.name, drawingSide(l)]),
-  project: (x, y, side) => { const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, (side === 'bottom' ? -1 : 1) * stackTotal() / 2).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
+  project: (x, y, side) => { const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, (side === 'bottom' ? -1 : 1) * stackTotal() / 2).applyMatrix4(boardRoot.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
   setFab: fab => { $('selFab').value = fab; $('selFab').dispatchEvent(new Event('change')); },
   layers: () => board && board.layers && board.layers.map(l => ({ kind: l.kind, name: l.name, t: l.t, z: l.z, hasSheet: !!(l.sheet || l.slab) })),
 };
