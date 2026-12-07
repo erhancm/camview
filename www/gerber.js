@@ -431,7 +431,7 @@
           (ap.params || []).forEach((v, i) => { vars[i + 1] = v; });
           for (const prim of macro.prims) {
             const a = prim.args.map(v => evalExpr(v, vars));
-            let exposure = prim.code === 6 ? true : a[0] !== 0;
+            const exposure = prim.code === 6 || prim.code === 7 ? true : a[0] !== 0;
             let shapes = [];
             switch (prim.code) {
               case 1: { // circle: exposure, diameter, cx, cy, rotation
@@ -490,30 +490,32 @@
                 }
                 break;
               }
-              case 7: { // thermal: exposure, cx, cy, outer, inner, gap, rotation
-                const cx = a[1] || 0, cy = a[2] || 0, outer = a[3], inner = a[4] || 0, rot = a[5] || 0;
-                if (outer > 0) {
-                  if (inner > 0 && inner < outer) {
-                    // Approximate the four thermal spokes as a plain ring. The
-                    // gap is small; the ring is still recognisably a thermal.
-                    const ring = ringPts(px + cx * k, py + cy * k, outer * k / 2, inner * k / 2, 64);
-                    shapes.push({ t: 'poly', pts: ring.pts, holes: ring.holes, w: 0, closed: true, fill: true });
-                  } else {
-                    shapes.push({ t: 'circ', cx: px + cx * k, cy: py + cy * k, r: outer * k / 2, w: 0, fill: true });
-                  }
+              case 7: { // thermal (no exposure parameter): cx, cy, outer, inner, gap, rotation
+                const cx = a[0] || 0, cy = a[1] || 0, ro = (a[2] || 0) / 2, ri = Math.max(0, (a[3] || 0) / 2), h = Math.max(0, (a[4] || 0) / 2), rot = a[5] || 0;
+                if (!(ro > 0) || ri >= ro) break;
+                // the ring less a cross of width gap: four pieces, one per quadrant
+                if (h * Math.SQRT2 >= ro) break;
+                const ao = Math.asin(h / ro), seg = 16;
+                for (let q = 0; q < 4; q++) {
+                  const loc = [];
+                  for (let i2 = 0; i2 <= seg; i2++) { const t = ao + (Math.PI / 2 - 2 * ao) * i2 / seg; loc.push(ro * Math.cos(t), ro * Math.sin(t)); }
+                  if (ri > h * Math.SQRT2) {
+                    const ai = Math.asin(h / ri);
+                    for (let i2 = seg; i2 >= 0; i2--) { const t = ai + (Math.PI / 2 - 2 * ai) * i2 / seg; loc.push(ri * Math.cos(t), ri * Math.sin(t)); }
+                  } else loc.push(h, h);
+                  const pts = rotatePts(rotatePts(loc, q * 90).map((v, i2) => (i2 % 2 ? cy : cx) + v), rot);
+                  shapes.push({ t: 'poly', pts: pts.map((v, i2) => i2 % 2 ? py + v * k : px + v * k), w: 0, closed: true, fill: true });
                 }
-                if (rot) { /* ring is rotation-invariant; spokes are not modelled */ }
                 break;
               }
               default:
                 if (!macroWarned) { warn('Aperture macro primitive ' + prim.code + ' is not supported; skipped.'); macroWarned = true; }
                 continue;
             }
-            if (!exposure) {
-              if (!macroWarned) { warn('Clear (exposure 0) aperture-macro primitives are approximated; they are not cut out.'); macroWarned = true; }
-              continue;
-            }
-            for (const sh of shapes) out.push(sh);
+            // Exposure off erases what the macro drew before it. Drawn with the
+            // flash's opposite polarity, in order; exact unless the flash lands
+            // on other copper inside its cleared parts.
+            for (const sh of shapes) { if (!exposure) sh.off = true; out.push(sh); }
           }
           return out;
         }
@@ -528,7 +530,7 @@
         case 'P': return apValue(ap, 0) * k;
         default: {
           if (!nonRoundWarn) { warn('Non-circular aperture used for a draw; round stroke width is approximate.'); nonRoundWarn = true; }
-          const shapes = flashItems(ap, 0, 0);
+          const shapes = flashItems(ap, 0, 0).filter(sh => !sh.off);
           const bb = unionBB(shapes.map(bboxOf));
           return bb ? Math.min(bb[2] - bb[0], bb[3] - bb[1]) : 0;
         }
@@ -536,7 +538,8 @@
     }
     function emit(it) {
       it.bb = bboxOf(it);
-      const neg = region ? (regionNeg || polarity === 'clear') : polarity === 'clear';
+      let neg = region ? (regionNeg || polarity === 'clear') : polarity === 'clear';
+      if (it.off) { neg = !neg; delete it.off; }
       if (neg) it.neg = true;
       if (obj.N) it.net = obj.N;
       items.push(it);
@@ -1216,16 +1219,36 @@
     const y0 = cuBB[1] - px, nRows = Math.ceil((cuBB[3] - cuBB[1]) / px) + 2;
 
     // 1. scan-convert each layer, in paint order
-    const layerRows = {};
+    const layerRows = {}, pourOwn = new Map();
     for (const L of copper) {
       const rows = new Array(nRows);
       for (let j = 0; j < nRows; j++) rows[j] = [];
       const piece = new Array(nRows), touched = [];
       const put = (j, lo, hi) => { if (hi <= lo) return; const a = piece[j]; if (a) a.push(lo, hi); else { piece[j] = [lo, hi]; touched.push(j); } };
+      // Large pours also keep their own copper (less the clears after them), to
+      // tell which islands are theirs: not copper drawn back into a clearance.
+      const pours = [], clears = (byL[L] || []).some(it => it.neg);
       for (const it of byL[L] || []) {
         scanItem(it, y0, px, 0, nRows - 1, put);
-        for (const j of touched) { paintRow(rows[j], mergeRuns(piece[j]), !!it.neg); piece[j] = undefined; }
+        const own = clears && !it.neg && it.fill && it.closed !== false && (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]) > 4 ? { it, rows: new Map() } : null;
+        const hit = it.neg ? pours.filter(q => q.it.bb[0] < it.bb[2] && q.it.bb[2] > it.bb[0] && q.it.bb[1] < it.bb[3] && q.it.bb[3] > it.bb[1]) : [];
+        for (const j of touched) {
+          const S = mergeRuns(piece[j]);
+          paintRow(rows[j], S, !!it.neg);
+          if (own) own.rows.set(j, S.slice());
+          for (const q of hit) { const R = q.rows.get(j); if (R) paintRow(R, S, true); }
+          piece[j] = undefined;
+        }
         touched.length = 0;
+        if (own) { pours.push(own); pourOwn.set(it, own.rows); }
+      }
+      // Slivers under half a scanline (where clears meet at a point) are no
+      // copper: dropped, so they do not become nets of their own.
+      for (let j = 0; j < nRows; j++) {
+        const R = rows[j];
+        let m = 0;
+        for (let k = 0; k < R.length; k += 2) if (R[k + 1] - R[k] >= px / 2) { R[m++] = R[k]; R[m++] = R[k + 1]; }
+        R.length = m;
       }
       layerRows[L] = rows;
     }
@@ -1241,14 +1264,18 @@
     for (let i = 0; i < parent.length; i++) parent[i] = i;
     const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
     const union = (a, b) => { a = find(a); b = find(b); if (a !== b) { if (a < b) parent[b] = a; else parent[a] = b; } };
+    // Runs on neighbouring rows touch when they overlap, or nearly do: a thin
+    // diagonal strand steps sideways by more than its run length. Within px / 2
+    // the copper is under 0.56 px apart, far below any clearance.
+    const t = px / 2;
     for (const L of copper) {
       const rows = layerRows[L], b = base[L];
       for (let j = 0; j + 1 < nRows; j++) {
         const A = rows[j], B = rows[j + 1];
-        let p = 0, q = 0;
-        while (p < A.length && q < B.length) {
-          if (A[p] < B[q + 1] && B[q] < A[p + 1]) union(b[j] + (p >> 1), b[j + 1] + (q >> 1));
-          if (A[p + 1] < B[q + 1]) p += 2; else q += 2;
+        let qs = 0;
+        for (let p = 0; p < A.length; p += 2) {
+          while (qs < B.length && B[qs + 1] + t <= A[p]) qs += 2;
+          for (let q = qs; q < B.length && B[q] < A[p + 1] + t; q += 2) union(b[j] + (p >> 1), b[j + 1] + (q >> 1));
         }
       }
     }
@@ -1273,29 +1300,74 @@
       }
       return out;
     };
+    // The islands of one pour as rectangles [x0, y0, x1, y1, ...] per root, from
+    // the runs: each covers its runs within px / 4 in x and reaches px past its
+    // end rows, so it covers the island without reaching across a clearance.
+    const islandMasks = (it, L, roots) => {
+      const rows = layerRows[L], b = base[L], bb = it.bb, d = px / 4, out = new Map(), prev = new Map();
+      for (const r of roots) { out.set(r, []); prev.set(r, []); }
+      const close = (r, q) => out.get(r).push(Math.max(q.lx0, bb[0]) - px / 2, y0 + (q.j0 + 0.5) * px - px, Math.min(q.hx1, bb[2]) + px / 2, y0 + (q.j1 + 0.5) * px + px);
+      const a = Math.max(0, Math.ceil((bb[1] - y0) / px - 0.5)), z = Math.min(nRows - 1, Math.floor((bb[3] - y0) / px - 0.5));
+      for (let j = a; j <= z + 1; j++) {
+        const cur = new Map(), R = j <= z ? rows[j] : [];
+        for (let k = 0; k < R.length; k += 2) {
+          const x0 = R[k], x1 = R[k + 1];
+          if (x1 < bb[0] || x0 > bb[2]) continue;
+          const r = find(b[j] + (k >> 1));
+          if (!roots.has(r)) continue;
+          const P = prev.get(r);
+          let q = null;
+          for (const o of P) if (!o.used && Math.max(o.hx0, x0) - Math.min(o.lx0, x0) <= d && Math.max(o.hx1, x1) - Math.min(o.lx1, x1) <= d) { q = o; break; }
+          if (q) { q.used = true; q.lx0 = Math.min(q.lx0, x0); q.hx0 = Math.max(q.hx0, x0); q.lx1 = Math.min(q.lx1, x1); q.hx1 = Math.max(q.hx1, x1); q.j1 = j; }
+          else q = { lx0: x0, hx0: x0, lx1: x1, hx1: x1, j0: j, j1: j };
+          (cur.get(r) || cur.set(r, []).get(r)).push(q);
+        }
+        for (const [r, P] of prev) { for (const o of P) if (!o.used) close(r, o); const C = cur.get(r) || []; for (const o of C) o.used = false; prev.set(r, C); }
+      }
+      return out;
+    };
     // 3. plated holes join every layer whose copper touches the barrel
     holes.forEach((h, i) => { for (const L of copper) for (const r of runsUnder(h, L, px, false)) union(total + i, r); });
-    // 4. each object takes the island it lies in
-    const owner = new Map();
+    // 4. each object takes the island it lies in. A pour that clear objects cut
+    // into several islands (a split plane) gets them all, each with a mask.
+    const owner = new Map(), split = [];
     for (const L of copper) for (const it of byL[L] || []) {
       if (it.neg) continue;
+      const own = pourOwn.get(it);
+      if (own) {
+        // the islands this pour's own copper lies in
+        const rows = layerRows[L], b = base[L], roots = new Set();
+        for (const [j, S] of own) {
+          const R = rows[j];
+          for (let s = 0; s < S.length; s += 2) for (let k = runAt(R, S[s]); k < R.length && R[k] < S[s + 1]; k += 2) if (R[k + 1] > S[s]) roots.add(find(b[j] + (k >> 1)));
+        }
+        if (roots.size > 1) split.push([it, L, roots]);
+        else if (roots.size) owner.set(it, [...roots][0]);
+        continue;
+      }
       // a zero-width draw covers no copper of its own: take what it lies on
       let r = runsUnder(it, L, 0, true);
       if (!r.length && !(it.w > 0) && !it.fill) r = runsUnder(it, L, px, true);
       if (r.length) owner.set(it, find(r[0]));
     }
     holes.forEach((h, i) => { const root = find(total + i); if (root < total) owner.set(h, root); });
+    const islands = split.map(([it, L, roots]) => [it, islandMasks(it, L, roots)]);
     // 5. name them, the largest first
     const count = new Map();
     for (const root of owner.values()) count.set(root, (count.get(root) || 0) + 1);
+    for (const [, masks] of islands) for (const root of masks.keys()) count.set(root, (count.get(root) || 0) + 1);
     const names = new Map();
     [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a - b).forEach((root, k) => names.set(root, 'Net ' + (k + 1)));
     const nets = model.nets;
-    for (const [it, root] of owner) {
-      const name = names.get(root);
-      it.net = name;
-      const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
-      n.bb = unionBB([n.bb, it.bb]);
+    const addNet = (name, bb) => { const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true }); n.bb = unionBB([n.bb, bb]); };
+    for (const [it, root] of owner) { it.net = names.get(root); addNet(it.net, it.bb); }
+    for (const [it, masks] of islands) {
+      it.islands = [...masks].map(([root, rects]) => {
+        const bb = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let k = 0; k < rects.length; k += 4) { bb[0] = Math.min(bb[0], rects[k]); bb[1] = Math.min(bb[1], rects[k + 1]); bb[2] = Math.max(bb[2], rects[k + 2]); bb[3] = Math.max(bb[3], rects[k + 3]); }
+        addNet(names.get(root), bb);
+        return { net: names.get(root), bb, rects: Float64Array.from(rects) };
+      });
     }
     model.derivedNets = names.size;
     return { nets: names.size, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };

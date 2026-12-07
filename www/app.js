@@ -1201,7 +1201,7 @@ function drawModel(model, opacity) {
     // layer, erase with destination-out, then composite the result.
     if (list.some(it => it.neg)) for (const lit of hi && l.num !== 'DRILL' ? [false, true] : [false]) {
       // second pass: the lit net's copper with the clears after it, drawn bright over the dimmed layer
-      if (lit && !list.some(it => !it.neg && it.net && state.hiNets.has(it.net))) break;
+      if (lit && !list.some(it => !it.neg && isLit(it))) break;
       if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
       ctx = gctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
@@ -1210,11 +1210,16 @@ function drawModel(model, opacity) {
         const b = it.bb;
         if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
         if (it.t === 'text') continue;
-        if (lit && !it.neg && !(it.net && state.hiNets.has(it.net))) continue;
+        if (lit && !it.neg && !isLit(it)) continue;
         const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
         if (!c0) continue;
         ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
         drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
+      }
+      if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)
+        const p = new Path2D();
+        for (const q of unlitIslands(list)) p.rect(q.bb[0], q.bb[1], q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]);
+        ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
       }
       ctx.globalCompositeOperation = 'source-over';
       ctx = targetCtx;
@@ -1313,8 +1318,8 @@ function glBright(model, g) {
     if (num === 'DRILL') continue;
     // clear-polarity layers keep their clears, in order, so the lit copper is cut like the layer
     const lpc = g.t.layers[num] && g.t.layers[num].lpc;
-    const list = model.byLayer[num].filter(it => (it.net && state.hiNets.has(it.net)) || (lpc && it.neg));
-    if (list.some(it => !it.neg)) layers[num] = list;
+    const list = model.byLayer[num].filter(it => isLit(it) || (lpc && it.neg));
+    if (list.some(it => !it.neg)) layers[num] = list.concat(unlitIslands(list));
   }
   const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra });
   return (g.bright = { key, t, h: glr.upload(t) });
@@ -1491,7 +1496,7 @@ function draw() {
     for (const it of p.items) if (it.t !== 'text' && itemColor(it)) ctx.stroke(itemPath(it));
     if (p.bb) { ctx.setLineDash([4 * minW, 3 * minW]); ctx.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); ctx.setLineDash([]); }
   }
-  if (activeVisible() && state.selItem && state.selItem.t !== 'text' && !state.selItem.net) { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
+  if (activeVisible() && state.selItem && state.selItem.t !== 'text' && !state.selNet) { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
   // measurement overlay
   if (state.measure) drawMeasureOverlay();
 }
@@ -1588,6 +1593,32 @@ function nearItems(M, x, y, t, order) {
   return out.map(i => [G.all[i], pos[G.lay[i]]]);
 }
 
+// A pour that clear objects cut into islands of different nets (a split
+// plane, from Gerber.deriveNets) has islands instead of one net.
+function islandNet(it, x, y) {
+  let best = null, bd = Infinity;
+  for (const isl of it.islands) {
+    const R = isl.rects;
+    for (let k = 0; k < R.length; k += 4) {
+      const d = Math.max(R[k] - x, x - R[k + 2], R[k + 1] - y, y - R[k + 3]);
+      if (d < bd) { bd = d; best = isl.net; if (d <= 0) return best; }
+    }
+  }
+  return best;
+}
+const itemNet = (it, x, y) => it.net || (it.islands ? islandNet(it, x, y) : undefined);
+const isLit = it => it.net ? state.hiNets.has(it.net) : !!(it.islands && it.islands.some(i => state.hiNets.has(i.net)));
+// The unlit islands of the lit split pours in list, as clear rectangles: drawn
+// after the pour, they leave only its lit islands.
+function unlitIslands(list) {
+  const out = [];
+  for (const it of list) if (it.islands && isLit(it)) for (const isl of it.islands) {
+    if (state.hiNets.has(isl.net)) continue;
+    const R = isl.rects;
+    for (let k = 0; k < R.length; k += 4) out.push({ t: 'poly', L: it.L, pts: [R[k], R[k + 1], R[k + 2], R[k + 1], R[k + 2], R[k + 3], R[k], R[k + 3]], w: 0, closed: true, fill: true, neg: true, cls: it.cls, ot: it.ot, bb: [R[k], R[k + 1], R[k + 2], R[k + 3]] });
+  }
+  return out;
+}
 const RANK = { via: 0, pad: 1, drill: 1, trace: 2, copper: 3, outline: 4, line: 5, board: 6, pour: 7, pourout: 8, void: 8 };
 // x, y are in active-layout units; the tested design may use other units
 function hitTest(x, y, id = activeVariant) {
@@ -1613,7 +1644,7 @@ function hitTest(x, y, id = activeVariant) {
     }
     if (bp) return { part: bp };
   }
-  return best ? { item: best } : null;
+  return best ? { item: best, net: itemNet(best, x, y) } : null;
 }
 
 // ---------- measurement geometry ----------
@@ -3297,7 +3328,7 @@ function showPart(ref) {
   setInfo(rowsHtml(rows) + pins + '</table>');
 }
 
-function showItem(it) {
+function showItem(it, net = it.net) {
   const rows = [];
   const len = pts => { let s = 0; for (let k = 0; k + 3 < pts.length; k += 2) s += Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]); return s; };
   switch (it.cls) {
@@ -3305,18 +3336,18 @@ function showItem(it) {
       if (it.part) rows.push(['Part', partLink(it.part) + ' ' + esc(D.parts[it.part].ptype)]);
       if (it.pin) rows.push(['Pin', `<b>${esc(it.pin)}</b>`]);
       if (it.via) rows.push(['Via', esc(it.via)]);
-      rows.push(['Net', netLink(it.net)]);
+      rows.push(['Net', netLink(net)]);
       if (it.cls === 'pad') rows.push(['Pad', `${esc(it.shape)} ${fmt(it.size)} ${D.unit}`]);
       if (it.drill) rows.push(['Drill', fmt(it.drill) + ' ' + D.unit + (it.plated === false ? ' (non-plated)' : '')]);
       if (it.cls === 'pad') rows.push(['Position', `${fmt(it.wx)}, ${fmt(it.wy)}`]);
       if (SCH && it.part) { const sn = XREF.schPin[it.part + '.' + it.pin]; rows.push(['Schematic net', sn ? esc(sn) : '—']); }
       break;
     case 'via':
-      rows.push(['Via', esc(it.via)], ['Net', netLink(it.net)], ['Pad size', fmt(it.size) + ' ' + D.unit], ['Drill', fmt(it.drill) + ' ' + D.unit], ['Position', `${fmt(it.cx)}, ${fmt(it.cy)}`]);
+      rows.push(['Via', esc(it.via)], ['Net', netLink(net)], ['Pad size', fmt(it.size) + ' ' + D.unit], ['Drill', fmt(it.drill) + ' ' + D.unit], ['Position', `${fmt(it.cx)}, ${fmt(it.cy)}`]);
       break;
     case 'trace': {
       const p = it.pts;
-      rows.push(['Trace', ''], ['Net', netLink(it.net)]);
+      rows.push(['Trace', ''], ['Net', netLink(net)]);
       rows.push(['Width', fmt(it.w) + ' ' + D.unit]);
       rows.push(['Segment length', fmt(len(p)) + ' ' + D.unit], ['From', `${fmt(p[0])}, ${fmt(p[1])}`], ['To', `${fmt(p[p.length - 2])}, ${fmt(p[p.length - 1])}`]);
       if (it.conn) rows.push(['Connection', `${esc(it.conn.a)} → ${esc(it.conn.b)}`]);
@@ -3328,13 +3359,13 @@ function showItem(it) {
       rows.push(['Restrictions', esc(it.restr || '—')], ['Applies to', it.kLvl ? esc(layerName(it.kLvl)) : 'All layers']);
       break;
     case 'pourout': case 'pour': case 'void':
-      rows.push(['Pour', esc(it.name)], ['Net', netLink(it.net)]);
+      rows.push(['Pour', esc(it.name)], ['Net', netLink(net)]);
       break;
     default:
       rows.push(['Item', esc(it.cls)]);
       if (it.name) rows.push(['Name', esc(it.name)]);
       if (it.part) rows.push(['Part', partLink(it.part)]);
-      if (it.net) rows.push(['Net', netLink(it.net)]);
+      if (net) rows.push(['Net', netLink(net)]);
       if (it.w) rows.push(['Line width', fmt(it.w) + ' ' + D.unit]);
   }
   rows.push(['Layer', esc(layerName(it.L))]);
@@ -3769,9 +3800,10 @@ function selectHit(h, add) {
   if (h.part) return selectPart(h.part.ref);
   const it = h.item;
   if (!add) state.hiNets.clear();
-  state.selItem = it; state.selPart = it.part || null;
-  if (it.net) state.hiNets.add(it.net);
-  showItem(it);
+  const net = h.net || it.net;
+  state.selItem = it; state.selNet = net; state.selPart = it.part || null;
+  if (net) state.hiNets.add(net);
+  showItem(it, net);
   requestDraw();
 }
 cv.addEventListener('mousemove', e => {
@@ -3787,7 +3819,7 @@ cv.addEventListener('mousemove', e => {
 });
 cv.addEventListener('dblclick', e => {
   if (!D || state.measure) return;
-  if (state.selItem && state.selItem.net) zoomTo(D.nets[state.selItem.net].bb, 5);
+  if (state.selItem && state.selNet && D.nets[state.selNet]) zoomTo(D.nets[state.selNet].bb, 5);
   else if (state.selPart) zoomTo(D.parts[state.selPart].bb, 12);
 });
 cv.addEventListener('wheel', e => {
@@ -3967,7 +3999,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261207n';
+const BOARD3D_VERSION = '20261207q';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -4011,9 +4043,10 @@ window.CAMView3D = {
       const h = hitLayer3d(p.x, p.y, p.L, p.tol);
       if (!h) return false;
       if (!p.add) state.hiNets.clear();
-      state.selItem = h; state.selPart = null;
-      if (h.net) state.hiNets.add(h.net);
-      showItem(h); requestDraw();
+      const net = itemNet(h, p.x, p.y);
+      state.selItem = h; state.selNet = net; state.selPart = null;
+      if (net) state.hiNets.add(net);
+      showItem(h, net); requestDraw();
       return true;
     }
     selectHit(hitTest3d(p.x, p.y, p.side, p.tol), p.add);
@@ -4022,7 +4055,7 @@ window.CAMView3D = {
   focusSelection() {
     if (activeVariant !== 'primary') return;
     const M = variants.primary.model, it = state.selItem;
-    if (it && it.net && M.nets[it.net]) { const l = M.layers[it.L]; zoomTo(M.nets[it.net].bb, 5, l && (l.side === 'top' || l.side === 'bottom') ? l.side : undefined); }
+    if (it && state.selNet && M.nets[state.selNet]) { const l = M.layers[it.L]; zoomTo(M.nets[state.selNet].bb, 5, l && (l.side === 'top' || l.side === 'bottom') ? l.side : undefined); }
     else if (state.selPart && M.parts[state.selPart]) { const p = M.parts[state.selPart]; zoomTo(p.bb, 12, p.mir ? 'bottom' : 'top'); }
   },
 };
@@ -4049,7 +4082,7 @@ function hitTest3d(x, y, side, tol) {
     }
     if (bp) return { part: bp };
   }
-  return best ? { item: best } : null;
+  return best ? { item: best, net: itemNet(best, x, y) } : null;
 }
 function hitLayer3d(x, y, L, tol) {
   const M = variants.primary.model, l = M.layers[L];

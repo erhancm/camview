@@ -2147,7 +2147,7 @@ function paintSelection(c, side, sel) {
 }
 // The selected object gets a cyan outline of its own only when nothing else
 // shows it: an item on a highlighted net is shown by the net.
-const ownOutline = sel => !!(sel && sel.item && sel.item.t !== 'text' && !(sel.item.net && sel.nets.has(sel.item.net)));
+const ownOutline = sel => !!(sel && sel.item && sel.item.t !== 'text' && !litBy(sel.item, sel.nets));
 function paintDecal() {
   if (!board || !board.decal) return;
   const src = source(), sel = src && src.selection ? src.selection() : null, info = board.decalInfo;
@@ -2173,8 +2173,10 @@ function paintDecal() {
 // clear polarity the clears after each object are applied too (in a scratch
 // canvas, so they do not erase what c already holds). True when it drew.
 let litCanvas = null;
+// lit by the selected nets: its net, or one of its islands (a split pour)
+const litBy = (it, nets) => it.t !== 'text' && (it.net ? nets.has(it.net) : !!(it.islands && it.islands.some(i => nets.has(i.net))));
 function drawNetItems(c, all, nets, lw) {
-  const lit = it => it.net && nets.has(it.net) && it.t !== 'text';
+  const lit = it => litBy(it, nets);
   if (!all.some(lit)) return false;
   if (!all.some(it => it.neg)) { for (const it of all) if (lit(it)) drawItem(c, it, lw); return true; }
   const t = litCanvas || (litCanvas = document.createElement('canvas'));
@@ -2188,6 +2190,15 @@ function drawNetItems(c, all, nets, lw) {
     tc.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
     drawItem(tc, it, lw);
   }
+  // a lit split pour: its other islands erased again
+  tc.globalCompositeOperation = 'destination-out';
+  const cut = new Path2D(); // one path: separate fills leave seams between the rectangles
+  for (const it of all) if (it.islands && lit(it)) for (const isl of it.islands) {
+    if (nets.has(isl.net)) continue;
+    const R = isl.rects;
+    for (let k = 0; k < R.length; k += 4) cut.rect(R[k], R[k + 1], R[k + 2] - R[k], R[k + 3] - R[k + 1]);
+  }
+  tc.fill(cut);
   tc.globalCompositeOperation = 'source-over';
   c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(t, 0, 0); c.restore();
   return true;
@@ -2199,7 +2210,7 @@ function paintSheets(sel) {
     const u = g.userData.sheetU, L = g.userData.layer.L;
     if (!u) continue;
     const items = M.byLayer[L] || [];
-    const nets = sel && sel.nets.size ? items.filter(it => it.net && sel.nets.has(it.net) && it.t !== 'text') : [];
+    const nets = sel && sel.nets.size ? items.filter(it => litBy(it, sel.nets)) : [];
     const item = ownOutline(sel) && String(sel.item.L) === String(L) ? sel.item : null;
     if (!nets.length && !item) { u.pcbSelOn.value = 0; continue; }
     let d = board.sheetSel[L];
