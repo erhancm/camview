@@ -1486,10 +1486,13 @@ function paintSelection(c, side, sel) {
     if (p.bb) { c.setLineDash([lw * 4, lw * 3]); c.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); c.setLineDash([]); }
     any = true;
   }
-  // the selected object, in cyan
-  if (sel.item && sel.item.t !== 'text' && onSide(sel.item)) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(sel.item)); any = true; }
+  // the selected object, in cyan, unless its net is already lit
+  if (ownOutline(sel) && onSide(sel.item)) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(sel.item)); any = true; }
   return any;
 }
+// The selected object gets a cyan outline of its own only when nothing else
+// shows it: an item on a highlighted net is shown by the net.
+const ownOutline = sel => !!(sel && sel.item && sel.item.t !== 'text' && !(sel.item.net && sel.nets.has(sel.item.net)));
 function paintDecal() {
   if (!board || !board.decal) return;
   const src = source(), sel = src && src.selection ? src.selection() : null, info = board.decalInfo;
@@ -1509,8 +1512,8 @@ function paintDecal() {
   if (platedMaterial.userData.base) platedMaterial.color.copy(platedMaterial.userData.base).multiplyScalar(dim ? 0.3 : 1);
   requestRender();
 }
-// The highlighted nets on each copper sheet of the exploded stack, and the
-// selected object in cyan on its own sheet.
+// The highlighted nets on each copper sheet of the exploded stack, and a
+// selected object outside them in cyan on its own sheet.
 function paintSheets(sel) {
   const M = board.snap.model, info = board.decalInfo, lw = Math.max(2.5 / info.s, 0.05 / board.k);
   board.sheetSel = board.sheetSel || {};
@@ -1519,7 +1522,7 @@ function paintSheets(sel) {
     if (!u) continue;
     const items = M.byLayer[L] || [];
     const nets = sel && sel.nets.size ? items.filter(it => it.net && sel.nets.has(it.net) && it.t !== 'text') : [];
-    const item = sel && sel.item && String(sel.item.L) === String(L) && sel.item.t !== 'text' ? sel.item : null;
+    const item = ownOutline(sel) && String(sel.item.L) === String(L) ? sel.item : null;
     if (!nets.length && !item) { u.pcbSelOn.value = 0; continue; }
     let d = board.sheetSel[L];
     if (!d) {
