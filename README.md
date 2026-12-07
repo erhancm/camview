@@ -153,10 +153,10 @@ settings in your browser.
 
 | | |
 |---|---|
-| **Gerber** | Output from KiCad, Eagle, Altium/Protel, gEDA, P-CAD, CAM350 and others. Classic RS-274X as well as X2 and X3 with their extra metadata. A loose folder, a selection of files or a `.zip` all work. |
+| **Gerber** | Output from KiCad, Eagle, Altium/Protel, gEDA, P-CAD, CAM350 and others. Classic RS-274X as well as X2 and X3 with their extra metadata. A loose folder, a selection of files or an archive (`.zip`, `.7z`, `.rar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` and others, password-protected ones included) all work. |
 | **Drill files** | Excellon, including slots and routed holes. |
 | **Gerber job files** | `.gbrjob`, used to tell the layers apart. |
-| **ODB++** | As an archive (`.tgz`, `.zip`) or an unpacked folder. |
+| **ODB++** | As an archive (`.tgz`, `.zip`, `.7z`, `.rar`, ...) or an unpacked folder. |
 | **PADS Layout ASCII** | The plain-text `.asc` export of a PADS Layout design. Add the matching netlist `.asc` from the schematic and CAMView cross-checks the two. |
 
 If a file uses something CAMView can't draw correctly yet, it tells you

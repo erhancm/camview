@@ -9,9 +9,9 @@
 </head>
 <body>
 <div id="toolbar">
-  <button id="btnOpen" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or a .zip of it); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (.tgz/.tar/.zip, or its extracted folder by drag and drop). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them.">Import design…</button>
+  <button id="btnOpen" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or an archive of it: .zip, .7z, .rar, .tar.gz and the like); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (an archive such as .tgz or .zip, or its extracted folder by drag and drop). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them.">Import design…</button>
   <button id="btnCloseAll" disabled title="Close the open designs. Opened files are kept in this browser (never uploaded) so a reload restores them; this forgets them.">Close all</button>
-  <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
+  <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
   <select id="odbMode" hidden title="Copper source for layers covered by the ODB++ export">
     <option value="odb">Copper: ODB++</option>
     <option value="both">Copper: ODB++ + ASCII</option>
@@ -52,7 +52,7 @@
       <details id="compareSection">
       <summary title="Overlay a second design, or compare testpoints">Compare</summary>
       <button id="btnCompare" disabled title="Add or replace a comparison design: Gerber layers/drills, a PADS layout .asc (optionally with its schematic/netlist and/or ODB++ export), or an ODB++ export">Add comparison design...</button>
-      <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.tgz,.gz,.tar,.zip" hidden>
+      <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
       <button id="btnTestpoints" title="Compare testpoints independently of the layout overlay">Compare testpoints...</button>
       <div id="comparisonTools" hidden>
         <label>Opacity <input type="range" id="comparisonOpacity" min="0" max="100" value="55"><output id="comparisonOpacityValue" for="comparisonOpacity">55%</output></label>
@@ -126,7 +126,7 @@
         <div id="overlayBar" hidden><div id="overlayBarFill"></div></div>
       </div>
     </div>
-    <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or a .zip), PADS layout ASCII (.asc), or ODB++ (.tgz/.zip or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">With a board open, dropping more Gerber layers or drills adds them to it; Import design... starts a new design</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
+    <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or an archive: .zip, .7z, .rar, .tar.gz…), PADS layout ASCII (.asc), or ODB++ (an archive or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">With a board open, dropping more Gerber layers or drills adds them to it; Import design... starts a new design</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
   </div>
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
@@ -273,6 +273,7 @@
 <script src="board3d-data.js?v=20261206g"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
 <script src="board3d-trace.js?v=20261207f"></script>
-<script src="app.js?v=20261207f"></script>
+<script src="archive.js?v=20261207a"></script>
+<script src="app.js?v=20261207g"></script>
 </body>
 </html>

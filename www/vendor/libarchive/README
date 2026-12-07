@@ -1,0 +1,16 @@
+libarchive.js 2.0.2 (npm libarchive.js@2.0.2, MIT, see LICENSE): libarchive
+3.7.2 (BSD-2-Clause) compiled to WebAssembly with zlib (zlib licence), bzip2
+(BSD-style) and liblzma (0BSD/public domain), behind a module worker.
+
+Copied unchanged from the package's dist/ folder:
+
+  libarchive.js      ES module, loaded by app.js with import() only when an
+                     archive needs it (7z, rar, bzip2, xz, encrypted or zip64 zips)
+  worker-bundle.js   module worker it starts per archive
+  libarchive.wasm    fetched by the worker (needs 'wasm-unsafe-eval' and
+                     connect-src 'self' in the CSP, see deploy/nginx.conf)
+
+sha256
+  7948329343f4039e3088bb9818af96b2e70fc7dac8a43b878ced4314de0c8f2a  libarchive.js
+  552fd4c4e96e677b8d1ee28b96eec3f7761f19ae9069b6df40c1848b3b632493  worker-bundle.js
+  8a66066ed3ea1e6db0469ec752d8fca888a6bf737c6cff21fdbcb62241a72424  libarchive.wasm

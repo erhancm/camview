@@ -780,7 +780,7 @@ function odbPlacement(c, pkg) {
   for (const m of cands.slice(1)) { const e = err(m); if (e < bestErr - 1e-6) { best = m; bestErr = e; } }
   return best;
 }
-// files: Map like readOdbArchive. Builds a model like buildModel (in mm) with the exported copper attached as model.odb.
+// files: Map like readArchiveText. Builds a model like buildModel (in mm) with the exported copper attached as model.odb.
 function buildOdbDesign(files) {
   const root = odbJobRoot(files), get = p => files.get(root + p);
   const matrix = parseOdbMatrix(get('matrix/matrix'));
@@ -932,59 +932,6 @@ function buildOdbDesign(files) {
   M.odb = buildOdb(files, M);
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   return M;
-}
-// Minimal archive readers -> Map(lower-case path -> text)
-function untar(buf) {
-  const u8 = new Uint8Array(buf), dec = new TextDecoder('latin1'), files = new Map();
-  const str = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return dec.decode(u8.subarray(o, e)); };
-  let longName = null;
-  for (let o = 0; o + 512 <= u8.length;) {
-    if (!u8[o]) break;
-    const size = parseInt(str(o + 124, 12).trim(), 8) || 0, type = String.fromCharCode(u8[o + 156] || 48);
-    let name = longName || ((str(o + 257, 6) === 'ustar' && str(o + 345, 155) ? str(o + 345, 155) + '/' : '') + str(o, 100));
-    longName = null;
-    const data = u8.subarray(o + 512, o + 512 + size);
-    if (type === 'L') longName = dec.decode(data).replace(/\0.*$/s, '');
-    else if (type === '0' || type === '\0' || type === '7') files.set(name.replace(/^\.\//, '').toLowerCase(), dec.decode(data));
-    o += 512 + Math.ceil(size / 512) * 512;
-  }
-  return files;
-}
-async function inflate(u8, format) {
-  const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream(format));
-  return new Uint8Array(await new Response(s).arrayBuffer());
-}
-async function unzip(buf) {
-  const u8 = new Uint8Array(buf), dv = new DataView(buf), dec = new TextDecoder('latin1'), files = new Map();
-  let e = u8.length - 22;
-  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
-  if (e < 0) throw new Error('Not a zip archive.');
-  let o = dv.getUint32(e + 16, true);
-  for (let n = dv.getUint16(e + 10, true); n > 0; n--) {
-    const method = dv.getUint16(o + 10, true), csize = dv.getUint32(o + 20, true);
-    const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
-    const name = dec.decode(u8.subarray(o + 46, o + 46 + nl)).replace(/\\/g, '/').toLowerCase();
-    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
-    const raw = u8.subarray(start, start + csize);
-    if (!name.endsWith('/')) {
-      if (method === 0) files.set(name, raw);
-      else if (method === 8) files.set(name, await inflate(raw, 'deflate-raw'));
-    }
-    o += 46 + nl + xl + cl;
-  }
-  return files;
-}
-// .tgz / .tar.gz / .tar / .zip (a .tgz inside a zip is unpacked too)
-async function readOdbArchive(buf) {
-  let u8 = new Uint8Array(buf);
-  if (u8[0] === 0x50 && u8[1] === 0x4b) {
-    const files = await unzip(buf), dec = new TextDecoder('latin1');
-    const inner = [...files.keys()].some(p => p.endsWith('matrix/matrix')) ? null : [...files.keys()].find(p => /\.(tgz|tar\.gz|tar)$/.test(p));
-    if (!inner) return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
-    u8 = files.get(inner);
-  }
-  if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await inflate(u8, 'gzip');
-  return untar(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
 }
 // ======================= RENDER =======================
 
@@ -1896,7 +1843,7 @@ async function readImportFolder(dir) {
   }
   return files;
 }
-const isArchiveName = name => /\.(tgz|tar\.gz|tar|zip)$/i.test(name);
+const isArchiveName = name => Archive.isArchiveName(name);
 const hasOdbMatrix = files => [...files.keys()].some(p => p.endsWith('matrix/matrix'));
 const isGerberPackage = files => [...files].some(([name, text]) => typeof text === 'string' && (Gerber.isGerber(text) || Gerber.isExcellon(text) || Gerber.isJob(name, text)));
 const gerberEntries = files => [...files].map(([name, text]) => ({ name, text }));
@@ -1912,28 +1859,61 @@ function mergeGerberEntries(existing, added) {
   const replaced = new Set(added.map(e => sourceBase(e.name)));
   return existing.filter(e => !replaced.has(sourceBase(e.name))).concat(added);
 }
-// .zip / .tgz / .tar -> Map(lower-case path -> latin-1 text); ODB++ and Gerber
-// packages share the same container formats.
-async function readArchiveText(buf) {
-  let u8 = new Uint8Array(buf);
-  if (u8[0] === 0x50 && u8[1] === 0x4b) {
-    const files = await unzip(buf), names = [...files.keys()];
-    // Backwards compatibility: some ODB++ exports are a .zip wrapping a .tgz.
-    const hasMatrix = names.some(p => p.endsWith('matrix/matrix'));
-    const hasGerber = names.some(p => /\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|pho|art|gdo|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(p));
-    if (!hasMatrix && !hasGerber) {
-      const inner = names.find(p => /\.(tgz|tar\.gz|tar)$/.test(p));
-      if (inner) {
-        let innerU8 = files.get(inner);
-        if (/\.(tgz|tar\.gz)$/.test(inner)) innerU8 = await inflate(innerU8, 'gzip');
-        return untar(innerU8.buffer.slice(innerU8.byteOffset, innerU8.byteOffset + innerU8.byteLength));
-      }
+// An archive (.zip, .7z, .rar, .tar, .tgz, .tar.bz2, .tar.xz, ...) -> Map(lower-case
+// path -> latin-1 text); ODB++ and Gerber packages share the same container
+// formats. archive.js reads plain zip/tar/gzip itself and hands the rest to
+// libarchive (WebAssembly in a worker), which is loaded on first use.
+async function readArchiveText(buf, name) {
+  const files = await Archive.read(new Uint8Array(buf), name, { external: libarchiveExtract });
+  if (!files.size) throw new Error('The archive is empty.');
+  return Archive.asText(files);
+}
+let libarchive = null;
+async function libarchiveExtract(u8, name) {
+  // The worker's failures (a blocked or missing .wasm) never settle the
+  // library's own promises, so they are raced against the worker's error event.
+  let failed;
+  const failure = new Promise((_, ko) => { failed = ko; });
+  libarchive = libarchive || import('./vendor/libarchive/libarchive.js?v=2.0.2').then(m => m.Archive)
+    .catch(e => { libarchive = null; throw new Error('The archive reader failed to load (' + e.message + ').'); });
+  const Lib = await libarchive;
+  Lib.init({
+    getWorker: () => {
+      const w = new Worker(new URL('vendor/libarchive/worker-bundle.js', document.baseURI), { type: 'module' });
+      w.addEventListener('error', e => failed(new Error('The archive reader stopped' + (e.message ? ': ' + e.message : '.'))));
+      return w;
+    },
+  });
+  // Starting takes well under a second; a worker that never reports ready
+  // (its .wasm refused) would otherwise leave the import waiting for ever.
+  const slow = setTimeout(() => failed(new Error('The archive reader did not start.')), 30000);
+  const archive = await Promise.race([Lib.open(new File([u8], name || 'archive')), failure]).finally(() => clearTimeout(slow));
+  try {
+    const run = p => Promise.race([p, failure]);
+    const locked = await run(archive.hasEncryptedData());
+    if (locked) {
+      const pw = prompt(name + ' is password-protected. Password:');
+      if (pw === null) throw new Error('No password given.');
+      await run(archive.usePassword(pw));
     }
-    const dec = new TextDecoder('latin1');
-    return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
-  }
-  if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await inflate(u8, 'gzip');
-  return untar(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+    let tree;
+    try { tree = await run(archive.extractFiles()); }
+    catch (e) {
+      if (!locked) throw e;
+      // libarchive decrypts zip (ZipCrypto, AES) but not RAR or 7z encryption
+      const k = Archive.kind(u8);
+      throw new Error(k === 'zip' ? 'Wrong password (' + e.message + ').' : 'Encrypted ' + (k || 'archive') + ' files cannot be opened here: unpack it first, or send it as an encrypted zip (' + e.message + ').');
+    }
+    const out = new Map();
+    const walk = async (node, dir) => {
+      for (const [k, v] of Object.entries(node)) {
+        if (v instanceof File) out.set(dir + k, new Uint8Array(await v.arrayBuffer()));
+        else if (v && typeof v === 'object') await walk(v, dir + k + '/');
+      }
+    };
+    await walk(tree, '');
+    return out;
+  } finally { archive.close(); }
 }
 function gerberSetLabel(entries) {
   if (entries.length === 1) return entries[0].name;
@@ -2000,7 +1980,7 @@ async function loadGerberSet(entries, name, target, opts = {}) {
 async function loadOdbFile(src, target = 'primary', attach = false) {
   try {
     const t0 = performance.now();
-    const files = src.files || await readOdbArchive(await src.arrayBuffer());
+    const files = src.files || await readArchiveText(await src.arrayBuffer(), src.name);
     if (!attach) {
       const model = buildOdbDesign(files);
       if (!Object.keys(model.odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
@@ -2057,7 +2037,7 @@ async function openFiles(files, target = 'primary', opts = {}) {
       const folder = folders[0];
       map = folder.files instanceof Map ? folder.files : await readImportFolder(folder);
       sourceName = folder.name;
-    } else if (archives.length) { map = await readArchiveText(await archives[0].arrayBuffer()); sourceName = archives[0].name; }
+    } else if (archives.length) { map = await readArchiveText(await archives[0].arrayBuffer(), archives[0].name); sourceName = archives[0].name; }
   } catch (e) { console.error(e); alert('Failed to read ' + (sourceName || (folders[0] && folders[0].name) || (archives[0] && archives[0].name) || 'archive') + ':\n' + e.message); return; }
 
   const layouts = list.filter(f => isLayout(f.text));
