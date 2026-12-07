@@ -1211,8 +1211,8 @@
     const holes = model.items.filter(it => it.L === 'DRILL' && it.plated !== false && it.bb);
     const cuBB = unionBB(Object.values(byL).flat().filter(it => !it.neg).map(it => it.bb));
     if (!cuBB) return null;
-    // one scanline per 10 µm, coarser only on very tall images
-    const px = opts.px || Math.max(0.01, (cuBB[3] - cuBB[1]) / 40000);
+    // one scanline per 20 µm (well under any fab clearance), coarser only on very tall images
+    const px = opts.px || Math.max(0.02, (cuBB[3] - cuBB[1]) / 20000);
     const y0 = cuBB[1] - px, nRows = Math.ceil((cuBB[3] - cuBB[1]) / px) + 2;
 
     // 1. scan-convert each layer, in paint order
@@ -1279,7 +1279,9 @@
     const owner = new Map();
     for (const L of copper) for (const it of byL[L] || []) {
       if (it.neg) continue;
-      const r = runsUnder(it, L, 0, true);
+      // a zero-width draw covers no copper of its own: take what it lies on
+      let r = runsUnder(it, L, 0, true);
+      if (!r.length && !(it.w > 0) && !it.fill) r = runsUnder(it, L, px, true);
       if (r.length) owner.set(it, find(r[0]));
     }
     holes.forEach((h, i) => { const root = find(total + i); if (root < total) owner.set(h, root); });
