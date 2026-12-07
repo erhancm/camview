@@ -298,7 +298,9 @@ function setFlip(v) {
 let board = null;     // the design on screen: data, geometry inputs, textures, stackup
 let building = null;  // promise of the build in progress
 let dirty = true;
-let explode = 0, explodeTarget = 0; // 0 assembled .. 1 fully apart
+// 0 assembled .. 1 apart by explodeHeight() .. EXPLODE_MAX: further apart, the same way
+const EXPLODE_MAX = 4;
+let explode = 0, explodeTarget = 0;
 const requestRender = () => { dirty = true; };
 controls.addEventListener('change', requestRender);
 // grabbing the view ends an animation where it is, with the board settled on a side
@@ -1530,7 +1532,7 @@ function placeLabels() {
   }
 }
 async function setExplode(v, animate) {
-  explodeTarget = Math.max(0, Math.min(1, v));
+  explodeTarget = Math.max(0, Math.min(EXPLODE_MAX, v));
   $('rngExplode').value = Math.round(explodeTarget * 100);
   $('outExplode').textContent = Math.round(explodeTarget * 100) + '%';
   if (explodeTarget > 0) await ensureExplode();
@@ -1564,7 +1566,7 @@ function updateStatus(ms) {
 function boardRadius() { return board ? Math.hypot(board.Wmm, board.Hmm) / 2 : 50; }
 // height of the fully exploded stack, and the radius that frames it at the current explode
 const explodeHeight = () => boardRadius() * 0.6;
-const frameRadius = () => Math.hypot(boardRadius(), explodeHeight() / 2 * explodeTarget);
+const frameRadius = (e = explodeTarget) => Math.hypot(boardRadius(), explodeHeight() / 2 * e);
 // unit direction from the board centre to the camera for a named view
 function viewDir(name) {
   const eps = 1e-4;
@@ -2017,9 +2019,17 @@ function loop(now) {
   resize();
   stepTween(now);
   if (Math.abs(explodeTarget - explode) > 1e-3) {
+    const r0 = frameRadius(explode);
     explode += (explodeTarget - explode) * 0.18;
     if (Math.abs(explodeTarget - explode) <= 1e-3) explode = explodeTarget;
     layoutExplode();
+    // the camera backs off as the stack grows (and comes back as it closes), so it stays framed as it was
+    if (!tween) {
+      const k = frameRadius(explode) / r0;
+      if (camera.isPerspectiveCamera) camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
+      else { camera.zoom /= k; camera.updateProjectionMatrix(); }
+      dirty = true;
+    }
   }
   controls.autoRotate = settings.spin && !tween;
   if (!tween && controls.update()) dirty = true;
