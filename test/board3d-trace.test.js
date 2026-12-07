@@ -56,3 +56,22 @@ test('channel picks and inverts one channel', () => {
   assert.deepEqual([...T.channel(px, 2, 1, 1, false)], [20, 50]);
   assert.deepEqual([...T.channel(px, 2, 1, 1, true)], [235, 205]);
 });
+
+test('a wall edge gets vertices either side of where the other layers change', () => {
+  // copper (red) everywhere; the coat is opened (green) for x >= 30.4
+  const W = 60, H = 10, px = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const o = (j * W + i) * 4; px[o] = 255; px[o + 1] = i >= 31 ? 255 : i === 30 ? 128 : 0; px[o + 3] = 255; }
+  const st = T.layerState(px, W, H);
+  assert.equal(st(10, 5, 0), 2, 'coat only (copper skipped)');
+  assert.equal(st(50, 5, 0), 0);
+  assert.equal(st(10, 5, 1), 1, 'copper only (coat skipped)');
+  const p = T.splitAtLayers([2, 5, 58, 5], false, st, 0);
+  assert.equal(p.length, 8, 'two vertices added');
+  const [x1, x2] = [p[2], p[4]];
+  assert.ok(x1 < x2 && x2 - x1 < 0.2 && st(x1, 5, 0) === 2 && st(x2, 5, 0) === 0, `split at ${x1}, ${x2}`);
+  // nothing changes along the copper's own edge: untouched
+  assert.deepEqual(T.splitAtLayers([2, 2, 25, 2], false, st, 0), [2, 2, 25, 2]);
+  // closed: the closing edge is split too, and not repeated
+  const q = T.splitAtLayers([20, 2, 40, 2, 40, 8, 20, 8], true, st, 0);
+  assert.equal(q.length, 16);
+});

@@ -114,5 +114,55 @@
     return o;
   }
 
-  return { channel, traceChannel, simplify };
+  // What the layers other than `skip` (0 copper, 1 coat, 2 ink) put at a point
+  // (pixels, centres at integers) of an RGBA raster, read as the GPU reads
+  // the texture: bilinear, present from half. Copper is red, the coat is where
+  // green (mask openings) is not, ink is blue. A bit per layer.
+  function layerState(px, W, H) {
+    return (x, y, skip) => {
+      x = Math.min(Math.max(x, 0), W - 1); y = Math.min(Math.max(y, 0), H - 1);
+      const i = Math.min(Math.floor(x), W - 2 < 0 ? 0 : W - 2), j = Math.min(Math.floor(y), H - 2 < 0 ? 0 : H - 2), fx = x - i, fy = y - j;
+      const o = (j * W + i) * 4, oR = o + 4, oD = o + W * 4, oDR = oD + 4;
+      let k = 0;
+      for (let c = 0; c < 3; c++) {
+        if (c === skip) continue;
+        const v = (px[o + c] * (1 - fx) + px[oR + c] * fx) * (1 - fy) + (px[oD + c] * (1 - fx) + px[oDR + c] * fx) * fy;
+        if (c === 1 ? v <= 127.5 : v >= 127.5) k |= 1 << c;
+      }
+      return k;
+    };
+  }
+  // A wall stands on the layers other than its own, read at its vertices: where
+  // those change along an edge (a trace running into a mask opening), the edge
+  // gets a pair of vertices a hair either side of the change, so the wall steps
+  // there instead of sloping from one end to the other. Read every `stepPx`.
+  function splitAtLayers(p, closed, state, skip, stepPx = 0.5) {
+    const n = p.length / 2, ne = closed ? n : n - 1, out = [];
+    for (let e = 0; e < ne; e++) {
+      const ax = p[2 * e], ay = p[2 * e + 1], b = (e + 1) % n, bx = p[2 * b], by = p[2 * b + 1];
+      out.push(ax, ay);
+      const L = Math.hypot(bx - ax, by - ay), m = Math.ceil(L / stepPx);
+      if (m < 1) continue;
+      let t0 = 0, s0 = state(ax, ay, skip);
+      for (let k = 1; k <= m; k++) {
+        const t1 = k / m, s1 = state(ax + (bx - ax) * t1, ay + (by - ay) * t1, skip);
+        if (s1 !== s0) {
+          let lo = t0, hi = t1;
+          for (let it = 0; it < 10 && (hi - lo) * L > 1e-3; it++) {
+            const mid = (lo + hi) / 2;
+            if (state(ax + (bx - ax) * mid, ay + (by - ay) * mid, skip) === s0) lo = mid; else hi = mid;
+          }
+          // a tenth of a pixel apart: the GPU's filtering rounds its weights
+          lo = Math.max(lo - 0.05 / L, t0 > 0 ? t0 : 0); hi = Math.min(hi + 0.05 / L, t1);
+          if (lo > 0) out.push(ax + (bx - ax) * lo, ay + (by - ay) * lo);
+          if (hi < 1) out.push(ax + (bx - ax) * hi, ay + (by - ay) * hi);
+          s0 = s1;
+        }
+        t0 = t1;
+      }
+    }
+    if (!closed) out.push(p[2 * (n - 1)], p[2 * (n - 1) + 1]);
+    return out;
+  }
+  return { channel, traceChannel, simplify, layerState, splitAtLayers };
 });
