@@ -163,6 +163,11 @@
         <summary>Checks</summary>
         <ul id="pnFindings"></ul>
       </details>
+      <details open>
+        <summary>Export</summary>
+        <p id="pnExportNote" class="note"></p>
+        <div class="checks"><button id="pnExport" class="mini" title="Write the panel as Gerber and Excellon files with a V-score file, a job file, a drawing and the settings, in one .zip. Nothing leaves the browser.">Download Gerber panel (.zip)</button></div>
+      </details>
     </div>
     <div id="panel3d">
       <details open>
@@ -269,7 +274,7 @@
 <div id="dlgPanel" hidden role="dialog" aria-labelledby="dpHeading">
   <div class="dt" id="dpTitle"><b id="dpHeading">Panel settings</b><span id="dpClose" title="Close (Esc)" role="button" aria-label="Close">✕</span></div>
   <div class="dtabs" role="tablist">
-    <button data-ptab="profile" class="on">Fab profile</button><button data-ptab="layout">Layout</button><button data-ptab="frame">Frame &amp; rails</button><button data-ptab="sep">Separation</button><button data-ptab="fid">Fiducials</button><button data-ptab="tool">Tooling holes</button><button data-ptab="text">Text</button>
+    <button data-ptab="profile" class="on">Fab profile</button><button data-ptab="layout">Layout</button><button data-ptab="frame">Frame &amp; rails</button><button data-ptab="sep">Separation</button><button data-ptab="fid">Fiducials</button><button data-ptab="tool">Tooling holes</button><button data-ptab="text">Text</button><button data-ptab="out">Output</button>
   </div>
   <div class="db" id="dpBody"></div>
 </div>
@@ -304,7 +309,7 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: turn freely · Right-drag: pan · Wheel: zoom · T / B / A / H views · axes (top right): click to look along, drag to turn · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d-trace-worker.js with board3d-trace.js's, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
-<script src="gerber.js?v=20261208f"></script>
+<script src="gerber.js?v=20261208g"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261208a"></script>
 <script src="board3d-data.js?v=20261206g"></script>
@@ -312,7 +317,8 @@
 <script src="board3d-trace.js?v=20261207h"></script>
 <script src="archive.js?v=20261207a"></script>
 <script src="panel-profiles.js?v=20261208b"></script>
-<script src="panel.js?v=20261208f"></script>
-<script src="app.js?v=20261208f"></script>
+<script src="panel.js?v=20261208g"></script>
+<script src="panel-export.js?v=20261208g"></script>
+<script src="app.js?v=20261208g"></script>
 </body>
 </html>

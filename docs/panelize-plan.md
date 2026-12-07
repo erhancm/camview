@@ -1,6 +1,6 @@
 # CAMView panelization: plan
 
-Status: revision 3 (2026-12-08). **P0–P3 built** (P0+P1 PR #26, P2 PR #27 live; P3 on branch `panelize-fiducials`); see §10.
+Status: revision 3 (2026-12-08). **P0–P4 built** (P0+P1 PR #26, P2 PR #27, P3 PR #28 live; P4 on branch `panelize-gerber-export`); see §10.
 Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
 V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
 the board's own fiducials, tooling holes, and an advanced settings window. Then
@@ -601,3 +601,67 @@ P7 completes every input → output pair.
   copper, mask and silk for it; the Uno's measured opening is capped at 3× the
   pad (it is ~4.4 mm); ucamco1 reports copper 0 mm from its edge scores (inner
   planes, not checked further).
+
+### P4 Gerber export, route A (2026-12-08): done
+- **Writer** (`www/panel-export.js`, pure, Node-tested): each source Gerber is
+  read once into a normalised command list (mm, absolute, G74 resolved to G75
+  centres, `%SR%` expanded, attributes kept) and written once per copy in
+  `%FSLAX46Y46*%`/`%MOMM*%`. Turned copies get turned apertures (R/O sides
+  swapped, P rotation added) and macro copies (`NAME_R90`, inch macros scaled
+  inside the expressions, rotation added to every primitive). X2 object
+  attributes get the copy's tag (`Board_2-GND`; N/C kept) so copies do not
+  share a netlist. Excellon is written from the parsed hits/slots/routes
+  (`METRIC`, 3 decimals). Not a tokenizer refactor of `parseGerber`: a second,
+  small reader; the round trip below keeps the two in step.
+- **Left out**: objects wholly outside the board outline (the Uno's disclaimer,
+  KiCad's off-board silk), documentation/assembly/component layers, the old
+  job file. On the outline, straight edges on a V-score or the panel edge are
+  dropped (cut by the score), everything else (cut corners, inner cut-outs)
+  stays, and the panel edge is added with `AperFunction,Profile`.
+- **Added**: `<name>-Vcut.gbr` (`FileFunction,Vcut`), fiducials on outer
+  copper (`FiducialPad,Panel`) and mask, tooling holes in the NPTH file (new
+  file when the set has none; plated: pad + mask opening), rail texts on the
+  silkscreen in a built-in stroke font (the preview now draws the same
+  strokes; bottom texts mirrored), `.gbrjob`, drawing SVG (scores, fiducial and
+  tooling coordinates), `panel.json`, README (profile, files, left-out files and
+  counts, open findings, the JLCPCB V-score remark). Stored zip, no dependency.
+- **UI**: Export section in the Panel tab (button, note with the off-board
+  count), Output tab in the settings window (what goes in, last export report).
+  Only Gerber sources and V-cut panels export for now (ODB++ P5, milling P6).
+- **Viewer fixes found on the way** (gerber.js): `%SR%` step-and-repeat now
+  repeats; macro primitive 4 read its rotation from the closing point's x
+  (KiCad RoundRect pads were turned by a fraction of a degree, and a rotated
+  copy could not turn); primitive 5 turned about its centre instead of the
+  macro origin; primitive 22 was read as an outline.
+- **Round trip** (`camview-panel/rt.mjs <set> rows cols rot [alt]`):
+  export, reload with `buildDesign`, match every object against the source
+  moved by each copy (0.1 µm, as P-CAD hatches its mask with 1 µm lines 3 µm
+  apart; drills 1 µm ± 2, Excellon keeps µm; leftovers paired within 2 µm,
+  as the viewer samples arcs into polylines), the rest must be panel marks. All 11 corpus Gerber sets pass at 2×3/0°, kicad-video, ucamco1,
+  ucamco3 and arduino-uno also at 3×2/90° alternating, private-gerber (a large
+  board) and its renamed copy at 0°/270°. Nets: each copy
+  holds exactly the board's nets that stay clear of its edge (planes reaching
+  the edge join across a score, as they would on the real panel). At 90° the
+  P-CAD board shows a few more derived nets per copy: `deriveNets` is exact in
+  x and samples y every 0.02 mm, so turning changes the sampling of its 0.01 mm
+  hatch; one copy compared object by object is exact at 0/90/180°.
+- **Preview = export** (`export-ui.mjs <set> <tag> gl|2d rot x,y,w`): click
+  Export, catch the download, screenshot the preview (overlay off), load the
+  zip, same view, screenshot, diff; differences must lie on panel marks, the
+  panel edge, scores or off-board objects. Zoomed views: kicad-video GL (two
+  spots) 16 and 7 px of 783k, Uno 2D 0, Uno GL 1, ucamco1 at 90° 147, bus-pirate
+  0. At fit zoom (1.4 px/mm) GL/2D antialiasing differs on 2–5% of pixels
+  between the instanced and the plain path; zoomed in it vanishes.
+- **KiKit oracle** (`kikit-oracle/run.sh` + `compare.mjs`; KiKit
+  1.8.1 in `kikit-venv`, run through `kicad-py`:
+  KiKit fails on KiCad 10's SWIG bindings): KiCad's ecc83 demo, 2×3, V-cut,
+  5 mm rails. Panel size equal (144.78 × 93.82), all 300 top copper, 624
+  bottom copper, 204 drill, 300 mask and 3636 silkscreen objects in the same
+  place and size; V-scores equal, KiKit's horizontal ones 5 µm off the board
+  edges (ours on them, the copper agrees with ours).
+- Tests: 115 Node (+11: export, tagging, outline primitive; gerber SR test updated).
+- For later: the preview still draws off-board objects (the export leaves them
+  out and the Panel tab says how many); 3D/GL instancing of a filtered model
+  would fix it. Large sets export on the main thread (hellboard 3 s, 48 MB).
+  Excellon route arcs (G02/G03 in route mode) are not parsed, so not written.
+

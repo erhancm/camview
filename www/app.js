@@ -4276,6 +4276,10 @@ function panelBoardData() {
   const O = outline.length ? Panel.outlineSides(outline) : null;
   const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
   D.fids = panelFindFiducials(M, k);
+  // fabrication objects wholly outside the outline (a disclaimer, a title block): the export leaves them out
+  const ob = D.bb, t = 1e-3, fab = L => L === 'DRILL' || (M.layers[L] && !M.layers[L].pseudo && !/DOCUMENT|ASSEMBLY|COMPONENT/i.test(M.layers[L].type || ''));
+  D.offBoard = 0;
+  for (const it of M.items) if (it.bb && it.L !== 'BOARD' && fab(it.L) && (it.bb[2] * k < ob[0] - t || it.bb[0] * k > ob[2] + t || it.bb[3] * k < ob[1] - t || it.bb[1] * k > ob[3] + t)) D.offBoard++;
   return (M._panelBoard = D);
 }
 // Diameter of an item that is a filled disc (a round flash, a round ODB++ pad,
@@ -4418,6 +4422,8 @@ const panelBoardMM = () => panelBoardData().bb;
 function panelWorldBB() { const k = panelUnit(); return [0, 0, panelP.w / k, panelP.h / k]; }
 function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;
+  panelExportMsg = ''; // the last saved package no longer matches
+  if (refit) panelExportReport = null;
   const k = panelUnit();
   const before = JSON.stringify(panelInsts);
   const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
@@ -4478,6 +4484,20 @@ function drawPanelOverlay() {
     ctx.strokeRect(q[0] - pad, q[1] - pad, q[2] - q[0] + 2 * pad, q[3] - q[1] + 2 * pad);
   }
 }
+// The source's name for {source} in rail texts and the exported file names.
+// The job file's project, else the label of the set unless it is generic, else the
+// files' common prefix (video-F_Cu.gbr, video-B_Cu.gbr … -> video).
+function panelSourceName() {
+  const V = variants.primary, M = V.model;
+  if (M && M.project) return String(M.project).trim();
+  const label = (V.files.layout || '').replace(/\s*\(\d+ files?\)$/, '').replace(/\.[^./\\]+$/, '').replace(/[\/\\]+$/, '').split(/[\/\\]/).pop();
+  const names = (V.source && V.source.entries || []).map(e => String(e.name).replace(/\\/g, '/').split('/').pop());
+  if (!/^Gerber set$/i.test(label) || names.length < 2) return label;
+  let p = names[0];
+  for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
+  p = p.replace(/[-_. ]+$/, '');
+  return p.length >= 2 ? p : label;
+}
 // Fiducials (copper, mask opening, clear area), tooling holes, rail texts, and
 // the board's own fiducials ringed in every copy.
 function drawPanelMarks(k, minW) {
@@ -4510,19 +4530,17 @@ function drawPanelMarks(k, minW) {
     disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
     ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
   }
-  // rail texts, drawn upright in screen space at their size
-  const src = (variants.primary.files.layout || '').replace(/\.[^.]+$/, '');
+  // rail texts: the strokes the silkscreen gets (bottom ones mirrored, as on the bottom layer)
+  const src = panelSourceName();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const t of K.texts) {
     if (t.missing) continue;
-    const px = t.size * view.s / k;
-    if (px < 3) continue;
-    const [sx, sy] = w2s((t.bb[0] + t.bb[2]) / 2 / k, (t.bb[1] + t.bb[3]) / 2 / k);
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.translate(sx, sy); if (t.rot) ctx.rotate(-Math.PI / 2 * (view.flip ? -1 : 1));
-    ctx.font = `${px.toFixed(1)}px monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = (t.side === 'bottom') === bottomView ? '#f0f0f0' : 'rgba(240, 240, 240, 0.35)';
-    ctx.fillText(Panel.expandText(t.text, panelP, src), 0, 0);
-    ctx.restore();
+    const st = Panel.textStrokes(t, panelP, src);
+    ctx.strokeStyle = (t.side === 'bottom') === bottomView ? '#f0f0f0' : 'rgba(240, 240, 240, 0.35)';
+    ctx.lineWidth = Math.max(st.w / k, minW);
+    ctx.beginPath();
+    for (const l of st.lines) { ctx.moveTo(l[0] / k, l[1] / k); for (let i = 2; i < l.length; i += 2) ctx.lineTo(l[i] / k, l[i + 1] / k); }
+    ctx.stroke();
   }
 }
 // ---- dragging fiducials and tooling holes; right-click removes one ----
@@ -4666,6 +4684,45 @@ function panelShowFinding(e) {
 }
 $('pnFindings').addEventListener('click', panelShowFinding);
 $('dpBody').addEventListener('click', panelShowFinding);
+// ---- export (route A: Gerber in, Gerber out) ----
+let panelExportReport = null, panelExportMsg = '', panelExporting = false;
+function panelExportState() {
+  const src = variants.primary.source;
+  if (!src || src.kind !== 'gerber') return { ok: false, why: 'Export needs a board opened from Gerber files for now. ODB++ and PADS boards will export in a later version.' };
+  if (panelSettings.method !== 'vcut') return { ok: false, why: 'Milled panels (tabs and mouse bites) cannot be exported yet. Choose V-cut to export.' };
+  return { ok: true };
+}
+async function panelExport() {
+  if (!panelP || panelExporting || !panelExportState().ok) return;
+  panelExporting = true;
+  $('pnExport').disabled = true;
+  $('pnExportNote').textContent = 'Writing the panel files…';
+  await new Promise(r => setTimeout(r, 30)); // let the note paint before the work
+  try {
+    const name = panelSourceName() || 'board';
+    const t0 = performance.now();
+    const x = PanelExport.exportGerber(variants.primary.source.entries, panelP, { name, source: name, guid: crypto.randomUUID ? crypto.randomUUID() : undefined });
+    const u8 = PanelExport.zip(x.files), zipName = x.base + '-panel.zip';
+    const url = URL.createObjectURL(new Blob([u8], { type: 'application/zip' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = zipName;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    panelExportReport = Object.assign({ zipName, copies: panelP.boards.length }, x.report);
+    const errs = panelP.findings.filter(f => f.level === 'error').length;
+    const mb = u8.length / 1048576;
+    panelExportMsg = `Saved ${zipName}: ${x.files.length} files, ${mb >= 1 ? mb.toFixed(1) + ' MB' : Math.ceil(u8.length / 1024) + ' kB'} (${Math.round(performance.now() - t0)} ms).` +
+      (x.report.skipped.length ? ` Left out: ${x.report.skipped.length} file${x.report.skipped.length === 1 ? '' : 's'} (see the Output tab).` : '') +
+      (errs ? ` The panel has ${errs} open error${errs === 1 ? '' : 's'}; the README lists ${errs === 1 ? 'it' : 'them'}.` : '');
+  } catch (e) {
+    console.error(e);
+    panelExportMsg = 'Export failed: ' + ((e && e.message) || e);
+  } finally {
+    panelExporting = false;
+    syncPanelUI();
+  }
+}
+$('pnExport').onclick = panelExport;
 function syncPanelUI() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
@@ -4688,6 +4745,13 @@ function syncPanelUI() {
       ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click removes it.</span>' : '');
   }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
+  {
+    const st = panelExportState();
+    $('pnExport').disabled = !st.ok || panelExporting;
+    const off = panelBoardData().offBoard;
+    if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || 'Gerber and Excellon, one copy per board, with the V-score file, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.' +
+      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline (shown in the preview) ${off === 1 ? 'is' : 'are'} left out.` : '')) : st.why;
+  }
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }
 // One numeric setting row of the settings window: empty = the profile's value.
@@ -4796,6 +4860,20 @@ function renderPanelDialog() {
         `<td><button id="dpTdel${i}" title="Remove this text">✕</button></td></tr>`;
     });
     h += '</tbody></table><p><button id="dpTxAdd">Add a text</button></p>';
+  } else if (panelTabShown === 'out') {
+    const st = panelExportState();
+    h += '<p class="note">Gerber, with Excellon drill files: every source layer of the fabrication set (copper, soldermask, silkscreen, paste, outline, drills) written once per copy, turned and moved, coordinates in mm (4.6). Nothing is redrawn: pads keep their apertures, arcs stay arcs. Added: the panel edge on the outline, the V-scores in their own file (FileFunction Vcut), fiducials on the outer copper and soldermask, tooling holes in the non-plated drill file, rail texts on the silkscreen, a job file (.gbrjob), a drawing (SVG), the settings (JSON) and a README.</p>';
+    h += '<p class="note">Left out: documentation, assembly and component layers, and objects that lie wholly outside the board outline. Nets, components and pins in X2 attributes get the copy\'s number (Board_2-GND), so the copies do not share a netlist.</p>';
+    h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>Download Gerber panel (.zip)</button></p>`;
+    if (!st.ok) h += `<p class="note">${escHtml(st.why)}</p>`;
+    if (panelExportReport) {
+      const R = panelExportReport;
+      h += `<h4>Last export: ${escHtml(R.zipName)}</h4><table><thead><tr><th>File</th><th>Contents</th></tr></thead><tbody>` + R.written.map(([n, r]) => `<tr><td>${escHtml(n)}</td><td>${escHtml(r)}</td></tr>`).join('') + '</tbody></table>';
+      if (R.skipped.length) h += '<p class="note">Not included: ' + R.skipped.map(([n, r]) => `${escHtml(n)} (${escHtml(r)})`).join(', ') + '</p>';
+      const dk = Object.entries(R.dropped);
+      if (dk.length) h += '<p class="note">Left out as outside the board, per copy: ' + dk.map(([n, c]) => `${escHtml(n)} ${c / Math.max(1, R.copies)}`).join(', ') + '</p>';
+      if (R.notes.length) h += '<ul class="notes">' + R.notes.map(n => `<li>${escHtml(n)}</li>`).join('') + '</ul>';
+    }
   }
   h += '<h4>Checks</h4><ul class="findings">' + findingsHtml(P.findings) + '</ul>';
   body.innerHTML = h;
@@ -4844,6 +4922,7 @@ function renderPanelDialog() {
     on('dpTa' + i, 'change', e => textSet(i, { align: e.target.value }));
     on('dpTdel' + i, 'click', () => { const t = panelSettings.texts.slice(); t.splice(i, 1); setPanelSetting({ texts: t }); });
   });
+  on('dpExport', 'click', panelExport);
   on('dpTxAdd', 'click', () => setPanelSetting({ texts: panelSettings.texts.concat([{ text: '{source} · {boards} boards · {date}', side: 'top', size: 1.5, rail: P.gaps.rail.b > 0 ? 'b' : P.gaps.rail.l > 0 ? 'l' : 'b', align: 'l' }]) }));
   if (focused && $(focused)) $(focused).focus();
 }

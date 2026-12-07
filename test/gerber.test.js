@@ -257,14 +257,14 @@ test('uses a .gbrjob to name otherwise anonymous layers', () => {
   assert.equal(M.layers[2].side, 'bottom');
 });
 
-test('warns about unsupported step-and-repeat but keeps the image', () => {
+test('step-and-repeat copies its block on the grid', () => {
   const text = [
     '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%',
     '%SRX2Y2I2.0J2.0*%', 'D10*', 'X0Y0D03*', '%SR*%', 'M02*',
   ].join('\n');
   const g = G.parseGerber(text, 'sr.gbr');
-  assert.equal(g.items.length, 1);
-  assert.ok(g.warnings.some(w => /Step-and-repeat/.test(w)));
+  assert.deepEqual(g.items.map(it => [it.cx, it.cy].join()).sort(), ['0,0', '0,2', '2,0', '2,2']);
+  assert.deepEqual(g.warnings, []);
 });
 
 test('shows a lone, anonymous .gbr as copper', () => {

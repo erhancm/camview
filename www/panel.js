@@ -527,6 +527,64 @@
     return String(t).replace(/\{(date|boards|panel_w|panel_h|source)\}/g, (_, k) => k === 'date' ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : k === 'boards' ? String(P.boards.length) : k === 'panel_w' ? fmt(P.w) : k === 'panel_h' ? fmt(P.h) : (source || ''));
   }
 
+  // ---- stroke font for rail texts ----
+  // One plotter-style font so the preview and the exported silkscreen are the
+  // same strokes. Glyphs on a 3 × 6 grid (cap height 6), advance 3.6: a line
+  // is 0.6 × size per character, the length marks() reserves. Lower case is
+  // drawn as upper case; anything else as '?'.
+  const FONT = {
+    '0': '0,0 3,0 3,6 0,6 0,0|0,1 3,5', '1': '0.5,5 1.5,6 1.5,0|0.5,0 2.5,0',
+    '2': '0,5 1,6 2,6 3,5 3,4 0,0 3,0', '3': '0,6 3,6 1.5,3.6 2,3.6 3,2.6 3,1 2,0 1,0 0,1',
+    '4': '2.5,0 2.5,6 0,2 3,2', '5': '3,6 0,6 0,3.6 2,3.6 3,2.6 3,1 2,0 0,0',
+    '6': '2.5,6 1,6 0,5 0,1 1,0 2,0 3,1 3,2.5 2,3.5 0,3.5', '7': '0,6 3,6 1,0',
+    '8': '1,3.2 0,4.2 0,5 1,6 2,6 3,5 3,4.2 2,3.2 1,3.2 0,2.2 0,1 1,0 2,0 3,1 3,2.2 2,3.2',
+    '9': '3,2.5 1,2.5 0,3.5 0,5 1,6 2,6 3,5 3,1 2,0 0.5,0',
+    A: '0,0 0,4.5 1.5,6 3,4.5 3,0|0,3 3,3', B: '0,0 0,6 2,6 3,5 3,4.2 2,3.2 0,3.2|2,3.2 3,2.2 3,1 2,0 0,0',
+    C: '3,5 2,6 1,6 0,5 0,1 1,0 2,0 3,1', D: '0,0 0,6 2,6 3,5 3,1 2,0 0,0',
+    E: '3,0 0,0 0,6 3,6|0,3.2 2.2,3.2', F: '0,0 0,6 3,6|0,3.2 2.2,3.2',
+    G: '3,5 2,6 1,6 0,5 0,1 1,0 2,0 3,1 3,2.8 1.8,2.8', H: '0,0 0,6|3,0 3,6|0,3.2 3,3.2',
+    I: '0.5,6 2.5,6|1.5,6 1.5,0|0.5,0 2.5,0', J: '1,6 3,6|2.5,6 2.5,1 1.5,0 1,0 0,1',
+    K: '0,0 0,6|3,6 0,2|1,3.2 3,0', L: '0,6 0,0 3,0', M: '0,0 0,6 1.5,3.5 3,6 3,0', N: '0,0 0,6 3,0 3,6',
+    O: '1,0 0,1 0,5 1,6 2,6 3,5 3,1 2,0 1,0', P: '0,0 0,6 2,6 3,5 3,4 2,3 0,3',
+    Q: '1,0 0,1 0,5 1,6 2,6 3,5 3,1 2,0 1,0|1.8,1.4 3,0', R: '0,0 0,6 2,6 3,5 3,4 2,3 0,3|1.5,3 3,0',
+    S: '3,5 2,6 1,6 0,5 0,4.2 1,3.2 2,3.2 3,2.2 3,1 2,0 1,0 0,1', T: '0,6 3,6|1.5,6 1.5,0',
+    U: '0,6 0,1 1,0 2,0 3,1 3,6', V: '0,6 1.5,0 3,6', W: '0,6 0.5,0 1.5,3 2.5,0 3,6',
+    X: '0,0 3,6|0,6 3,0', Y: '0,6 1.5,3 3,6|1.5,3 1.5,0', Z: '0,6 3,6 0,0 3,0',
+    ' ': '', '-': '0.5,3 2.5,3', '_': '0,-0.6 3,-0.6', '.': '1.5,0 1.5,0.3', ',': '1.7,0.4 1.7,0 1.2,-1',
+    ':': '1.5,1 1.5,1.3|1.5,4 1.5,4.3', ';': '1.5,4 1.5,4.3|1.7,1.2 1.7,0.8 1.2,-0.2', '/': '0,0 3,6', '\\': '0,6 3,0',
+    '(': '2,6 1,4.5 1,1.5 2,0', ')': '1,6 2,4.5 2,1.5 1,0', '[': '2,6 1,6 1,0 2,0', ']': '1,6 2,6 2,0 1,0',
+    '+': '0.5,3 2.5,3|1.5,2 1.5,4', '=': '0.5,2 2.5,2|0.5,4 2.5,4', '#': '1,0 1,6|2,0 2,6|0,2 3,2|0,4 3,4',
+    '*': '0.5,1.5 2.5,4.5|0.5,4.5 2.5,1.5|1.5,1 1.5,5', '%': '0,0 3,6|0.3,5 0.8,5.5|2.2,0.5 2.7,1',
+    '<': '3,5 0,3 3,1', '>': '0,5 3,3 0,1', "'": '1.5,6 1.5,4.5', '"': '1,6 1,4.5|2,6 2,4.5',
+    '!': '1.5,6 1.5,2|1.5,0 1.5,0.3', '?': '0,5 1,6 2,6 3,5 3,4 1.5,3 1.5,2|1.5,0 1.5,0.3',
+  };
+  const GLYPH = {};
+  for (const [c, s] of Object.entries(FONT)) GLYPH[c] = s ? s.split('|').map(l => l.split(' ').flatMap(p => p.split(',').map(Number))) : [];
+  const textWidth = size => Math.max(0.15, size * 0.12);
+  // The strokes of a rail text (marks().texts entry) in panel mm:
+  // { w, lines: [[x0, y0, x1, y1, …], …] }. Bottom texts are mirrored, as a
+  // bottom layer is drawn seen from the top.
+  function textStrokes(t, P, source) {
+    if (t.missing || t.x == null) return { w: 0, lines: [] };
+    const str = expandText(t.text, P, source), u = t.size / 6, lines = [];
+    // mirror about the middle of the text as written ({boards} → 4)
+    const cx = t.rot ? (t.bb[0] + t.bb[2]) / 2 : t.x + 0.3 * t.size * [...str].length, mirror = t.side === 'bottom';
+    [...str].forEach((ch, i) => {
+      const g = GLYPH[ch] ?? GLYPH[ch.toUpperCase()] ?? GLYPH['?'];
+      for (const l of g) {
+        const out = [];
+        for (let k = 0; k < l.length; k += 2) {
+          const a = (i * 3.6 + l[k]) * u, b = l[k + 1] * u;
+          let x = t.rot ? t.x - b : t.x + a, y = t.rot ? t.y + a : t.y + b;
+          if (mirror) x = 2 * cx - x;
+          out.push(x, y);
+        }
+        lines.push(out);
+      }
+    });
+    return { w: textWidth(t.size), lines };
+  }
+
   // Is a point set its own image under a turn of 180° or a mirror about the panel centre?
   function symmetric(pts, P, tol = 0.5) {
     if (pts.length < 2) return null;
@@ -618,5 +676,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

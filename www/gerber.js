@@ -457,8 +457,16 @@
                 }
                 break;
               }
-              case 4: case 22: { // outline: exposure, n, x0,y0,..., rotation (last)
-                const n = Math.round(a[1]), rot = a[2 + n * 2] || 0, pts = [];
+              case 22: { // lower-left line (deprecated): exposure, width, height, x, y (lower-left corner), rotation
+                const w = a[1], h = a[2], lx = a[3] || 0, ly = a[4] || 0, rot = a[5] || 0;
+                if (w > 0 && h > 0) {
+                  const pts = rotatePts(rectPts(lx + w / 2, ly + h / 2, w, h), rot);
+                  shapes.push({ t: 'poly', pts: pts.map((v, i2) => i2 % 2 ? py + v * k : px + v * k), w: 0, closed: true, fill: true });
+                }
+                break;
+              }
+              case 4: { // outline: exposure, n, x0,y0, …, xn,yn (n + 1 points, the last = the first), rotation
+                const n = Math.round(a[1]), rot = a[4 + n * 2] || 0, pts = [];
                 for (let q = 0; q < n; q++) pts.push(a[2 + q * 2], a[3 + q * 2]);
                 if (n >= 3) {
                   const rp = rotatePts(pts, rot);
@@ -468,7 +476,8 @@
               }
               case 5: { // polygon: exposure, vertices, cx, cy, diameter, rotation
                 const n = Math.max(3, Math.round(a[1])), cx = a[2] || 0, cy = a[3] || 0, d = a[4], rot = a[5] || 0;
-                if (d > 0) shapes.push({ t: 'poly', pts: regularPolygon(px + cx * k, py + cy * k, n, d * k, rot), w: 0, closed: true, fill: true });
+                // rotation is about the macro origin, so the centre turns too
+                if (d > 0) { const [rx, ry] = rotatePts([cx, cy], rot); shapes.push({ t: 'poly', pts: regularPolygon(px + rx * k, py + ry * k, n, d * k, rot), w: 0, closed: true, fill: true }); }
                 break;
               }
               case 6: { // moiré: cx, cy, outer, ring thickness, gap, rings, cross thickness/length, rotation
@@ -577,6 +586,26 @@
       }
     }
 
+    let sr = null;
+    function closeSR() {
+      if (!sr) return;
+      if (region) finishRegion();
+      const block = items.slice(sr.start);
+      for (let iy = 0; iy < sr.ny; iy++) for (let ix = 0; ix < sr.nx; ix++) {
+        if (!ix && !iy) continue;
+        const dx = ix * sr.dx, dy = iy * sr.dy;
+        for (const it of block) {
+          const c = Object.assign({}, it);
+          if (c.t === 'circ') { c.cx += dx; c.cy += dy; }
+          else { c.pts = c.pts.map((v, i) => v + (i % 2 ? dy : dx)); if (c.holes) c.holes = c.holes.map(h => h.map((v, i) => v + (i % 2 ? dy : dx))); }
+          if (c.wx !== undefined) { c.wx += dx; c.wy += dy; }
+          c.bb = bboxOf(c);
+          items.push(c);
+        }
+      }
+      sr = null;
+    }
+
     for (const tok of tokens(text)) {
       let body = tok.body.trim();
       if (!body) continue;
@@ -623,7 +652,10 @@
           } else if (/^IN/.test(b)) {
             attrs.IN = b.slice(2);
           } else if (/^SR/.test(b)) {
-            warn('Step-and-repeat (SR) is not supported yet; the unrepeated image is shown.');
+            // a block of objects repeated on a grid: copy it when the block closes
+            closeSR();
+            const m = /^SRX(\d+)Y(\d+)I([0-9.+-]+)J([0-9.+-]+)/.exec(b);
+            if (m && (+m[1] > 1 || +m[2] > 1)) sr = { nx: +m[1], ny: +m[2], dx: +m[3] * scale(), dy: +m[4] * scale(), start: items.length };
           } else if (/^IP/.test(b)) {
             if (/NEG/.test(b)) warn('Negative image polarity (IPNEG) is not inverted; the image is shown as drawn.');
           } else if (/^OF/.test(b)) {
@@ -765,6 +797,7 @@
       }
     }
     if (region) finishRegion();
+    closeSR();
     if (!sawContent) warn('No drawable Gerber objects found.');
 
     return {
@@ -1375,7 +1408,7 @@
   }
 
   return {
-    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets,
+    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, tokens,
     fileKind, isGerber, isExcellon, isJob,
     classifyFile, layerFromFilename, layerFromFunction,
     evalExpr, bboxOf, unionBB,
