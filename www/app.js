@@ -1479,7 +1479,7 @@ function draw() {
     for (const it of p.items) if (it.t !== 'text' && itemColor(it)) ctx.stroke(itemPath(it));
     if (p.bb) { ctx.setLineDash([4 * minW, 3 * minW]); ctx.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); ctx.setLineDash([]); }
   }
-  if (activeVisible() && state.selItem && state.selItem.t !== 'text') { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
+  if (activeVisible() && state.selItem && state.selItem.t !== 'text' && !state.selItem.net) { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
   // measurement overlay
   if (state.measure) drawMeasureOverlay();
 }

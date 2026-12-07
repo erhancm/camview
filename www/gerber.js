@@ -1056,7 +1056,7 @@
     const allBB = unionBB(items.map(it => it.bb));
     if (!bb || !bb.every(Number.isFinite)) throw new Error('Gerber geometry has no finite bounds.');
 
-    return {
+    const model = {
       R: { header: 'Gerber', units: 1, maxLayer },
       gerberDesign: true,
       items, layers, parts: {}, nets, pinNet: {},
@@ -1066,10 +1066,241 @@
       files: parsed.map(f => f.name),
       project: job.project || opts.project || '',
     };
+    // Without X2 net attributes, work the nets out from the copper itself.
+    if (opts.connectivity !== false && !items.some(it => it.net && layers[it.L] && layers[it.L].copper)) {
+      try { deriveNets(model); } catch (e) { warn('Could not work out the copper connectivity: ' + ((e && e.message) || e)); }
+    }
+    return model;
+  }
+
+  // ---------- copper connectivity ----------
+  // A Gerber set without X2 net attributes has no netlist, but the copper says
+  // what is connected. Each copper layer is scan-converted into horizontal runs
+  // (exact in x, one scanline every `px` mm in y), painting dark objects and
+  // erasing clear ones in file order, as a photoplotter would. Runs that
+  // overlap on neighbouring scanlines touch; plated holes join the layers they
+  // pass through. Every copper object and plated hole then gets the net of the
+  // copper it lies in, named Net 1, Net 2, … by size.
+
+  // The x interval [spanLo, spanHi] of a round-capped segment of radius r on
+  // the line y (empty when spanLo > spanHi). Kept in two variables: this runs
+  // millions of times on a large board and must not allocate.
+  let spanLo = 0, spanHi = 0;
+  function capsuleSpan(ax, ay, bx, by, r, y) {
+    let lo = Infinity, hi = -Infinity, d = y - ay;
+    if (d * d <= r * r) { const h = Math.sqrt(r * r - d * d); lo = ax - h; hi = ax + h; }
+    d = y - by;
+    if (d * d <= r * r) { const h = Math.sqrt(r * r - d * d); if (bx - h < lo) lo = bx - h; if (bx + h > hi) hi = bx + h; }
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    if (len > 1e-12 && Math.abs(dy) > 1e-12) {
+      // The body: points a + t (b - a) + s n with t in [0, 1], |s| <= r. On the
+      // line y, the band |s| <= r and the slab 0 <= t <= 1 each give an x range.
+      const nx = -dy / len, ny = dx / len; // unit normal
+      // s(x) = (x - ax) nx + (y - ay) ny; t(x) = ((x - ax) dx + (y - ay) dy) / len^2
+      let x0 = -Infinity, x1 = Infinity;
+      if (Math.abs(nx) > 1e-15) {
+        const u = ax + (-r - (y - ay) * ny) / nx, v = ax + (r - (y - ay) * ny) / nx;
+        x0 = Math.min(u, v); x1 = Math.max(u, v);
+      } else if (Math.abs((y - ay) * ny) > r) x1 = -Infinity;
+      if (Math.abs(dx) > 1e-15) {
+        const u = ax - (y - ay) * dy / dx, v = ax + (len * len - (y - ay) * dy) / dx;
+        x0 = Math.max(x0, Math.min(u, v)); x1 = Math.min(x1, Math.max(u, v));
+      } else { const t = (y - ay) / dy; if (t < 0 || t > 1) x1 = -Infinity; }
+      if (x0 <= x1) { if (x0 < lo) lo = x0; if (x1 > hi) hi = x1; }
+    } else if (len > 1e-12 && Math.abs(y - ay) <= r) { // horizontal
+      const h = Math.sqrt(r * r - (y - ay) * (y - ay));
+      if (Math.min(ax, bx) - h < lo) lo = Math.min(ax, bx) - h; if (Math.max(ax, bx) + h > hi) hi = Math.max(ax, bx) + h;
+    }
+    spanLo = lo; spanHi = hi;
+  }
+  // Calls put(row, lo, hi) for every piece of the object on rows r0..r1
+  // (row j lies at y0 + (j + 0.5) * px). grow widens the shape by that much.
+  function scanItem(it, y0, px, r0, r1, put, grow = 0) {
+    const rowOf = y => y0 + (y + 0.5) * px;
+    const rows = (lo, hi) => [Math.max(r0, Math.ceil((lo - y0) / px - 0.5)), Math.min(r1, Math.floor((hi - y0) / px - 0.5))];
+    if (it.t === 'circ') {
+      const ro = it.r + (it.fill ? 0 : (it.w || 0) / 2) + grow, ri = it.fill ? -1 : it.r - (it.w || 0) / 2 - grow;
+      const [a, b] = rows(it.cy - ro, it.cy + ro);
+      for (let j = a; j <= b; j++) {
+        const d = rowOf(j) - it.cy, ho = Math.sqrt(Math.max(0, ro * ro - d * d));
+        if (ri > 0 && d * d < ri * ri) { const hi = Math.sqrt(ri * ri - d * d); put(j, it.cx - ho, it.cx - hi); put(j, it.cx + hi, it.cx + ho); }
+        else put(j, it.cx - ho, it.cx + ho);
+      }
+      return;
+    }
+    const p = it.pts || [], n = p.length;
+    if (n < 2) return;
+    const r = (it.w || 0) / 2 + grow;
+    if (it.fill && it.closed !== false && n >= 6) {
+      // even-odd fill, as the renderers draw it, holes included
+      const edges = [];
+      for (const ring of [p].concat(it.holes || [])) for (let i = 0, m = ring.length; i + 1 < m; i += 2) {
+        const j = (i + 2) % m, ya = ring[i + 1], yb = ring[j + 1];
+        if (ya !== yb) edges.push(ya < yb ? [ya, yb, ring[i], (ring[j] - ring[i]) / (yb - ya)] : [yb, ya, ring[j], (ring[i] - ring[j]) / (ya - yb)]);
+      }
+      edges.sort((e, f) => e[0] - f[0]);
+      const [a, b] = rows(it.bb[1], it.bb[3]);
+      let next = 0, na = 0;
+      const active = [], xs = [];
+      for (let j = a; j <= b; j++) {
+        const y = rowOf(j);
+        while (next < edges.length && edges[next][0] <= y) active[na++] = edges[next++];
+        let m = 0;
+        for (let k = 0; k < na; k++) if (active[k][1] > y) active[m++] = active[k];
+        na = m; xs.length = 0;
+        for (let k = 0; k < na; k++) { const e = active[k]; xs.push(e[2] + (y - e[0]) * e[3]); }
+        if (xs.length > 2) xs.sort((u, v) => u - v); else if (xs.length === 2 && xs[0] > xs[1]) xs.reverse();
+        for (let k = 0; k + 1 < xs.length; k += 2) put(j, xs[k] - grow, xs[k + 1] + grow);
+      }
+      if (r <= 0) return;
+    }
+    if (r <= 0 && !(it.fill && it.closed !== false)) return; // a zero-width draw is no copper
+    const seg = (ax, ay, bx, by) => {
+      const [a, b] = rows(Math.min(ay, by) - r, Math.max(ay, by) + r);
+      for (let j = a; j <= b; j++) { capsuleSpan(ax, ay, bx, by, r, rowOf(j)); if (spanLo < spanHi) put(j, spanLo, spanHi); }
+    };
+    if (n === 2) seg(p[0], p[1], p[0], p[1]);
+    for (let k = 0; k + 3 < n; k += 2) seg(p[k], p[k + 1], p[k + 2], p[k + 3]);
+    if ((it.closed || it.fill) && n >= 6) seg(p[n - 2], p[n - 1], p[0], p[1]);
+  }
+  // Sorts and merges loose [lo, hi, lo, hi, ...] pieces into disjoint runs.
+  function mergeRuns(a) {
+    if (a.length <= 2) return a;
+    const idx = [];
+    for (let k = 0; k < a.length; k += 2) idx.push(k);
+    idx.sort((u, v) => a[u] - a[v]);
+    const out = [];
+    for (const k of idx) {
+      const lo = a[k], hi = a[k + 1], m = out.length;
+      if (m && lo <= out[m - 1]) { if (hi > out[m - 1]) out[m - 1] = hi; } else out.push(lo, hi);
+    }
+    return out;
+  }
+  // First run index (k, even) in sorted runs R whose end is >= x.
+  function runAt(R, x) {
+    let lo = 0, hi = R.length >> 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (R[2 * m + 1] < x) lo = m + 1; else hi = m; }
+    return 2 * lo;
+  }
+  // Paints (dark) or erases (clear) the disjoint runs S into the row R; returns the new row.
+  function paintRow(R, S, clear) {
+    for (let s = 0; s < S.length; s += 2) {
+      const lo = S[s], hi = S[s + 1];
+      const i = runAt(R, lo);
+      let j = i;
+      while (j < R.length && R[j] <= hi) j += 2;
+      if (clear) {
+        if (i === j) continue;
+        const left = R[i] < lo, right = R[j - 1] > hi;
+        if (left && right) R.splice(i + 1, j - i - 2, lo, hi);
+        else if (left) R.splice(i + 1, j - i - 1, lo);
+        else if (right) R.splice(i, j - i - 1, hi);
+        else R.splice(i, j - i);
+      } else if (i === j) R.splice(i, 0, lo, hi);
+      else R.splice(i, j - i, Math.min(lo, R[i]), Math.max(hi, R[j - 1]));
+    }
+    return R;
+  }
+
+  function deriveNets(model, opts = {}) {
+    const copper = Object.values(model.layers).filter(l => l.copper).map(l => l.num);
+    if (!copper.length) return null;
+    const isCu = new Set(copper.map(String));
+    const byL = {};
+    for (const it of model.items) if (isCu.has(String(it.L)) && it.t !== 'text' && it.bb) (byL[it.L] || (byL[it.L] = [])).push(it);
+    const holes = model.items.filter(it => it.L === 'DRILL' && it.plated !== false && it.bb);
+    const cuBB = unionBB(Object.values(byL).flat().filter(it => !it.neg).map(it => it.bb));
+    if (!cuBB) return null;
+    // one scanline per 10 µm, coarser only on very tall images
+    const px = opts.px || Math.max(0.01, (cuBB[3] - cuBB[1]) / 40000);
+    const y0 = cuBB[1] - px, nRows = Math.ceil((cuBB[3] - cuBB[1]) / px) + 2;
+
+    // 1. scan-convert each layer, in paint order
+    const layerRows = {};
+    for (const L of copper) {
+      const rows = new Array(nRows);
+      for (let j = 0; j < nRows; j++) rows[j] = [];
+      const piece = new Array(nRows), touched = [];
+      const put = (j, lo, hi) => { if (hi <= lo) return; const a = piece[j]; if (a) a.push(lo, hi); else { piece[j] = [lo, hi]; touched.push(j); } };
+      for (const it of byL[L] || []) {
+        scanItem(it, y0, px, 0, nRows - 1, put);
+        for (const j of touched) { paintRow(rows[j], mergeRuns(piece[j]), !!it.neg); piece[j] = undefined; }
+        touched.length = 0;
+      }
+      layerRows[L] = rows;
+    }
+    // 2. number the runs; runs that overlap on neighbouring rows are one copper island
+    const base = {};
+    let total = 0;
+    for (const L of copper) {
+      const b = base[L] = new Int32Array(nRows + 1);
+      for (let j = 0; j < nRows; j++) { b[j] = total; total += layerRows[L][j].length >> 1; }
+      b[nRows] = total;
+    }
+    const parent = new Int32Array(total + holes.length);
+    for (let i = 0; i < parent.length; i++) parent[i] = i;
+    const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const union = (a, b) => { a = find(a); b = find(b); if (a !== b) { if (a < b) parent[b] = a; else parent[a] = b; } };
+    for (const L of copper) {
+      const rows = layerRows[L], b = base[L];
+      for (let j = 0; j + 1 < nRows; j++) {
+        const A = rows[j], B = rows[j + 1];
+        let p = 0, q = 0;
+        while (p < A.length && q < B.length) {
+          if (A[p] < B[q + 1] && B[q] < A[p + 1]) union(b[j] + (p >> 1), b[j + 1] + (q >> 1));
+          if (A[p + 1] < B[q + 1]) p += 2; else q += 2;
+        }
+      }
+    }
+    // The runs (global ids) a shape, widened by grow, overlaps on layer L.
+    const runsUnder = (it, L, grow, first) => {
+      const rows = layerRows[L], b = base[L], out = [];
+      const bb = it.bb, a = Math.max(0, Math.ceil((bb[1] - grow - y0) / px - 0.5)), z = Math.min(nRows - 1, Math.floor((bb[3] + grow - y0) / px - 0.5));
+      if (a > z) return out;
+      // middle row first: an object is nearly always found there
+      const order = [(a + z) >> 1];
+      for (let j = a; j <= z; j++) if (j !== order[0]) order.push(j);
+      const piece = [];
+      for (const j of order) {
+        piece.length = 0;
+        scanItem(it, y0, px, j, j, (_, lo, hi) => piece.push(lo, hi), grow);
+        const R = rows[j];
+        for (let s = 0; s < piece.length; s += 2) {
+          for (let k = runAt(R, piece[s]); k < R.length && R[k] < piece[s + 1]; k += 2) {
+            if (R[k + 1] > piece[s]) { out.push(b[j] + (k >> 1)); if (first) return out; }
+          }
+        }
+      }
+      return out;
+    };
+    // 3. plated holes join every layer whose copper touches the barrel
+    holes.forEach((h, i) => { for (const L of copper) for (const r of runsUnder(h, L, px, false)) union(total + i, r); });
+    // 4. each object takes the island it lies in
+    const owner = new Map();
+    for (const L of copper) for (const it of byL[L] || []) {
+      if (it.neg) continue;
+      const r = runsUnder(it, L, 0, true);
+      if (r.length) owner.set(it, find(r[0]));
+    }
+    holes.forEach((h, i) => { const root = find(total + i); if (root < total) owner.set(h, root); });
+    // 5. name them, the largest first
+    const count = new Map();
+    for (const root of owner.values()) count.set(root, (count.get(root) || 0) + 1);
+    const names = new Map();
+    [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a - b).forEach((root, k) => names.set(root, 'Net ' + (k + 1)));
+    const nets = model.nets;
+    for (const [it, root] of owner) {
+      const name = names.get(root);
+      it.net = name;
+      const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
+      n.bb = unionBB([n.bb, it.bb]);
+    }
+    model.derivedNets = names.size;
+    return { nets: names.size, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };
   }
 
   return {
-    parseGerber, parseExcellon, parseJob, buildDesign,
+    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets,
     fileKind, isGerber, isExcellon, isJob,
     classifyFile, layerFromFilename, layerFromFunction,
     evalExpr, bboxOf, unionBB,
