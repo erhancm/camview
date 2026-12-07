@@ -3840,6 +3840,8 @@ $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(
 let drag = null;
 cv.addEventListener('mousedown', e => {
   if (e.button === 0 && panelOn && D) {
+    const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
+    if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
     const v = panelScoreAt(...s2w(e.offsetX, e.offsetY));
     if (v) { scoreDrag = { anchor: v.anchor, x: e.offsetX, y: e.offsetY, moved: false }; return; }
   }
@@ -3847,6 +3849,7 @@ cv.addEventListener('mousedown', e => {
 });
 window.addEventListener('mouseup', e => {
   if (scoreDrag) { scoreDragEnd(); return; }
+  if (markDrag) { markDrag = null; requestDraw(); return; }
   if (!drag) return;
   const d = drag; drag = null;
   if (d.moved || d.btn !== 0 || !D || e.target !== cv) return;
@@ -3882,7 +3885,15 @@ cv.addEventListener('mousemove', e => {
     if (scoreDrag.moved) scoreDragMove(wx, wy);
     return;
   }
+  if (markDrag) {
+    if (!markDrag.moved && Math.hypot(e.offsetX - markDrag.x, e.offsetY - markDrag.y) > 3) markDrag.moved = true;
+    if (markDrag.moved) markDragMove(wx, wy);
+    return;
+  }
   if (panelOn && !drag) {
+    const m = panelMarkAt(wx, wy), mid = m ? m.id : null;
+    if (mid !== markHover) { markHover = mid; requestDraw(); }
+    if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it, right-click to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
     const v = panelScoreAt(wx, wy), a = v ? v.anchor : null;
     cv.style.cursor = v ? (v.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (a !== scoreHover) { scoreHover = a; cv.title = v ? (v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it') : ''; requestDraw(); }
@@ -4263,7 +4274,144 @@ function panelBoardData() {
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && (op.w || 0) * k <= HAIRLINE_MM)) copper.push(op.bb.map(v => v * k));
   // the board's edge is the outline's centreline, not the outside of its line width
   const O = outline.length ? Panel.outlineSides(outline) : null;
-  return (M._panelBoard = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) });
+  const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
+  D.fids = panelFindFiducials(M, k);
+  return (M._panelBoard = D);
+}
+// Diameter of an item that is a filled disc (a round flash, a round ODB++ pad,
+// a dot stroke, a circle polygon), else 0. Design units.
+function roundDia(it) {
+  if (it.neg) return 0;
+  if (it.t === 'circ') return it.fill ? 2 * it.r : 0;
+  const p = it.pts;
+  if (!p || p.length < 2) return 0;
+  const b = it.bb;
+  if (!it.fill && it.w > 0) { // a stroke that does not move: a dot of width w
+    for (let i = 2; i < p.length; i++) if (Math.abs(p[i] - p[i % 2]) > 1e-6) return 0;
+    return it.w;
+  }
+  if (it.fill && p.length >= 32) { // a polygon close to a circle
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, r = (b[2] - b[0]) / 2;
+    if (!(r > 0) || Math.abs((b[3] - b[1]) / 2 - r) > 0.02 * r) return 0;
+    for (let i = 0; i < p.length; i += 2) if (Math.abs(Math.hypot(p[i] - cx, p[i + 1] - cy) - r) > 0.03 * r) return 0;
+    return 2 * r;
+  }
+  return 0;
+}
+const itemCentre = it => (it.t === 'circ' ? [it.cx, it.cy] : [(it.bb[0] + it.bb[2]) / 2, (it.bb[1] + it.bb[3]) / 2]);
+// Distance from a point to an item's copper (0 inside it). Design units.
+function pointItemDist(it, x, y) {
+  if (it.t === 'circ') { const d = Math.hypot(x - it.cx, y - it.cy); return it.fill ? Math.max(0, d - it.r - (it.w || 0) / 2) : Math.max(0, Math.abs(d - it.r) - (it.w || 0) / 2); }
+  const p = it.pts, n = p ? p.length : 0;
+  if (!n) return Infinity;
+  if (it.fill && it.closed !== false && inPoly(p, x, y) && !(it.holes && it.holes.some(h => inPoly(h, x, y)))) return 0;
+  let m = Infinity;
+  const segs = q => { for (let k = 0; k + 3 < q.length; k += 2) m = Math.min(m, distSeg(x, y, q[k], q[k + 1], q[k + 2], q[k + 3])); if ((it.closed || it.fill) && q.length >= 4) m = Math.min(m, distSeg(x, y, q[q.length - 2], q[q.length - 1], q[0], q[1])); };
+  segs(p);
+  if (it.fill && it.holes) for (const h of it.holes) segs(h);
+  if (n === 2) m = Math.hypot(x - p[0], y - p[1]);
+  return Math.max(0, m - (it.w || 0) / 2);
+}
+// The board's own fiducials (Panel.findFiducials), from the outer copper, the
+// mask and paste openings, the drills and the parts. Board frame, mm.
+function panelFindFiducials(M, k) {
+  const t0 = performance.now();
+  const L = Object.values(M.layers), cu = L.filter(l => l.copper);
+  const outer = { top: cu.find(l => l.side === 'top') || cu.find(l => +l.num === 1), bottom: cu.length > 1 ? (cu.find(l => l.side === 'bottom') || cu[cu.length - 1]) : null };
+  const typed = (t, side) => L.filter(l => !l.copper && !l.pseudo && (l.type || '').toUpperCase() === t && l.side === side);
+  const key = (x, y) => Math.round(x / (0.2 / k)) + ',' + Math.round(y / (0.2 / k));
+  // round openings / holes indexed by position (neighbouring cells too)
+  const index = list => { const m = new Map(); for (const o of list) for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) { const kk = (Math.round(o.x / (0.2 / k)) + dx) + ',' + (Math.round(o.y / (0.2 / k)) + dy); (m.get(kk) || m.set(kk, []).get(kk)).push(o); } return m; };
+  const rounds = (layers, side) => { const out = []; for (const l of layers) for (const it of M.byLayer[l.num] || []) { const d = roundDia(it); if (d > 0) { const [x, y] = itemCentre(it); out.push({ x, y, d, side }); } } return out; };
+  const masks = [], pastes = [];
+  for (const side of ['top', 'bottom']) { masks.push(...rounds(typed('SOLDER_MASK', side), side)); pastes.push(...rounds(typed('PASTE_MASK', side), side)); }
+  const drills = (M.byLayer.DRILL || []).filter(it => it.t === 'circ').map(it => ({ x: it.cx, y: it.cy, d: 2 * it.r }));
+  const mIdx = index(masks), pIdx = index(pastes), dIdx = index(drills);
+  const at = (idx, x, y) => idx.get(key(x, y)) || [];
+  const hasMask = { top: typed('SOLDER_MASK', 'top').length > 0, bottom: typed('SOLDER_MASK', 'bottom').length > 0 };
+  const parts = Object.values(M.parts || {}).filter(p => p.bb).map(p => ({ ref: p.ref, decal: p.decal, x: (p.bb[0] + p.bb[2]) / 2 * k, y: (p.bb[1] + p.bb[3]) / 2 * k, d: Math.min(p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]) * k, side: p.mir ? 'bottom' : 'top' }));
+  const fidParts = parts.filter(p => /^(FID\w*|FD\d+)$/i.test(p.ref) || /fiducial/i.test(p.decal || ''));
+  const pads = [], keepM = new Set(), keepP = new Set(), keepD = new Set();
+  // mask openings per side in a coarse grid (2 mm cells; big items in one list)
+  const maskGrid = side => {
+    const cell = 2 / k, g = new Map(), big = [];
+    for (const l of typed('SOLDER_MASK', side)) for (const o of M.byLayer[l.num] || []) {
+      if (o.neg || !o.bb) continue;
+      const x0 = Math.floor(o.bb[0] / cell), x1 = Math.floor(o.bb[2] / cell), y0 = Math.floor(o.bb[1] / cell), y1 = Math.floor(o.bb[3] / cell);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { big.push(o); continue; }
+      for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) { const kk = i + ',' + j; (g.get(kk) || g.set(kk, []).get(kk)).push(o); }
+    }
+    return { cell, g, big };
+  };
+  const maskIdx = { top: maskGrid('top'), bottom: maskGrid('bottom') };
+  // Largest radius around (x, y), up to rMax, whose circle lies inside the
+  // drawn mask openings: 24 points per ring, in 1/40 steps of rMax. 0 when
+  // the ring at rMin is not open (the common case: an ordinary pad).
+  const openingRadius = (G, x, y, rMax, rMin) => {
+    const set = new Set(G.big);
+    for (let i = Math.floor((x - rMax) / G.cell); i <= Math.floor((x + rMax) / G.cell); i++) for (let j = Math.floor((y - rMax) / G.cell); j <= Math.floor((y + rMax) / G.cell); j++) for (const o of G.g.get(i + ',' + j) || []) set.add(o);
+    const near = [...set];
+    if (!near.length) return 0;
+    const inside = (px, py) => near.some(o => hitItem(o, px, py, 0));
+    const ring = (rr, n) => { for (let a = 0; a < n; a++) if (!inside(x + rr * Math.cos(a * 2 * Math.PI / n), y + rr * Math.sin(a * 2 * Math.PI / n))) return false; return true; };
+    if (!ring(rMin, 8)) return 0;
+    let r = 0;
+    for (let i = 1; i <= 40; i++) { const rr = rMax * i / 40; if (!ring(rr, 24)) return r; r = rr; }
+    return r;
+  };
+  // ODB++ pad attributes that declare a fiducial
+  const odbFid = op => op && op.attrs && Object.entries(op.attrs).some(([a, v]) => (/pad_usage/i.test(a) && /fiducial/i.test(String(v))) || /fiducial_name/i.test(a));
+  for (const side of ['top', 'bottom']) {
+    const l = outer[side];
+    if (!l) continue;
+    const list = M.byLayer[l.num] || [];
+    const odbOps = M.odb && M.odb.layers[l.num] ? M.odb.layers[l.num].ops : null;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (it.cls === 'via') continue;
+      const d = roundDia(it);
+      if (!d) continue;
+      const dm = d * k;
+      const [x, y] = itemCentre(it);
+      const fn = it.fn || (odbOps && odbFid(odbOps[i]) ? 'ODB++ fiducial attribute' : '');
+      const declared = /FiducialPad/i.test(fn) || fn.startsWith('ODB') || fidParts.some(p => p.side === side && Math.hypot(p.x - x * k, p.y - y * k) <= Math.max(0.3, dm / 2));
+      if (!declared && (dm < 0.5 || dm > 3)) continue;
+      const near = (o, t) => Math.hypot(o.x - x, o.y - y) <= t;
+      const ms = at(mIdx, x, y).filter(o => o.side === side && near(o, 0.05 / k));
+      const ds = at(dIdx, x, y).filter(o => near(o, d / 2));
+      const ps = at(pIdx, x, y).filter(o => o.side === side && near(o, d / 2));
+      if (!declared && ds.length) continue;
+      // the mask opening around the pad, whatever it is drawn with (flash, polygon, strokes)
+      let maskD = ms.length ? Math.max(...ms.map(o => o.d)) : 0;
+      if (hasMask[side] && maskD < 1.5 * d) {
+        maskD = Math.max(maskD, 2 * openingRadius(maskIdx[side], x, y, 3 * d, declared ? 0 : 0.75 * d));
+        if (!declared && maskD < 1.5 * d) continue;
+      }
+      // copper-free radius around the centre: other items on this layer, with clears drawn after them
+      const R = Math.max(maskD / 2, 1.5 * d) * 1.2;
+      let clear = R;
+      for (let j = 0; j < list.length; j++) {
+        const o = list[j];
+        if (j === i || o.neg || !o.bb || o.t === 'text' || /^(pourout|void|keepout)$/.test(o.cls || '')) continue;
+        if (o.bb[0] > x + clear || o.bb[2] < x - clear || o.bb[1] > y + clear || o.bb[3] < y - clear) continue;
+        if (!o.fill && (o.w || 0) * k <= HAIRLINE_MM) continue;
+        const rd = roundDia(o);
+        if (rd && Math.hypot(...itemCentre(o).map((v, q) => v - [x, y][q])) < 1e-6) continue; // the same pad again
+        let dist = pointItemDist(o, x, y);
+        if (dist >= clear) continue;
+        // a clear-polarity disc around the pad, drawn after this copper, cuts it back
+        for (let q = j + 1; q < list.length; q++) { const n = list[q]; if (n.neg && n.t === 'circ' && Math.hypot(n.cx - x, n.cy - y) < 0.05 / k) dist = Math.max(dist, n.r); }
+        clear = Math.min(clear, dist);
+      }
+      if (maskD > 0) keepM.add({ x, y, d: maskD, side });
+      for (const o of ps) keepP.add(o); for (const o of ds) keepD.add(o);
+      pads.push({ x: x * k, y: y * k, d: dm, side, fn, gap: Math.max(0, clear - d / 2) * k, layer: l.num });
+    }
+  }
+  const mm = o => ({ x: o.x * k, y: o.y * k, d: o.d * k, side: o.side });
+  const found = Panel.findFiducials({ pads, masks: [...keepM].map(mm), pastes: [...keepP].map(mm), drills: [...keepD].map(mm), parts: fidParts, hasMask });
+  console.log(`Panel: ${found.length} board fiducial${found.length === 1 ? '' : 's'} (${found.filter(f => f.declared).length} declared) from ${pads.length} round pads in ${(performance.now() - t0).toFixed(0)} ms`);
+  return found;
 }
 // The board as the panel sees it: its outline's bounding box, in mm.
 const panelBoardMM = () => panelBoardData().bb;
@@ -4272,7 +4420,8 @@ function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;
   const k = panelUnit();
   const before = JSON.stringify(panelInsts);
-  panelP = Panel.layout(panelBoardMM(), panelSettings, panelBoardData());
+  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+  panelP = Panel.layout(panelBoardMM(), panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
   panelSpot = null;
   // panel.js works in mm; the view works in design units
   panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
@@ -4321,6 +4470,7 @@ function drawPanelOverlay() {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+  drawPanelMarks(k, minW);
   // the spot a finding in the list points at
   if (panelSpot) {
     const q = panelSpot.map(n => n / k), pad = 4 * minW;
@@ -4328,6 +4478,81 @@ function drawPanelOverlay() {
     ctx.strokeRect(q[0] - pad, q[1] - pad, q[2] - q[0] + 2 * pad, q[3] - q[1] + 2 * pad);
   }
 }
+// Fiducials (copper, mask opening, clear area), tooling holes, rail texts, and
+// the board's own fiducials ringed in every copy.
+function drawPanelMarks(k, minW) {
+  const K = panelP.marks, M = K.params, bottomView = view.side === 'bottom';
+  const disc = (x, y, r) => { ctx.beginPath(); ctx.arc(x / k, y / k, r / k, 0, 2 * Math.PI); };
+  // the board's fiducials: cyan rings, the template one solid
+  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+  if (bd.fids.length) for (const b of panelP.boards) for (const f of bd.fids) {
+    const [x, y] = Panel.apply(b.m, f.x, f.y);
+    ctx.strokeStyle = f === pick && panelSettings.fid.source === 'board' ? '#3fd0ff' : 'rgba(63, 208, 255, 0.55)';
+    ctx.lineWidth = 1.5 * minW; ctx.setLineDash(f === pick ? [] : [3 * minW, 3 * minW]);
+    disc(x, y, Math.max(f.d, 6 * minW * k)); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const seen = new Set();
+  for (const f of K.fids) {
+    const onView = (f.side === 'bottom') === bottomView, both = seen.has(f.id + ':' + f.x + ':' + f.y);
+    seen.add(f.id + ':' + f.x + ':' + f.y);
+    if (both && !onView) continue;
+    const hot = markHover === f.id || (markDrag && markDrag.id === f.id && markDrag.moved);
+    ctx.fillStyle = 'rgba(120, 200, 255, 0.07)'; disc(f.x, f.y, M.fid.clear / 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(120, 200, 255, 0.45)'; ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = '#2e8b57'; ctx.lineWidth = (hot ? 2.5 : 1.2) * minW; disc(f.x, f.y, M.fid.mask / 2); ctx.stroke();
+    disc(f.x, f.y, M.fid.d / 2);
+    if (onView) { ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.strokeStyle = '#e8b04a'; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
+    if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * minW; disc(f.x, f.y, M.fid.clear / 2); ctx.stroke(); }
+  }
+  for (const t of K.tools) {
+    const hot = markHover === t.id || (markDrag && markDrag.id === t.id && markDrag.moved);
+    disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
+    ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
+  }
+  // rail texts, drawn upright in screen space at their size
+  const src = (variants.primary.files.layout || '').replace(/\.[^.]+$/, '');
+  for (const t of K.texts) {
+    if (t.missing) continue;
+    const px = t.size * view.s / k;
+    if (px < 3) continue;
+    const [sx, sy] = w2s((t.bb[0] + t.bb[2]) / 2 / k, (t.bb[1] + t.bb[3]) / 2 / k);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(sx, sy); if (t.rot) ctx.rotate(-Math.PI / 2 * (view.flip ? -1 : 1));
+    ctx.font = `${px.toFixed(1)}px monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = (t.side === 'bottom') === bottomView ? '#f0f0f0' : 'rgba(240, 240, 240, 0.35)';
+    ctx.fillText(Panel.expandText(t.text, panelP, src), 0, 0);
+    ctx.restore();
+  }
+}
+// ---- dragging fiducials and tooling holes; right-click removes one ----
+let markDrag = null, markHover = null;
+function panelMarkAt(wx, wy) {
+  if (!panelOn || !panelP) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, M = panelP.marks.params;
+  let best = null, bd = Infinity;
+  for (const m of [...panelP.marks.fids, ...panelP.marks.tools]) {
+    const r = Math.max((m.id[0] === 't' ? M.tool.d : M.fid.mask) / 2, 6 / view.s * k), d = Math.hypot(m.x - x, m.y - y);
+    if (d <= r && d < bd) { bd = d; best = m; }
+  }
+  return best;
+}
+function markDragMove(wx, wy) {
+  const k = panelUnit();
+  // keep the mark inside the panel; round to 0.05 mm
+  const q = v => Math.round(v * 20) / 20;
+  const x = q(Math.min(panelP.w, Math.max(0, wx * k))), y = q(Math.min(panelP.h, Math.max(0, wy * k)));
+  if (/^x\d+$/.test(markDrag.id)) { const fa = panelSettings.fidAdd.slice(); fa[+markDrag.id.slice(1)] = { x, y }; panelSettings = Panel.normalize(Object.assign({}, panelSettings, { fidAdd: fa })); }
+  else panelSettings = Panel.editMark(panelSettings, markDrag.id, { x, y });
+  relayoutPanel(false);
+}
+cv.addEventListener('contextmenu', e => {
+  if (!panelOn || !D) return;
+  const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
+  if (!m) return;
+  panelSettings = Panel.editMark(panelSettings, m.id, 'off');
+  markHover = null; cv.style.cursor = ''; relayoutPanel(false);
+});
 // ---- editing V-scores on the canvas: click removes / restores, drag moves (snapping) ----
 let scoreDrag = null, scoreHover = null, panelSpot = null;
 // The score within a few pixels of a view point (design units), or null.
@@ -4389,7 +4614,7 @@ async function setPanel(on) {
     if (curTab === 'panel') selectTab(tabBeforePanel);
     $('dlgPanel').hidden = true;
     panelP = panelInsts = null;
-    scoreDrag = scoreHover = panelSpot = null; cv.style.cursor = ''; cv.title = '';
+    scoreDrag = scoreHover = panelSpot = markDrag = markHover = null; cv.style.cursor = ''; cv.title = '';
     fit();
   }
 }
@@ -4455,6 +4680,12 @@ function syncPanelUI() {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
       (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
+  }
+  {
+    const K = P.marks, nf = new Set(K.fids.map(f => f.id)).size, bf = panelBoardData().fids;
+    const sides = (K.params.fid.sides === 'both' ? 'top and bottom' : K.params.fid.sides) + (panelSettings.fid.sides === 'auto' ? ', as on the board' : '');
+    $('pnSummary').innerHTML += `<br>${K.params.fid.sides === 'none' ? 'No panel fiducials' : `${nf} fiducial${nf === 1 ? '' : 's'} (${escHtml(sides)}, ${fmtMM(K.params.fid.d)} mm)`} · ${K.tools.length} tooling hole${K.tools.length === 1 ? '' : 's'}` +
+      ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click removes it.</span>' : '');
   }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
   if (!$('dlgPanel').hidden) renderPanelDialog();
@@ -4524,6 +4755,47 @@ function renderPanelDialog() {
     h += s.method === 'vcut'
       ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file.</p>`
       : `<p class="note">Milling: each board is routed free with a ${fmtMM(P.rules.millGap)} mm cutter and held by tabs with mouse bites (${fmtMM(P.rules.biteDia)} mm holes, ${fmtMM(P.rules.biteSpacing)} mm apart). Works for any board shape.</p>`;
+  } else if (panelTabShown === 'fid') {
+    const F = s.fid, M = P.marks.params.fid, bf = panelBoardData().fids;
+    h += '<div class="grid">';
+    h += `<label for="dpFSides">Panel fiducials</label><select id="dpFSides">${Object.entries(Panel.FID_SIDES).map(([k, v]) => `<option value="${k}"${k === F.sides ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">sides assembled</span>`;
+    h += `<span>Size from</span><span class="seg" role="group" aria-label="Fiducial size from"><button id="dpFBoard" class="${F.source === 'board' ? 'on' : ''}"${bf.length ? '' : ' disabled title="No fiducial found on the board"'}>Board fiducial</button><button id="dpFCustom" class="${F.source === 'custom' || !bf.length ? 'on' : ''}">Custom</button></span><span></span>`;
+    h += `<label for="dpFCount">Count per side</label><select id="dpFCount">${[3, 4].map(n => `<option value="${n}"${n === M.count ? ' selected' : ''}>${n}${n === 4 ? ' (4th shifted 5 mm)' : ' (one corner empty)'}</option>`).join('')}</select><span></span>`;
+    const dflt = M.tpl ? 'from board' : 'from profile';
+    h += numRow('dpFD', 'Copper diameter', F.d, M.d, 'mm', 'Empty: the board fiducial\'s size, or the profile', dflt);
+    h += numRow('dpFMask', 'Mask opening', F.mask, M.mask, 'mm', 'Empty: the board fiducial\'s opening, or the profile', dflt);
+    h += numRow('dpFClear', 'Clear area', F.clear, M.clear, 'mm', 'Diameter kept free of copper, silk and holes. Empty: the profile, at least the mask opening', 'from profile');
+    h += numRow('dpFEdge', 'Centre to panel edge', F.edge, M.edge, 'mm', 'Empty: the profile');
+    h += '</div>';
+    h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas; right-click removes one.</p>`;
+    h += '<p><button id="dpFAdd">Add a fiducial</button> ' + (Object.keys(s.medit).some(k => k[0] === 'f' || k[0] === 'x') || s.fidAdd.length ? '<button id="dpFReset">Restore the automatic fiducials</button>' : '') + '</p>';
+    h += `<h4>On the board (${bf.length})</h4>`;
+    if (!bf.length) h += '<p class="note">No fiducial found: none is declared (X2 FiducialPad, ODB++ fiducial attribute, FID parts) and no lone round pad in a wide mask opening looks like one.</p>';
+    else h += '<table><thead><tr><th></th><th>Where (board mm)</th><th>Size</th><th>Why</th></tr></thead><tbody>' + bf.map((f, i) =>
+      `<tr><td><input type="radio" name="dpFPick" value="${i}"${i === F.pick || (!bf[F.pick] && i === 0) ? ' checked' : ''} title="Use as the template"></td><td>${f.side}, ${fmtMM(f.x)}, ${fmtMM(f.y)}</td><td>${fmtMM(f.d)}${f.mask ? ' / ' + fmtMM(f.mask) : ''} mm</td><td>${escHtml(f.why)}${f.declared ? '' : ' <span class="dflt">(detected)</span>'}</td></tr>`).join('') + '</tbody></table>' +
+      '<p class="note">Ringed in cyan in every copy; the template is the solid ring. Board fiducials stay as local fiducials of each board.</p>';
+  } else if (panelTabShown === 'tool') {
+    const T = s.tool, M = P.marks.params.tool;
+    h += '<div class="grid">';
+    h += `<label for="dpTCount">Tooling holes</label><select id="dpTCount">${[0, 2, 3, 4].map(n => `<option value="${n}"${n === M.count ? ' selected' : ''}>${n === 0 ? 'none' : n === 2 ? '2 (diagonal)' : n === 3 ? '3 (one corner empty)' : '4 (corners)'}</option>`).join('')}</select><span class="dflt">${T.count == null ? 'from profile' : ''}</span>`;
+    h += numRow('dpTD', 'Diameter', T.d, M.d, 'mm', 'Empty: the profile');
+    h += numRow('dpTInset', 'Centre from the panel side', T.inset, M.inset, 'mm', 'Along the rail, from the panel\'s left/right (or bottom/top) edge. Empty: 5 mm', 'default, mm');
+    h += `<label for="dpTPlated">Plated</label><label><input type="checkbox" id="dpTPlated"${M.plated ? ' checked' : ''}> plated through (usually not)</label><span></span>`;
+    h += '</div>';
+    h += `<p class="note">Holes on the rails at the corners, centred across the rail. ${escHtml(prof.name)}: ${fmtMM(P.rules.toolDia)} mm${P.rules.toolPlated ? ', plated' : ', not plated'}, ${P.rules.toolCount} per panel.</p>`;
+    if (Object.keys(s.medit).some(k => k[0] === 't')) h += '<p><button id="dpTReset">Restore the automatic tooling holes</button></p>';
+  } else if (panelTabShown === 'text') {
+    h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
+    h += '<table class="texts"><thead><tr><th>Text</th><th>Side</th><th>Size</th><th>Rail</th><th>Align</th><th></th></tr></thead><tbody>';
+    s.texts.forEach((t, i) => {
+      h += `<tr><td><input id="dpTx${i}" value="${escHtml(t.text)}" maxlength="120"></td>` +
+        `<td><select id="dpTs${i}"><option value="top"${t.side === 'top' ? ' selected' : ''}>top</option><option value="bottom"${t.side === 'bottom' ? ' selected' : ''}>bottom</option></select></td>` +
+        `<td><input type="number" id="dpTz${i}" min="0.5" max="10" step="0.1" value="${t.size}" style="width:4.5em"></td>` +
+        `<td><select id="dpTr${i}">${[['b', 'bottom'], ['t', 'top'], ['l', 'left'], ['r', 'right']].map(([k, v]) => `<option value="${k}"${t.rail === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td>` +
+        `<td><select id="dpTa${i}">${[['l', 'left'], ['c', 'centre'], ['r', 'right']].map(([k, v]) => `<option value="${k}"${t.align === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td>` +
+        `<td><button id="dpTdel${i}" title="Remove this text">✕</button></td></tr>`;
+    });
+    h += '</tbody></table><p><button id="dpTxAdd">Add a text</button></p>';
   }
   h += '<h4>Checks</h4><ul class="findings">' + findingsHtml(P.findings) + '</ul>';
   body.innerHTML = h;
@@ -4543,6 +4815,36 @@ function renderPanelDialog() {
   on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
   for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
   on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
+  const fidSet = patch => setPanelSetting({ fid: Object.assign({}, panelSettings.fid, patch) });
+  const toolSet = patch => setPanelSetting({ tool: Object.assign({}, panelSettings.tool, patch) });
+  on('dpFSides', 'change', e => fidSet({ sides: e.target.value }));
+  on('dpFBoard', 'click', () => fidSet({ source: 'board' }));
+  on('dpFCustom', 'click', () => fidSet({ source: 'custom' }));
+  on('dpFCount', 'change', e => fidSet({ count: +e.target.value }));
+  for (const [id, key] of [['dpFD', 'd'], ['dpFMask', 'mask'], ['dpFClear', 'clear'], ['dpFEdge', 'edge']]) numIn(id, v => fidSet({ [key]: v }));
+  for (const el of body.querySelectorAll('input[name=dpFPick]')) el.addEventListener('change', e => fidSet({ pick: +e.target.value, source: 'board' }));
+  const dropEdits = pre => { const me = {}; for (const [k, v] of Object.entries(panelSettings.medit)) if (!pre.includes(k[0])) me[k] = v; return me; };
+  on('dpFReset', 'click', () => setPanelSetting({ medit: dropEdits('fx'), fidAdd: [] }));
+  on('dpTReset', 'click', () => setPanelSetting({ medit: dropEdits('t') }));
+  on('dpFAdd', 'click', () => {
+    const K = P.marks, g = P.gaps.rail;
+    const at = K.rails === 'lr' ? { x: g.l / 2, y: P.h / 2 } : g.b > 0 ? { x: P.w / 2, y: g.b / 2 } : { x: P.w / 2, y: P.h / 2 };
+    setPanelSetting({ fidAdd: panelSettings.fidAdd.concat([at]) });
+  });
+  on('dpTCount', 'change', e => toolSet({ count: +e.target.value }));
+  numIn('dpTD', v => toolSet({ d: v }));
+  numIn('dpTInset', v => toolSet({ inset: v }));
+  on('dpTPlated', 'change', e => toolSet({ plated: e.target.checked }));
+  const textSet = (i, patch) => { const t = panelSettings.texts.slice(); t[i] = Object.assign({}, t[i], patch); setPanelSetting({ texts: t }); };
+  panelSettings.texts.forEach((t, i) => {
+    on('dpTx' + i, 'change', e => textSet(i, { text: e.target.value }));
+    on('dpTs' + i, 'change', e => textSet(i, { side: e.target.value }));
+    on('dpTz' + i, 'change', e => textSet(i, { size: +e.target.value }));
+    on('dpTr' + i, 'change', e => textSet(i, { rail: e.target.value }));
+    on('dpTa' + i, 'change', e => textSet(i, { align: e.target.value }));
+    on('dpTdel' + i, 'click', () => { const t = panelSettings.texts.slice(); t.splice(i, 1); setPanelSetting({ texts: t }); });
+  });
+  on('dpTxAdd', 'click', () => setPanelSetting({ texts: panelSettings.texts.concat([{ text: '{source} · {boards} boards · {date}', side: 'top', size: 1.5, rail: P.gaps.rail.b > 0 ? 'b' : P.gaps.rail.l > 0 ? 'l' : 'b', align: 'l' }]) }));
   if (focused && $(focused)) $(focused).focus();
 }
 

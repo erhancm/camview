@@ -167,3 +167,84 @@ test('copper outside the board does not count against a score', () => {
   B.copper.push([59, 25, 61, 26]);
   assert.ok(errs(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B)).some(f => /Copper 0 mm/.test(f.text)));
 });
+
+// ---- fiducials, tooling holes, texts (P3) ----
+
+test('fiducial detection: declared, geometric, and look-alikes rejected', () => {
+  const pads = [
+    { x: 5, y: 5, d: 1, side: 'top', fn: 'FiducialPad,Local', gap: 0.2 },  // declared: kept even with copper near
+    { x: 20, y: 5, d: 1, side: 'top', gap: 1.2 },                          // lone pad, 2.4 mm opening, clear -> fiducial
+    { x: 30, y: 5, d: 1, side: 'top', gap: 0.3 },                          // copper inside the opening
+    { x: 40, y: 5, d: 1, side: 'top', gap: 2 },                            // test point: opening only 1.1x
+    { x: 50, y: 5, d: 1.5, side: 'top', gap: 2 },                          // mounting pad: drilled
+    { x: 60, y: 5, d: 4, side: 'top', gap: 5 },                            // too big
+    { x: 70, y: 5, d: 1.5, side: 'bottom', gap: 1 },                       // part FID3 on the bottom
+  ];
+  const masks = [[5, 2], [20, 2.4], [30, 2.4], [40, 1.1], [50, 3], [60, 8]].map(([x, d]) => ({ x, y: 5, d, side: 'top' }));
+  const r = Panel.findFiducials({ pads, masks, drills: [{ x: 50, y: 5, d: 0.8 }], pastes: [], hasMask: { top: true, bottom: false },
+    parts: [{ ref: 'FID3', decal: 'FIDUCIAL1.5MM', x: 70, y: 5, side: 'bottom' }, { ref: 'FDX', x: 30, y: 5, side: 'top' }] });
+  assert.deepStrictEqual(r.map(c => c.x).sort((a, b) => a - b), [5, 20, 70]);
+  assert.ok(r.find(c => c.x === 5).declared && r.find(c => c.x === 70).declared && !r.find(c => c.x === 20).declared);
+  assert.strictEqual(r.find(c => c.x === 20).mask, 2.4);
+});
+
+test('fiducials and tooling holes on the rails, asymmetric, clear of the boards', () => {
+  const P = Panel.layout(BB, { profile: 'generic', method: 'vcut', rows: 2, cols: 3, frame: 'tb', rail: { t: 8, b: 8 } });
+  const K = P.marks;
+  assert.strictEqual(K.rails, 'tb');
+  assert.strictEqual(K.tools.length, 4);
+  assert.strictEqual(K.fids.length, 3);
+  assert.strictEqual(Panel.symmetric(K.fids, P), null, 'three fiducials have no twin');
+  for (const f of K.fids) assert.ok(f.y < 8 || f.y > P.h - 8, 'on a rail');
+  assert.ok(!P.findings.some(f => /reaches into copy|cuts into copy|look the same/.test(f.text)), P.findings.map(f => f.text).join('\n'));
+  // centre 5 mm from the edge, clear area 3 mm -> fits a 8 mm rail
+  assert.ok(!P.findings.some(f => /from the panel edge/.test(f.text)));
+  // 5 mm rails: the edge distance cannot be met, the message names the rail that would fit
+  const Q = Panel.layout(BB, { profile: 'generic', method: 'vcut', rows: 2, cols: 3, frame: 'tb' });
+  assert.ok(Q.findings.some(f => /from the panel edge/.test(f.text) && /rail of 6.5 mm/.test(f.text)));
+});
+
+test('a symmetric fiducial pattern is an error; moving one fixes it', () => {
+  let s = { profile: 'generic', rows: 1, cols: 3, frame: 'tb', rail: { t: 8, b: 8 }, fid: { count: 4 } };
+  let P = Panel.layout(BB, s);
+  assert.ok(!P.findings.some(f => /look the same/.test(f.text)), 'the 4th is shifted');
+  // move the 4th onto the symmetric spot
+  const f0 = P.marks.fids.find(f => f.id === 'f0');
+  s = Panel.editMark(s, 'f3', { x: P.w - f0.x, y: P.h - f0.y });
+  P = Panel.layout(BB, s);
+  assert.ok(P.findings.some(f => f.level === 'error' && /turned 180°/.test(f.text)));
+  s = Panel.editMark(s, 'f3', 'off');
+  P = Panel.layout(BB, s);
+  assert.strictEqual(P.marks.fids.length, 3);
+});
+
+test('board fiducial as template, bottom side mirrors the top spots, texts', () => {
+  const tpl = { template: { d: 1.5, mask: 3, clear: 4.5 } };
+  const P = Panel.layout(BB, { profile: 'pcbway', rows: 1, cols: 2, frame: 'tb', rail: { t: 10, b: 10 }, fid: { sides: 'both' }, texts: [{ text: '{boards}x {panel_w} mm', rail: 'b', size: 1.5 }] }, { copper: [], outline: [], fiducial: tpl });
+  assert.strictEqual(P.marks.params.fid.d, 1.5);
+  assert.strictEqual(P.marks.fids.length, 6);
+  const top = P.marks.fids.filter(f => f.side === 'top').map(f => [f.x, f.y]), bot = P.marks.fids.filter(f => f.side === 'bottom').map(f => [f.x, f.y]);
+  assert.deepStrictEqual(top, bot);
+  assert.ok(P.findings.some(f => f.level === 'info' && /1.5 mm \(as the board's own\)/.test(f.text)));
+  assert.strictEqual(Panel.expandText('{boards}x {panel_w} mm', P), '2x 100 mm');
+  assert.ok(!P.findings.some(f => /Text/.test(f.text)), P.findings.map(f => f.text).join('\n'));
+  const N = Panel.layout(BB, { frame: 'none' });
+  assert.strictEqual(N.marks.fids.length + N.marks.tools.length, 0);
+  assert.ok(N.findings.some(f => /go on the rails/.test(f.text)));
+});
+
+test('a wide opening with copper near its rim: a copper-free ring one pad wide is enough', () => {
+  const base = { drills: [], pastes: [], parts: [], hasMask: { top: true } };
+  const find = (mask, gap) => Panel.findFiducials(Object.assign({ pads: [{ x: 0, y: 0, d: 1.016, side: 'top', gap }], masks: [{ x: 0, y: 0, d: mask, side: 'top' }] }, base));
+  assert.strictEqual(find(4.37, 1.415).length, 1, 'Arduino Uno: 4.4 mm opening, copper 1.4 mm from the pad');
+  assert.ok(/3.85 mm free of copper/.test(find(4.37, 1.415)[0].why));
+  assert.strictEqual(find(4.37, 0.6).length, 0, 'copper too close');
+  assert.strictEqual(find(1.12, 1.415).length, 0, 'mask opening not enlarged: a plain pad');
+});
+
+test('panel fiducial sides follow the board by default', () => {
+  const run = sides => Panel.layout(BB, { rows: 1, cols: 2, frame: 'tb', rail: { t: 8, b: 8 } }, { copper: [], outline: [], fiducial: { template: null, sides } }).marks.params.fid.sides;
+  assert.strictEqual(run(['bottom']), 'bottom');
+  assert.strictEqual(run(['top', 'bottom']), 'both');
+  assert.strictEqual(run([]), 'top');
+});

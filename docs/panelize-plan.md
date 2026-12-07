@@ -1,6 +1,6 @@
 # CAMView panelization: plan
 
-Status: revision 3 (2026-12-07). **P0, P1 and P2 built** (P0+P1 live as PR #26; P2 on branch `panelize-vcut`); see §10.
+Status: revision 3 (2026-12-08). **P0–P3 built** (P0+P1 PR #26, P2 PR #27 live; P3 on branch `panelize-fiducials`); see §10.
 Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
 V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
 the board's own fiducials, tooling holes, and an advanced settings window. Then
@@ -546,3 +546,58 @@ P7 completes every input → output pair.
 - Found for later: panel copies also draw off-board objects (the Uno's
   disclaimer text lands on the rail): P4 export must clip each copy to its
   outline. The board thickness does not come from the 3D stackup yet.
+
+### P3 fiducials & tooling (2026-12-08): done
+- **Detection** (`Panel.findFiducials`, input gathered by `panelFindFiducials`
+  in app.js, cached per design): declared first — X2 `FiducialPad`
+  (gerber.js now keeps the aperture function on flashes as `it.fn`), ODB++
+  `.pad_usage`/`.fiducial_name`, parts named `FID…`/`FD<n>` or with a
+  `FIDUCIAL` package. Geometric: round outer-copper pad 0.5–3 mm (flash, dot
+  stroke or circle polygon), no drill, paste absent or equal (stencil
+  fiducial), a mask opening ≥ 1.5× the pad, and nothing else inside it or at
+  least a copper-free ring one pad wide (clear-polarity discs drawn after the
+  copper are honoured). The mask opening is **measured** (the largest circle
+  inside the drawn mask items, sampled; capped at 3× the pad), not looked up as
+  a flash: the Arduino Uno draws its openings as rings of 2.18 mm strokes.
+- **Precision/recall on the public corpus** (truth: declarations, plus close-ups
+  and measurements for the rest):
+
+  | Board | Truth | Found | TP | FP | FN | Evidence |
+  |---|---|---|---|---|---|---|
+  | ucamco1 | 2 | 2 | 2 | 0 | 0 | X2 FiducialPad; geometric-only also finds both |
+  | private-odb (ODB++) | 6 | 6 | 6 | 0 | 0 | geometric-only finds all 6 |
+  | private-gerber (same board, Gerber, no drill file) | 6 | 6 | 6 | 0 | 0 | geometric only |
+  | arduino-uno | 3 | 3 | 3 | 0 | 0 | 1.016 mm pads, own nets, 1.4 mm copper-free, stroke-drawn openings |
+  | kicad-video | 0 | 0 | – | 0 | – | 1003 round pads, all openings < 1.2× |
+  | ucamco3 | 0 | 0 | – | 0 | – | 64 round pads, openings 1.0× |
+  | bus-pirate, hellboard, split-plane, synthetic, pcb-tools | 0 | 0 | – | 0 | – | no round undrilled pads in range |
+
+  Precision 17/17, recall 17/17. Time: 30–450 ms, once per design.
+- **Panel marks** (`Panel.marks`): on the long rails (top/bottom, else
+  left/right); tooling holes in the corners (4/3/2/0, profile count and
+  diameter, 5 mm in), fiducials beside them, 3 leaving one corner empty or 4
+  with the 4th shifted 5 mm; across the rail at the profile's edge distance
+  when the clear area still fits, else the rail centre. Sides default to **as
+  on the board** (private-odb: both). Size from the chosen board fiducial
+  (template) or custom; clear area from the profile (≥ the mask opening).
+  Rail texts with `{date} {boards} {panel_w} {panel_h} {source}`.
+- **Editing**: drag a fiducial/tooling hole (0.05 mm grid), right-click
+  removes, "Add a fiducial", restore buttons; edits in `settings.medit` by id.
+- **Checks** (`marksDrc`): fewer than 3 per side; pattern the same turned 180°
+  or mirrored (error); centre closer to the panel edge than the profile (names
+  the rail width that would fit); clear area off the panel or into a copy;
+  V-score through a clear area / tooling hole / text; tooling hole too close
+  to an edge, into a copy, or in a fiducial's clear area; mask opening vs the
+  profile; template size vs the profile (info); symmetric tooling (info);
+  text off its rail, over a copy or a clear area, or on a missing rail.
+- Settings window: **Fiducials** (sides, board/custom, count, sizes, edge, the
+  board's fiducials with "use as template"), **Tooling holes**, **Text** tabs.
+  Board fiducials ringed cyan in every copy (template solid).
+- Tests: 104/104 Node (+7 P3). Browser `camview-panel/fid-ui.mjs
+  <set> <tag> [gl|2d]` 13/13 on ucamco1, private-odb, kicad-video (GL) and
+  arduino-uno (Canvas2D); `fid3.mjs <set> [noshots]` the detection survey,
+  `fid-near.mjs` near misses + geometric-only rerun.
+- For later: fiducial/text geometry is preview only until the P4 writers emit
+  copper, mask and silk for it; the Uno's measured opening is capped at 3× the
+  pad (it is ~4.4 mm); ucamco1 reports copper 0 mm from its edge scores (inner
+  planes, not checked further).

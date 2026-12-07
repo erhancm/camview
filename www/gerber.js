@@ -759,6 +759,7 @@
           it.shape = current ? current.type : '';
           it.size = current ? apValue(current, 0) * scale() : 0;
           it.wx = x; it.wy = y;
+          if (fn) it.fn = fn; // aperture function (X2), e.g. FiducialPad,Local
           emit(it);
         }
       }
