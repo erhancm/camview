@@ -1,0 +1,88 @@
+'use strict';
+// Nets worked out from copper connectivity, for Gerber sets without X2 nets.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const G = require('../www/gerber.js');
+
+function model(items) {
+  for (const it of items) it.bb = G.bboxOf(it);
+  return {
+    layers: { 1: { num: 1, copper: true }, 2: { num: 2, copper: true }, DRILL: { num: 'DRILL', pseudo: true } },
+    items, nets: {},
+  };
+}
+const pad = (L, cx, cy, r = 0.5) => ({ t: 'circ', L, cx, cy, r, w: 0, fill: true, cls: 'pad' });
+const trace = (L, ...pts) => ({ t: 'poly', L, pts, w: 0.2, closed: false, fill: false, cls: 'trace' });
+const rect = (L, x0, y0, x1, y1, neg) => ({ t: 'poly', L, pts: [x0, y0, x1, y0, x1, y1, x0, y1], w: 0, closed: true, fill: true, cls: 'copper', neg });
+const hole = (cx, cy, plated = true) => ({ t: 'circ', L: 'DRILL', cx, cy, r: 0.3, w: 0, fill: true, cls: 'drill', drill: 0.6, plated });
+
+test('traces join pads; plated holes join layers; unplated ones do not', () => {
+  const a = pad(1, 0, 0), b = pad(1, 10, 0), t = trace(1, 0, 0, 5, 5, 10, 0);
+  const via = pad(2, 10, 0), bt = trace(2, 10, 0, 10, 10), c = pad(2, 10, 10);
+  const lone = pad(1, 20, 20), npth = hole(20, 20, false), lone2 = pad(2, 20, 20);
+  const M = model([a, b, t, via, bt, c, lone, lone2, hole(10, 0), npth]);
+  G.deriveNets(M);
+  assert.ok(a.net);
+  for (const it of [b, t, via, bt, c]) assert.equal(it.net, a.net);
+  assert.notEqual(lone.net, a.net);
+  assert.notEqual(lone.net, lone2.net, 'a non-plated hole joins nothing');
+  assert.equal(npth.net, undefined);
+  assert.equal(a.net, 'Net 1', 'the largest net comes first');
+  assert.equal(M.derivedNets, 3);
+  assert.deepEqual(M.nets['Net 1'].bb.map(v => +v.toFixed(2)), [-0.5, -0.5, 10.5, 10.5]);
+});
+
+test('clear polarity cuts copper apart; a gap wider than a scanline separates', () => {
+  // a pour split down the middle by a clear strip, a pad on each half
+  const pour = rect(1, 0, 0, 10, 10), cut = rect(1, 4.9, -1, 5.1, 11, true);
+  const left = pad(1, 2, 5), right = pad(1, 8, 5);
+  // two traces 0.1 mm apart (well above the 20 µm scanline) stay separate
+  const t1 = trace(1, 20, 0, 30, 0), t2 = trace(1, 20, 0.3, 30, 0.3);
+  const M = model([pour, cut, left, right, t1, t2]);
+  G.deriveNets(M);
+  assert.equal(cut.net, undefined, 'clear objects carry no net');
+  assert.ok(left.net && right.net);
+  assert.notEqual(left.net, right.net);
+  // the pour is split: no single net, one island per half, each with its mask
+  assert.equal(pour.net, undefined);
+  assert.deepEqual(pour.islands.map(i => i.net).sort(), [left.net, right.net].sort());
+  const isl = n => pour.islands.find(i => i.net === n);
+  assert.ok(isl(left.net).bb[2] < 4.95 && isl(right.net).bb[0] > 5.05, 'masks stay on their side of the 0.2 mm cut');
+  assert.ok(isl(left.net).bb[0] <= 0 && isl(right.net).bb[2] >= 10, 'masks cover their half');
+  assert.notEqual(t1.net, t2.net);
+});
+
+test('a Gerber set with X2 nets keeps them', () => {
+  const g = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Copper,L1,Top*%', '%ADD10C,0.2*%',
+    '%TO.N,GND*%', 'D10*', 'X0Y0D02*', 'X10000000Y0D01*', '%TD*%', 'M02*'].join('\n');
+  const M = G.buildDesign([{ name: 'top.gbr', text: g }]);
+  assert.deepEqual(Object.keys(M.nets), ['GND']);
+  assert.equal(M.derivedNets, undefined);
+});
+
+test('thermal macro: exposure-off parts cut the plane relief, spokes keep the pad on the plane', () => {
+  // a dark plane, a clear-flashed thermal (outer on, inner and cross off), then the pad
+  const g = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Copper,L2,Inr*%',
+    '%AMTH*1,1,2.0,0,0*1,0,1.2,0,0*21,0,0.3,2.2,0,0,0*21,0,2.2,0.3,0,0,0*%', '%ADD10TH*%', '%ADD11C,1.0*%', '%ADD12C,0.8*%',
+    'G36*', 'X-5000000Y-5000000D02*', 'X5000000Y-5000000D01*', 'X5000000Y5000000D01*', 'X-5000000Y5000000D01*', 'X-5000000Y-5000000D01*', 'G37*',
+    '%LPC*%', 'D10*', 'X0Y0D03*', '%LPD*%', 'D11*', 'X0Y0D03*',
+    // a second pad inside a plain clearance: not on the plane
+    '%LPC*%', 'D11*', 'X3000000Y0D03*', '%LPD*%', 'D12*', 'X3000000Y0D03*', 'M02*'].join('\n');
+  const M = G.buildDesign([{ name: 'in1.gbr', text: g }]);
+  assert.deepEqual(M.warnings, []);
+  const plane = M.items.find(it => it.cls === 'copper'), pad = (x, r) => M.items.find(it => it.t === 'circ' && !it.neg && it.cx === x && Math.abs(it.r - r) < 1e-9);
+  const onPlane = pad(0, 0.5), isolated = pad(3, 0.4);
+  assert.equal(onPlane.net, plane.net, 'the spokes connect the pad to the plane');
+  assert.notEqual(isolated.net, plane.net);
+});
+
+test('thermal primitive 7 has gaps and no exposure parameter', () => {
+  const g = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Copper,L1,Top*%', '%AMT7*7,1,0,2.0,1.0,0.4,0*%', '%ADD10T7*%', 'D10*', 'X0Y0D03*', 'M02*'].join('\n');
+  const M = G.buildDesign([{ name: 'top.gbr', text: g }]);
+  const q = M.items.filter(it => it.cls === 'pad');
+  assert.equal(q.length, 4, 'four ring pieces');
+  const bb = G.unionBB(q.map(it => it.bb)).map(v => +v.toFixed(3));
+  // centred on (1, 0), outer diameter 2; the extremes lie at the 0.4 gaps: sqrt(1 - 0.2^2) = 0.98
+  assert.deepEqual(bb, [0.02, -0.98, 1.98, 0.98]);
+  assert.equal(new Set(q.map(it => it.net)).size, 4, 'the gaps separate the pieces');
+});
