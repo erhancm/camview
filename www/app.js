@@ -1199,7 +1199,9 @@ function drawModel(model, opacity) {
     let used = false;
     // Gerber clear polarity (LPC) is compositing, not painting: isolate the
     // layer, erase with destination-out, then composite the result.
-    if (list.some(it => it.neg)) {
+    if (list.some(it => it.neg)) for (const lit of hi && l.num !== 'DRILL' ? [false, true] : [false]) {
+      // second pass: the lit net's copper with the clears after it, drawn bright over the dimmed layer
+      if (lit && !list.some(it => !it.neg && it.net && state.hiNets.has(it.net))) break;
       if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
       ctx = gctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
@@ -1208,19 +1210,20 @@ function drawModel(model, opacity) {
         const b = it.bb;
         if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
         if (it.t === 'text') continue;
+        if (lit && !it.neg && !(it.net && state.hiNets.has(it.net))) continue;
         const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
         if (!c0) continue;
         ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
-        drawItem(it, c0, minW, scale);
+        drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
       }
       ctx.globalCompositeOperation = 'source-over';
       ctx = targetCtx;
       // octx is composited later with the comparison opacity; main needs the
       // dim-far alpha here.
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = targetCtx === octx ? 1 : dimA; ctx.drawImage(gcv, 0, 0); ctx.restore();
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = targetCtx === octx || lit ? 1 : dimA; ctx.drawImage(gcv, 0, 0); ctx.restore();
       ctx.globalAlpha = 1;
-      continue;
     }
+    if (list.some(it => it.neg)) continue;
     if (dimA < 1) {
       ctx = lctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
@@ -1307,9 +1310,11 @@ function glBright(model, g) {
   if (g.bright) glr.free(g.bright.h);
   const layers = {};
   for (const num of Object.keys(model.byLayer)) {
-    if (num === 'DRILL' || g.t.layers[num].lpc) continue;
-    const list = model.byLayer[num].filter(it => it.net && state.hiNets.has(it.net));
-    if (list.length) layers[num] = list;
+    if (num === 'DRILL') continue;
+    // clear-polarity layers keep their clears, in order, so the lit copper is cut like the layer
+    const lpc = g.t.layers[num] && g.t.layers[num].lpc;
+    const list = model.byLayer[num].filter(it => (it.net && state.hiNets.has(it.net)) || (lpc && it.neg));
+    if (list.some(it => !it.neg)) layers[num] = list;
   }
   const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra });
   return (g.bright = { key, t, h: glr.upload(t) });
@@ -1376,6 +1381,13 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
       for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg);
       glExtras(L.extras, itemCol, scale, vb, minW);
       glr.endLayer(opacity < 1 ? 1 : dimA);
+      const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
+      if (BL) {
+        glr.beginLayer(true);
+        const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
+        for (const run of BL.runs) glr.draw(B.h, run, run.neg ? GL_ERASE : bright, run.neg);
+        glr.endLayer(1);
+      }
       continue;
     }
     // ODB++ copper replaces the ASCII copper in 'odb' mode; its negatives erase only itself
@@ -3955,7 +3967,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261207h';
+const BOARD3D_VERSION = '20261207n';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
