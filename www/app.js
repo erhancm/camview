@@ -954,6 +954,10 @@ let drawQueued = false;
 // The 3D view (see 3D VIEW below) replaces the 2D drawing while it is on; a
 // redraw request then means the selection may have changed.
 let mode3d = false, view3d = null;
+// Panel mode (see PANEL below): the primary design is drawn once per copy.
+// panelInsts holds each copy's transform (design units -> panel, Canvas2D
+// order); curInst is the copy being drawn now, null = the design as is.
+let panelOn = false, panelP = null, panelInsts = null, curInst = null;
 const requestDraw = () => { if (mode3d) { if (view3d) view3d.selectionChanged(); return; } if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } };
 
 const w2s = (x, y) => [(view.flip ? -x : x) * view.s + view.ox, -y * view.s + view.oy];
@@ -976,7 +980,7 @@ function resize() {
 }
 
 function fit(bb) {
-  bb = bb || (D && unionBB(shownVariants().map(([, v]) => v.model.bb.map(n => n * modelScale(v.model)))));
+  bb = bb || (panelOn && panelP ? panelWorldBB() : D && unionBB(shownVariants().map(([, v]) => v.model.bb.map(n => n * modelScale(v.model)))));
   if (!bb) return;
   const bw = Math.max(bb[2] - bb[0], 1e-3), bh = Math.max(bb[3] - bb[1], 1e-3);
   view.s = Math.min(view.W / bw, view.H / bh) * 0.92;
@@ -1083,7 +1087,27 @@ function itemPath(it) {
   return (it._p = p);
 }
 
-function baseTransform(scale = 1) { const d = view.dpr, s = view.s * scale; ctx.setTransform((view.flip ? -s : s) * d, 0, 0, -s * d, view.ox * d, view.oy * d); }
+function baseTransform(scale = 1, I = curInst) {
+  const d = view.dpr, s = view.s * scale, vx = (view.flip ? -s : s) * d, vy = -s * d;
+  if (!I) { ctx.setTransform(vx, 0, 0, vy, view.ox * d, view.oy * d); return; }
+  ctx.setTransform(vx * I[0], vy * I[1], vx * I[2], vy * I[3], vx * I[4] / scale + view.ox * d, vy * I[5] / scale + view.oy * d);
+}
+// The part of a design in view, in its own units (inside the copy being drawn).
+function viewBoxLocal(scale) {
+  const inv = curInst && Panel.invert(curInst);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [sx, sy] of [[0, 0], [view.W, 0], [0, view.H], [view.W, view.H]]) {
+    let [x, y] = s2w(sx, sy);
+    if (inv) [x, y] = Panel.apply(inv, x, y);
+    x /= scale; y /= scale;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return [x0, y0, x1, y1];
+}
+// Copies a design is drawn as: every panel copy for the primary design in panel mode.
+const instsOf = model => (panelOn && panelInsts && model === variants.primary.model ? panelInsts : [null]);
+// Designs drawn: panel mode shows only the primary design.
+const sceneVariants = () => (panelOn ? shownVariants().filter(([id]) => id === 'primary') : shownVariants());
 
 function strokeItem(it, minW) {
   ctx.lineWidth = Math.max(it.w || 0, minW);
@@ -1154,27 +1178,36 @@ function odbPath(op) {
   return (op._p = p);
 }
 // Positive features add copper and negative ones erase it, in file order, on a scratch canvas that is then tinted
-function drawOdbLayer(ol, color, scale, [vx0, vy0, vx1, vy1], minW) {
+// insts: the copies to draw (see instsOf); the layer is composited once for all of them
+function drawOdbLayer(ol, color, scale, insts, minW) {
   const dst = ctx;
   if (pcv.width !== cv.width || pcv.height !== cv.height) { pcv.width = cv.width; pcv.height = cv.height; }
   ctx = pctx;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, pcv.width, pcv.height);
-  baseTransform(scale);
-  ctx.fillStyle = ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round';
-  for (const op of ol.ops) {
-    const b = op.bb;
-    if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-    ctx.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
-    if (op.rings) ctx.fill(odbPath(op), 'evenodd');
-    else { ctx.lineCap = op.cap; ctx.lineWidth = Math.max(op.w, minW); ctx.stroke(odbPath(op)); }
+  for (const I of insts) {
+    curInst = I;
+    const [vx0, vy0, vx1, vy1] = viewBoxLocal(scale);
+    baseTransform(scale);
+    ctx.fillStyle = ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round';
+    for (const op of ol.ops) {
+      const b = op.bb;
+      if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+      ctx.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
+      if (op.rings) ctx.fill(odbPath(op), 'evenodd');
+      else { ctx.lineCap = op.cap; ctx.lineWidth = Math.max(op.w, minW); ctx.stroke(odbPath(op)); }
+    }
   }
+  curInst = null;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-in'; ctx.fillStyle = color; ctx.fillRect(0, 0, pcv.width, pcv.height);
   ctx.globalCompositeOperation = 'source-over';
   ctx = dst;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(pcv, 0, 0); ctx.restore();
 }
-function drawModel(model, opacity) {
+// insts: the copies to draw (see instsOf). Each layer is drawn for every copy
+// before it is composited, so the full-canvas layer buffers are used once per
+// layer, not once per copy.
+function drawModel(model, opacity, insts = [null]) {
   const scale = modelScale(model);
   const targetCtx = opacity < 1 ? octx : mainCtx;
   ctx = targetCtx;
@@ -1182,11 +1215,11 @@ function drawModel(model, opacity) {
     if (ocv.width !== cv.width || ocv.height !== cv.height) { ocv.width = cv.width; ocv.height = cv.height; }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ocv.width, ocv.height);
   }
-  baseTransform(scale);
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const minW = 1 / (view.s * scale);
-  const [ax, ay] = s2w(0, 0).map(n => n / scale), [bx, by] = s2w(view.W, view.H).map(n => n / scale);
-  const vx0 = Math.min(ax, bx), vx1 = Math.max(ax, bx), vy0 = Math.min(ay, by), vy1 = Math.max(ay, by);
+  // each copy: its transform on ctx and the part of the design in view
+  const boxes = insts.map(I => { curInst = I; return viewBoxLocal(scale); });
+  curInst = null;
+  const forCopies = f => { for (let k = 0; k < insts.length; k++) { curInst = insts[k]; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; f(boxes[k], insts[k]); } curInst = null; };
   const far = view.side === 'bottom' ? 'top' : 'bottom';
   const hi = model === D && state.hiNets.size > 0;
   if (lcv.width !== cv.width || lcv.height !== cv.height) { lcv.width = cv.width; lcv.height = cv.height; }
@@ -1205,23 +1238,24 @@ function drawModel(model, opacity) {
       if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
       ctx = gctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
-      baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      for (const it of list) {
-        const b = it.bb;
-        if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-        if (it.t === 'text') continue;
-        if (lit && !it.neg && !isLit(it)) continue;
-        const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
-        if (!c0) continue;
-        ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
-        drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
-      }
-      if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)
-        const p = new Path2D();
-        for (const q of unlitIslands(list)) p.rect(q.bb[0], q.bb[1], q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]);
-        ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
-      }
-      ctx.globalCompositeOperation = 'source-over';
+      forCopies(([vx0, vy0, vx1, vy1]) => {
+        for (const it of list) {
+          const b = it.bb;
+          if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+          if (it.t === 'text') continue;
+          if (lit && !it.neg && !isLit(it)) continue;
+          const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
+          if (!c0) continue;
+          ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+          drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
+        }
+        if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)
+          const p = new Path2D();
+          for (const q of unlitIslands(list)) p.rect(q.bb[0], q.bb[1], q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]);
+          ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      });
       ctx = targetCtx;
       // octx is composited later with the comparison opacity; main needs the
       // dim-far alpha here.
@@ -1232,28 +1266,31 @@ function drawModel(model, opacity) {
     if (dimA < 1) {
       ctx = lctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
-      baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1;
     }
     // ODB++ copper is the copper exactly as exported for fabrication; in 'odb' mode it replaces the ASCII copper objects
     const odbMode = model.odbDesign ? 'odb' : state.odbMode;
     const odbL = odbMode !== 'asc' && model.odb && model.odb.layers[l.num];
     const replace = odbL && odbMode === 'odb';
-    if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, [vx0, vy0, vx1, vy1], minW); used = true; }
-    for (const it of list) {
-      const b = it.bb;
-      if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-      const c0 = itemColor(it, model);
-      if (!c0) continue;
-      if (hi && l.num !== 'DRILL' && it.net && state.hiNets.has(it.net)) { bright.push([it, lighten(c0)]); continue; }
-      if (replace && ODB_REPLACES.has(it.ot)) continue;
-      drawItem(it, c0, minW, scale); used = true;
-    }
+    if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, insts, minW); used = true; }
+    forCopies(([vx0, vy0, vx1, vy1], I) => {
+      for (const it of list) {
+        const b = it.bb;
+        if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+        const c0 = itemColor(it, model);
+        if (!c0) continue;
+        if (hi && l.num !== 'DRILL' && it.net && state.hiNets.has(it.net)) { bright.push([it, lighten(c0), I]); continue; }
+        if (replace && ODB_REPLACES.has(it.ot)) continue;
+        drawItem(it, c0, minW, scale); used = true;
+      }
+    });
     if (ctx === lctx) {
       ctx = targetCtx;
       if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
     }
     ctx.globalAlpha = 1;
-    for (const [it, col] of bright) drawItem(it, col, minW, scale);
+    for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); }
+    curInst = null;
   }
   ctx.globalAlpha = 1;
   ctx = mainCtx;
@@ -1338,23 +1375,27 @@ function glFreeStale() {
   }
 }
 // Canvas2D items of one layer, drawn on a scratch canvas and composited by the GPU.
-function glExtras(items, colorOf, scale, [vx0, vy0, vx1, vy1], minW) {
+function glExtras(items, colorOf, scale, insts, minW) {
   if (!items.length) return;
   const [w, h] = glr.size();
   if (ecv.width !== w || ecv.height !== h) { ecv.width = w; ecv.height = h; }
-  const prev = ctx;
+  const prev = ctx, prevInst = curInst;
   ctx = ectx;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ecv.width, ecv.height);
-  baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1;
   let n = 0;
-  for (const it of items) {
-    const b = it.bb;
-    if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-    const c = colorOf(it);
-    if (!c) continue;
-    drawItem(it, c, minW, scale); n++;
+  for (const I of insts) {
+    curInst = I;
+    const [vx0, vy0, vx1, vy1] = viewBoxLocal(scale);
+    baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1;
+    for (const it of items) {
+      const b = it.bb;
+      if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+      const c = colorOf(it);
+      if (!c) continue;
+      drawItem(it, c, minW, scale); n++;
+    }
   }
-  ctx = prev;
+  ctx = prev; curInst = prevInst;
   if (n) glr.drawCanvas(ecv);
 }
 // cssS: CSS px per primary unit that minimum widths refer to (differs from
@@ -1363,9 +1404,14 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
   const scale = modelScale(model), g = glGeo(model), T = g.t;
   const d = view.dpr, s = view.s * scale, sx = (view.flip ? -s : s) * d, sy = -s * d;
   const minW = 1 / (cssS * scale);
-  glr.setView({ sx, sy, tx: view.ox * d + sx * T.origin[0], ty: view.oy * d + sy * T.origin[1], ppw: s * d, minHw: minW / 2 });
-  const [ax, ay] = s2w(0, 0).map(n => n / scale), [bx, by] = s2w(view.W, view.H).map(n => n / scale);
-  const vb = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+  // world = I(scale * (q + origin)) for tessellated q; device = view(world)
+  const [ox, oy] = T.origin, insts = instsOf(model);
+  const viewOf = I => !I
+    ? { sx, sy, rx: 0, ry: 0, tx: view.ox * d + sx * ox, ty: view.oy * d + sy * oy, ppw: s * d, minHw: minW / 2 }
+    : { sx: sx * I[0], sy: sy * I[3], rx: sx * I[2], ry: sy * I[1], tx: sx * (I[0] * ox + I[2] * oy) + sx * I[4] / scale + view.ox * d, ty: sy * (I[1] * ox + I[3] * oy) + sy * I[5] / scale + view.oy * d, ppw: s * d, minHw: minW / 2 };
+  const views = insts.map(viewOf);
+  // draw a run list once per copy
+  const each = f => { for (const v of views) { glr.setView(v); f(); } };
   const far = view.side === 'bottom' ? 'top' : 'bottom';
   const hi = model === D && state.hiNets.size > 0;
   const B = hi ? glBright(model, g) : null;
@@ -1383,14 +1429,14 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
       // clear polarity: paint order matters, erase inside the isolated layer
       glr.beginLayer(true);
       const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
-      for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg);
-      glExtras(L.extras, itemCol, scale, vb, minW);
+      each(() => { for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg); });
+      glExtras(L.extras, itemCol, scale, insts, minW);
       glr.endLayer(opacity < 1 ? 1 : dimA);
       const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
       if (BL) {
         glr.beginLayer(true);
         const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-        for (const run of BL.runs) glr.draw(B.h, run, run.neg ? GL_ERASE : bright, run.neg);
+        each(() => { for (const run of BL.runs) glr.draw(B.h, run, run.neg ? GL_ERASE : bright, run.neg); });
         glr.endLayer(1);
       }
       continue;
@@ -1402,19 +1448,19 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
     glr.beginLayer(dimA < 1 || !!(showOdb && odbL.hasNeg));
     if (showOdb) {
       const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
-      for (const run of odbL.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : copper, run.neg);
+      each(() => { for (const run of odbL.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : copper, run.neg); });
     }
     const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
     const oneColour = glOneColour(l, ot => !(replace && ODB_REPLACES.has(ot)) && css(ot));
-    for (const run of oneColour ? L.merged : L.runs) glr.draw(g.h, run, tbl, false);
-    glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, vb, minW);
+    each(() => { for (const run of oneColour ? L.merged : L.runs) glr.draw(g.h, run, tbl, false); });
+    glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, insts, minW);
     glr.endLayer(dimA);
     const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
     if (BL) {
       glr.beginLayer(false);
       const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-      for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false);
-      glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, vb, minW);
+      each(() => { for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false); });
+      glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, insts, minW);
     }
   }
   if (!cache) glr.endTarget(opacity);
@@ -1429,12 +1475,14 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
 // than a texture allows, the direct path is used; most segments are then off
 // screen, which is cheap.
 const GL_CACHE_MIN = 60000; // segments + triangles from which the cache is used
+// Extent the overview cache covers: the design, or the whole panel.
+const cacheExtent = (model, g) => (instsOf(model)[0] ? panelWorldBB() : g.extent);
 function glStyleKey(model, opacity) {
   const ls = layerOrder(model).map(l => l.num + ':' + (l.vis ? 1 : 0) + ':' + l.color + ':' + (l.vis ? JSON.stringify(l.oc) : '')).join('|');
-  return [ls, JSON.stringify(state.typeVis), state.dimFar, view.side, view.flip, model === D ? [...state.hiNets].join('\u0000') : '', model.odbDesign ? 'odb' : state.odbMode, opacity < 1].join('#');
+  return [ls, JSON.stringify(state.typeVis), state.dimFar, view.side, view.flip, model === D ? [...state.hiNets].join('\u0000') : '', model.odbDesign ? 'odb' : state.odbMode, opacity < 1, instsOf(model)[0] ? JSON.stringify(panelInsts) : ''].join('#');
 }
 function glBuildCache(model, g, s, key, opacity) {
-  const scale = modelScale(model), [x0, y0, x1, y1] = g.extent, m = 4;
+  const scale = modelScale(model), [x0, y0, x1, y1] = cacheExtent(model, g), m = 4;
   const cw = Math.ceil((x1 - x0) * s * scale + 2 * m), ch = Math.ceil((y1 - y0) * s * scale + 2 * m);
   const ox = view.flip ? m + x1 * s * scale : m - x0 * s * scale, oy = m + y1 * s * scale;
   const tex = glr.cacheBegin(g.cache && g.cache.tex, cw, ch);
@@ -1446,10 +1494,10 @@ function glBuildCache(model, g, s, key, opacity) {
 }
 function glDrawModelCached(model, opacity) {
   const g = glGeo(model);
-  if (g.t.caps.length / GLR.STRIDE + g.t.tris.length / (3 * GLR.TSTRIDE) < GL_CACHE_MIN) return glDrawModel(model, opacity);
+  if ((g.t.caps.length / GLR.STRIDE + g.t.tris.length / (3 * GLR.TSTRIDE)) * instsOf(model).length < GL_CACHE_MIN) return glDrawModel(model, opacity);
   const scale = modelScale(model), d = view.dpr, key = glStyleKey(model, opacity);
   const want = view.s * d * 2; // cache texels per primary unit: 2x supersampled
-  const [x0, y0, x1, y1] = g.extent;
+  const [x0, y0, x1, y1] = cacheExtent(model, g);
   const fits = Math.max(x1 - x0, y1 - y0) * want * scale + 8 <= glr.maxTexture;
   let c = g.cache;
   const valid = c && c.key === key && c.dpr === d, ratio = c ? want / c.s : 0;
@@ -1470,7 +1518,7 @@ function glDraw() {
   glr.frame(cv.width, cv.height, state.bg);
   glFreeStale();
   if (!D) return;
-  for (const [id, v] of shownVariants()) glDrawModelCached(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
+  for (const [id, v] of sceneVariants()) glDrawModelCached(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
 }
 
 function draw() {
@@ -1485,7 +1533,11 @@ function draw() {
   if (gpu) ctx.clearRect(0, 0, cv.width, cv.height);
   else { ctx.fillStyle = state.bg; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (!D) return;
-  if (!gpu) for (const [id, v] of shownVariants()) drawModel(v.model, id === 'comparison' ? state.comparisonOpacity : 1);
+  if (!gpu) for (const [id, v] of sceneVariants()) drawModel(v.model, id === 'comparison' ? state.comparisonOpacity : 1, instsOf(v.model));
+  curInst = null;
+  if (panelOn) drawPanelOverlay();
+  // the selection is shown in the copy it was picked in
+  curInst = panelOn && panelInsts ? panelInsts[state.selInst] || panelInsts[0] : null;
   baseTransform();
   const minW = 1 / view.s;
   // selection overlay
@@ -1497,6 +1549,7 @@ function draw() {
     if (p.bb) { ctx.setLineDash([4 * minW, 3 * minW]); ctx.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); ctx.setLineDash([]); }
   }
   if (activeVisible() && state.selItem && state.selItem.t !== 'text' && !state.selNet) { ctx.lineWidth = 2 * minW; ctx.strokeStyle = '#00ffff'; ctx.stroke(itemPath(state.selItem)); }
+  curInst = null; baseTransform();
   // measurement overlay
   if (state.measure) drawMeasureOverlay();
 }
@@ -1768,7 +1821,8 @@ function updateVariantControls() {
   const compared = !!variants.comparison.model;
   $('btnCompare').disabled = !variants.primary.model;
   $('btnCloseAll').disabled = !variants.primary.model;
-  $('btn3d').disabled = !variants.primary.model;
+  $('btn3d').disabled = !variants.primary.model || panelOn;
+  $('btnPanel').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   if (compared) $('compareSection').open = true; // keep the opacity / remove controls in reach
@@ -3299,7 +3353,10 @@ window.addEventListener('resize', () => openMenuFor && closePresetMenu());
 // ---------- selection / info ----------
 function setInfo(html) {
   const label = variants.comparison.model && D ? `<div class="infoVariant">${activeVariant === 'primary' ? 'Primary' : 'Comparison'}: ${esc(variants[activeVariant].files.layout)}</div>` : '';
-  $('info').innerHTML = label + html;
+  // panel mode: which copy the selection is in (positions stay the board's own)
+  const b = panelOn && panelP && (state.selItem || state.selPart) && panelP.boards[state.selInst];
+  const copy = b ? `<div class="infoVariant">Copy ${state.selInst + 1} of ${panelP.boards.length}: column ${b.col + 1}, row ${b.row + 1} from the bottom${b.rot ? `, turned ${b.rot}°` : ''}. Positions are the board's own.</div>` : '';
+  $('info').innerHTML = label + copy + html;
 }
 const netLink = n => n ? `<a class="lnk" data-net="${esc(n)}">${esc(n)}</a>` : '<span style="color:#777">(none)</span>';
 const partLink = r => `<a class="lnk" data-part="${esc(r)}">${esc(r)}</a>`;
@@ -3407,7 +3464,8 @@ function zoomTo(bb, minSize, side) {
   const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
   const w = Math.max(bb[2] - bb[0], minSize), h = Math.max(bb[3] - bb[1], minSize);
   if (mode3d) { if (view3d && D === variants.primary.model) view3d.focus([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], side); return; }
-  fit([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
+  const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+  fit(panelOn && panelInsts ? Panel.mapBB(panelInsts[state.selInst] || panelInsts[0], box) : box);
 }
 function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); requestDraw(); }
 
@@ -3427,6 +3485,7 @@ function selectTab(t) {
   curTab = t;
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t);
   $('right').classList.toggle('tab3d', t === 'v3d');
+  $('right').classList.toggle('tabPanel', t === 'panel');
   renderList();
 }
 $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) selectTab(t); };
@@ -3437,7 +3496,7 @@ function renderList() {
   // Plain Gerber sets have no parts or nets: give the panel to the item properties
   const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
   $('right').classList.toggle('noList', !!D && !hasList);
-  if (!D || curTab === 'v3d') { if (!D) box.innerHTML = ''; return; }
+  if (!D || curTab === 'v3d' || curTab === 'panel') { if (!D) box.innerHTML = ''; return; }
   const f = $('listFilter').value.trim().toLowerCase();
   const m = s => !f || s.toLowerCase().includes(f);
   let h = '';
@@ -3786,6 +3845,7 @@ window.addEventListener('mouseup', e => {
   if (d.moved || d.btn !== 0 || !D || e.target !== cv) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   if (state.measure) { measClick(e); return; }
+  if (panelOn) { const at = panelLocate(wx, wy); if (at) state.selInst = at.i; selectHit(at && hitTest(at.x, at.y, 'primary'), e.ctrlKey); return; }
   // Prefer the inspected design; fall back to the other one. Alt+click prefers the other design.
   const other = otherVariant();
   const order = e.altKey && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
@@ -3844,11 +3904,11 @@ window.addEventListener('keydown', e => {
   }
   if (k === 'f') fit();
   else if (k === 'b') toggleFlip();
-  else if (k === 'm') toggleMeasure();
+  else if (k === 'm') { if (!panelOn) toggleMeasure(); }
   else if (k === 'l') { $('chkLabels').click(); }
   else if (k === 'c' && !e.ctrlKey) { $('btnColors').click(); }
   else if (state.measure && /^[1-4]$/.test(k)) setMeasMode(['pp', 'cc', 'ee', 'ce'][+k - 1]);
-  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else clearSel(); }
+  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (!$('dlgPanel').hidden) $('dlgPanel').hidden = true; else if (panelOn && !(state.selPart || state.selItem || state.hiNets.size)) setPanel(false); else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else clearSel(); }
   else if (k === '+' || k === '=' || k === '-') { const f = k === '-' ? 1 / 1.4 : 1.4; view.ox = view.W / 2 - (view.W / 2 - view.ox) * f; view.oy = view.H / 2 - (view.H / 2 - view.oy) * f; view.s *= f; requestDraw(); }
 });
 
@@ -4096,6 +4156,7 @@ function hitLayer3d(x, y, L, tol) {
   return best;
 }
 function notify3D() {
+  if (panelOn) { if (!variants.primary.model) setPanel(false); else relayoutPanel(true); }
   if (!variants.primary.model && mode3d) { set3D(false); return; }
   if (mode3d && variants.primary.model !== model3d) {
     leave3dLayers(model3d);
@@ -4109,6 +4170,7 @@ async function set3D(on) {
   on = !!on && !!variants.primary.model;
   if (on === mode3d) return;
   if (on && state.measure) toggleMeasure(false);
+  if (on && panelOn) await setPanel(false);
   mode3d = on;
   document.body.classList.toggle('mode3d', on);
   $('btn3d').classList.toggle('on', on);
@@ -4136,6 +4198,230 @@ async function set3D(on) {
 }
 $('btnRealistic').onclick = () => { const M = variants.primary.model; if (M && mode3d) { realistic3dVis(M); syncLayerChecks(); } };
 $('btn3d').onclick = () => set3D(!mode3d);
+
+// ======================= PANEL =======================
+// Panelization: copies of the primary design laid out in a manufacturing
+// panel (panel.js), with the rules of a fab profile (panel-profiles.js). The
+// design itself is never changed; it is drawn once per copy (instsOf).
+const PANEL_KEY = 'camview.panel.v1';
+let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
+state.selInst = 0;
+function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
+const panelDesignKey = () => variants.primary.files.layout || 'design';
+function loadPanelSettings() {
+  const st = panelStore();
+  return Panel.normalize((st.designs && st.designs[panelDesignKey()]) || st.last || null);
+}
+function savePanelSettings() {
+  try {
+    const st = panelStore();
+    st.last = panelSettings;
+    st.designs = st.designs || {};
+    delete st.designs[panelDesignKey()];
+    st.designs[panelDesignKey()] = panelSettings; // most recent last
+    const keys = Object.keys(st.designs);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete st.designs[k];
+    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+  } catch (e) { /* storage unavailable */ }
+}
+const panelUnit = () => unitMM(variants.primary.model.units);
+// The board as the panel sees it: its outline's bounding box, in mm.
+const panelBoardMM = () => variants.primary.model.bb.map(n => n * panelUnit());
+function panelWorldBB() { const k = panelUnit(); return [0, 0, panelP.w / k, panelP.h / k]; }
+function relayoutPanel(refit) {
+  if (!panelOn || !variants.primary.model) return;
+  const k = panelUnit();
+  const before = JSON.stringify(panelInsts);
+  panelP = Panel.layout(panelBoardMM(), panelSettings);
+  // panel.js works in mm; the view works in design units
+  panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
+  // the copies moved: a selection would point at the wrong copy
+  if (before !== JSON.stringify(panelInsts) && (state.selItem || state.selPart || state.hiNets.size)) clearSel();
+  if (!(state.selInst < panelInsts.length)) state.selInst = 0;
+  savePanelSettings();
+  syncPanelUI();
+  if (refit) fit(); else requestDraw();
+}
+function setPanelSetting(patch) {
+  panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch, patch.rail ? { rail: Object.assign({}, panelSettings.rail, patch.rail) } : {}));
+  relayoutPanel(false);
+}
+// The copy under a point of the view (design units), and the point inside that copy.
+function panelLocate(wx, wy) {
+  const b = variants.primary.model.bb, pad = 2 / view.s;
+  for (let i = 0; i < panelInsts.length; i++) {
+    const [x, y] = Panel.apply(Panel.invert(panelInsts[i]), wx, wy);
+    if (x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad) return { i, x, y };
+  }
+  return null;
+}
+// Rails and the panel edge, over the copies (Canvas2D, design units).
+function drawPanelOverlay() {
+  if (!panelP) return;
+  const k = panelUnit(), minW = 1 / view.s;
+  baseTransform();
+  const rect = q => [q[0] / k, q[1] / k, (q[2] - q[0]) / k, (q[3] - q[1]) / k];
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.10)';
+  for (const q of panelP.rails) ctx.fillRect(...rect(q));
+  ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)'; ctx.lineWidth = minW;
+  for (const q of panelP.rails) ctx.strokeRect(...rect(q));
+  ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
+  ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+}
+async function setPanel(on) {
+  on = !!on && !!variants.primary.model;
+  if (on === panelOn) return;
+  if (on) {
+    if (mode3d) await set3D(false);
+    if (state.measure) toggleMeasure(false);
+    if (activeVariant !== 'primary') setActiveVariant('primary');
+    panelSettings = loadPanelSettings();
+    state.selInst = 0;
+  }
+  panelOn = on;
+  document.body.classList.toggle('modePanel', on);
+  $('btnPanel').classList.toggle('on', on);
+  $('btnPanel').setAttribute('aria-pressed', String(on));
+  // measuring across copies comes later; the 3D view shows one board
+  for (const id of ['btnMeasure', 'btn3d']) {
+    const el = $(id);
+    if (on) { el.dataset.offPanel = el.disabled ? '' : '1'; el.disabled = true; }
+    else { if (el.dataset.offPanel) el.disabled = false; delete el.dataset.offPanel; }
+  }
+  $('tabPanel').hidden = !on;
+  $('right').classList.toggle('hasPanel', on);
+  clearSel();
+  if (on) {
+    if (curTab !== 'panel') tabBeforePanel = curTab;
+    selectTab('panel');
+    relayoutPanel(true);
+  } else {
+    if (curTab === 'panel') selectTab(tabBeforePanel);
+    $('dlgPanel').hidden = true;
+    panelP = panelInsts = null;
+    fit();
+  }
+}
+$('btnPanel').onclick = () => setPanel(!panelOn);
+
+// ---- Panel tab (quick controls) and the settings window ----
+const fmtMM = n => (Math.round(n * 100) / 100).toString();
+const escHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+$('pnProfile').innerHTML = PanelProfiles.PROFILES.map(p => `<option value="${p.id}">${escHtml(p.name)}</option>`).join('');
+$('pnFrame').innerHTML = Object.entries(Panel.FRAMES).map(([k, v]) => `<option value="${k}">${escHtml(v)}</option>`).join('');
+$('pnProfile').onchange = e => setPanelSetting({ profile: e.target.value });
+$('pnFrame').onchange = e => setPanelSetting({ frame: e.target.value });
+$('pnRot').onchange = e => setPanelSetting({ rot: +e.target.value });
+$('pnVcut').onclick = () => setPanelSetting({ method: 'vcut' });
+$('pnMill').onclick = () => setPanelSetting({ method: 'milling' });
+for (const [id, key] of [['pnCols', 'cols'], ['pnRows', 'rows']]) $(id).oninput = e => { if (e.target.value !== '' && +e.target.value >= 1) setPanelSetting({ [key]: +e.target.value }); };
+function panelFill() {
+  const f = Panel.fill(panelBoardMM(), panelSettings);
+  if (f) { setPanelSetting({ rows: f.rows, cols: f.cols, rot: f.rot }); fit(); }
+}
+$('pnFill').onclick = panelFill;
+$('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };
+$('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
+for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
+{ // drag the settings window by its title
+  const dlg = $('dlgPanel');
+  $('dpTitle').addEventListener('mousedown', e => {
+    if (e.target.id === 'dpClose') return;
+    const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { dlg.style.left = Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - dx)) + 'px'; dlg.style.top = Math.max(0, Math.min(window.innerHeight - 30, ev.clientY - dy)) + 'px'; };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+function findingsHtml(list) {
+  if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
+  return list.map(f => `<li class="${f.level}">${escHtml(f.text)}</li>`).join('');
+}
+function syncPanelUI() {
+  if (!panelP) return;
+  const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
+  const setIf = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
+  setIf('pnProfile', s.profile); setIf('pnFrame', s.frame); setIf('pnRot', String(s.rot));
+  setIf('pnCols', s.cols); setIf('pnRows', s.rows);
+  $('pnVcut').classList.toggle('on', s.method === 'vcut'); $('pnVcut').setAttribute('aria-pressed', String(s.method === 'vcut'));
+  $('pnMill').classList.toggle('on', s.method === 'milling'); $('pnMill').setAttribute('aria-pressed', String(s.method === 'milling'));
+  $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} (${s.cols} × ${s.rows})<br>` +
+    `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
+  $('pnFindings').innerHTML = findingsHtml(P.findings);
+  if (!$('dlgPanel').hidden) renderPanelDialog();
+}
+// One numeric setting row of the settings window: empty = the profile's value.
+function numRow(id, label, value, dflt, unit, title) {
+  return `<label for="${id}" title="${escHtml(title || '')}">${escHtml(label)}</label>` +
+    `<input type="number" id="${id}" min="0" step="0.1" value="${value ?? ''}" placeholder="${fmtMM(dflt)}" title="${escHtml(title || '')}">` +
+    `<span class="dflt">${value == null ? 'from profile' : unit}</span>`;
+}
+function renderPanelDialog() {
+  if (!panelP) return;
+  const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
+  for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
+  // keep the field being typed in: rebuilding would drop its focus
+  const focused = document.activeElement && body.contains(document.activeElement) ? document.activeElement.id : null;
+  let h = '';
+  if (panelTabShown === 'profile') {
+    const R = PanelProfiles.resolve(s.profile);
+    const show = (k, v) => Array.isArray(v) ? v.join(' × ') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : k === 'vcutWeb' || k === 'biteInset' ? '⅓' : fmtMM(v);
+    h += `<div class="grid"><label for="dpProfile">Fab profile</label><select id="dpProfile">${PanelProfiles.PROFILES.map(p => `<option value="${p.id}"${p.id === s.profile ? ' selected' : ''}>${escHtml(p.name)}</option>`).join('')}</select><span></span></div>`;
+    h += `<p class="note">${escHtml(prof.about)} Values as published by the fab, checked ${PanelProfiles.CHECKED}; “generic” marks a rule the fab does not publish, filled from the Generic profile.</p>`;
+    if (prof.notes.length) h += '<ul class="notes">' + prof.notes.map(n => `<li>${escHtml(n)}</li>`).join('') + '</ul>';
+    h += '<table><thead><tr><th>Rule</th><th>Value</th><th>Source</th></tr></thead><tbody>';
+    for (const [k, meta] of Object.entries(PanelProfiles.RULES)) {
+      const r = R[k];
+      const src = r.generic ? (prof.id === 'generic' ? 'CAMView default' : 'generic') : `<a href="${escHtml(r.url)}" target="_blank" rel="noopener noreferrer">${escHtml(new URL(r.url).hostname.replace(/^www\./, ''))}</a>`;
+      h += `<tr><td>${escHtml(meta.label)}${r.note ? `<div class="note">${escHtml(r.note)}</div>` : ''}</td><td class="v${r.generic && prof.id !== 'generic' ? ' gen' : ''}">${escHtml(show(k, r.v))} ${escHtml(meta.unit)}</td><td${r.generic ? ' class="gen"' : ''}>${src}</td></tr>`;
+    }
+    h += '</tbody></table>';
+  } else if (panelTabShown === 'layout') {
+    const dGap = s.method === 'vcut' ? P.rules.vcutGap : P.rules.millGap;
+    h += '<div class="grid">';
+    h += `<label for="dpCols">Columns</label><input type="number" id="dpCols" min="1" max="50" step="1" value="${s.cols}"><span></span>`;
+    h += `<label for="dpRows">Rows</label><input type="number" id="dpRows" min="1" max="50" step="1" value="${s.rows}"><span></span>`;
+    h += `<label for="dpRot">Rotation</label><select id="dpRot">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === s.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select><span class="dflt">counter-clockwise</span>`;
+    h += `<label for="dpAlt">Alternate rows</label><label><input type="checkbox" id="dpAlt"${s.altRot ? ' checked' : ''}> turn every second row 180° more</label><span></span>`;
+    h += numRow('dpGapX', 'Gap between columns', s.gapX, dGap, 'mm', 'Space between boards side by side. Empty: the profile value for the separation method');
+    h += numRow('dpGapY', 'Gap between rows', s.gapY, dGap, 'mm', 'Space between boards above each other. Empty: the profile value for the separation method');
+    h += '</div>';
+    h += `<p class="note">Panel ${fmtMM(P.w)} × ${fmtMM(P.h)} mm with ${P.boards.length} boards. Board outline ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm.</p>`;
+    h += '<p><button id="dpFill" title="As many copies as the profile\'s largest panel takes, either orientation">Fill the largest panel</button></p>';
+  } else if (panelTabShown === 'frame') {
+    h += '<div class="grid">';
+    h += `<label for="dpFrame">Frame</label><select id="dpFrame">${Object.entries(Panel.FRAMES).map(([k, v]) => `<option value="${k}"${k === s.frame ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
+    for (const [k, nm] of [['t', 'Top rail'], ['b', 'Bottom rail'], ['l', 'Left rail'], ['r', 'Right rail']]) {
+      const used = P.gaps.rail[k] > 0;
+      if (used) h += numRow('dpRail' + k, nm + ' width', s.rail[k], P.rules.railWidth, 'mm', 'Empty: the profile\'s rail width');
+    }
+    h += '</div>';
+    h += `<p class="note">${s.method === 'milling' ? `Milled panels keep a routed slot of ${fmtMM(P.gaps.railGap)} mm between the boards and the rails.` : 'With V-cut the rails butt against the boards and are scored off.'} ${escHtml(prof.name)}: rails at least ${fmtMM(P.rules.railMin)} mm, ${fmtMM(P.rules.railWidth)} mm recommended.</p>`;
+  } else if (panelTabShown === 'sep') {
+    h += `<div class="grid"><span>Method</span><span class="seg" role="group" aria-label="Separation method"><button id="dpVcut" class="${s.method === 'vcut' ? 'on' : ''}">V-cut</button><button id="dpMill" class="${s.method === 'milling' ? 'on' : ''}">Milling</button></span><span></span></div>`;
+    h += s.method === 'vcut'
+      ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file.</p>`
+      : `<p class="note">Milling: each board is routed free with a ${fmtMM(P.rules.millGap)} mm cutter and held by tabs with mouse bites (${fmtMM(P.rules.biteDia)} mm holes, ${fmtMM(P.rules.biteSpacing)} mm apart). Works for any board shape.</p>`;
+  }
+  h += '<h4>Checks</h4><ul class="findings">' + findingsHtml(P.findings) + '</ul>';
+  body.innerHTML = h;
+  const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
+  const numIn = (id, f) => on(id, 'change', e => f(e.target.value === '' ? null : +e.target.value));
+  on('dpProfile', 'change', e => setPanelSetting({ profile: e.target.value }));
+  on('dpCols', 'change', e => setPanelSetting({ cols: +e.target.value }));
+  on('dpRows', 'change', e => setPanelSetting({ rows: +e.target.value }));
+  on('dpRot', 'change', e => setPanelSetting({ rot: +e.target.value }));
+  on('dpAlt', 'change', e => setPanelSetting({ altRot: e.target.checked }));
+  numIn('dpGapX', v => setPanelSetting({ gapX: v }));
+  numIn('dpGapY', v => setPanelSetting({ gapY: v }));
+  on('dpFill', 'click', panelFill);
+  on('dpFrame', 'change', e => setPanelSetting({ frame: e.target.value }));
+  for (const k of ['t', 'b', 'l', 'r']) numIn('dpRail' + k, v => setPanelSetting({ rail: { [k]: v } }));
+  on('dpVcut', 'click', () => setPanelSetting({ method: 'vcut' }));
+  on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
+  if (focused && $(focused)) $(focused).focus();
+}
 
 $('btnCloseAll').onclick = async () => {
   if (!confirm('Close all open designs and forget them in this browser?')) return;

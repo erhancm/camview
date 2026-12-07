@@ -200,7 +200,7 @@
 layout(location=0) in vec2 corner;
 layout(location=1) in vec4 seg;
 layout(location=2) in vec4 prm;
-uniform vec2 uS, uT, uInv;
+uniform vec2 uS, uR, uT, uInv;
 uniform float uPpw, uMinHw;
 uniform vec4 uCol[9];
 out vec2 vP;
@@ -219,7 +219,7 @@ void main() {
   float side = (R > 0.0 || L == 0.0) ? capExt : hw;
   vec2 wp = (corner.x < 0.0 ? a - u * extA : b + u * extB) + n * (side * corner.y);
   vP = wp; vSeg = seg; vPrm = vec3(hw, R, prm.z);
-  vec2 sp = wp * uS + uT;
+  vec2 sp = vec2(wp.x * uS.x + wp.y * uR.x, wp.x * uR.y + wp.y * uS.y) + uT;
   gl_Position = vec4(sp.x * uInv.x - 1.0, 1.0 - sp.y * uInv.y, 0.0, 1.0);
 }`;
   const CAP_FS = `#version 300 es
@@ -250,12 +250,12 @@ void main() {
 }`;
   const TRI_VS = `#version 300 es
 layout(location=0) in vec3 pos;
-uniform vec2 uS, uT, uInv;
+uniform vec2 uS, uR, uT, uInv;
 uniform vec4 uCol[9];
 flat out vec4 vCol;
 void main() {
   vCol = uCol[int(pos.z + 0.5)];
-  vec2 sp = pos.xy * uS + uT;
+  vec2 sp = vec2(pos.x * uS.x + pos.y * uR.x, pos.x * uR.y + pos.y * uS.y) + uT;
   gl_Position = vec4(sp.x * uInv.x - 1.0, 1.0 - sp.y * uInv.y, 0.0, 1.0);
 }`;
   const TRI_FS = `#version 300 es
@@ -387,6 +387,7 @@ void main() {
 
     function setViewUniforms(p) {
       gl.uniform2f(p.u.uS, view.sx, view.sy);
+      gl.uniform2f(p.u.uR, view.rx || 0, view.ry || 0);
       gl.uniform2f(p.u.uT, view.tx, view.ty);
       gl.uniform2f(p.u.uInv, 2 / W, 2 / H);
     }
@@ -426,8 +427,9 @@ void main() {
         gl.clearColor(c[0], c[1], c[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
       },
-      // v: { sx, sy, tx, ty } maps tessellated (origin-relative) coordinates to
-      // device pixels: px = x * sx + tx; ppw = device px per world unit; minHw =
+      // v: { sx, sy, rx, ry, tx, ty } maps tessellated (origin-relative) coordinates
+      // to device pixels: px = x * sx + y * rx + tx, py = x * ry + y * sy + ty (rx, ry
+      // turn a panel copy; 0 otherwise); ppw = device px per world unit; minHw =
       // the half width a stroke never drops below (world units).
       setView(v) { view = v; },
       // A design drawn below full opacity is assembled offscreen first.

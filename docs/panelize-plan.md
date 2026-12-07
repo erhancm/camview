@@ -1,0 +1,510 @@
+# CAMView panelization: plan
+
+Status: revision 3 (2026-12-07). **P0 and P1 built** on branch `panelize` (not yet committed); see §10.
+Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
+V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
+the board's own fiducials, tooling holes, and an advanced settings window. Then
+write a panel fabrication package in **Gerber** or **ODB++** that a fab accepts
+without redrawing it.
+
+### Owner decisions (2026-12-07)
+
+1. **Fab profiles for all of them**: JLCPCB, PCBWay, Eurocircuits, plus a
+   Generic profile (§1.5).
+2. **V-scores go into a separate file**: never onto the outline layer.
+3. **Separation is either V-cut or milling.** Tabs and mouse bites are used only
+   when milling is chosen instead of V-cut. Both are supported.
+4. **Export formats: Gerber and ODB++ only.** "Gerber" means the usual Gerber
+   set with its Excellon drill files. Any input format (Gerber, ODB++, PADS)
+   can be exported to either.
+
+---
+
+## 1. What the research says
+
+### 1.1 What a panel contains
+
+| Element | Purpose |
+|---|---|
+| Board instances | N copies in a grid, 0/90/180/270° |
+| Rails / frame | Conveyor edge, carries fiducials and tooling holes |
+| V-score lines (V-cut mode) | Straight 2-sided groove, snap apart. Straight, horizontal/vertical, **edge to edge of the whole panel** at every fab. |
+| Tabs + mouse bites (milling mode) | Boards routed free with a cutter, held by tabs that are perforated |
+| Global fiducials | Pick-and-place and stencil alignment of the panel; 3 or more, asymmetric |
+| Tooling holes | Mechanical location, NPTH |
+| Markings | Panel ID, date, orientation arrow |
+
+### 1.2 How V-scores travel in the data (separate file)
+
+- **Gerber**: a dedicated file `%TF.FileFunction,Vcut*%` (Gerber spec, since
+  revision 2021.11; `Vcut,Top|Bot` for one-sided). It holds only the score
+  lines, drawn edge to edge, and also carries `%TF.Part,Array*%`.
+- **ODB++**: a `ROUT` layer (e.g. `vscore`) in the matrix whose line features
+  carry the system attribute **`.vcut=YES`** ("V-Score Edge, assigned to rout
+  features that are cut in a V-shape", ODB++ 8.1 spec, System Attributes).
+- JLCPCB/LCSC ask for "V-CUT" on the outline layer instead. Following the owner
+  decision, CAMView writes the separate file anyway; the JLCPCB profile shows an
+  export note: "V-scores are in `<file>`. Mention it in the order remarks."
+- The panel drawing (SVG) always lists the scores in a table.
+
+### 1.3 Format features used by the writers
+
+**Gerber**
+- `%TF.Part,...*%`: `Single`, `Array`, `FabricationPanel`, `Coupon`, `Other`.
+  A customer panel is `Array`.
+- `%SR%` step-and-repeat (one level, grid, no rotation) and `%AB%` block
+  apertures with `%LR/LM/LS%` (2016.12+): possible compact output, off by
+  default for compatibility.
+- Fiducials: `%TA.AperFunction,FiducialPad,Local|Global|Panel*%`.
+
+**ODB++** (8.1 spec, read from the PDF)
+- Step-and-repeat is native: the panel step's `stephdr` holds `STEP-REPEAT { NAME,
+  X, Y, DX, DY, NX, NY, ANGLE, FLIP, MIRROR }` records. `X/Y` place the child's
+  datum point (`X_DATUM/Y_DATUM` in the child's stephdr); `DX/DY/NX/NY` make a grid;
+  `ANGLE` is in degrees, **clockwise**; `MIRROR` is about the x axis; `FLIP` turns
+  the step over (symmetric buildups only). Several records may name the same step,
+  so mixed rotations are fine. `TOP/BOTTOM/LEFT/RIGHT_ACTIVE` give the rail widths.
+- `.pad_usage` feature attribute: `toeprint; via; g_fiducial; l_fiducial;
+  tooling_hole; bond_finger`. Panel fiducials get `g_fiducial`, tooling holes
+  `tooling_hole`.
+- The matrix layer `TYPE` values include SIGNAL, POWER_GROUND, MIXED,
+  SOLDER_MASK, SOLDER_PASTE, SILK_SCREEN, DRILL, ROUT, DOCUMENT, COMPONENT.
+
+### 1.4 Prior art
+
+- **KiKit** (KiCad panelizer): the configuration split (layout / source / tabs /
+  cuts / framing / tooling / fiducials / text / post) is the template for the
+  settings window. Its V-cut *offset*, mouse-bite *drill/spacing/offset/prolong*,
+  `3fid`/`4fid` and corner tooling holes map one-to-one. KiKit works on KiCad
+  boards; **CAMView panelizes fabrication data** (Gerber, ODB++, PADS).
+- **FAB3000 / CAM350 / Valor**: a generated score layer, a panel drawing, and a
+  step-and-repeat table.
+
+### 1.5 Fab profiles
+
+Every value comes from the fab's own page (Sources), checked 2026-12-07. Blank
+means the fab does not publish it: the profile then falls back to Generic and
+shows "(generic)" beside the value. Profiles are data (`www/panel-profiles.js`),
+each value carrying its source URL.
+
+| Rule | JLCPCB | PCBWay | Eurocircuits | Generic |
+|---|---|---|---|---|
+| Panel size, min | 70×70 (V-cut) | 50×50 (assembly) | 50×50 | 70×70 |
+| Panel size, max | 475×475 (V-cut both ways) | 330×530 (assembly) | 420×580 (fab); 326×426 (assembly) | 330×420 |
+| Rails, width | 5 recommended (3 min load-bearing) | 5 (min 3; options 5/6/7/8/10) | 5 min, all 4 sides (+2 for break routing) | 5 |
+| **V-cut** board thickness | ≥ 0.6 (not 0.4) | 0.6 – 2.4 | ≥ 0.8 | 0.8 – 2.0 |
+| V-cut angle | 25°, both sides | 30° (20/30/45/60 offered) | | 30° |
+| V-cut residual web | ≈ ⅓ thickness | ≥ 0.25 mm | | ⅓ thickness, ≥ 0.25 mm |
+| Copper to score line | 0.4 min, 1.0 recommended (from centreline) | 0.5 (page says "0–0.5 mm", unclear) | 0.45, outer and inner (from board edge) | 0.5 |
+| Board gap with V-cut | 0 | 0, or > 3 with rails ≥ 5 | 0 | 0 |
+| Min distance between scores | (2 on one help page) | | 5.0 | 5.0 |
+| Jump scoring | no | no | no | no |
+| Min connecting edge | 3; 5 when ≤ 0.8 thick | | | 5 |
+| Outline tolerance after V-cut | ±0.4 | ±0.5 | | ±0.5 |
+| **Milling** gap between boards | 1.6 or 2 typical, 1.2 min | 1.6 | 2.0 (2 mm cutter) | 2.0 |
+| Board to panel edge (milled) | | | 7.0 | 7.0 |
+| Tab width | | ≥ 1.6 (≥ 2 for tabs without holes) | | 2.0 |
+| Mouse-bite hole | 0.6 | 0.45 min, 0.55–0.6 regular | | 0.6 |
+| Hole edge-to-edge spacing | 0.35–0.4 (0.3 min, auto-adjusted) | 0.35 | | 0.35 |
+| Holes per tab | 5–8 | 5–6 | | 5 |
+| Tab sets | ≥ 2 per side up to 30 mm, one more per 50–60 mm | | | as JLCPCB |
+| Mouse-bite position | frame centreline or ⅓ into board | | | ⅓ into board |
+| **Fiducial** copper dia | 1.0 | 1.0 (1–3 allowed) | | 1.0 |
+| Fiducial mask opening | | 1.7 | | 2.0 |
+| Fiducial clear area | | radius 2R min, 3R preferred | | 3R |
+| Fiducial position | centre ≥ 3.85 from panel edge | ≥ 5 from edge | | ≥ 5 (satisfies both) |
+| Fiducial count / pattern | | 3, L-shape, asymmetric | (must be in customer data) | 3, asymmetric |
+| **Tooling hole** | 2.0 (FAQ: 1.152, assembly) | 2.0 NPTH, 4 per panel | (eC-registration holes 3.0 seen in a search snippet only; not in the profile) | 2.0 NPTH |
+| Order-time note | "V-scores in separate file" remark | | eC advises letting them panelise V-cut jobs | |
+
+---
+
+## 2. Where it fits in CAMView today
+
+- Models are mm-based item lists (`circ`, `poly`, with width, fill and
+  clear-polarity), per layer, from `gerber.js` (Gerber/Excellon), `buildOdbDesign`
+  and `buildModel` (PADS) in `app.js`.
+- `board3d-data.js` already extracts **outline loops, cutouts and drill holes**
+  from all three formats: the panel uses it for board extents and edge checks.
+- `deriveNets` (Gerber) and the ODB/PADS nets give per-item nets: needed to tell
+  a fiducial (net-less, isolated) from a pad.
+- The ODB++ reader picks **one step** (`odbStep`) and ignores `STEP-REPEAT`:
+  it must learn panels so exported ODB++ panels can be checked by loading them
+  back (and fab-made ODB++ panels open correctly).
+- There is **no writer** of any fabrication format and **no zip/tgz writer**.
+- The parser keeps item geometry, not source tokens, and flattens arcs (48
+  segments per circle ≈ 10 µm chord error at r = 5 mm). Fine for viewing, not
+  for re-emitting fab data: hence the writer design in §5.
+- A local KiCad 10 install can `kicad-cli pcb export odb` and `gerbers`: a
+  reference for what a valid ODB++ job and Gerber set from one board look like.
+
+---
+
+## 3. User-facing design
+
+### 3.1 Panel mode
+
+- New toolbar button **Panelize**. It enters panel mode the way the 3D view
+  does: the canvas shows the panel; a **Panel** tab appears in the right column
+  (quick controls: profile, rows, columns, method V-cut/Milling, rails,
+  Export…, DRC list); Esc leaves and restores the board view.
+- The source design is never modified. The panel is a *description*
+  (`state.panel`) that references the source model.
+- **Advanced settings…** opens a non-modal, draggable window over the canvas so
+  the preview stays visible while values change (live, debounced).
+
+### 3.2 Advanced settings window (tabs)
+
+1. **Fab profile**: JLCPCB / PCBWay / Eurocircuits / Generic / Custom. Picking
+   one fills the defaults *and* the DRC limits; every value shows its source
+   link and check date; "(generic)" marks a fallback. Custom profiles are
+   duplicated from one of these and saved (localStorage + JSON file).
+2. **Layout**: rows × columns or "fill the profile's max panel"; gaps X/Y
+   (forced to the method's rule: 0 for V-cut, the milling gap otherwise);
+   rotation per row/column (0/90/180/270, "alternate rows 180°"); board origin
+   (outline bbox / drill origin); panel size and board count readout; *optimise*
+   tries both orientations to maximise the count within the profile limits.
+3. **Frame & rails**: none / top+bottom / left+right / full frame; width per
+   side; corner radius or chamfer; rail copper (none / hatched / solid, for
+   copper balance); keep-out between rails and boards.
+4. **Separation**: method **V-cut** or **Milling**.
+   - V-cut: angle, residual web (mm or ⅓ of thickness), board thickness (taken
+     from the 3D stackup when set), extension past the panel edge, offset (into
+     board/gap), sides (both, or top/bottom only where a fab allows it).
+     Scores are placed automatically on every board-board and board-rail
+     boundary and can be edited (§3.3).
+   - Milling: cutter diameter (= gap), tab width, tabs per edge or spacing,
+     auto-placement on straight edges, mouse-bite hole diameter, edge-to-edge
+     spacing, holes per tab, offset into the board (⅓ default), prolong.
+5. **Fiducials**: source (*from a board fiducial* / *custom*), copper diameter,
+   mask opening, clear area, count (3 asymmetric / 4 with one offset), sides
+   (top, bottom, both), edge distance, "add to paste layer" (stencil
+   fiducials); the list of fiducials detected on the board with
+   **Use as template** (§4.3).
+6. **Tooling holes**: diameter, count (2/3/4), corners, edge offsets,
+   asymmetric shift, plated/non-plated, mask and copper clearance.
+7. **Text & markings**: free text with variables (`{date}`, `{boards}`,
+   `{panel_w}`, `{panel_h}`, `{source}`), layer (silk/copper, top/bottom), size,
+   position; orientation arrow.
+8. **Output**: format **Gerber** or **ODB++**; for Gerber: drill as Excellon
+   (default) or X2 Gerber drill, compact `SR`/`AB` (off by default); for ODB++:
+   panel and child step names, `.tgz` or `.zip`; panel drawing (SVG), panel
+   config JSON, assembly XY when parts are known; file naming pattern.
+
+### 3.3 Direct manipulation on the canvas
+
+- V-cut mode: click a gap to remove/restore its score; drag a score line: it
+  snaps to board edges and gap centres, stays horizontal/vertical and always
+  runs edge to edge (no jump scoring at any profiled fab).
+- Milling mode: drag tabs along an edge, click to add or remove one.
+- Drag fiducials and tooling holes along the rails; right-click deletes;
+  "+ fiducial" / "+ tooling hole" tools; positions snap to the keep-outs.
+- The measure tool keeps working (copper to a score, fiducial to edge, …).
+
+### 3.4 DFM checks (live list in the Panel tab, click → zoom to the spot)
+
+V-cut
+- Score not straight / not edge to edge / not horizontal-vertical.
+- Copper on any layer of any instance (after rotation) closer to a score than
+  the profile limit; SMD pads and tall parts near a score (warning; JLCPCB's
+  2 mm advice for stress-sensitive parts).
+- Board edge along a score not straight → board is not rectangular there:
+  suggest Milling.
+- Scores closer together than the profile minimum; slivers below the minimum
+  connecting edge; board thickness outside the V-cut range.
+
+Milling
+- Gap smaller than the cutter; tab narrower than the minimum; too few tab sets
+  for the edge length; mouse-bite hole closer to copper than the profile limit.
+
+Both
+- Panel size outside the profile limits.
+- Fiducial too close to the panel edge, mask opening or clear area too small,
+  copper/silk in its clear area, symmetric pattern (180° ambiguity), fewer than
+  3 per assembled side.
+- Tooling holes too close to an edge or a fiducial, symmetric pattern.
+
+---
+
+## 4. Engine design
+
+### 4.1 Panel description (pure data, JSON-serialisable)
+
+```js
+panel = {
+  v: 1, profile: 'jlcpcb', method: 'vcut' | 'milling',
+  source: { id, origin: 'bbox'|'drill', outline: [...rings] },
+  instances: [{ x, y, rot }],             // board placement, panel mm
+  frame: { kind, widths:{t,b,l,r}, corner, copper },
+  vscores: [{ axis:'x'|'y', at, sides, anchor }],          // V-cut mode
+  tabs: [{ instance, edge, at, width, bites:{ d, gap, n, offset } }], // milling
+  fiducials: [{ x, y, side, d, mask, clear, from: 'board:<id>'|'custom' }],
+  tooling: [{ x, y, d, plated }],
+  texts: [{ text, layer, x, y, size, rot }],
+}
+```
+
+- New module **`www/panel.js`** (no DOM, like `gerber.js`; usable in the page,
+  in workers and in Node tests): `layout(source, settings) → panel`,
+  `autoVscores(panel)`, `autoTabs(panel)`, `autoFiducials(panel, template)`,
+  `drc(panel, model, profile) → findings`, `flatten(panel, model) → model` (one
+  model with the same item shape, for 3D, hit-testing and the cross-format
+  writers).
+- **`www/panel-profiles.js`**: the §1.5 table as data with per-value sources.
+- Settings saved per source set name in localStorage (like colours and session
+  state) and exportable as JSON.
+
+### 4.2 Preview and interaction
+
+- 2D canvas: draw the source model once per instance with `ctx.setTransform`;
+  rails, scores, tabs, fiducials and holes are an overlay group ("Panel") in the
+  layer list.
+- WebGL: reuse the cached geometry (`glDrawModelCached`) per instance with a
+  transform uniform: N boards cost N draw calls, not N× geometry. Check with the
+  perf harness on the largest corpus board × 20.
+- Hit-testing: invert the instance transform, run the existing `hitTest` on the
+  source, report "board 3 (row 2, col 1)" plus the item.
+- 3D (later): feed `flatten()` to `board3d-data.extract()`; V-scores as grooves.
+
+### 4.3 Fiducial extraction ("from the current board")
+
+Candidates, strongest evidence first:
+
+1. **Declared**: X2 `AperFunction,FiducialPad,*`; ODB++ `.pad_usage` =
+   `g_fiducial`/`l_fiducial` or `.fiducial_name`; PADS/ODB parts whose ref
+   starts with `FID`/`FD` or whose decal/package name contains `FIDUCIAL`.
+2. **Geometric** (plain Gerber, nothing declared): a round copper flash
+   0.5–3 mm with
+   - a concentric mask opening ≥ 1.5× its diameter on the same side,
+   - no drill hit, no paste opening (or one equal to the pad: stencil fiducial),
+   - net-less / a single-item net in `deriveNets`,
+   - no other copper inside the mask opening.
+   Each candidate gets a score; candidates are listed in the Fiducials tab and
+   ringed on the canvas; the user confirms.
+3. **Template**: the chosen fiducial's copper diameter, mask opening and clear
+   area define the panel fiducial (copper + mask on the chosen sides, optional
+   paste). The DRC compares it with the profile (e.g. PCBWay's 1.0/1.7 mm) and
+   warns, without changing it, when it differs. Board fiducials stay local
+   fiducials and are listed per instance in the assembly XY.
+
+Default placement: 3 per assembled side on the rails at the profile's edge
+distance, asymmetric (one corner empty, or the 4th shifted ≥ 5 mm); bottom
+fiducials sit at the same physical spots as the top ones.
+
+### 4.4 V-score generation (V-cut mode)
+
+- Auto: a score on every shared boundary between adjacent columns/rows (gap 0)
+  and on each board-rail boundary. Each spans the panel bbox plus the
+  extension. Manual edits are kept across re-layout when their anchor (gap
+  index / rail) still exists.
+- Copper clearance: per score, collect copper items of every instance whose
+  bbox lies within the limit, then exact distances with the existing
+  `shapeDist`/`distSeg`; where clear polarity is involved, test against the
+  composited copper (the 10 µm scanline runs `deriveNets` already builds).
+
+### 4.5 Tabs and mouse bites (milling mode)
+
+Needs polygon booleans (panel substrate = frame ∪ boards ∪ tabs − routed
+slots). Vendor **Clipper2** (JS port; licence checked in P0) in `www/vendor/`,
+lazily imported like three.js, run in a worker. The rout path = the substrate's
+boundary, offset by the cutter radius; mouse-bite holes are NPTH hits along each
+tab's board-side edge, offset into the board. Works for any board outline, not
+only rectangles.
+
+---
+
+## 5. Output
+
+Two formats, three writer routes. The route depends on input → output:
+
+| Input ↓ / Output → | Gerber (+ Excellon) | ODB++ |
+|---|---|---|
+| Gerber | **A**: transform the source text (lossless) | **C**: model writer |
+| ODB++ | **C**: model writer | **B**: copy the job, add a panel step (lossless) |
+| PADS | **C**: model writer | **C**: model writer |
+
+The panel's own features (rails, scores, tabs, mouse bites, fiducials, tooling
+holes, texts, rail copper) are always generated by CAMView, so every route
+shares one emitter for them per format.
+
+### 5.1 Route A: Gerber → Gerber (lossless)
+
+- Make the existing lexer walkable without rendering (refactor `parseGerber`
+  into tokenizer + interpreter).
+- Normalise once: `%FSLAX46Y46*%`, `%MOMM*%`, inch → mm, absolute coordinates,
+  G74 → G75 arcs, expand any source `%SR%`.
+- Per instance: transform coordinates and `I/J`; at 90/270° swap `R`/`O`
+  aperture sizes (new D codes), add the angle to `P` apertures; macro apertures
+  get a rotated copy (rotation is a primitive parameter) or, when unsafe, the
+  flash is written as a region from the evaluated geometry; regions and
+  polarity pass through.
+- Attributes: keep `TA/TO/TD`; `%TF.Part,Array*%`; refresh
+  `GenerationSoftware`/`CreationDate`; recompute or drop `.MD5`.
+- Excellon: `M48`, `METRIC,TZ`, `FMAT,2`, merged tool table, transformed hits,
+  `G85` slots and `M15/M16` routs. Mouse bites and tooling holes go to the NPTH
+  file; milling paths to a rout file (`FileFunction,NonPlated,1,N,Rout`) and the
+  profile.
+- Separate files: `<name>-Vcut.gbr` (`FileFunction,Vcut`), `Profile` (panel
+  outer edge, plus the milled contours in milling mode), panel `.gbrjob`.
+
+### 5.2 Route B: ODB++ → ODB++ (lossless)
+
+- Copy the source job unchanged (its board step stays as the child, e.g.
+  `pcb`); add a step `panel`:
+  - `stephdr`: one `STEP-REPEAT` record per row (or per rotation group), with
+    `ANGLE` converted to ODB's clockwise convention; `*_ACTIVE` = rail widths;
+  - `profile`: the panel outline;
+  - panel layers' `features` on the panel step: rails/rail copper on copper
+    layers, fiducials (`.pad_usage=g_fiducial`) with mask openings, tooling
+    holes (`.pad_usage=tooling_hole`) on the NPTH drill layer, texts on silk;
+  - V-cut: a new matrix layer `vscore`, `TYPE=ROUT`, lines with `.vcut=YES`;
+  - milling: a `ROUT` layer with the rout path, mouse bites on the drill layer.
+- Update `matrix/matrix` (new step and layers), `misc/info`, and the
+  attribute tables (`@`/`&` headers) of each touched features file.
+- Package as `.tgz` (ODB++'s usual) or `.zip`.
+
+### 5.3 Route C: model writer (cross-format and PADS)
+
+- The parsers must keep **true geometry** on items: arc records (centre,
+  radius, angles, direction) beside the flattened points, flash records (shape,
+  size, rotation) for pads (PADS and ODB already carry `shape/size`; Gerber
+  apertures are known at parse time).
+- Gerber emitter: flashes as C/R/O/P apertures, strokes with C apertures, arcs
+  as G02/G03, regions as G36/G37 with arcs, clear polarity as `%LPC%`.
+- ODB++ emitter: `P` pads with standard symbols (`r`, `rect`, `oval`, …),
+  `L`, `A`, `S` surfaces with `OB/OS/OC/OE/SE`, a matrix built from the source
+  layer typing (copper/mask/silk/paste/drill/outline), nets in `eda/data` when
+  the source has nets (X2 `TO.N`, derived nets, PADS nets).
+- Excellon emitter shared with route A.
+- An export report lists anything approximated (e.g. a macro written as a
+  region).
+
+### 5.4 Packaging
+
+- Small STORE-only zip writer and a ustar `.tar` + gzip (`CompressionStream`,
+  available in the browser) writer, ~150 lines, no dependency. Download via
+  Blob, as the testpoint report does. Nothing leaves the browser; the CSP is
+  unchanged.
+- Always included: panel drawing (SVG: dimensions, score table or tab list,
+  fiducial and tooling coordinates), `panel.json` (the settings), `README.txt`
+  (profile used, notes such as the JLCPCB V-score remark).
+- Assembly XY (when parts are known): one row per part per instance (pattern
+  `R12_3`), rotated, plus panel fiducials.
+
+---
+
+## 6. Phases
+
+Each phase ends deployed and verified, on its own branch from `origin/main`,
+landed the usual way (Gitea PR, fast-forward merge).
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **P0 spike** | Write `panel-profiles.js` from §1.5; recheck Eurocircuits' 0.45 mm and PCBWay's "0–0.5 mm" V-cut clearances; Clipper2 licence; KiKit in a workspace venv as oracle; a reference ODB++ job and Gerber set from `kicad-cli` | profiles + tests that every value has a source |
+| **P1 layout & preview** | `panel.js` layout, Panelize button, Panel tab, settings window (Profile, Layout, Frame, Output shells), instanced 2D/GL preview, per-instance hit-testing, saved settings | 20× the largest corpus board pans in the same fps class as one board; layout unit tests |
+| **P2 V-cut** | auto + manual scores, Separation tab (V-cut), canvas editing, V-cut DRC, rectangularity check | synthetic board with copper at 0.3/0.5 mm from its edge flags exactly per profile |
+| **P3 fiducials & tooling** | extraction (declared + geometric), template, auto placement, tooling holes, texts, their DRC | detection finds the fiducials of the public corpus boards that have them and nothing else (precision/recall table) |
+| **P4 Gerber export (route A)** | tokenizer refactor, transform writer, Excellon, Vcut file, gbrjob, drawing, zip | exported zip dropped back into CAMView renders pixel-identical to the preview and `deriveNets` finds N× the board's nets; KiKit oracle on a KiCad corpus board with equal settings |
+| **P5 ODB++ export (route B) + ODB reader panels** | panel step, stephdr, vscore ROUT layer, tgz/zip; reader honours `STEP-REPEAT` | exported ODB++ reloads in CAMView identical to the preview; structure checked against the `kicad-cli` ODB++ reference |
+| **P6 milling** | Clipper2, tabs, rout path, mouse bites in both writers, milling DRC | an irregular synthetic board panelizes with a closed rout path and correct bites, in both formats |
+| **P7 route C** | true-geometry items in the parsers, Gerber and ODB++ model emitters (PADS → either, Gerber ↔ ODB++) | round trip per pair on the corpus; arc error 0 against the source |
+| **P8 extras** | 3D panel view with grooves, assembly XY, multi-design panels, compact `SR`/`AB` | per item |
+
+P1–P4 is the first release (Gerber in/out, V-cut); P5 adds ODB++; P6 milling;
+P7 completes every input → output pair.
+
+---
+
+## 7. Testing
+
+- Node unit tests: `test/panel.test.js` (layout, scores, tabs, DRC),
+  `test/panel-profiles.test.js`, `test/gerber-write.test.js` (aperture and arc
+  rotation, round trip over every corpus Gerber set from
+  `test/fetch-corpus.sh`), `test/odb-write.test.js`, `test/pack.test.js` (zip/tgz
+  readable by the existing `archive.js`).
+- Browser harness in `camview-panel/` (dedicated browser window, in-page
+  captures, AGENTS.md §6): preview shots, canvas editing, DRC list, export →
+  reload round trip.
+- Oracles: KiKit (in a local venv) panelizes a KiCad corpus board with
+  equal settings, compared on panel size, score positions, fiducial and hole
+  coordinates; `kicad-cli pcb export odb` as the reference ODB++ layout.
+- Fixtures: public corpus only (kicad-video, arduino-uno, ucamco sets,
+  private-odb, synthetic sets). The confidential test board never appears in tests,
+  docs, commits or screenshots.
+
+## 8. Risks
+
+- **Fab rules are incomplete and change**: profiles carry sources and dates,
+  gaps fall back to Generic visibly, DRC findings are warnings.
+- **Lossless re-emission** (route A): macros under rotation, `IPNEG`,
+  `LM/LR/LS` in the source, G74 arcs. Each gets a test; when unsure, that object
+  becomes a region from evaluated geometry and is listed in the export report.
+- **ODB++ acceptance**: fab CAM is strict about matrix rows, attribute tables and
+  symbol names; mirror KiCad's exporter output structure and keep the panel
+  additions minimal.
+- **Route C fidelity** depends on the parsers keeping true geometry: a parser
+  change touching every format; schedule it after the lossless routes ship.
+- **Polygon booleans** (milling) on large outlines: run in a worker.
+- **Performance** of many instances in 2D canvas mode: GL instancing; 2D falls
+  back to a cached bitmap per board when N is large.
+
+## Sources
+
+- JLCPCB V-cut standards: https://jlcpcb.com/blog/v-cut-panelization-standards
+- JLCPCB panelization help: https://jlcpcb.com/help/article/pcb-panelization
+- JLCPCB process edges and positioning holes: https://jlcpcb.com/help/article/specifications-for-adding-process-edges-and-positioning-holes
+- JLCPCB edge rails/fiducials for assembly: https://jlcpcb.com/help/article/how-to-add-edge-rails-fiducials-for-pcb-assembly-order
+- JLCPCB PCBA FAQ (1.152 mm tooling holes): https://jlcpcb.com/help/article/common-pcba-after-sales-issues-and-faq
+- JLCPCB mouse-bite guide: https://jlcpcb.com/blog/technical-guidance-mouse-bite-panelization-guide
+- PCBWay panel requirements for assembly: https://pcbway.com/pcb_prototype/Panel_Requirements_for_Assembly.html
+- PCBWay rails, fiducials, tooling holes: https://pcbway.com/helpcenter/design_instruction/PCB_Panelization__Breakaway_Rails__Fiducial_Marks__Tooling_Holes.html
+- PCBWay V-cut requirements: https://pcbway.com/helpcenter/design_instruction/What_is_your_requirements_of_V_cut_.html
+- PCBWay tab-route standard: https://pcbway.com/helpcenter/design_instruction/What_is_your_factory_s_standard_of_panel_by_tab_route_.html
+- Eurocircuits customer panel basics (V-cut): https://www.eurocircuits.com/Panel-instructions-Vcut-basics
+- Eurocircuits customer panel by customer: https://www.eurocircuits.com/technical-guidelines/panel-guidelines/customer-panel-by-customer/
+- Eurocircuits copper layout (0.45 mm to the edge for scored boards): https://www.eurocircuits.com/pcb-design-guidelines-copper-layers/
+- PCBWay capabilities (V-cut angle, thickness, residual, tolerance): https://www.pcbway.com/capabilities.html
+- Ucamco Gerber spec 2026-05: https://www.ucamco.com/files/downloads/file_en/554/gerber-layer-format-specification-revision-2026-05_en.pdf
+- Ucamco Gerber spec 2021-11 (adds Vcut, Vcutmap): https://www.ucamco.com/files/downloads/file_en/451/gerber-layer-format-specification-revision-2021-11_en.pdf
+- ODB++ Design Format Specification 8.1 (stephdr, .vcut, .pad_usage, matrix types): https://odbplusplus.com/wp-content/uploads/sites/2/2024/08/odb_spec_user.pdf
+- KiKit panelization: https://yaqwsx.github.io/KiKit/latest/panelization/cli/ , https://yaqwsx.github.io/KiKit/latest/panelization/scripting/
+- Altium on mouse bites and V-scores: https://resources.altium.com/p/mouse-bites-and-v-scores-how-depanelize-pcbs
+- Fiducial guidance: https://www.advancedpcb.com/en-us/resources/blog/fiducials/ , https://resources.pcb.cadence.com/blog/fiducials-on-pcbs-panels-and-stencils
+
+## 10. Progress log
+
+### P0 (2026-12-07): done
+- `www/panel-profiles.js`: JLCPCB, PCBWay, Eurocircuits, Generic; every value with
+  its source page and a note; `resolve()` marks Generic fallbacks.
+  `test/panel-profiles.test.js` (5 tests): every fab value names an existing
+  source, Generic defines every rule, values plausible.
+- Rechecked: Eurocircuits 0.45 mm is "copper to board edge" for scored boards
+  (copper-layers guideline); PCBWay's "0–0.5 mm" stays ambiguous (profile uses
+  0.5 with a note); PCBWay capabilities added angle, thickness, residual web and
+  tolerance.
+- Milling geometry library: **`clipper2-ts` 3.0.0** (BSL-1.0, no dependencies),
+  vendored in P6.
+- Moved: KiKit oracle to P4, `kicad-cli` reference ODB++/Gerber exports to P4/P5
+  (where they are first compared against).
+
+### P1 (2026-12-07): done, not committed
+- `www/panel.js` (layout, transforms, size/gap/rail checks, fill) +
+  `test/panel.test.js` (8 tests).
+- `glrender.js`: view transform takes an off-diagonal term (`rx, ry`), so a copy
+  is drawn rotated from the same GPU buffers.
+- `app.js`: Panelize button and mode (like the 3D view; Esc leaves), Panel tab
+  (profile, V-cut/Milling, columns, rows, rotation, frame, fill, size, checks),
+  floating **Panel settings** window (Fab profile table with sources, Layout,
+  Frame & rails, Separation), copies drawn per layer in both renderers, rails
+  and panel edge overlay, click hit-tests the copy under the cursor (info shows
+  "Copy n of N: column, row, turned"), zoom-to maps through the selected copy,
+  settings saved per design in localStorage.
+- Harness `camview-panel/`: `panel1.mjs <set> <tag> [gl|2d]` (8
+  checks), `fpsgl.mjs <set>` (pan fps), `prof2d.mjs` (2D per-layer timing).
+  kicad-video, arduino-uno, private-odb: all checks pass in WebGL and Canvas2D.
+- WebGL, 20 copies vs one board while panning: 55–61 fps both (kicad-video,
+  private-odb, arduino-uno). **Canvas2D fallback** (no WebGL2 or `?renderer=2d`):
+  20 copies ≈ 620 ms per frame vs 5 ms for one board (path rasterisation cache
+  misses); planned fix: one cached bitmap per rotation, drawn per copy.
+- Deliberately not in P1: measuring in panel mode (Measure is disabled there),
+  the Output tab (comes with P4 instead of an empty shell), 3D of the panel (P8).
