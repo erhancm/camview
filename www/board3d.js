@@ -1170,9 +1170,11 @@ function updateViewButtons() {
   $('v_bottom').classList.toggle('on', flipTo === 1);
 }
 // Top: straight down on the top side. Bottom: the board turned over, seen the
-// same way. Angled: the overview, whichever side is up.
+// same way. Angled: the overview, whichever side is up. Home: the overview with
+// the top side up, as the view opens.
 function goTo(name, instant) {
-  const to = name === 'bottom' ? 1 : name === 'top' ? 0 : flipTo;
+  const to = name === 'bottom' ? 1 : name === 'top' || name === 'home' ? 0 : flipTo;
+  if (name === 'home') name = 'angled';
   const d = fitDistance(name === 'angled' ? 'angled' : 'top');
   orthoHalf = d * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   setOrthoFrustum();
@@ -1235,6 +1237,116 @@ function setProjection(p) {
   requestRender();
 }
 
+// ---------------------------------------------------------------- axis selector
+// Top right of the view: the board's own axes as seen now (X red, Y green,
+// Z blue, the hollow ends the negative directions; Z points out of the top
+// side). Click an end to look along that axis at the board as it lies, from
+// that side; click the end already facing you to look from the opposite side.
+// Drag it to turn the view like the board. Above it: Home and a 90° turn about
+// the line of sight.
+const gz = $('gizmo'), gctx = gz.getContext('2d');
+const GZ = { S: 120, r: 38, ball: 10, nball: 7.5 }; // CSS pixels
+const AXES = [
+  { n: 'X', v: new THREE.Vector3(1, 0, 0), c: '#e5484d' },
+  { n: 'Y', v: new THREE.Vector3(0, 1, 0), c: '#3fae58' },
+  { n: 'Z', v: new THREE.Vector3(0, 0, 1), c: '#3b6fe0' },
+];
+let gzHover = null, gzPress = null, gzEnds = [];
+const _gq = new THREE.Quaternion(), _gi = new THREE.Quaternion();
+function gizmoEnds() {
+  boardRoot.getWorldQuaternion(_gq);
+  _gi.copy(camera.quaternion).invert();
+  const c = GZ.S / 2, ends = [];
+  for (const a of AXES) for (const sgn of [1, -1]) {
+    const w = a.v.clone().multiplyScalar(sgn).applyQuaternion(_gq); // world direction
+    const v = w.clone().applyQuaternion(_gi);                       // as seen
+    ends.push({ a, sgn, w, key: (sgn > 0 ? '' : '-') + a.n, x: c + v.x * GZ.r, y: c - v.y * GZ.r, z: v.z });
+  }
+  return ends.sort((p, q) => p.z - q.z); // far ends first
+}
+function drawGizmo() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), S = GZ.S, c = S / 2, g = gctx;
+  if (gz.width !== Math.round(S * dpr)) gz.width = gz.height = Math.round(S * dpr);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, S, S);
+  gzEnds = gizmoEnds();
+  if (gzHover || gzPress) { g.fillStyle = 'rgba(255,255,255,.09)'; g.beginPath(); g.arc(c, c, GZ.r + GZ.ball + 3, 0, Math.PI * 2); g.fill(); }
+  g.font = 'bold 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const e of gzEnds) {
+    const hot = gzHover === e.key, back = e.z < -0.05;
+    g.globalAlpha = back && !hot ? 0.72 : 1;
+    g.strokeStyle = e.a.c; g.lineWidth = e.sgn > 0 ? 2.5 : 1.8; g.lineCap = 'round';
+    const len = Math.hypot(e.x - c, e.y - c), rr = e.sgn > 0 ? GZ.ball : GZ.nball, k = len > rr ? (len - rr) / len : 0;
+    g.beginPath(); g.moveTo(c, c); g.lineTo(c + (e.x - c) * k, c + (e.y - c) * k); g.stroke();
+    g.beginPath(); g.arc(e.x, e.y, rr, 0, Math.PI * 2);
+    if (e.sgn > 0 || hot) {
+      g.fillStyle = e.a.c; g.fill();
+      if (hot) { g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke(); }
+      g.fillStyle = '#fff'; g.fillText(e.key, e.x, e.y + 0.5);
+    } else { g.fillStyle = 'rgba(30,32,36,.65)'; g.fill(); g.lineWidth = 2; g.stroke(); }
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = '#dfe3ea'; g.beginPath(); g.arc(c, c, 2.5, 0, Math.PI * 2); g.fill();
+}
+function gizmoHit(ev) {
+  const r = gz.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  for (let i = gzEnds.length - 1; i >= 0; i--) { // nearest to the viewer first
+    const e = gzEnds[i], rr = (e.sgn > 0 ? GZ.ball : GZ.nball) + 2;
+    if ((x - e.x) ** 2 + (y - e.y) ** 2 <= rr * rr) return e;
+  }
+  return null;
+}
+// look along a board axis end from its side, keeping the target and distance
+function lookAlong(e) {
+  if (!e) return;
+  const back = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion); // from the target towards the camera
+  const dir = back.dot(e.w) > 0.999 ? e.w.clone().negate() : e.w.clone();
+  boardRoot.getWorldQuaternion(_gq);
+  // Z ends: board Y up the screen; X and Y ends: the top side up
+  const up = (e.a.n === 'Z' ? AXES[1].v : AXES[2].v).clone().applyQuaternion(_gq);
+  animateTo({ target: controls.target.clone(), q: quatFrom(dir, up), dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
+}
+// turn the view a quarter about the line of sight, clockwise on screen
+function rollView(ccw) {
+  const base = tween ? tween.to.q : camera.quaternion;
+  const q = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (ccw ? -1 : 1) * Math.PI / 2));
+  animateTo({ target: tween ? tween.to.target : controls.target.clone(), q, dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
+}
+gz.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  try { gz.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+  gzPress = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, hit: gizmoHit(e) };
+  requestRender();
+});
+gz.addEventListener('pointermove', e => {
+  if (gzPress && gzPress.id === e.pointerId) {
+    const dx = e.clientX - gzPress.x, dy = e.clientY - gzPress.y;
+    if (!gzPress.moved && Math.hypot(dx, dy) < 3) return;
+    if (!gzPress.moved) { gzPress.moved = true; gz.classList.add('drag'); controls.dispatchEvent({ type: 'start' }); controls.stop(); }
+    gzPress.x = e.clientX; gzPress.y = e.clientY;
+    // half a turn across the selector
+    const k = Math.PI * (canvas.clientHeight || 1) / (controls.rotateSpeed * GZ.S);
+    controls.rotate(dx * k, dy * k);
+    controls._lastStep = null; // no fling from the selector
+    return;
+  }
+  const h = gizmoHit(e), key = h ? h.key : null;
+  gz.style.cursor = h ? 'pointer' : '';
+  if (key !== gzHover) { gzHover = key; requestRender(); }
+});
+const gzEnd = e => {
+  if (!gzPress || gzPress.id !== e.pointerId) return;
+  const p = gzPress; gzPress = null; gz.classList.remove('drag');
+  if (p.moved) controls.dispatchEvent({ type: 'end' });
+  else if (e.type === 'pointerup') { const h = gizmoHit(e); if (h && p.hit && h.key === p.hit.key) lookAlong(h); }
+  requestRender();
+};
+gz.addEventListener('pointerup', gzEnd);
+gz.addEventListener('pointercancel', gzEnd);
+gz.addEventListener('pointerleave', () => { if (!gzPress && gzHover) { gzHover = null; requestRender(); } });
+$('g_home').addEventListener('click', () => goTo('home'));
+$('g_roll').addEventListener('click', e => rollView(e.shiftKey));
+
 // ---------------------------------------------------------------- loop
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -1270,6 +1382,7 @@ function loop(now) {
   placeEnvironment();
   renderer.render(scene, camera);
   placeLabels();
+  drawGizmo();
 }
 
 // ---------------------------------------------------------------- layers, drawings and selection
@@ -1611,7 +1724,7 @@ $('btnShot').addEventListener('click', screenshot);
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled');
+  if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled'); else if (k === 'h') goTo('home');
   else if (k === 'p') setProjection(settings.projection === 'ortho' ? 'persp' : 'ortho');
   else if (k === 'e') setExplode(explodeTarget > 0 ? 0 : 0.7, true);
   else if (k === 'r') { settings.spin = !settings.spin; $('chkSpin').checked = settings.spin; saveSettings(); requestRender(); }
@@ -1780,7 +1893,7 @@ window.CAMView3DView = {
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
-  goTo, settings, applyLook, rebuild, setProjection, setExplode,
+  goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack
   projectSheet: (x, y, L) => { const g = explodeGroup.children.find(g => String(g.userData.layer.L) === String(L)); if (!g) return null; const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, 0).applyMatrix4(g.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
