@@ -120,6 +120,10 @@ class TrackControls extends THREE.EventDispatcher {
     super();
     this.object = object; this.dom = dom; this.target = new THREE.Vector3();
     this.minDistance = 0; this.maxDistance = Infinity; this.minZoom = 0; this.maxZoom = Infinity;
+    // surface(raycaster): the nearest surface point the ray meets, or null;
+    // the wheel zooms toward it and stops minSurface short of it.
+    // constrain(): called after every move, to keep the camera out of solids.
+    this.surface = null; this.minSurface = 0; this.constrain = null;
     this.rotateSpeed = 3.4; // radians for a drag across the canvas height
     this.autoRotate = false; this.autoRotateSpeed = 1.2; // as OrbitControls: 30 s a turn at 2
     this.inertia = 0.9;
@@ -130,7 +134,7 @@ class TrackControls extends THREE.EventDispatcher {
     dom.addEventListener('wheel', e => this._wheel(e), { passive: false });
     dom.addEventListener('contextmenu', e => e.preventDefault());
   }
-  _changed() { this.dispatchEvent({ type: 'change' }); }
+  _changed() { if (this.constrain) this.constrain(); this.dispatchEvent({ type: 'change' }); }
   // turn the camera about the target by `angle` around a world axis (the board turns the other way)
   turn(axis, angle) {
     const q = new THREE.Quaternion().setFromAxisAngle(axis, angle), o = this.object;
@@ -170,14 +174,25 @@ class TrackControls extends THREE.EventDispatcher {
   }
   // f > 1 zooms out; the point under the cursor stays put
   zoomAt(f, clientX, clientY) {
-    const o = this.object, P = this._cursorPoint(clientX, clientY);
-    let k;
+    const o = this.object;
+    let P = this._cursorPoint(clientX, clientY), k;
     if (o.isPerspectiveCamera) {
-      const dist = o.position.distanceTo(this.target), nd = THREE.MathUtils.clamp(dist * f, this.minDistance, this.maxDistance);
-      k = nd / dist;
-      const off = o.position.clone().sub(this.target).multiplyScalar(k);
+      // toward the surface under the cursor: the camera never reaches it
+      const hit = this.surface && this.surface(this._ray);
+      if (hit) P = hit;
+      const dist = o.position.distanceTo(this.target);
+      k = Math.min(f, this.maxDistance / dist);
+      if (hit) k = Math.max(k, Math.min(1, this.minSurface / o.position.distanceTo(P)));
+      else k = Math.max(k, Math.min(1, this.minDistance / dist));
+      // camera and target scale about P
       this.target.sub(P).multiplyScalar(k).add(P);
-      o.position.copy(this.target).add(off);
+      o.position.sub(P).multiplyScalar(k).add(P);
+      // turn about the surface in the middle of the view once it is nearer than the old pivot
+      if (this.surface) {
+        this._ray.setFromCamera(new THREE.Vector2(0, 0), o);
+        const c = this.surface(this._ray);
+        if (c && c.distanceTo(o.position) < o.position.distanceTo(this.target)) this.target.copy(c);
+      }
     } else {
       const nz = THREE.MathUtils.clamp(o.zoom / f, this.minZoom, this.maxZoom);
       k = o.zoom / nz;
@@ -288,6 +303,41 @@ const requestRender = () => { dirty = true; };
 controls.addEventListener('change', requestRender);
 // grabbing the view ends an animation where it is, with the board settled on a side
 controls.addEventListener('start', () => { if (tween) { tween = null; flipTo = Math.round(flipNow); setFlip(flipTo); updateViewButtons(); } });
+// The wheel zooms toward the board's surface (or the exploded sheet) under the cursor.
+controls.surface = ray => {
+  if (!board) return null;
+  const hit = ray.intersectObjects(explode > 0.001 && board.explodeBuilt ? explodeGroup.children : board.faceMeshes, true)[0];
+  return hit ? hit.point : null;
+};
+controls.minSurface = 0.04; // mm: the camera stays this far off the surface
+// A pan or turn close to the board must not take the camera into it: it backs
+// out along its line of sight, to whichever face that leads (or past the edge).
+const _ko = new THREE.Vector3(), _kt = new THREE.Vector3();
+function insideOutline(x, y) {
+  let inside = false;
+  for (const r of board.regions) for (const ring of [r.outer, ...r.holes]) {
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const yi = ring[i + 1], yj = ring[j + 1];
+      if ((yi > y) !== (yj > y) && x < (ring[j] - ring[i]) * (y - yi) / (yj - yi) + ring[i]) inside = !inside;
+    }
+  }
+  return inside;
+}
+controls.constrain = () => {
+  if (!board || explode > 0.001 || !camera.isPerspectiveCamera) return;
+  const hz = stackTotal() / 2 + controls.minSurface;
+  const p = boardRoot.worldToLocal(_ko.copy(camera.position));
+  if (Math.abs(p.z) >= hz || !insideOutline(p.x, p.y)) return;
+  const b = p.clone().sub(boardRoot.worldToLocal(_kt.copy(controls.target)));
+  if (b.lengthSq() < 1e-12) b.set(0, 0, 1); else b.normalize();
+  let t;
+  if (Math.abs(b.z) > 0.05) t = (Math.sign(b.z) * hz - p.z) / b.z;
+  else { // looking along the board: back out past its edge
+    t = 0.05;
+    while (t < boardRadius() * 4 && insideOutline(p.x + b.x * t, p.y + b.y * t)) t *= 1.4;
+  }
+  camera.position.copy(boardRoot.localToWorld(p.addScaledVector(b, t)));
+};
 
 // ---------------------------------------------------------------- overlay / status
 function showOverlay(msg, isError, progress) {
@@ -496,33 +546,49 @@ float pcbHoleAlpha() {
 }
 `;
 
-const FACE_PARS = HOLE_PARS + /* glsl */`
-uniform sampler2D pcbMask, pcbDecal;
-uniform mat3 pcbBoardRot;
-uniform float pcbSide, pcbCuOn, pcbMaskOn, pcbSilkSide, pcbDecalOn, pcbDim, pcbDecalGlow;
-vec3 pcbGlow = vec3(0.0);
-uniform vec3 pcbMaskOnSub, pcbMaskOnCu, pcbFinish, pcbFr4, pcbSilk;
-uniform float pcbMaskRough, pcbMaskCoat, pcbHasMask, pcbFinishRough, pcbSilkOn, pcbRelief, pcbGlare;
+// The layer masks (pcbMask) have their own placement (pcbM*): the whole face
+// for the board, a small area at high resolution for the close-up patch.
+// pcbHCu: this side's outer copper thickness (mm), from the stackup; pcbSoft:
+// the mip bias that softens copper edges under the mask by the same distance
+// in mm at any texture resolution.
+const HEIGHT_PARS = /* glsl */`
+uniform sampler2D pcbMask, pcbSoftTex;
+uniform vec2 pcbMUvMin, pcbMUvSize, pcbMTexel;
+uniform float pcbCuOn, pcbMaskOn, pcbSilkSide, pcbHasMask, pcbSilkOn, pcbHCu, pcbSoft, pcbUseSoftTex;
 // surface height (mm) above the laminate from the layer masks; under the mask
 // the copper edges are softened, as the coating levels them
-float pcbHeight(vec2 uv) {
-  vec4 m = texture2D(pcbMask, uv);
-  vec4 mb = texture(pcbMask, uv, 2.0);
+float pcbHeightOf(vec4 m, vec4 mb) {
   float mask = pcbHasMask * pcbMaskOn * (1.0 - m.g);
   float cu = mix(m.r, mb.r, mask) * pcbCuOn;
   float silk = pcbSilkOn * pcbSilkSide * m.b * mix(1.0 - pcbHasMask * pcbMaskOn, 1.0, mask);
-  return cu * ${H_CU} + mask * ${H_MASK} + silk * ${H_SILK};
+  return cu * pcbHCu + mask * ${H_MASK} + silk * ${H_SILK};
 }
+`;
+const FACE_PARS = HOLE_PARS + HEIGHT_PARS + /* glsl */`
+uniform sampler2D pcbDecal;
+uniform mat3 pcbBoardRot;
+uniform float pcbSide, pcbDecalOn, pcbDim, pcbDecalGlow, pcbPatch, pcbCutOn;
+uniform vec4 pcbCut;
+vec3 pcbGlow = vec3(0.0);
+uniform vec3 pcbMaskOnSub, pcbMaskOnCu, pcbFinish, pcbFr4, pcbSilk;
+uniform float pcbMaskRough, pcbMaskCoat, pcbFinishRough, pcbRelief, pcbGlare;
+// the softened copper: a coarser mip of the layer masks, or (close-up patch) a blurred copy
+float pcbHeight(vec2 uv) { return pcbHeightOf(texture2D(pcbMask, uv), pcbUseSoftTex > 0.5 ? texture2D(pcbSoftTex, uv) : texture(pcbMask, uv, pcbSoft)); }
 `;
 
 const FACE_MAP = /* glsl */`
+// the board's face gives way to the close-up patch where that lies
+if (pcbCutOn > 0.5 && all(greaterThan(vPcbXY, pcbCut.xy)) && all(lessThan(vPcbXY, pcbCut.zw))) discard;
 vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
+vec2 pcbMUv = (vPcbXY - pcbMUvMin) / pcbMUvSize;
 {
   float ha = pcbHoleAlpha();
   if (ha <= 0.0) discard;
   diffuseColor.a = ha;
 }
-vec4 pcbM = texture2D(pcbMask, pcbUv);
+vec4 pcbM = texture2D(pcbMask, pcbMUv);
+// the patch's texture carries the board outline in alpha
+if (pcbPatch > 0.5 && pcbM.a < 0.5) discard;
 float pcbCu = pcbM.r * pcbCuOn;
 float pcbMaskA = pcbHasMask * pcbMaskOn * (1.0 - pcbM.g);
 // silkscreen is printed on the soldermask: where the mask is open the ink is not applied
@@ -553,9 +619,9 @@ diffuseColor.rgb *= pcbColor;
 const FACE_NORMAL = /* glsl */`
 {
   // height gradient in mm per mm, from central differences on the layer texture
-  float hx = pcbHeight(pcbUv + vec2(pcbTexel.x, 0.0)) - pcbHeight(pcbUv - vec2(pcbTexel.x, 0.0));
-  float hy = pcbHeight(pcbUv + vec2(0.0, pcbTexel.y)) - pcbHeight(pcbUv - vec2(0.0, pcbTexel.y));
-  vec2 grad = vec2(hx / (2.0 * pcbTexel.x * pcbUvSize.x), hy / (2.0 * pcbTexel.y * pcbUvSize.y)) * pcbRelief;
+  float hx = pcbHeight(pcbMUv + vec2(pcbMTexel.x, 0.0)) - pcbHeight(pcbMUv - vec2(pcbMTexel.x, 0.0));
+  float hy = pcbHeight(pcbMUv + vec2(0.0, pcbMTexel.y)) - pcbHeight(pcbMUv - vec2(0.0, pcbMTexel.y));
+  vec2 grad = vec2(hx / (2.0 * pcbMTexel.x * pcbMUvSize.x), hy / (2.0 * pcbMTexel.y * pcbMUvSize.y)) * pcbRelief;
   vec3 nObj = normalize(vec3(-grad, 1.0) * vec3(1.0, 1.0, pcbSide));
   normal = normalize((viewMatrix * vec4(pcbBoardRot * nObj, 0.0)).xyz);
 }
@@ -594,12 +660,12 @@ vec2 pcbUv = (vPcbXY - pcbUvMin) / pcbUvSize;
 }
 `;
 
-function patchShader(m, cacheKey, uniforms, pars, map, normal, extra = []) {
+function patchShader(m, cacheKey, uniforms, pars, map, normal, extra = [], vert = null) {
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vPcbXY;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbXY = position.xy;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPcbXY;' + (vert ? vert.pars : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbXY = position.xy;' + (vert ? vert.main : ''));
     // lights_physical_fragment is pulled in by an #include, so expand it before patching the clearcoat line
     const frag = sh.fragmentShader.replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment);
     sh.fragmentShader = [
@@ -619,10 +685,27 @@ function patchShader(m, cacheKey, uniforms, pars, map, normal, extra = []) {
   return m;
 }
 
-function boardFaceMaterial(face) {
+// The close-up patch: a grid whose vertices rise to the surface height, so
+// copper, soldermask and silkscreen stand at their real thickness. Its rim
+// (pcbEdge 0) stays at the face's level, to meet the board's face around it.
+const PATCH_VERT = {
+  pars: HEIGHT_PARS + '\nuniform float pcbSide;\nattribute float pcbEdge;\n',
+  main: /* glsl */`
+{
+  vec2 uvM = (position.xy - pcbMUvMin) / pcbMUvSize;
+  float h = pcbHeightOf(textureLod(pcbMask, uvM, 0.0), textureLod(pcbSoftTex, uvM, 0.0));
+  transformed.z += pcbSide * (h - pcbHCu) * pcbEdge;
+}
+`,
+};
+const GLOW = [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']];
+function boardFaceMaterial(face, patch) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.12, alphaToCoverage: true });
-  return patchShader(m, 'pcb-face', Object.assign({}, U, { pcbMask: face.maskUniform, pcbSide: { value: face.sign } }, face.u), FACE_PARS, FACE_MAP, FACE_NORMAL,
-    [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']]);
+  const own = patch
+    ? { pcbMask: patch.mask, pcbSoftTex: patch.softTex, pcbUseSoftTex: { value: 1 }, pcbMUvMin: patch.uvMin, pcbMUvSize: patch.uvSize, pcbMTexel: patch.texel, pcbSoft: { value: 0 }, pcbPatch: { value: 1 }, pcbCutOn: { value: 0 } }
+    : { pcbMask: face.maskUniform, pcbSoftTex: face.maskUniform, pcbUseSoftTex: { value: 0 }, pcbMUvMin: U.pcbUvMin, pcbMUvSize: U.pcbUvSize, pcbMTexel: U.pcbTexel, pcbSoft: { value: 2 }, pcbPatch: { value: 0 } };
+  return patchShader(m, patch ? 'pcb-patch' : 'pcb-face', Object.assign({}, U, face.u, { pcbSide: { value: face.sign } }, own), FACE_PARS, FACE_MAP, FACE_NORMAL,
+    GLOW, patch ? PATCH_VERT : null);
 }
 // opts: { tex, chan: [r, g, b, a], invert, solid, color, rough, metal }
 function sheetMaterial(opts) {
@@ -636,17 +719,78 @@ function sheetMaterial(opts) {
   return patchShader(m, 'pcb-sheet', Object.assign({}, U, m.userData.u), SHEET_PARS, SHEET_MAP, null,
     [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']]);
 }
-const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.75, metalness: 0 });
+// The board's edge as a cross-section of the stackup: a band per layer, read
+// from a texture by height (the wall is one unit tall, scaled to the stack).
+const STACK_ROWS = 2048;
+const stackTex = new THREE.DataTexture(new Uint8Array(4 * STACK_ROWS), 1, STACK_ROWS, THREE.RGBAFormat);
+stackTex.colorSpace = THREE.SRGBColorSpace; stackTex.magFilter = THREE.NearestFilter; stackTex.minFilter = THREE.LinearFilter;
+const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0 });
+edgeMaterial.onBeforeCompile = sh => {
+  sh.uniforms.pcbStack = { value: stackTex };
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vPcbZ;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbZ = position.z + 0.5;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vPcbZ;\nuniform sampler2D pcbStack;\nvec4 pcbBand;')
+    .replace('#include <map_fragment>', 'pcbBand = texture2D(pcbStack, vec2(0.5, clamp(vPcbZ, 0.0, 1.0)));\ndiffuseColor.rgb *= pcbBand.rgb;')
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.35, pcbBand.a);')
+    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pcbBand.a;');
+};
+edgeMaterial.customProgramCacheKey = () => 'pcb-edge';
+// Paint the stack's layers into the edge texture, top row = top of the board;
+// alpha marks copper (metallic).
+function paintStackTex() {
+  const d = stackTex.image.data, T = stackTotal();
+  const bands = [];
+  let z = T;
+  for (const l of board.stack.layers) { bands.push([z - l.t, z, l.kind === 'copper' ? COPPER : l.kind === 'core' ? FR4.core : FR4.edge, l.kind === 'copper']); z -= l.t; }
+  for (let r = 0; r < STACK_ROWS; r++) {
+    const zz = (r + 0.5) / STACK_ROWS * T;
+    const b = bands.find(b => zz >= b[0] && zz <= b[1]) || bands[bands.length - 1];
+    const v = parseInt(b[2].slice(1), 16);
+    d.set([v >> 16, (v >> 8) & 255, v & 255, b[3] ? 255 : 0], r * 4);
+  }
+  stackTex.needsUpdate = true;
+}
 const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1 });
 const barrelMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.85, metalness: 0 });
+// Under the close-up patch a hole's wall reaches up (or down) to the surface
+// around it, a ring of copper and soldermask standing above the face's level.
+// The barrels are one unit tall, stretched by pcbBarrelScale.
+const barrelU = { pcbDetSide: { value: 0 }, pcbHCuD: { value: H_CU }, pcbBarrelScale: { value: 1 } };
+for (const [m, key] of [[platedMaterial, 'pcb-plated'], [barrelMaterial, 'pcb-bare']]) {
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, barrelU, { pcbMask: patchU.mask, pcbMUvMin: patchU.uvMin, pcbMUvSize: patchU.uvSize, pcbHasMask: U.pcbHasMask });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D pcbMask;\nuniform vec2 pcbMUvMin, pcbMUvSize;\nuniform float pcbDetSide, pcbHCuD, pcbBarrelScale, pcbHasMask;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+if (pcbDetSide != 0.0 && position.z * pcbDetSide > 0.0) {
+  // the surface just outside the wall (wall normals point into the hole)
+  vec2 uvM = (position.xy - normal.xy * 0.004 - pcbMUvMin) / pcbMUvSize;
+  if (all(greaterThan(uvM, vec2(0.0))) && all(lessThan(uvM, vec2(1.0)))) {
+    vec4 m = textureLod(pcbMask, uvM, 0.0);
+    float h = m.r * pcbHCuD + pcbHasMask * (1.0 - m.g) * ${H_MASK};
+    transformed.z += pcbDetSide * (h - pcbHCuD) / pcbBarrelScale;
+  }
+}`);
+  };
+  m.customProgramCacheKey = () => key;
+}
 // per side: which of its layers are shown, and its drawing / selection texture
-const faceUniforms = () => ({ pcbCuOn: { value: 1 }, pcbMaskOn: { value: 1 }, pcbSilkSide: { value: 1 }, pcbDecal: { value: null }, pcbDecalOn: { value: 0 } });
+// pcbHCu: the outer copper's thickness on that side; pcbCut: the area the close-up patch covers
+const faceUniforms = () => ({ pcbCuOn: { value: 1 }, pcbMaskOn: { value: 1 }, pcbSilkSide: { value: 1 }, pcbDecal: { value: null }, pcbDecalOn: { value: 0 },
+  pcbHCu: { value: H_CU }, pcbCutOn: { value: 0 }, pcbCut: { value: new THREE.Vector4() } });
 const faces = {
   top: { sign: 1, maskUniform: { value: null }, u: faceUniforms() },
   bottom: { sign: -1, maskUniform: { value: null }, u: faceUniforms() },
 };
-faces.top.material = boardFaceMaterial(faces.top);
-faces.bottom.material = boardFaceMaterial(faces.bottom);
+// one close-up patch at a time, on the side facing the camera
+const patchU = { mask: { value: null }, softTex: { value: null }, uvMin: { value: new THREE.Vector2() }, uvSize: { value: new THREE.Vector2(1, 1) }, texel: { value: new THREE.Vector2(1, 1) } };
+for (const f of Object.values(faces)) {
+  f.material = boardFaceMaterial(f);
+  // where the patch's rim lies on the face, the patch wins
+  f.patchMaterial = Object.assign(boardFaceMaterial(f, patchU), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+}
 
 const silkColor = () => {
   const s = settings.silk === 'auto' ? (settings.mask === 'white' || settings.mask === 'yellow' ? 'black' : 'white') : settings.silk;
@@ -839,6 +983,7 @@ function designLayerFor(stackIndex, stackCopper, designMax) {
 
 // ---------------------------------------------------------------- build
 function disposeBoard() {
+  dropDetail();
   clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
   if (!board) return;
   const t = [board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)];
@@ -920,21 +1065,35 @@ async function build(reason) {
   updateStatus(performance.now() - t0);
 }
 
-// The assembled board at the stackup's thickness, and the barrels.
+// The assembled board and the barrels, built once per design: the faces sit
+// at z = 0 and the edge is one unit tall, and placeStack() moves and stretches
+// them to the stackup, so a change of thickness needs no new geometry.
 function buildMeshes() {
   clearGroup(boardGroup); clearGroup(barrelGroup);
-  const T = stackTotal(), z1 = T / 2, z0 = -T / 2;
+  dropDetail();
   const { regions, holes } = board;
-  const top = new THREE.Mesh(faceGeometry(regions, z1, true), faces.top.material);
-  const bot = new THREE.Mesh(faceGeometry(regions, z0, false), faces.bottom.material);
-  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), z0, z1), edgeMaterial);
+  const top = new THREE.Mesh(faceGeometry(regions, 0, true), faces.top.material);
+  const bot = new THREE.Mesh(faceGeometry(regions, 0, false), faces.bottom.material);
+  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), -0.5, 0.5), edgeMaterial);
   for (const m of [top, bot, edges]) { m.castShadow = true; boardGroup.add(m); }
   top.userData.side = 'top'; bot.userData.side = 'bottom';
-  board.faceMeshes = [top, bot];
+  board.faceMeshes = [top, bot]; board.edgeMesh = edges;
   const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
   // barrels are built one unit tall around z = 0 and stretched to the stack they pass through
   if (plated.length) { const m = new THREE.Mesh(wallGeometry(plated.map(holeRing), -0.5, 0.5), platedMaterial); m.name = 'plated'; barrelGroup.add(m); }
   if (bare.length) { const m = new THREE.Mesh(wallGeometry(bare.map(holeRing), -0.5, 0.5), barrelMaterial); m.name = 'bare'; barrelGroup.add(m); }
+  placeStack();
+}
+// Fit the board to the stackup: face heights, the edge's layer bands, each
+// side's copper thickness (the relief), the exploded sheets.
+function placeStack() {
+  const T = stackTotal(), L = board.stack.layers;
+  board.faceMeshes[0].position.z = T / 2; board.faceMeshes[1].position.z = -T / 2;
+  board.edgeMesh.scale.z = Math.max(T, 1e-4);
+  faces.top.u.pcbHCu.value = L[0].kind === 'copper' ? L[0].t : 0;
+  faces.bottom.u.pcbHCu.value = L.length > 1 && L[L.length - 1].kind === 'copper' ? L[L.length - 1].t : 0;
+  if (detail) { detail.mesh.position.z = faces[detail.side].sign * T / 2; barrelU.pcbHCuD.value = faces[detail.side].u.pcbHCu.value; }
+  paintStackTex();
   if (board.explodeBuilt) buildExplode();
   layoutExplode();
   requestRender();
@@ -1047,6 +1206,7 @@ function layoutExplode() {
   }
   const plated = barrelGroup.getObjectByName('plated');
   for (const m of [plated, bare, barrelGroup.getObjectByName('sel')]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
+  barrelU.pcbBarrelScale.value = Math.max(1e-4, zTop - zBot);
   // shadow catcher under whatever is lowest
   // under whatever is lowest, with the board either way up
   let zExt = T / 2;
@@ -1178,9 +1338,9 @@ function goTo(name, instant) {
   const d = fitDistance(name === 'angled' ? 'angled' : 'top');
   orthoHalf = d * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   setOrthoFrustum();
-  controls.minDistance = boardRadius() * 0.01;
+  controls.minDistance = 0.05;
   controls.maxDistance = boardRadius() * 12;
-  controls.minZoom = 0.08; controls.maxZoom = 400;
+  controls.minZoom = 0.08; controls.maxZoom = Math.max(400, orthoHalf / 0.03); // down to 0.06 mm across
   const q = name === 'angled' ? quatFrom(viewDir('angled'), Z) : quatFrom(Z, Y);
   if (instant) { tween = null; controls.stop(); flipTo = to; setFlip(to); setCamera(new THREE.Vector3(), q, d, 1); updateViewButtons(); return; }
   animateTo({ target: new THREE.Vector3(), q, dist: d, zoom: 1, flip: to });
@@ -1347,6 +1507,155 @@ gz.addEventListener('pointerleave', () => { if (!gzPress && gzHover) { gzHover =
 $('g_home').addEventListener('click', () => goTo('home'));
 $('g_roll').addEventListener('click', e => rollView(e.shiftKey));
 
+// ---------------------------------------------------------------- close-up
+// Close up, the face textures (at most 80 px/mm, less on a large board) run
+// out of resolution, and their relief is only shading. Once the view rests
+// that close, the area around the view centre is painted again at screen
+// resolution into a patch of real geometry: copper, soldermask and silkscreen
+// stand at their thickness, and the board's face gives way to it there.
+const DETAIL_PX = Math.min(3072, renderer.capabilities.maxTextureSize), DETAIL_MAX = 2000, DETAIL_GRID = 768; // texture size, px/mm cap, grid cells on the long side
+const DETAIL_WAIT = 180; // ms the view must rest
+let detail = null;   // { side, cx, cy, half, pxmm, tex, mesh }
+let detailSig = '', detailMoved = 0, detailDone = true;
+const detailScratch = {};
+function dropDetail() {
+  if (!detail) return;
+  detail.mesh.removeFromParent(); detail.mesh.geometry.dispose(); detail.tex.dispose(); detail.softTex.dispose();
+  faces[detail.side].u.pcbCutOn.value = 0;
+  barrelU.pcbDetSide.value = 0;
+  detail = null;
+  requestRender();
+}
+const _dc = new THREE.Vector3(), _dd = new THREE.Vector3();
+// What the view needs: the side it looks at, the point at the view centre on
+// that face (mm), and the resolution there; null when the face texture is enough.
+function detailWanted() {
+  if (!board || explode > 0.001 || !boardGroup.visible) return null;
+  const T = stackTotal();
+  const c = boardRoot.worldToLocal(_dc.copy(camera.position));
+  const d = boardRoot.worldToLocal(_dd.set(0, 0, -1).applyQuaternion(camera.quaternion).add(camera.position)).sub(c);
+  const side = c.z >= 0 ? 'top' : 'bottom', zf = (side === 'top' ? 1 : -1) * T / 2;
+  const t = Math.abs(d.z) > 1e-6 ? (zf - c.z) / d.z : -1;
+  let cx, cy, dist;
+  if (t > 0) { cx = c.x + d.x * t; cy = c.y + d.y * t; dist = t; }
+  else { const g = boardRoot.worldToLocal(controls.target.clone()); cx = g.x; cy = g.y; dist = camera.position.distanceTo(controls.target); }
+  const hpx = renderer.domElement.height || 1;
+  const need = camera.isPerspectiveCamera ? hpx / (2 * dist * Math.tan(THREE.MathUtils.degToRad(FOV / 2))) : hpx * camera.zoom / (camera.top - camera.bottom);
+  const base = board.texInfo.s / board.k;
+  if (need < base * 1.5) return null;
+  const pxmm = Math.min(need * 1.1, DETAIL_MAX), half = DETAIL_PX / 2 / pxmm;
+  // centre the patch on what is seen of the face (tilted, the near part of
+  // the view lies off-centre), keeping the view centre well inside it
+  let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
+  const ray = new THREE.Raycaster();
+  for (const nx of [-1, 0, 1]) for (const ny of [-1, 0, 1]) {
+    ray.setFromCamera(_dn.set(nx, ny), camera);
+    const o = boardRoot.worldToLocal(_do.copy(ray.ray.origin)), q = boardRoot.worldToLocal(_dq.copy(ray.ray.origin).add(ray.ray.direction)).sub(o);
+    const tt = Math.abs(q.z) > 1e-6 ? (zf - o.z) / q.z : -1;
+    if (!(tt > 0)) continue;
+    const x = THREE.MathUtils.clamp(o.x + q.x * tt, cx - half, cx + half), y = THREE.MathUtils.clamp(o.y + q.y * tt, cy - half, cy + half);
+    fx0 = Math.min(fx0, x); fx1 = Math.max(fx1, x); fy0 = Math.min(fy0, y); fy1 = Math.max(fy1, y);
+  }
+  if (fx0 <= fx1) {
+    const m = half * 0.55;
+    cx = THREE.MathUtils.clamp((fx0 + fx1) / 2, cx - m, cx + m);
+    cy = THREE.MathUtils.clamp((fy0 + fy1) / 2, cy - m, cy + m);
+  }
+  if (Math.abs(cx) > board.Wmm / 2 + half || Math.abs(cy) > board.Hmm / 2 + half) return null; // looking past the board
+  return { side, cx, cy, pxmm, half };
+}
+const _dn = new THREE.Vector2(), _do = new THREE.Vector3(), _dq = new THREE.Vector3();
+const detailFits = w => detail && detail.side === w.side && Math.abs(w.cx - detail.cx) < detail.half * 0.3 && Math.abs(w.cy - detail.cy) < detail.half * 0.3
+  && detail.pxmm >= w.pxmm * 0.7 && detail.pxmm <= w.pxmm * 4;
+// Each frame: note whether the view moved; once it has rested, fit the patch to it.
+function detailTick(now) {
+  if (!board || building) return;
+  const e = camera.matrixWorld.elements;
+  const sig = e.map(v => v.toFixed(5)).join() + camera.zoom + flipNow + explode + canvas.width + 'x' + canvas.height;
+  if (sig !== detailSig) { detailSig = sig; detailMoved = now; detailDone = false; return; }
+  if (detailDone || now - detailMoved < DETAIL_WAIT) return;
+  detailDone = true;
+  const w = detailWanted();
+  if (!w) { dropDetail(); return; }
+  if (!detailFits(w)) makeDetail(w);
+}
+function makeDetail(w) {
+  const t0 = performance.now();
+  const { k, Wmm, Hmm } = board, pad = 0.5;
+  const x0 = Math.max(w.cx - w.half, -Wmm / 2 - pad), y0 = Math.max(w.cy - w.half, -Hmm / 2 - pad);
+  const x1 = Math.min(w.cx + w.half, Wmm / 2 + pad), y1 = Math.min(w.cy + w.half, Hmm / 2 + pad);
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) { dropDetail(); return; }
+  const W = Math.max(2, Math.ceil((x1 - x0) * w.pxmm)), H = Math.max(2, Math.ceil((y1 - y0) * w.pxmm));
+  const sizeX = W / w.pxmm, sizeY = H / w.pxmm;
+  // the same area in model units, for painting
+  const s = w.pxmm * k, mx0 = x0 / k + board.cx, my0 = y0 / k + board.cy;
+  const info = Object.assign(detailScratch, { W, H, s, bb: [mx0, my0, mx0 + W / s, my0 + H / s] });
+  const r = rasterSide(board.snap, board.data[w.side], info);
+  // copper softened as the soldermask over it levels its edges (~0.05 mm), at a quarter of the size
+  const sc = document.createElement('canvas');
+  sc.width = Math.max(2, Math.ceil(W / 4)); sc.height = Math.max(2, Math.ceil(H / 4));
+  const sx = sc.getContext('2d');
+  sx.filter = `blur(${(0.02 * w.pxmm / 4).toFixed(2)}px)`;
+  sx.drawImage(r.canvas, 0, 0, sc.width, sc.height);
+  const softTex = new THREE.CanvasTexture(sc);
+  softTex.colorSpace = THREE.NoColorSpace; softTex.minFilter = THREE.LinearFilter; softTex.generateMipmaps = false;
+  // the board outline into alpha: the patch shows nothing beyond the edge
+  const c = r.canvas.getContext('2d');
+  c.setTransform(s, 0, 0, -s, -info.bb[0] * s, info.bb[3] * s);
+  c.globalCompositeOperation = 'destination-in';
+  c.fillStyle = '#fff';
+  c.fill(outlinePath(), 'evenodd');
+  c.globalCompositeOperation = 'source-over';
+  const tex = mkTex(r.canvas);
+  // the grid, square cells, rim at the face's level
+  const nx = Math.max(2, Math.round(DETAIL_GRID * sizeX / Math.max(sizeX, sizeY))), ny = Math.max(2, Math.round(DETAIL_GRID * sizeY / Math.max(sizeX, sizeY)));
+  const sign = faces[w.side].sign;
+  const pos = new Float32Array((nx + 1) * (ny + 1) * 3), nrm = new Float32Array(pos.length), edge = new Float32Array((nx + 1) * (ny + 1));
+  const idx = new Uint32Array(nx * ny * 6);
+  for (let j = 0, v = 0; j <= ny; j++) for (let i = 0; i <= nx; i++, v++) {
+    pos[v * 3] = x0 + sizeX * i / nx; pos[v * 3 + 1] = y0 + sizeY * j / ny;
+    nrm[v * 3 + 2] = sign;
+    edge[v] = i === 0 || j === 0 || i === nx || j === ny ? 0 : 1;
+  }
+  for (let j = 0, o = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const a = j * (nx + 1) + i, b = a + 1, cc = a + nx + 1, d = cc + 1;
+    if (sign > 0) idx.set([a, b, d, a, d, cc], o); else idx.set([a, d, b, a, cc, d], o);
+    o += 6;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('pcbEdge', new THREE.BufferAttribute(edge, 1));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  dropDetail();
+  const mesh = new THREE.Mesh(geo, faces[w.side].patchMaterial);
+  mesh.name = 'closeup';
+  mesh.position.z = sign * stackTotal() / 2;
+  boardGroup.add(mesh);
+  patchU.mask.value = tex;
+  patchU.uvMin.value.set(x0, y0); patchU.uvSize.value.set(sizeX, sizeY); patchU.texel.value.set(1 / W, 1 / H);
+  patchU.softTex.value = softTex;
+  // the face gives way three cells inside the rim: they overlap there, so no
+  // grazing ray slips between the face's cut and the patch's rising rim
+  const ix = 3 * sizeX / nx, iy = 3 * sizeY / ny;
+  faces[w.side].u.pcbCut.value.set(x0 + ix, y0 + iy, x0 + sizeX - ix, y0 + sizeY - iy);
+  faces[w.side].u.pcbCutOn.value = 1;
+  barrelU.pcbDetSide.value = sign; barrelU.pcbHCuD.value = faces[w.side].u.pcbHCu.value;
+  detail = { side: w.side, cx: w.cx, cy: w.cy, half: w.half, pxmm: w.pxmm, tex, softTex, mesh, ms: performance.now() - t0, size: [W, H] };
+  requestRender();
+}
+// The board outline (model units), as the faces are cut.
+function outlinePath() {
+  if (board.outlinePath) return board.outlinePath;
+  const p = new Path2D();
+  for (const r of board.data.regions) for (const ring of [r.outer, ...r.holes]) {
+    p.moveTo(ring[0], ring[1]);
+    for (let i = 2; i < ring.length; i += 2) p.lineTo(ring[i], ring[i + 1]);
+    p.closePath();
+  }
+  return (board.outlinePath = p);
+}
+
 // ---------------------------------------------------------------- loop
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -1372,10 +1681,13 @@ function loop(now) {
   controls.autoRotate = settings.spin && !tween;
   if (!tween && controls.update()) dirty = true;
   if (controls.autoRotate) dirty = true;
+  detailTick(now);
   if (!dirty || !board) return;
   dirty = false;
   const dist = camera.position.distanceTo(controls.target);
-  if (camera.isPerspectiveCamera) { camera.near = Math.max(0.002, dist * 0.01); camera.far = dist + boardRadius() * 20; }
+  // close to the board the near plane must come closer than the target's distance suggests
+  const gap = Math.abs(boardRoot.worldToLocal(_dc.copy(camera.position)).z) - stackTotal() / 2 - 0.05;
+  if (camera.isPerspectiveCamera) { camera.near = Math.max(0.0005, Math.min(dist * 0.01, Math.max(gap, 0.001) * 0.5)); camera.far = dist + boardRadius() * 20; }
   else { camera.near = 0.01; camera.far = dist + boardRadius() * 20; }
   camera.updateProjectionMatrix();
   placeLights();
@@ -1805,23 +2117,47 @@ function renderStackPanel() {
     const inp = document.createElement('input');
     inp.type = 'number'; inp.min = '0.005'; inp.max = '5'; inp.step = l.kind === 'copper' ? '0.0005' : '0.005'; inp.value = +l.t.toFixed(4);
     inp.title = 'Thickness in mm';
+    const valid = v => v > 0 && v < 10;
+    inp.addEventListener('input', () => {
+      const v = parseFloat(inp.value);
+      if (!valid(v) || board.stack.layers[i].t === v) return;
+      board.stack.layers[i].t = v;
+      stackEditing();
+    });
     inp.addEventListener('change', () => {
       const v = parseFloat(inp.value);
-      if (!(v > 0 && v < 10)) { inp.value = +l.t.toFixed(4); return; }
+      if (!valid(v)) { inp.value = +board.stack.layers[i].t.toFixed(4); return; }
       board.stack.layers[i].t = v; board.stackEdited = true;
       stackChanged();
     });
     tr.insertCell().appendChild(inp);
   }
-  const T = SU.total(s);
+  stackSummary();
+}
+// the total under the table, and the "Custom (edited)" entry once a thickness is changed
+function stackSummary() {
+  const s = board.stack, T = SU.total(s), sel = $('selStack');
   $('stackTotal').textContent = `Laminate ${T.toFixed(3)} mm, about ${(T + 2 * H_MASK).toFixed(2)} mm with soldermask · ${s.verified ? 'published build' : 'nominal build'}, sold as ${s.thickness} mm`;
   $('btnStackReset').hidden = !board.stackEdited;
+  if (board.stackEdited && !sel.querySelector('option[value="__custom"]')) {
+    const o = document.createElement('option'); o.value = '__custom'; o.textContent = 'Custom (edited)'; sel.prepend(o);
+  }
+  if (board.stackEdited) sel.value = '__custom';
 }
 function stackChanged() {
   renderStackPanel();
-  buildMeshes();
+  placeStack();
   updateShadows();
   updateStatus();
+}
+// While a thickness is being typed or stepped: the board follows at once (at
+// most once a frame), the table is left alone so the field keeps its focus.
+let stackFrame = 0;
+function stackEditing() {
+  board.stackEdited = true;
+  stackSummary();
+  if (stackFrame) return;
+  stackFrame = requestAnimationFrame(() => { stackFrame = 0; if (board) { placeStack(); updateStatus(); } });
 }
 $('selFab').addEventListener('change', e => {
   settings.fab = e.target.value; saveSettings();
@@ -1907,5 +2243,10 @@ window.CAMView3DView = {
   sideOn: s => board && sideOn(s), drawings: () => board && drawingLayers().filter(l => l.vis).map(l => [l.name, drawingSide(l)]),
   project: (x, y, side) => { const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, (side === 'bottom' ? -1 : 1) * stackTotal() / 2).applyMatrix4(boardRoot.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
   setFab: fab => { $('selFab').value = fab; $('selFab').dispatchEvent(new Event('change')); },
+  closeup: () => detail && { side: detail.side, pxmm: detail.pxmm, ms: Math.round(detail.ms), size: detail.size, half: detail.half, wanted: detailWanted() },
+  // the camera in board coordinates (mm), and the board's half thickness
+  camLocal: () => { const p = boardRoot.worldToLocal(camera.position.clone()); return { x: p.x, y: p.y, z: p.z, half: stackTotal() / 2, inside: Math.abs(p.z) < stackTotal() / 2 && insideOutline(p.x, p.y), near: camera.near }; },
+  local: (x, y) => [(x - board.cx) * board.k, (y - board.cy) * board.k],
+  edgeZ: () => board && [board.faceMeshes[0].position.z, board.faceMeshes[1].position.z, board.edgeMesh.scale.z, faces.top.u.pcbHCu.value],
   layers: () => board && board.layers && board.layers.map(l => ({ kind: l.kind, name: l.name, t: l.t, z: l.z, hasSheet: !!(l.sheet || l.slab) })),
 };

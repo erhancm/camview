@@ -92,6 +92,11 @@ of the right-hand column, which appears while the 3D view is on. Press
 
 - **Looks:** soldermask color (glossy or matte), surface finish, silkscreen
   color, and a high-detail mode for close-ups.
+- **Close-ups:** the wheel zooms toward the spot under the cursor and stops
+  just short of the surface, and turning then pivots on that spot. Once you
+  stop moving close in, the area in view is redrawn at screen resolution as
+  real relief: copper, soldermask and silkscreen stand at their thickness,
+  and via barrels meet the surface around them.
 - **Lighting:** directional, spot or even (uniform) light, its direction,
   height, color and brightness, fixed in place or following your view.
   Reflections and mask gloss have their own sliders, and there are presets,
@@ -106,7 +111,9 @@ of the right-hand column, which appears while the 3D view is on. Press
 - **Perspective or orthographic** projection, with one button (or **P**).
 - **Stackup:** choose a manufacturer (JLCPCB, PCBWay, OSH Park, Eurocircuits
   or generic) and a build. CAMView picks the usual build for the number of
-  copper layers in your design, and you can change any layer's thickness.
+  copper layers in your design, and you can change any layer's thickness:
+  the board follows as you type. The board edge shows the stackup as a
+  cross-section, a band per copper layer, core and prepreg.
   Builds that a manufacturer publishes layer by layer use their numbers;
   the others are marked as nominal.
 - **Layers:** the layer list on the left chooses what is on the 3D board, with
@@ -178,7 +185,9 @@ A few parts that were fun to build:
 - The 3D view uses [three.js](https://threejs.org), bundled with the site.
   The copper, mask and silkscreen are painted into textures, and a custom
   shader turns them into materials and surface relief. Holes are cut in the
-  shader, so they stay round however far you zoom in.
+  shader, so they stay round however far you zoom in. Close in, a patch of
+  the view is painted again at high resolution and raised into a height
+  field.
 - The tests run against real boards, including the official Ucamco
   examples and several open-hardware projects.
 
