@@ -149,8 +149,8 @@
             <button id="p_persp" title="Perspective projection: near things look bigger (P toggles)">Perspective</button>
             <button id="p_ortho" title="Orthographic projection: no foreshortening, sizes compare directly (P toggles)">Orthographic</button>
           </span>
-          <label for="rngExplode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores (E: in / out)">Explode</label>
-          <span class="rng"><input type="range" id="rngExplode" min="0" max="100" value="0"><output id="outExplode">0%</output></span>
+          <label for="rngExplode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores. Up to 400% spreads the layers further (E: in / out)">Explode</label>
+          <span class="rng"><input type="range" id="rngExplode" min="0" max="400" value="0"><output id="outExplode">0%</output></span>
         </div>
         <div class="checks">
           <label title="Soft shadow under the board"><input type="checkbox" id="chkShadow">Shadow</label>
@@ -274,6 +274,6 @@
 <script src="board3d-stackup.js?v=20261206f"></script>
 <script src="board3d-trace.js?v=20261207h"></script>
 <script src="archive.js?v=20261207a"></script>
-<script src="app.js?v=20261207q"></script>
+<script src="app.js?v=20261207r"></script>
 </body>
 </html>
