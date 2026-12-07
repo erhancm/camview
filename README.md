@@ -94,9 +94,10 @@ of the right-hand column, which appears while the 3D view is on. Press
   color, and a high-detail mode for close-ups.
 - **Close-ups:** the wheel zooms toward the spot under the cursor and stops
   just short of the surface, and turning then pivots on that spot. Once you
-  stop moving close in, the area in view is redrawn at screen resolution as
-  real relief: copper, soldermask and silkscreen stand at their thickness,
-  and via barrels meet the surface around them.
+  stop moving close in, the area in view is redrawn at screen resolution.
+  Copper, soldermask and silkscreen stand at their thickness everywhere,
+  with straight walls at their edges, so a thick copper layer shows from far
+  away as well as close in, and via barrels meet the surface around them.
 - **Lighting:** directional, spot or even (uniform) light, its direction,
   height, color and brightness, fixed in place or following your view.
   Reflections and mask gloss have their own sliders, and there are presets,
@@ -185,9 +186,10 @@ A few parts that were fun to build:
 - The 3D view uses [three.js](https://threejs.org), bundled with the site.
   The copper, mask and silkscreen are painted into textures, and a custom
   shader turns them into materials and surface relief. Holes are cut in the
-  shader, so they stay round however far you zoom in. Close in, a patch of
-  the view is painted again at high resolution and raised into a height
-  field.
+  shader, so they stay round however far you zoom in. The surface is drawn as
+  one level per combination of copper, mask and silkscreen, and the outlines
+  between them are traced from the textures into walls. Close in, a patch of
+  the view is painted again at high resolution and traced the same way.
 - The tests run against real boards, including the official Ucamco
   examples and several open-hardware projects.
 
