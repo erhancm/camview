@@ -71,7 +71,7 @@ const LIGHT_KEYS = ['type', 'place', 'az', 'el', 'intensity', 'color', 'cone', '
 
 const SETTINGS_KEY = 'camview.3d.v2';
 const defaults = { mask: 'green', finish: 'enig', silk: 'auto', quality: 'standard', shadow: true, spin: false, projection: 'persp',
-  fab: 'jlcpcb', stackPref: {}, envFollow: true, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
+  fab: 'jlcpcb', stackPref: {}, envFollow: true, explodeTo: 0.7, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
 const settings = (() => {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
@@ -2421,14 +2421,19 @@ onSet('chkEnvFollow', 'envFollow', requestRender);
 for (const v of ['top', 'bottom', 'angled']) $('v_' + v).addEventListener('click', () => goTo(v));
 $('p_persp').addEventListener('click', () => setProjection('persp'));
 $('p_ortho').addEventListener('click', () => setProjection('ortho'));
-$('rngExplode').addEventListener('input', e => setExplode(e.target.value / 100, true));
+// the last amount set on the slider is where E explodes to (kept between visits)
+$('rngExplode').addEventListener('input', e => {
+  const v = e.target.value / 100;
+  if (v > 0) { settings.explodeTo = Math.min(EXPLODE_MAX, v); saveSettings(); }
+  setExplode(v, true);
+});
 $('btnShot').addEventListener('click', screenshot);
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled'); else if (k === 'h') goTo('home');
   else if (k === 'p') setProjection(settings.projection === 'ortho' ? 'persp' : 'ortho');
-  else if (k === 'e') setExplode(explodeTarget > 0 ? 0 : 0.7, true);
+  else if (k === 'e') setExplode(explodeTarget > 0 ? 0 : (settings.explodeTo > 0 ? settings.explodeTo : 0.7), true);
   else if (k === 'r') { settings.spin = !settings.spin; $('chkSpin').checked = settings.spin; saveSettings(); requestRender(); }
 });
 
