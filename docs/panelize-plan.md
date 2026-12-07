@@ -1,6 +1,6 @@
 # CAMView panelization: plan
 
-Status: revision 3 (2026-12-07). **P0 and P1 built** on branch `panelize` (not yet committed); see §10.
+Status: revision 3 (2026-12-07). **P0, P1 and P2 built** (P0+P1 live as PR #26; P2 on branch `panelize-vcut`); see §10.
 Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
 V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
 the board's own fiducials, tooling holes, and an advanced settings window. Then
@@ -508,3 +508,41 @@ P7 completes every input → output pair.
   misses); planned fix: one cached bitmap per rotation, drawn per copy.
 - Deliberately not in P1: measuring in panel mode (Measure is disabled there),
   the Output tab (comes with P4 instead of an empty shell), 3D of the panel (P8).
+
+### P2 V-cut (2026-12-08): done
+- `panel.js`: `vscores()` puts one score on every column/row boundary (two, one
+  per board edge, when the gap is not 0) and on every board-rail boundary,
+  edge to edge plus the extension; milling has none. Hand edits live in
+  `settings.vedit` by anchor (`c0`, `r1`, `c0a`/`c0b`, `l`/`r`/`b`/`t`): `'off'`
+  or a shift in mm, so they survive rail and profile changes. `scoreTargets()`
+  (board edges, gap centres) for snapping; `editScore()`.
+- `vcutDrc(P, board)`: copper to score per profile (error below the minimum,
+  warning below the recommended), exact from item boxes because the lines are
+  axis-parallel; follows rotated copies; marks a 1 mm strip of the offending
+  copper, not the whole plane. Copper outside the board outline is left out
+  (one info line), hairline strokes (≤ 0.01 mm, an outline traced on copper)
+  too. Also: score through a copy, scores on top of each other / closer than
+  the profile's spacing, board thickness outside the V-cut range, residual web,
+  and straight edges (`outlineSides`: one straight run = rounded/chamfered
+  corners, info; shorter or in pieces = warning, "consider milling").
+- The panel lays out on the outline's centreline (the real edge), not the
+  model bbox that includes half the outline's line width.
+- `app.js`: scores drawn dashed magenta (removed ones faint); hover shows the
+  resize cursor; click removes/restores, drag moves with snapping; findings
+  with a place are clickable (zoom + red box); Separation tab: groove angle,
+  thickness (1.6 default), residual web (⅓ thickness, ≥ profile minimum),
+  extension, groove depth/width readout, "Restore the automatic scores".
+- Tests: `test/panel.test.js` +8 (scores, gaps, edits, **copper 0.3/0.5 mm per
+  profile**: JLCPCB/PCBWay/Eurocircuits/Generic flag 0.3 and pass 0.5; JLCPCB
+  warns at 0.5 below its 1.0 recommendation; rotation; rectangularity;
+  thickness/spacing; off-board copper). 98/98 Node tests pass.
+- Browser (`camview-panel/vcut2.mjs <set> <tag> [gl|2d]`, 11
+  checks): kicad-video (GL and Canvas2D), arduino-uno, private-odb all pass.
+  What the real boards report, checked against their data: kicad-video's +5V
+  inner plane is 0.01 mm from the left edge and its outline has a cut-away
+  corner and notches; arduino-uno has copper 0.79 mm from its edges (warning
+  for JLCPCB), a cut corner, and 3979 copper text objects (a disclaimer) below
+  the board; private-odb traces its outline on top copper as hairlines.
+- Found for later: panel copies also draw off-board objects (the Uno's
+  disclaimer text lands on the rail): P4 export must clip each copy to its
+  outline. The board thickness does not come from the 3D stackup yet.

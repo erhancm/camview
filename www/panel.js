@@ -25,6 +25,10 @@
       rows: 2, cols: 2, rot: 0, altRot: false,
       gapX: null, gapY: null,
       frame: 'tb', rail: { t: null, b: null, l: null, r: null },
+      // V-cut: angle (°), residual web (mm), board thickness (mm), score extension past the panel edge (mm); null = profile/default
+      vcut: { angle: null, web: null, thickness: null, ext: null },
+      // hand edits of the automatic scores, by anchor: 'off' (removed) or a shift in mm
+      vedit: {},
     };
   }
   // Fill in anything missing or invalid (settings come from storage or a file).
@@ -39,6 +43,11 @@
     o.altRot = !!o.altRot;
     for (const k of ['gapX', 'gapY']) o[k] = num(o[k]);
     for (const k of ['t', 'b', 'l', 'r']) o.rail[k] = num(o.rail[k]);
+    o.vcut = Object.assign({}, d.vcut, (s && s.vcut) || {});
+    for (const k of Object.keys(d.vcut)) o.vcut[k] = num(o.vcut[k]);
+    const ve = (s && s.vedit && typeof s.vedit === 'object') ? s.vedit : {};
+    o.vedit = {};
+    for (const [k, v] of Object.entries(ve)) if (/^(l|r|b|t|c\d+[ab]?|r\d+[ab]?)$/.test(k) && (v === 'off' || (Number.isFinite(+v) && v !== null && v !== ''))) o.vedit[k] = v === 'off' ? 'off' : +v;
     return o;
   }
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(+v) || +v < 0 ? null : +v);
@@ -82,7 +91,8 @@
 
   // Lay out the panel. bb: the board's outline bounding box in mm.
   // Returns { settings, rules, w, h, boards: [{ row, col, rot, m, bb }], rails: [[x0,y0,x1,y1]], gaps, findings }.
-  function layout(bb, settings) {
+  // board (optional): the copper and outline the V-cut checks need (see vcutDrc).
+  function layout(bb, settings, board) {
     const s = normalize(settings), rules = PP.values(s.profile);
     const e = effective(s, rules);
     const bw = bb[2] - bb[0], bh = bb[3] - bb[1];
@@ -105,9 +115,213 @@
     if (e.rail.t) rails.push([0, h - e.rail.t, w, h]);
     if (e.rail.l) rails.push([0, e.rail.b, e.rail.l, h - e.rail.t]);
     if (e.rail.r) rails.push([w - e.rail.r, e.rail.b, w, h - e.rail.t]);
-    const P = { settings: s, rules, w, h, board: { w: bw, h: bh }, boards, rails, gaps: e, array: [x0, y0, x0 + arrayW, y0 + arrayH] };
+    const P = { settings: s, rules, w, h, srcBB: bb.slice(), board: { w: bw, h: bh }, cell: { w: cw, h: ch }, boards, rails, gaps: e, array: [x0, y0, x0 + arrayW, y0 + arrayH] };
+    P.vcut = vcutParams(P);
+    P.vscores = vscores(P);
     P.findings = check(P);
+    if (s.method === 'vcut') {
+      // two scores on one line would report the same thing twice
+      const seen = new Set(P.findings.map(f => f.text));
+      for (const f of vcutDrc(P, board || null)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
+    }
     return P;
+  }
+
+  // ---- V-cut ----
+
+  // Groove parameters in effect: angle, board thickness, residual web, extension.
+  function vcutParams(P) {
+    const s = P.settings, r = P.rules, v = s.vcut;
+    const thickness = v.thickness ?? 1.6;
+    const web = v.web ?? Math.max(r.vcutWeb * thickness, r.vcutWebMin || 0);
+    return { angle: v.angle ?? r.vcutAngle, thickness, web, ext: v.ext ?? 0, thicknessSet: v.thickness != null };
+  }
+
+  // Lines a score can sit on, per axis ('x': vertical lines at x = at;
+  // 'y': horizontal lines at y = at): every board edge, every gap centre and
+  // every board-rail boundary. Dragged scores snap to these.
+  function scoreTargets(P, axis) {
+    const g = P.gaps, n = axis === 'x' ? P.settings.cols : P.settings.rows;
+    const size = axis === 'x' ? P.cell.w : P.cell.h, gap = axis === 'x' ? g.gapX : g.gapY;
+    const a0 = axis === 'x' ? P.array[0] : P.array[1];
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const lo = a0 + i * (size + gap);
+      out.push(lo, lo + size);
+      if (i < n - 1 && gap > 0) out.push(lo + size + gap / 2);
+    }
+    return [...new Set(out.map(v => Math.round(v * 1e6) / 1e6))].sort((a, b) => a - b);
+  }
+
+  // The automatic scores and their hand edits. One score on every shared
+  // boundary between columns / rows (two, one per board edge, when there is a
+  // gap) and one on every boundary between the boards and a rail. Each runs
+  // edge to edge across the panel, ext past it. Milled panels have none.
+  // [{ axis, at, anchor, auto, off, shift, from, to }]
+  function vscores(P) {
+    const s = P.settings;
+    if (s.method !== 'vcut') return [];
+    const g = P.gaps, ext = P.vcut.ext, out = [];
+    const add = (axis, anchor, at) => {
+      const e = s.vedit[anchor], off = e === 'off', shift = typeof e === 'number' ? e : 0;
+      const len = axis === 'x' ? P.h : P.w;
+      out.push({ axis, anchor, auto: at, at: at + shift, shift, off, from: -ext, to: len + ext });
+    };
+    for (const [axis, n, size, gap, lo, hi, a0] of [['x', s.cols, P.cell.w, g.gapX, 'l', 'r', P.array[0]], ['y', s.rows, P.cell.h, g.gapY, 'b', 't', P.array[1]]]) {
+      const pre = axis === 'x' ? 'c' : 'r';
+      if (g.rail[lo] > 0) add(axis, lo, a0);
+      for (let i = 0; i < n - 1; i++) {
+        const edge = a0 + (i + 1) * size + i * gap;
+        if (gap > 0) { add(axis, pre + i + 'a', edge); add(axis, pre + i + 'b', edge + gap); }
+        else add(axis, pre + i, edge);
+      }
+      if (g.rail[hi] > 0) add(axis, hi, a0 + n * size + (n - 1) * gap);
+    }
+    return out;
+  }
+
+  const fmt = n => (Math.round(n * 100) / 100).toString();
+  const EPS = 1e-6;
+
+  // How much of each side of the board outline is one straight line. sides:
+  // { l, r, b, t: { len, covered, runs } } in the board's own frame. A V-score
+  // can only separate a board along a side that is straight edge to edge.
+  function outlineSides(outline) {
+    const pts = [];
+    for (const pl of outline) for (let i = 0; i + 1 < pl.length; i += 2) pts.push(pl[i], pl[i + 1]);
+    if (!pts.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); }
+    const tol = 0.02;
+    const sides = { l: { c: x0, ax: 'x', lo: y0, hi: y1 }, r: { c: x1, ax: 'x', lo: y0, hi: y1 }, b: { c: y0, ax: 'y', lo: x0, hi: x1 }, t: { c: y1, ax: 'y', lo: x0, hi: x1 } };
+    for (const sd of Object.values(sides)) sd.iv = [];
+    for (const pl of outline) {
+      const closed = pl.closed;
+      const n = pl.length / 2, m = closed ? n : n - 1;
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % n, ax = pl[2 * i], ay = pl[2 * i + 1], bx = pl[2 * j], by = pl[2 * j + 1];
+        for (const sd of Object.values(sides)) {
+          if (sd.ax === 'x' && Math.abs(ax - sd.c) <= tol && Math.abs(bx - sd.c) <= tol) sd.iv.push([Math.min(ay, by), Math.max(ay, by)]);
+          if (sd.ax === 'y' && Math.abs(ay - sd.c) <= tol && Math.abs(by - sd.c) <= tol) sd.iv.push([Math.min(ax, bx), Math.max(ax, bx)]);
+        }
+      }
+    }
+    for (const sd of Object.values(sides)) {
+      sd.iv.sort((a, b) => a[0] - b[0]);
+      const runs = [];
+      for (const v of sd.iv) { const last = runs[runs.length - 1]; if (last && v[0] <= last[1] + tol) last[1] = Math.max(last[1], v[1]); else runs.push(v.slice()); }
+      sd.runs = runs; sd.len = sd.hi - sd.lo; sd.covered = runs.reduce((a, v) => a + v[1] - v[0], 0);
+      delete sd.iv;
+    }
+    return { bb: [x0, y0, x1, y1], sides };
+  }
+
+  // V-cut checks. board (optional): { copper: [[x0,y0,x1,y1], …] boxes of the
+  // copper items in the board's own frame (mm), outline: [flat point lists
+  // with .closed], name } — without it only the geometric checks run.
+  // Distances from copper to an axis-parallel line are exact from the items'
+  // boxes (a shape's distance to such a line is its extent's).
+  function vcutDrc(P, board) {
+    const out = [], r = P.rules, name = PP.byId(P.settings.profile).name, V = P.vcut;
+    const live = P.vscores.filter(v => !v.off);
+    const where = v => `${v.axis === 'x' ? 'x' : 'y'} = ${fmt(v.at)} mm`;
+    const lineBB = (v, a, b) => v.axis === 'x' ? [v.at - 1, a, v.at + 1, b] : [a, v.at - 1, b, v.at + 1];
+    // board thickness
+    if (V.thickness < r.vcutThicknessMin - EPS || V.thickness > r.vcutThicknessMax + EPS)
+      out.push({ level: 'error', text: `Board thickness ${fmt(V.thickness)} mm is outside ${name}'s V-cut range ${fmt(r.vcutThicknessMin)}–${fmt(r.vcutThicknessMax)} mm.` });
+    if (V.web < (r.vcutWebMin || 0) - EPS) out.push({ level: 'warn', text: `Residual web ${fmt(V.web)} mm is thinner than ${name}'s minimum ${fmt(r.vcutWebMin)} mm.` });
+    if (V.web >= V.thickness - EPS) out.push({ level: 'error', text: `Residual web ${fmt(V.web)} mm leaves no groove in a ${fmt(V.thickness)} mm board.` });
+    // spacing between parallel scores
+    for (const ax of ['x', 'y']) {
+      const at = live.filter(v => v.axis === ax).sort((a, b) => a.at - b.at);
+      for (let i = 1; i < at.length; i++) {
+        const d = at[i].at - at[i - 1].at;
+        if (d < EPS) out.push({ level: 'warn', text: `Two scores lie on top of each other at ${where(at[i])}.`, bb: lineBB(at[i], 0, ax === 'x' ? P.h : P.w) });
+        else if (d < r.vcutSpacing - EPS) out.push({ level: 'warn', text: `Scores at ${where(at[i - 1])} and ${fmt(at[i].at)} mm are ${fmt(d)} mm apart; ${name} wants at least ${fmt(r.vcutSpacing)} mm.`, bb: ax === 'x' ? [at[i - 1].at, 0, at[i].at, P.h] : [0, at[i - 1].at, P.w, at[i].at] });
+      }
+    }
+    // a score through the middle of a copy cuts the board in two
+    for (const v of live) {
+      const hit = P.boards.findIndex(b => v.axis === 'x' ? v.at > b.bb[0] + 0.01 && v.at < b.bb[2] - 0.01 : v.at > b.bb[1] + 0.01 && v.at < b.bb[3] - 0.01);
+      if (hit >= 0) { const b = P.boards[hit]; out.push({ level: 'error', text: `The score at ${where(v)} runs through copy ${hit + 1} (column ${b.col + 1}, row ${b.row + 1}) and would cut it in two.`, bb: b.bb.slice() }); }
+    }
+    if (!board) return out;
+
+    // copper clearance, per score: the closest copper of any copy. Only copper
+    // on the board counts: drawings or coupons outside its outline are not
+    // panelized copper (and an item crossing the edge is 0 mm from it).
+    const sb = P.srcBB, onBoard = q => q[2] >= sb[0] - EPS && q[0] <= sb[2] + EPS && q[3] >= sb[1] - EPS && q[1] <= sb[3] + EPS;
+    const copper = board.copper.filter(onBoard);
+    if (copper.length < board.copper.length) out.push({ level: 'info', text: `${board.copper.length - copper.length} copper object${board.copper.length - copper.length === 1 ? '' : 's'} lie outside the board outline and are left out of the V-cut checks.` });
+    const lim = r.vcutCopper, rec = r.vcutCopperRec;
+    const reach = Math.max(lim, rec || 0);
+    const cache = new Map(); // board-frame line -> { d, box }
+    const nearest = (bax, c) => {
+      const key = bax + ':' + c.toFixed(6);
+      if (cache.has(key)) return cache.get(key);
+      let best = { d: Infinity, box: null };
+      for (const q of copper) {
+        const lo = bax === 'x' ? q[0] : q[1], hi = bax === 'x' ? q[2] : q[3];
+        const d = Math.max(0, lo - c, c - hi);
+        if (d < best.d) best = { d, box: q };
+      }
+      cache.set(key, best);
+      return best;
+    };
+    for (const v of live) {
+      let worst = null;
+      P.boards.forEach((b, i) => {
+        const lo = v.axis === 'x' ? b.bb[0] : b.bb[1], hi = v.axis === 'x' ? b.bb[2] : b.bb[3];
+        if (v.at < lo - reach - 1 || v.at > hi + reach + 1) return;
+        // the score line in this copy's own frame (copies turn by right angles)
+        const inv = invert(b.m), p = v.axis === 'x' ? [v.at, 0] : [0, v.at], q = v.axis === 'x' ? [v.at, 1] : [1, v.at];
+        const [ax, ay] = apply(inv, p[0], p[1]), [bx2] = apply(inv, q[0], q[1]);
+        const bax = Math.abs(bx2 - ax) < 1e-9 ? 'x' : 'y', c = bax === 'x' ? ax : ay;
+        const n = nearest(bax, c);
+        if (n.box && (!worst || n.d < worst.d - 1e-9)) {
+          // mark only the strip of that copper next to the score, not all of a plane
+          const q = n.box.slice(), band = n.d + 1;
+          if (bax === 'x') { q[0] = Math.max(q[0], c - band); q[2] = Math.min(q[2], c + band); } else { q[1] = Math.max(q[1], c - band); q[3] = Math.min(q[3], c + band); }
+          worst = { d: n.d, i, box: mapBB(b.m, q) };
+        }
+      });
+      if (!worst) continue;
+      const b = P.boards[worst.i], copy = `copy ${worst.i + 1} (column ${b.col + 1}, row ${b.row + 1})`;
+      if (worst.d < lim - 1e-6) out.push({ level: 'error', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}; ${name} needs at least ${fmt(lim)} mm.`, bb: worst.box });
+      else if (rec && worst.d < rec - 1e-6) out.push({ level: 'warn', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}: allowed, ${name} recommends ${fmt(rec)} mm.`, bb: worst.box });
+    }
+
+    // the board's edges along a score must be straight from end to end
+    const O = board.outline && board.outline.length ? outlineSides(board.outline) : null;
+    if (!O) { out.push({ level: 'info', text: 'The design has no board outline: whether its edges are straight along the scores is not checked.' }); return out; }
+    const bad = new Map(); // board side -> { score, copy }
+    for (const v of live) P.boards.forEach((b, i) => {
+      const inv = invert(b.m);
+      for (const [k, sd] of Object.entries(O.sides)) {
+        // this board side in the panel: an axis-parallel line
+        const p = sd.ax === 'x' ? apply(b.m, sd.c, sd.lo) : apply(b.m, sd.lo, sd.c), q = sd.ax === 'x' ? apply(b.m, sd.c, sd.hi) : apply(b.m, sd.hi, sd.c);
+        const vertical = Math.abs(p[0] - q[0]) < 1e-9;
+        if ((v.axis === 'x') !== vertical) continue;
+        if (Math.abs((vertical ? p[0] : p[1]) - v.at) > 0.05) continue;
+        if (sd.covered >= sd.len - 0.05 && sd.runs.length === 1) continue;
+        if (!bad.has(k)) bad.set(k, { v, i, sd, inv });
+      }
+    });
+    const sideName = { l: 'left', r: 'right', b: 'bottom', t: 'top' };
+    for (const [k, { v, i, sd }] of bad) {
+      const runs = sd.runs, b = P.boards[i];
+      const sbb = mapBB(b.m, sd.ax === 'x' ? [sd.c - 0.5, sd.lo, sd.c + 0.5, sd.hi] : [sd.lo, sd.c - 0.5, sd.hi, sd.c + 0.5]);
+      if (runs.length === 1) {
+        const a = runs[0][0] - sd.lo, z = sd.hi - runs[0][1];
+        const corners = Math.max(a, z) <= 3;
+        out.push({ level: corners ? 'info' : 'warn', text: corners
+          ? `The board's ${sideName[k]} edge is straight except ${fmt(a)} / ${fmt(z)} mm at its ends (rounded or chamfered corners): the V-score at ${where(v)} leaves the corners square.`
+          : `Only ${fmt(runs[0][1] - runs[0][0])} of the ${fmt(sd.len)} mm ${sideName[k]} edge is straight along the score at ${where(v)}: a V-score cuts straight through; consider milling.`, bb: sbb });
+      } else {
+        out.push({ level: 'warn', text: `The board's ${sideName[k]} edge along the score at ${where(v)} is not one straight line (${runs.length ? fmt(sd.covered) + ' of ' + fmt(sd.len) + ' mm straight, in ' + runs.length + ' pieces' : 'it is curved or slanted'}): V-cut needs a rectangular board there; consider milling.`, bb: sbb });
+      }
+    }
+    return out;
   }
 
   // Layout rules the panel can already be checked against (more come with
@@ -156,5 +370,14 @@
     return best && { rows: best.rows, cols: best.cols, rot: best.rot, count: best.count };
   }
 
-  return { ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB };
+  // Score edits: remove/restore by anchor, or move a score to `at` (mm).
+  function editScore(settings, anchor, change) {
+    const s = normalize(settings), ve = Object.assign({}, s.vedit);
+    if (change === 'toggle') { if (ve[anchor] === 'off') delete ve[anchor]; else ve[anchor] = 'off'; }
+    else if (change === 'reset') delete ve[anchor];
+    else if (typeof change === 'object' && Number.isFinite(change.shift)) { if (Math.abs(change.shift) < 1e-9) delete ve[anchor]; else ve[anchor] = change.shift; }
+    return normalize(Object.assign({}, s, { vedit: ve }));
+  }
+
+  return { ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

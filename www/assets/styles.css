@@ -324,3 +324,6 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #dlgPanel h4 { margin: 12px 0 4px; color: #ddd; font-size: 13px; }
 #dlgPanel ul.notes { margin: 4px 0 0; padding-left: 18px; color: #ccc; line-height: 1.45; }
 #panelTab .checks button { margin-left: 0; }
+#pnFindings li.spot, #dpBody ul.findings li.spot { cursor: pointer; }
+#pnFindings li.spot:hover, #dpBody ul.findings li.spot:hover { color: #fff; text-decoration: underline dotted; }
+#pnSummary .hint { color: #9aa4ae; }

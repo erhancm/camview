@@ -3838,8 +3838,15 @@ $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(
 
 // ---------- canvas interaction ----------
 let drag = null;
-cv.addEventListener('mousedown', e => { drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button }; });
+cv.addEventListener('mousedown', e => {
+  if (e.button === 0 && panelOn && D) {
+    const v = panelScoreAt(...s2w(e.offsetX, e.offsetY));
+    if (v) { scoreDrag = { anchor: v.anchor, x: e.offsetX, y: e.offsetY, moved: false }; return; }
+  }
+  drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button };
+});
 window.addEventListener('mouseup', e => {
+  if (scoreDrag) { scoreDragEnd(); return; }
   if (!drag) return;
   const d = drag; drag = null;
   if (d.moved || d.btn !== 0 || !D || e.target !== cv) return;
@@ -3870,6 +3877,16 @@ cv.addEventListener('mousemove', e => {
   if (!D) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   $('stPos').textContent = `x: ${wx.toFixed(3)}  y: ${wy.toFixed(3)} ${D.unit}`;
+  if (scoreDrag) {
+    if (!scoreDrag.moved && Math.hypot(e.offsetX - scoreDrag.x, e.offsetY - scoreDrag.y) > 3) scoreDrag.moved = true;
+    if (scoreDrag.moved) scoreDragMove(wx, wy);
+    return;
+  }
+  if (panelOn && !drag) {
+    const v = panelScoreAt(wx, wy), a = v ? v.anchor : null;
+    cv.style.cursor = v ? (v.axis === 'x' ? 'col-resize' : 'row-resize') : '';
+    if (a !== scoreHover) { scoreHover = a; cv.title = v ? (v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it') : ''; requestDraw(); }
+  }
   if (drag) {
     if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) drag.moved = true;
     if (drag.moved) { view.ox = drag.ox + e.offsetX - drag.x; view.oy = drag.oy + e.offsetY - drag.y; requestDraw(); }
@@ -4225,14 +4242,38 @@ function savePanelSettings() {
   } catch (e) { /* storage unavailable */ }
 }
 const panelUnit = () => unitMM(variants.primary.model.units);
+// What the panel checks need from the board, in mm in the board's own frame:
+// boxes of its copper (drawn items and ODB++ features, clear polarity left
+// out) and its outline as point lists. Cached on the model.
+// Strokes this thin are drawings (an outline traced on a copper layer), not copper.
+const HAIRLINE_MM = 0.01;
+function panelBoardData() {
+  const M = variants.primary.model, k = panelUnit();
+  if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
+  const copper = [], outline = [];
+  const isCu = L => M.layers[L] && M.layers[L].copper;
+  for (const it of M.items) {
+    if (it.L === 'BOARD') {
+      let pl = null;
+      if (it.t === 'circ') { pl = []; for (let i = 0; i < 64; i++) { const a = i / 64 * 2 * Math.PI; pl.push((it.cx + it.r * Math.cos(a)) * k, (it.cy + it.r * Math.sin(a)) * k); } pl.closed = true; }
+      else if (it.pts && it.pts.length >= 4) { pl = it.pts.map(v => v * k); pl.closed = !!it.closed; }
+      if (pl) outline.push(pl);
+    } else if (it.bb && !it.neg && isCu(it.L) && !/^(pourout|void|keepout)$/.test(it.cls || '') && !(!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) copper.push(it.bb.map(v => v * k));
+  }
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && (op.w || 0) * k <= HAIRLINE_MM)) copper.push(op.bb.map(v => v * k));
+  // the board's edge is the outline's centreline, not the outside of its line width
+  const O = outline.length ? Panel.outlineSides(outline) : null;
+  return (M._panelBoard = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) });
+}
 // The board as the panel sees it: its outline's bounding box, in mm.
-const panelBoardMM = () => variants.primary.model.bb.map(n => n * panelUnit());
+const panelBoardMM = () => panelBoardData().bb;
 function panelWorldBB() { const k = panelUnit(); return [0, 0, panelP.w / k, panelP.h / k]; }
 function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;
   const k = panelUnit();
   const before = JSON.stringify(panelInsts);
-  panelP = Panel.layout(panelBoardMM(), panelSettings);
+  panelP = Panel.layout(panelBoardMM(), panelSettings, panelBoardData());
+  panelSpot = null;
   // panel.js works in mm; the view works in design units
   panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
   // the copies moved: a selection would point at the wrong copy
@@ -4267,6 +4308,55 @@ function drawPanelOverlay() {
   for (const q of panelP.rails) ctx.strokeRect(...rect(q));
   ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
   ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+  // V-scores: dashed magenta, edge to edge; removed ones faint, so a click brings them back
+  for (const v of panelP.vscores) {
+    const drag = scoreDrag && scoreDrag.anchor === v.anchor && scoreDrag.moved;
+    const hot = scoreHover === v.anchor || drag;
+    ctx.strokeStyle = v.off ? 'rgba(255, 90, 216, 0.35)' : '#ff5ad8';
+    ctx.lineWidth = (hot ? 3 : v.off ? 1 : 1.5) * minW;
+    ctx.setLineDash(v.off ? [2 * minW, 5 * minW] : [8 * minW, 4 * minW]);
+    ctx.beginPath();
+    if (v.axis === 'x') { ctx.moveTo(v.at / k, v.from / k); ctx.lineTo(v.at / k, v.to / k); }
+    else { ctx.moveTo(v.from / k, v.at / k); ctx.lineTo(v.to / k, v.at / k); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // the spot a finding in the list points at
+  if (panelSpot) {
+    const q = panelSpot.map(n => n / k), pad = 4 * minW;
+    ctx.strokeStyle = '#ff7b72'; ctx.lineWidth = 2 * minW;
+    ctx.strokeRect(q[0] - pad, q[1] - pad, q[2] - q[0] + 2 * pad, q[3] - q[1] + 2 * pad);
+  }
+}
+// ---- editing V-scores on the canvas: click removes / restores, drag moves (snapping) ----
+let scoreDrag = null, scoreHover = null, panelSpot = null;
+// The score within a few pixels of a view point (design units), or null.
+function panelScoreAt(wx, wy) {
+  if (!panelOn || !panelP || panelSettings.method !== 'vcut') return null;
+  const k = panelUnit(), tol = 6 / view.s;
+  let best = null, bd = Infinity;
+  for (const v of panelP.vscores) {
+    const along = (v.axis === 'x' ? wy : wx) * k, across = (v.axis === 'x' ? wx : wy) * k;
+    if (along < v.from - 1 || along > v.to + 1) continue;
+    const d = Math.abs(across - v.at) / k;
+    if (d <= tol && d < bd) { bd = d; best = v; }
+  }
+  return best;
+}
+function scoreDragMove(wx, wy) {
+  const v = panelP.vscores.find(q => q.anchor === scoreDrag.anchor);
+  if (!v) return;
+  const at = (v.axis === 'x' ? wx : wy) * panelUnit();
+  const tg = Panel.scoreTargets(panelP, v.axis);
+  // the panel edge-to-board lines count too, so a rail score can sit on them
+  const snap = tg.reduce((a, t) => (Math.abs(t - at) < Math.abs(a - at) ? t : a), tg[0]);
+  const shift = Math.round((snap - v.auto) * 1e6) / 1e6;
+  if (shift !== v.shift) { panelSettings = Panel.editScore(panelSettings, v.anchor, { shift }); relayoutPanel(false); }
+}
+function scoreDragEnd() {
+  const d = scoreDrag; scoreDrag = null;
+  if (!d.moved) { panelSettings = Panel.editScore(panelSettings, d.anchor, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
 }
 async function setPanel(on) {
   on = !!on && !!variants.primary.model;
@@ -4299,6 +4389,7 @@ async function setPanel(on) {
     if (curTab === 'panel') selectTab(tabBeforePanel);
     $('dlgPanel').hidden = true;
     panelP = panelInsts = null;
+    scoreDrag = scoreHover = panelSpot = null; cv.style.cursor = ''; cv.title = '';
     fit();
   }
 }
@@ -4336,8 +4427,20 @@ for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick 
 }
 function findingsHtml(list) {
   if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
-  return list.map(f => `<li class="${f.level}">${escHtml(f.text)}</li>`).join('');
+  return list.map((f, i) => `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('');
 }
+// A click on a finding with a place zooms the panel to it and outlines the spot.
+function panelShowFinding(e) {
+  const li = e.target.closest('li[data-f]');
+  if (!li || !panelP) return;
+  const f = panelP.findings[+li.dataset.f];
+  if (!f || !f.bb) return;
+  const k = panelUnit(), pad = 3;
+  panelSpot = f.bb.slice();
+  fit([f.bb[0] - pad, f.bb[1] - pad, f.bb[2] + pad, f.bb[3] + pad].map(n => n / k));
+}
+$('pnFindings').addEventListener('click', panelShowFinding);
+$('dpBody').addEventListener('click', panelShowFinding);
 function syncPanelUI() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
@@ -4348,14 +4451,19 @@ function syncPanelUI() {
   $('pnMill').classList.toggle('on', s.method === 'milling'); $('pnMill').setAttribute('aria-pressed', String(s.method === 'milling'));
   $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} (${s.cols} × ${s.rows})<br>` +
     `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
+  if (s.method === 'vcut') {
+    const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
+    $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
+      (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
+  }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }
 // One numeric setting row of the settings window: empty = the profile's value.
-function numRow(id, label, value, dflt, unit, title) {
+function numRow(id, label, value, dflt, unit, title, dfltText = 'from profile') {
   return `<label for="${id}" title="${escHtml(title || '')}">${escHtml(label)}</label>` +
     `<input type="number" id="${id}" min="0" step="0.1" value="${value ?? ''}" placeholder="${fmtMM(dflt)}" title="${escHtml(title || '')}">` +
-    `<span class="dflt">${value == null ? 'from profile' : unit}</span>`;
+    `<span class="dflt">${value == null ? dfltText : unit}</span>`;
 }
 function renderPanelDialog() {
   if (!panelP) return;
@@ -4400,6 +4508,19 @@ function renderPanelDialog() {
     h += `<p class="note">${s.method === 'milling' ? `Milled panels keep a routed slot of ${fmtMM(P.gaps.railGap)} mm between the boards and the rails.` : 'With V-cut the rails butt against the boards and are scored off.'} ${escHtml(prof.name)}: rails at least ${fmtMM(P.rules.railMin)} mm, ${fmtMM(P.rules.railWidth)} mm recommended.</p>`;
   } else if (panelTabShown === 'sep') {
     h += `<div class="grid"><span>Method</span><span class="seg" role="group" aria-label="Separation method"><button id="dpVcut" class="${s.method === 'vcut' ? 'on' : ''}">V-cut</button><button id="dpMill" class="${s.method === 'milling' ? 'on' : ''}">Milling</button></span><span></span></div>`;
+    if (s.method === 'vcut') {
+      const V = P.vcut, edits = Object.keys(s.vedit).length;
+      h += '<div class="grid">';
+      h += numRow('dpVAngle', 'Groove angle', s.vcut.angle, P.rules.vcutAngle, '°', 'Angle of the V-groove. Empty: the profile value');
+      h += numRow('dpVThick', 'Board thickness', s.vcut.thickness, 1.6, 'mm', 'Finished board thickness: the V-cut range and the residual web depend on it. Empty: 1.6 mm', 'default, mm');
+      h += numRow('dpVWeb', 'Residual web', s.vcut.web, V.web, 'mm', `Material left between the two grooves. Empty: ${P.rules.vcutWeb ? '⅓ of the thickness' : ''}${P.rules.vcutWebMin ? `, at least ${fmtMM(P.rules.vcutWebMin)} mm` : ''}`, 'from thickness');
+      h += numRow('dpVExt', 'Extension past the panel', s.vcut.ext, 0, 'mm', 'How far the score lines run past the panel edge in the V-score file. Empty: 0 (edge to edge)', 'default, mm');
+      h += '</div>';
+      const depth = (V.thickness - V.web) / 2, open = 2 * depth * Math.tan(V.angle / 2 * Math.PI / 180);
+      h += `<p class="note">Each groove ${fmtMM(depth)} mm deep from each side, ${fmtMM(open)} mm wide at the surface.</p>`;
+      h += `<p class="note">${P.vscores.length} score line${P.vscores.length === 1 ? '' : 's'} placed on the board-to-board and board-to-rail boundaries${edits ? `, ${edits} edited by hand` : ''}. On the canvas, click a score to remove or restore it and drag it to move it; it snaps to board edges and gap centres.</p>`;
+      if (edits) h += '<p><button id="dpVReset">Restore the automatic scores</button></p>';
+    }
     h += s.method === 'vcut'
       ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file.</p>`
       : `<p class="note">Milling: each board is routed free with a ${fmtMM(P.rules.millGap)} mm cutter and held by tabs with mouse bites (${fmtMM(P.rules.biteDia)} mm holes, ${fmtMM(P.rules.biteSpacing)} mm apart). Works for any board shape.</p>`;
@@ -4420,6 +4541,8 @@ function renderPanelDialog() {
   for (const k of ['t', 'b', 'l', 'r']) numIn('dpRail' + k, v => setPanelSetting({ rail: { [k]: v } }));
   on('dpVcut', 'click', () => setPanelSetting({ method: 'vcut' }));
   on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
+  for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
+  on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
   if (focused && $(focused)) $(focused).focus();
 }
 

@@ -71,3 +71,99 @@ test('normalize repairs bad settings', () => {
   assert.strictEqual(s.rows, 1); assert.strictEqual(s.cols, 2); assert.strictEqual(s.rot, 0);
   assert.strictEqual(s.gapX, null); assert.strictEqual(s.rail.t, null);
 });
+
+// ---- V-cut (P2) ----
+
+// A 50 x 30 board (frame 10..60, 20..50) with a rectangular outline and one
+// copper strip `d` mm inside each of its left and right edges.
+function synth(d) {
+  const ring = [10, 20, 60, 20, 60, 50, 10, 50]; ring.closed = true;
+  return { copper: [[10 + d, 30, 12, 40], [58, 30, 60 - d, 40]], outline: [ring] };
+}
+const errs = P => P.findings.filter(f => f.level === 'error' && /Copper/.test(f.text));
+const warns = P => P.findings.filter(f => f.level === 'warn' && /Copper/.test(f.text));
+
+test('scores on every board-board and board-rail boundary, edge to edge', () => {
+  const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 3, frame: 'tb' });
+  const xs = P.vscores.filter(v => v.axis === 'x').map(v => v.at), ys = P.vscores.filter(v => v.axis === 'y').map(v => v.at);
+  assert.deepStrictEqual(xs, [50, 100], 'between the columns; no side rails');
+  assert.deepStrictEqual(ys, [5, 35, 65], 'bottom rail, between the rows, top rail');
+  for (const v of P.vscores) { near(v.from, 0, 'from'); near(v.to, v.axis === 'x' ? P.h : P.w, 'to'); }
+  const M = Panel.layout(BB, { method: 'milling', rows: 2, cols: 3 });
+  assert.strictEqual(M.vscores.length, 0, 'milling has no scores');
+});
+
+test('a gap between V-cut boards gets a score on each board edge', () => {
+  const P = Panel.layout(BB, { method: 'vcut', rows: 1, cols: 2, gapX: 4, frame: 'none' });
+  assert.deepStrictEqual(P.vscores.map(v => v.at), [50, 54]);
+  assert.ok(Panel.scoreTargets(P, 'x').includes(52), 'gap centre is a snap target');
+});
+
+test('score edits: remove, restore, move; kept across re-layout', () => {
+  let s = Panel.editScore({ method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, 'c0', 'toggle');
+  let P = Panel.layout(BB, s);
+  assert.ok(P.vscores.find(v => v.anchor === 'c0').off);
+  s = Panel.editScore(s, 'c1', { shift: -2 });
+  P = Panel.layout(BB, Object.assign({}, s, { rail: { t: 8 } }));
+  near(P.vscores.find(v => v.anchor === 'c1').at, 98, 'moved score');
+  assert.ok(P.vscores.find(v => v.anchor === 'c0').off, 'still removed after the rails changed');
+  assert.ok(P.findings.some(f => /runs through copy/.test(f.text)), 'a score moved into a board is an error');
+  s = Panel.editScore(s, 'c0', 'toggle');
+  assert.ok(!Panel.layout(BB, s).vscores.find(v => v.anchor === 'c0').off, 'restored');
+});
+
+test('copper 0.3 / 0.5 mm from the score flags exactly per profile', () => {
+  // profile -> minimum: JLCPCB 0.4, PCBWay 0.5, Eurocircuits 0.45, Generic 0.5
+  const expect = { jlcpcb: [true, false], pcbway: [true, false], eurocircuits: [true, false], generic: [true, false] };
+  for (const [profile, [at03, at05]] of Object.entries(expect)) {
+    for (const [d, want] of [[0.3, at03], [0.5, at05]]) {
+      const P = Panel.layout(BB, { profile, method: 'vcut', rows: 1, cols: 2, frame: 'none' }, synth(d));
+      assert.strictEqual(errs(P).length > 0, want, `${profile} at ${d} mm`);
+    }
+  }
+  // JLCPCB recommends 1.0: 0.5 passes with a warning, 1.2 passes clean
+  assert.strictEqual(warns(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, synth(0.5))).length, 1);
+  assert.strictEqual(warns(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, synth(1.2))).length, 0);
+});
+
+test('copper check follows rotated copies', () => {
+  // turned 90°: the board's left/right edges (where the copper is) face the row scores
+  const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 1, rot: 90, frame: 'none' }, synth(0.3));
+  assert.strictEqual(P.vscores.length, 1);
+  assert.strictEqual(P.vscores[0].axis, 'y');
+  assert.strictEqual(errs(P).length, 1);
+  const Q = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, rot: 90, frame: 'none' }, synth(0.3));
+  assert.strictEqual(errs(Q).length, 0, 'columns of turned boards meet at the copper-free sides');
+});
+
+test('rectangularity: rounded corners are info, a notch is a warning', () => {
+  const run = ring => { ring.closed = true; return Panel.layout(BB, { method: 'vcut', rows: 1, cols: 2, frame: 'none' }, { copper: [], outline: [ring] }); };
+  const square = run([10, 20, 60, 20, 60, 50, 10, 50]);
+  assert.ok(!square.findings.some(f => /edge/.test(f.text)), 'square board: nothing');
+  // 1 mm chamfers on all corners
+  const ch = run([11, 20, 59, 20, 60, 21, 60, 49, 59, 50, 11, 50, 10, 49, 10, 21]);
+  assert.ok(ch.findings.some(f => f.level === 'info' && /corners/.test(f.text)));
+  // a 10 mm notch in the right edge
+  const notch = run([10, 20, 60, 20, 60, 30, 55, 30, 55, 40, 60, 40, 60, 50, 10, 50]);
+  assert.ok(notch.findings.some(f => f.level === 'warn' && /right edge/.test(f.text) && /2 pieces/.test(f.text)));
+});
+
+test('V-cut thickness range and score spacing', () => {
+  const thin = Panel.layout(BB, { profile: 'eurocircuits', method: 'vcut', rows: 1, cols: 2, frame: 'none', vcut: { thickness: 0.6 } });
+  assert.ok(thin.findings.some(f => f.level === 'error' && /thickness/.test(f.text)));
+  const gap = Panel.layout(BB, { profile: 'eurocircuits', method: 'vcut', rows: 1, cols: 2, gapX: 3, frame: 'none' });
+  assert.ok(gap.findings.some(f => /3 mm apart/.test(f.text)), 'Eurocircuits wants 5 mm between scores');
+  near(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut' }).vcut.web, 1.6 / 3, 'web = ⅓ of 1.6 mm');
+});
+
+test('copper outside the board does not count against a score', () => {
+  const B = synth(1.2);
+  // a coupon below the board that crosses the line of its right edge
+  B.copper.push([55, 0, 65, 5]);
+  const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B);
+  assert.strictEqual(errs(P).length + warns(P).length, 0);
+  assert.ok(P.findings.some(f => f.level === 'info' && /outside the board outline/.test(f.text)));
+  // copper crossing the board edge is 0 mm from the score
+  B.copper.push([59, 25, 61, 26]);
+  assert.ok(errs(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B)).some(f => /Copper 0 mm/.test(f.text)));
+});
