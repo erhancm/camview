@@ -75,3 +75,15 @@ test('a wall edge gets vertices either side of where the other layers change', (
   const q = T.splitAtLayers([20, 2, 40, 2, 40, 8, 20, 8], true, st, 0);
   assert.equal(q.length, 16);
 });
+
+test('read either side of the edge, a wall on another layer\'s edge does not flicker', () => {
+  // copper (red) for rows y < 5 (its edge on y = 4.5 at pixel centres); a coat wall wanders along that edge
+  const W = 60, H = 10, px = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const o = (j * W + i) * 4; px[o] = j < 5 ? 255 : 0; px[o + 3] = 255; }
+  const st = T.layerState(px, W, H), edge = [2, 4.49, 20, 4.51, 40, 4.49, 58, 4.51];
+  assert.ok(T.splitAtLayers(edge, false, st, 1).length > edge.length, 'on the edge: the copper flips along it');
+  assert.deepEqual(T.splitAtLayers(edge, false, st, 1, 0.5, 0.5), edge, 'half a pixel either side: steady');
+  // a real change along the edge still splits it: copper ends at x = 30.5
+  for (let j = 0; j < H; j++) for (let i = 31; i < W; i++) px[(j * W + i) * 4] = 0;
+  assert.equal(T.splitAtLayers([2, 4.5, 58, 4.5], false, T.layerState(px, W, H), 1, 0.5, 0.5).length, 8);
+});

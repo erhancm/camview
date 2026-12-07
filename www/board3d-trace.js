@@ -135,22 +135,26 @@
   // A wall stands on the layers other than its own, read at its vertices: where
   // those change along an edge (a trace running into a mask opening), the edge
   // gets a pair of vertices a hair either side of the change, so the wall steps
-  // there instead of sloping from one end to the other. Read every `stepPx`.
-  function splitAtLayers(p, closed, state, skip, stepPx = 0.5) {
+  // there instead of sloping from one end to the other. Read every `stepPx`;
+  // with `off`, `off` pixels either side of the edge (where the wall's top and
+  // foot read them) rather than on it.
+  function splitAtLayers(p, closed, state, skip, stepPx = 0.5, off = 0) {
     const n = p.length / 2, ne = closed ? n : n - 1, out = [];
     for (let e = 0; e < ne; e++) {
       const ax = p[2 * e], ay = p[2 * e + 1], b = (e + 1) % n, bx = p[2 * b], by = p[2 * b + 1];
       out.push(ax, ay);
       const L = Math.hypot(bx - ax, by - ay), m = Math.ceil(L / stepPx);
       if (m < 1) continue;
-      let t0 = 0, s0 = state(ax, ay, skip);
+      const nx = L ? -(by - ay) / L * off : 0, ny = L ? (bx - ax) / L * off : 0;
+      const at = t => { const x = ax + (bx - ax) * t, y = ay + (by - ay) * t; return off ? state(x - nx, y - ny, skip) | state(x + nx, y + ny, skip) << 3 : state(x, y, skip); };
+      let t0 = 0, s0 = at(0);
       for (let k = 1; k <= m; k++) {
-        const t1 = k / m, s1 = state(ax + (bx - ax) * t1, ay + (by - ay) * t1, skip);
+        const t1 = k / m, s1 = at(t1);
         if (s1 !== s0) {
           let lo = t0, hi = t1;
           for (let it = 0; it < 10 && (hi - lo) * L > 1e-3; it++) {
             const mid = (lo + hi) / 2;
-            if (state(ax + (bx - ax) * mid, ay + (by - ay) * mid, skip) === s0) lo = mid; else hi = mid;
+            if (at(mid) === s0) lo = mid; else hi = mid;
           }
           // a tenth of a pixel apart: the GPU's filtering rounds its weights
           lo = Math.max(lo - 0.05 / L, t0 > 0 ? t0 : 0); hi = Math.min(hi + 0.05 / L, t1);

@@ -94,7 +94,9 @@ of the right-hand column, which appears while the 3D view is on. Press
   color, and a high-detail mode for close-ups.
 - **Close-ups:** the wheel zooms toward the spot under the cursor and stops
   just short of the surface, and turning then pivots on that spot. Once you
-  stop moving close in, the area in view is redrawn at screen resolution.
+  stop moving close in, the area in view is redrawn at screen resolution or
+  better at every point, at any zoom: on a tilted view, finer near you and
+  coarser toward the horizon, in nested layers.
   Copper, soldermask and silkscreen stand at their thickness everywhere,
   with straight walls at their edges, so a thick copper layer shows from far
   away as well as close in, and via barrels meet the surface around them.
