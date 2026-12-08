@@ -100,6 +100,21 @@
     for (const [k, v] of Object.entries(ve)) if (/^(l|r|b|t|c\d+[ab]?|r\d+[ab]?)$/.test(k) && (v === 'off' || (Number.isFinite(+v) && v !== null && v !== ''))) o.vedit[k] = v === 'off' ? 'off' : +v;
     return o;
   }
+  // What a new design takes over from the last one panelized: the general
+  // choices (fab, separation, frame, V-cut angle and web, fiducial / tooling /
+  // milling parameters, rail texts, output format). The layout and every hand
+  // edit (scores, tabs, marks, the board fiducial picked as template) belong to
+  // the board they were made on and start fresh; so does the board thickness.
+  function carry(s) {
+    const o = normalize(s), d = defaults();
+    return normalize({
+      profile: o.profile, method: o.method, frame: o.frame, rail: o.rail,
+      vcut: Object.assign({}, o.vcut, { thickness: null }),
+      fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill,
+      texts: o.texts, out: o.out,
+      rows: d.rows, cols: d.cols, rot: d.rot, altRot: d.altRot, gapX: d.gapX, gapY: d.gapY,
+    });
+  }
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(+v) || +v < 0 ? null : +v);
   const clampInt = (v, lo, hi, def) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : def);
 
@@ -910,5 +925,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

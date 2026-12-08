@@ -111,3 +111,32 @@ test('selection and clicks map between the source and one copy', () => {
   // a rail is no copy
   assert.equal(PF.locate(F, M.bb, U(P.w / 2), U(1)), null);
 });
+
+test('instanced: only the drills are copied; the board box and copies are handed over', () => {
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 3, frame: 'tb' }, opts.board);
+  const F = PF.flatten(M, P, Object.assign({ instanced: true }, opts));
+  assert.equal(F.byLayer.DRILL.filter(it => !it.panel).length, 6);
+  assert.ok(!F.byLayer[1] || F.byLayer[1].every(it => it.panel));
+  assert.deepEqual(Object.keys(F.parts), []);
+  assert.equal(F.panel.insts.length, 6);
+  assert.ok(F.panel.srcBB.every((v, i) => Math.abs(v * k - P.srcBB[i]) < 1e-9));
+  assert.equal(F.panel.keepOffBoard, false);
+  // route B keeps what lies off the board
+  const K = PF.flatten(M, P, Object.assign({ keepOffBoard: true }, opts));
+  assert.equal(K.panel.dropped, 0);
+  assert.equal(K.byLayer[1].filter(it => !it.panel).length, 4 * 6);
+});
+
+test('carry: a new board takes the general choices, never the layout or hand edits', () => {
+  const s = Panel.normalize({ profile: 'pcbway', method: 'milling', frame: 'lr', rows: 3, cols: 4, rot: 90, gapX: 3,
+    vcut: { angle: 45, web: 0.4, thickness: 1.2 }, vedit: { c0: 'off' }, tedit: { R0_1_0: 'off' }, medit: { f0: 'off' }, fidAdd: [{ x: 1, y: 2 }],
+    fid: { sides: 'both', pick: 2, d: 1.2 }, texts: [{ text: 'X', rail: 'b' }], out: 'odb' });
+  const c = Panel.carry(s);
+  assert.deepEqual([c.profile, c.method, c.frame, c.out, c.fid.sides, c.fid.d, c.vcut.angle, c.vcut.web], ['pcbway', 'milling', 'lr', 'odb', 'both', 1.2, 45, 0.4]);
+  assert.equal(c.texts.length, 1);
+  const d = Panel.defaults();
+  assert.deepEqual([c.rows, c.cols, c.rot, c.gapX, c.vcut.thickness, c.fid.pick], [d.rows, d.cols, d.rot, null, null, 0]);
+  assert.deepEqual([c.vedit, c.tedit, c.medit, c.fidAdd], [{}, {}, {}, []]);
+  assert.deepEqual(Panel.carry(null), Panel.normalize(null));
+});

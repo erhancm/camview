@@ -1025,3 +1025,32 @@ P7 completes every input → output pair.
 - Not done: a groove crossing a cut-out has its walls drawn across the
   opening; a non-rectangular board in a V-cut panel shows the panel material
   around it (the V-cut checks already suggest milling there).
+
+### Fixes after the P0–P8 review (2026-12-08): done
+
+- **Settings per board**: panel settings are stored per design (a fingerprint:
+  board size, object and layer counts) instead of one shared slot. A board
+  panelized before gets its own settings back. A new board takes only the
+  general choices of the last one (profile, method, frame, rails, V-cut angle
+  and web, fiducial style, milling, texts, output: `Panel.carry`), never its
+  layout, rows and columns, or hand edits (scores, tabs, fiducials). Opening
+  another design while in Panelize mode reloads the settings.
+- **2D preview without off-board objects**: the copies on the panel leave out
+  objects wholly outside the board outline, as the exports do (routes A and C).
+  Canvas2D culls per copy; WebGL tessellates a separate, clipped geometry
+  (`_glPanel`, freed with the other GPU geometry). Route B (ODB++ to ODB++,
+  which repeats the board step whole) still shows them.
+- **3D memory on large panels**: the 3D view no longer receives a full copy of
+  the board per copy. `PanelFlat.flatten(..., { instanced: true })` copies only
+  the drill holes. `board3d.js` draws the board through each copy's transform
+  (`eachModel`: rasters, inner layers, drawings, selection, exploded sheets).
+  The traced copper, mask and silk walls and the barrels are built for one copy
+  and drawn as `InstancedMesh` (the shaders place each instance's board point).
+  The rails get their own walls. A selection shows on the copy it was made on
+  (`sel.copy`). kicad-video at 10 × 10 (172,004 holes): heap after the 3D build
+  dropped from 2.4 GB to 160 MB, build time from 38 s to 18 s; before this,
+  flattening alone ran Node out of memory at that size.
+- **Tests**: `panel-flat.test.js` gains instanced and `carry` (148 Node tests).
+  Browser checks: `camview-panel/probe-fixes.mjs 1|2|2gl|3`,
+  `rot3d.mjs` (90°/270° copies, ODB++ route B in 3D), `heap-stages.mjs`, and
+  `pan3d.mjs` (now including close-ups of the same pad on two copies).

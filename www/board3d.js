@@ -408,6 +408,47 @@ function bbOf(it, rings) {
   return b;
 }
 const outsideRO = (it, rings) => { if (!RO.bb) return false; const b = bbOf(it, rings); return b[2] < RO.bb[0] || b[0] > RO.bb[2] || b[3] < RO.bb[1] || b[1] > RO.bb[3]; };
+// ---- a panel: the board drawn once per copy, through the copy's transform ----
+// The snapshot of a panel holds `model` (the panel's own objects and every
+// copy's drill holes), `source` (the board) and `copies` (affine transforms,
+// board -> panel, model units). Objects wholly outside the board's box
+// (`srcBB`) are left out of each copy unless `keepOff` (ODB++ to ODB++ repeats
+// the board step whole).
+let COPY = null; // the board box while a copy is drawn: objects wholly outside it are skipped
+const offCopy = (it, rings) => { if (!COPY) return false; const b = bbOf(it, rings); return b[2] < COPY[0] || b[0] > COPY[2] || b[3] < COPY[1] || b[1] > COPY[3]; };
+const mInv = m => { const d = m[0] * m[3] - m[1] * m[2], a = m[3] / d, b = -m[1] / d, c = -m[2] / d, e = m[0] / d; return [a, b, c, e, -(a * m[4] + c * m[5]), -(b * m[4] + e * m[5])]; };
+const mApply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const mBB = (m, b) => { const p = [mApply(m, b[0], b[1]), mApply(m, b[2], b[1]), mApply(m, b[0], b[3]), mApply(m, b[2], b[3])]; return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))]; };
+// a close-up level's path cache, one per copy (each copy has its own origin there)
+const copyStores = new WeakMap();
+const copyCache = (cache, i) => { let st = copyStores.get(cache); if (!st) copyStores.set(cache, st = new Map()); let c = st.get(i); if (!c) st.set(i, c = new WeakMap()); return c; };
+// fn(model) draws one model's objects on c (in its current transform); for a
+// panel: the panel's own objects, then the board once per copy (or copy `only`).
+// True when any call drew (fn returning false means it drew nothing).
+function eachModel(c, snap, fn, only = null) {
+  const src = snap.source;
+  if (!src) return fn(snap.model) !== false;
+  let any = false;
+  if (only == null && fn(snap.model) !== false) any = true;
+  const saved = { x: RO.x, y: RO.y, bb: RO.bb, cache: RO.cache }, detail = !!saved.cache;
+  const ext = src.allBB || src.bb;
+  snap.copies.forEach((m, i) => {
+    if (only != null && i !== only) return;
+    const inv = mInv(m), bb = saved.bb && mBB(inv, saved.bb);
+    if (bb && (bb[2] < ext[0] || bb[0] > ext[2] || bb[3] < ext[1] || bb[1] > ext[3])) return; // the close-up does not reach this copy
+    c.save();
+    if (detail) {
+      // paths relative to the close-up's origin as this copy sees it: exact at any magnification
+      const [ox, oy] = mApply(inv, saved.x, saved.y);
+      c.transform(m[0], m[1], m[2], m[3], 0, 0);
+      Object.assign(RO, { x: ox, y: oy, bb, cache: copyCache(saved.cache, i) });
+    } else { c.transform(m[0], m[1], m[2], m[3], m[4], m[5]); RO.bb = bb; }
+    COPY = snap.keepOff ? null : snap.srcBB;
+    try { if (fn(src) !== false) any = true; }
+    finally { c.restore(); COPY = null; Object.assign(RO, saved); }
+  });
+  return any;
+}
 const HJ = { LEFT: 'left', CENTER: 'center', RIGHT: 'right' }, VJ = { UP: 1, CENTER: 0.5, DOWN: 0 };
 const CAP = 7.16, CAP_RATIO = 0.7; // as in app.js drawText: Arial 10px cap height, PADS caps ~0.7 x height
 // readFrom: for drawings, the side the text must read from (texts are
@@ -437,7 +478,7 @@ function drawItems(c, list, minW, pred) {
   c.fillStyle = c.strokeStyle = '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
   for (const it of list) {
     if (pred && !pred(it)) continue;
-    if (RO.bb && outsideRO(it)) continue;
+    if ((RO.bb && outsideRO(it)) || offCopy(it)) continue;
     c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
     drawItem(c, it, minW);
   }
@@ -447,7 +488,7 @@ function drawOdb(c, ol, minW) {
   c.fillStyle = c.strokeStyle = '#fff'; c.lineJoin = 'round';
   const cache = RO.cache || pathCache, ox = RO.x, oy = RO.y;
   for (const op of ol.ops) {
-    if (RO.bb && outsideRO(op, op.rings || [op.pts])) continue;
+    if ((RO.bb && outsideRO(op, op.rings || [op.pts])) || offCopy(op, op.rings || [op.pts])) continue;
     c.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
     let p = cache.get(op);
     if (!p) {
@@ -466,8 +507,7 @@ function drawOdb(c, ol, minW) {
 }
 const ODB_REPLACES = new Set(['pad', 'trace', 'via', 'copper']);
 // One copper layer: the ODB++ export where there is one (as the 2D view's copper source), else the objects.
-function drawCopper(c, snap, L, minW) {
-  const model = snap.model;
+function drawCopper(c, snap, L, minW, model = snap.model) {
   const odbMode = model.odbDesign ? 'odb' : snap.odbMode;
   const ol = odbMode !== 'asc' && model.odb && model.odb.layers[L];
   const replace = ol && odbMode === 'odb';
@@ -502,17 +542,20 @@ function rasterChannels(tex, paints) {
 }
 // One face texture: copper in red, mask openings in green, silkscreen in blue.
 function rasterSide(snap, sideInfo, tex) {
-  const byLayer = snap.model.byLayer || {};
   const r = rasterChannels(tex, [
-    ['#f00', sideInfo.copper != null && ((c, minW) => drawCopper(c, snap, sideInfo.copper, minW))],
+    ['#f00', sideInfo.copper != null && ((c, minW) => eachModel(c, snap, M => drawCopper(c, snap, sideInfo.copper, minW, M)))],
     // soldermask openings: the mask layers, or the pads when the design has none
     ['#0f0', (c, minW) => {
-      if (sideInfo.mask.length) { for (const n of sideInfo.mask) drawItems(c, byLayer[n] || [], minW); return true; }
-      if (sideInfo.copper == null) return false;
-      drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad);
+      if (!sideInfo.mask.length && sideInfo.copper == null) return false;
+      eachModel(c, snap, M => {
+        const byLayer = M.byLayer || {};
+        if (sideInfo.mask.length) for (const n of sideInfo.mask) drawItems(c, byLayer[n] || [], minW);
+        else drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad);
+      });
+      return true;
     }],
-    ['#00f', sideInfo.silkFrom === 'parts' ? ((c, minW) => drawItems(c, D3.silkPartItems(snap.model, sideInfo.side), minW))
-      : sideInfo.silk.length && ((c, minW) => { for (const n of sideInfo.silk) drawItems(c, byLayer[n] || [], minW); })],
+    ['#00f', sideInfo.silkFrom === 'parts' ? ((c, minW) => eachModel(c, snap, M => drawItems(c, D3.silkPartItems(M, sideInfo.side), minW)))
+      : sideInfo.silk.length && ((c, minW) => eachModel(c, snap, M => { for (const n of sideInfo.silk) drawItems(c, (M.byLayer || {})[n] || [], minW); }))],
   ]);
   return { canvas: r.canvas, stats: { copper: r.used[0], mask: r.used[1], silk: r.used[2] } };
 }
@@ -731,7 +774,9 @@ function patchShader(m, cacheKey, uniforms, pars, map, normal, extra = [], vert 
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vPcbXY;' + (vert ? vert.pars : ''))
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbXY = position.xy;' + (vert ? vert.main : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbXY = position.xy;' + (vert ? vert.main : '') +
+        // a panel's copies are instances of one copy: the board point is where this instance puts it
+        '\n#ifdef USE_INSTANCING\nvPcbXY = (instanceMatrix * vec4(vPcbXY, 0.0, 1.0)).xy;\n#endif')
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + (vert && vert.post || ''));
     // lights_physical_fragment is pulled in by an #include, so expand it before patching the clearcoat line
     const frag = sh.fragmentShader.replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment);
@@ -933,7 +978,11 @@ float pcbRimH(vec4 m, float cuOn, float maskOn, float hcu) { return step(0.5, m.
 if (pcbBarrelOn > 0.5) {
   float s = position.z > 0.0 ? 1.0 : -1.0;
   // the surface just outside the wall (wall normals point into the hole)
-  vec2 xy = position.xy - normal.xy * 0.004, uv = (xy - pcbUvMin) / pcbUvSize, uvP;
+  vec2 xy = position.xy - normal.xy * 0.004, uv, uvP;
+#ifdef USE_INSTANCING
+  xy = (instanceMatrix * vec4(xy, 0.0, 1.0)).xy;
+#endif
+  uv = (xy - pcbUvMin) / pcbUvSize;
   vec4 m = s > 0.0 ? textureLod(pcbMaskT, uv, 0.0) : textureLod(pcbMaskB, uv, 0.0);
   // the finest close-up level that holds this point, on the side it is on
   bool found = pcbDetSide != s;
@@ -1118,6 +1167,48 @@ function holeRing(h) {
   for (let i = 0; i <= half; i++) { const a = a0 - Math.PI / 2 - i / half * Math.PI; out.push(h.x1 + h.r * Math.cos(a), h.y1 + h.r * Math.sin(a)); }
   return out;
 }
+// A panel's holes split into the first copy's (own) and the panel's own (rest),
+// with each copy's transform in the holes' space (mm about cx, cy): T_i = m_i · m_0⁻¹.
+// Null when a copy does not hold the same number of holes as the first (then every hole is built).
+function copyBarrels(holes, snap, k, cx, cy) {
+  if (!snap.source || !snap.copies || snap.copies.length < 2) return null;
+  const sb = snap.srcBB, inv = snap.copies.map(mInv), t = 1e-6 * Math.max(sb[2] - sb[0], sb[3] - sb[1]);
+  const count = new Array(snap.copies.length).fill(0), own = [], rest = [];
+  for (const h of holes) {
+    const x = h.x1 / k + cx, y = h.y1 / k + cy;
+    let c = -1;
+    for (let i = 0; i < inv.length && c < 0; i++) {
+      const [u, v] = mApply(inv[i], x, y);
+      if (u >= sb[0] - t && u <= sb[2] + t && v >= sb[1] - t && v <= sb[3] + t) c = i;
+    }
+    if (c < 0) rest.push(h); else { count[c]++; if (c === 0) own.push(h); }
+  }
+  if (!own.length || count.some(n => n !== count[0])) return null;
+  return { own, rest, mats: copyMats(snap, k, cx, cy) };
+}
+// each copy's transform relative to the first, in the 3D view's board space (mm about cx, cy)
+function copyMats(snap, k, cx, cy) {
+  const m0i = mInv(snap.copies[0]);
+  return snap.copies.map(m => {
+    // T = m · m0⁻¹ in model units; in hole space X = k (x - c): X' = L X + k (L c + t - c)
+    const T = [m[0] * m0i[0] + m[2] * m0i[1], m[1] * m0i[0] + m[3] * m0i[1], m[0] * m0i[2] + m[2] * m0i[3], m[1] * m0i[2] + m[3] * m0i[3],
+      m[0] * m0i[4] + m[2] * m0i[5] + m[4], m[1] * m0i[4] + m[3] * m0i[5] + m[5]];
+    const tx = k * (T[0] * cx + T[2] * cy + T[4] - cx), ty = k * (T[1] * cx + T[3] * cy + T[5] - cy);
+    return new THREE.Matrix4().set(T[0], T[2], 0, tx, T[1], T[3], 0, ty, 0, 0, 1, 0, 0, 0, 0, 1);
+  });
+}
+// A panel's copies in the side rasters' pixels ([x, y, w, h], whole pixels around each),
+// when every copy is turned by a multiple of 90° (then one copy's traced walls serve all).
+function copyRects(snap, tex) {
+  if (!snap.source || !snap.copies || snap.copies.length < 2) return null;
+  if (!snap.copies.every(m => [m[0], m[1], m[2], m[3]].every(v => Math.abs(v) < 1e-9 || Math.abs(Math.abs(v) - 1) < 1e-9))) return null;
+  return snap.copies.map(m => {
+    const b = mBB(m, snap.srcBB);
+    const x0 = Math.max(0, Math.floor((b[0] - tex.bb[0]) * tex.s)), x1 = Math.min(tex.W, Math.ceil((b[2] - tex.bb[0]) * tex.s));
+    const y0 = Math.max(0, Math.floor((tex.bb[3] - b[3]) * tex.s)), y1 = Math.min(tex.H, Math.ceil((tex.bb[3] - b[1]) * tex.s));
+    return [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)];
+  });
+}
 // ---------------------------------------------------------------- outlines of the layers
 // Walls along chains, one unit tall (z0 at the outer end, z1 at the region's),
 // facing away from the region. A vertex's normal averages the edges within
@@ -1219,10 +1310,19 @@ function traceOff(make, W, H) {
     w.postMessage({ v, W, H, tol: WALL_TOL }, [v.buffer]);
   });
 }
-async function layerWallsAsync(canvas, tex, top, k, cx, cy) {
-  const { W, H } = tex, px = layerPixels(canvas, tex);
+// cut: { rect: [x, y, w, h] } traces only that part of the canvas (pixels);
+// { blank: [[x, y, w, h], …] } traces the canvas with those parts left empty
+async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
+  let T = tex, px;
+  if (cut && cut.rect) {
+    const [x, y, w, h] = cut.rect;
+    px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h).data;
+    T = { W: w, H: h, s: tex.s, bb: [tex.bb[0] + x / tex.s, tex.bb[3] - (y + h) / tex.s, tex.bb[0] + (x + w) / tex.s, tex.bb[3] - y / tex.s] };
+  } else px = layerPixels(canvas, tex);
+  if (cut && cut.blank) for (const [x, y, w, h] of cut.blank) for (let j = y; j < y + h; j++) px.fill(0, (j * tex.W + x) * 4, (j * tex.W + x + w) * 4);
+  const { W, H } = T;
   const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(() => TR.channel(px, W, H, ch, ch === 1), W, H)));
-  return wallsFromOutlines(perCh, tex, top, k, cx, cy, px);
+  return wallsFromOutlines(perCh, T, top, k, cx, cy, px);
 }
 function dataTexture(arr, rows) {
   const t = new THREE.DataTexture(arr, TEXW, rows, THREE.RGBAFormat, THREE.FloatType);
@@ -1286,6 +1386,8 @@ async function build(reason) {
   const model = snap.model;
   await step('Reading the board outline and drill data…', 0.05);
   const data = D3.extract(model);
+  // a panel: the layers' roles come from the board (the panel model holds only its own objects and the drills)
+  if (snap.source) { data.top = D3.sideLayers(snap.source, 'top'); data.bottom = D3.sideLayers(snap.source, 'bottom'); }
   const k = data.mmPerUnit;
   const [bx0, by0, bx1, by1] = data.bb;
   const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
@@ -1315,7 +1417,12 @@ async function build(reason) {
 
   await step('Raising copper, soldermask and silkscreen…', 0.7);
   t1 = performance.now();
-  const [wTop, wBottom] = await Promise.all([layerWallsAsync(top.canvas, texInfo, true, k, cx, cy), layerWallsAsync(bottom.canvas, texInfo, false, k, cx, cy)]);
+  // a panel: one copy's walls (drawn once per copy) and the rails' own
+  const rects = copyRects(snap, texInfo);
+  const trace = (cv, top) => rects
+    ? Promise.all([layerWallsAsync(cv, texInfo, top, k, cx, cy, { rect: rects[0] }), layerWallsAsync(cv, texInfo, top, k, cx, cy, { blank: rects })])
+    : layerWallsAsync(cv, texInfo, top, k, cx, cy);
+  const [wTop, wBottom] = await Promise.all([trace(top.canvas, true), trace(bottom.canvas, false)]);
   const walls = { top: wTop, bottom: wBottom };
   tm.walls = performance.now() - t1;
   await step('Building the board…', 0.8);
@@ -1379,8 +1486,19 @@ function buildMeshes() {
       return m;
     });
     f.planes[0].castShadow = true;
-    f.walls = new THREE.Mesh(board.walls[side], f.wallMat);
-    boardGroup.add(f.walls);
+    const w = board.walls[side];
+    if (Array.isArray(w)) {
+      // a panel: the first copy's walls, once per copy, and the rails' own
+      const mats = copyMats(board.snap, board.k, board.cx, board.cy);
+      f.walls = new THREE.InstancedMesh(w[0], f.wallMat, mats.length);
+      mats.forEach((t, i) => f.walls.setMatrixAt(i, t));
+      f.walls.frustumCulled = false;
+      f.railWalls = new THREE.Mesh(w[1], f.wallMat);
+      boardGroup.add(f.walls, f.railWalls);
+    } else {
+      f.walls = new THREE.Mesh(w, f.wallMat); f.railWalls = null;
+      boardGroup.add(f.walls);
+    }
   }
   const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), -0.5, 0.5), edgeMaterial);
   edges.castShadow = true; boardGroup.add(edges);
@@ -1388,8 +1506,27 @@ function buildMeshes() {
   board.faceMeshes = [faces.top.planes[0], faces.bottom.planes[0]]; board.edgeMesh = edges;
   const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
   // barrels are built one unit tall around z = 0 and stretched to the stack they pass through
-  if (plated.length) { const m = new THREE.Mesh(wallGeometry(plated.map(holeRing), -0.5, 0.5), platedMaterial); m.name = 'plated'; barrelGroup.add(m); }
-  if (bare.length) { const m = new THREE.Mesh(wallGeometry(bare.map(holeRing), -0.5, 0.5), barrelMaterial); m.name = 'bare'; barrelGroup.add(m); }
+  const inst = copyBarrels(holes, board.snap, board.k, board.cx, board.cy);
+  const barrels = (list, mat, name) => {
+    if (!list.length) return;
+    const geo = wallGeometry(list.map(holeRing), -0.5, 0.5);
+    let m;
+    if (inst && name !== 'panel') {
+      // a panel: one copy's barrels, drawn once per copy (a 10 x 10 panel would otherwise hold 100 sets of walls)
+      m = new THREE.InstancedMesh(geo, mat, inst.mats.length);
+      inst.mats.forEach((t, i) => m.setMatrixAt(i, t));
+      m.frustumCulled = false;
+    } else m = new THREE.Mesh(geo, mat);
+    m.name = name; barrelGroup.add(m);
+  };
+  if (inst) {
+    barrels(inst.own.filter(h => h.plated), platedMaterial, 'plated');
+    barrels(inst.own.filter(h => !h.plated), barrelMaterial, 'bare');
+    barrels(inst.rest, barrelMaterial, 'panel');
+  } else {
+    barrels(plated, platedMaterial, 'plated');
+    barrels(bare, barrelMaterial, 'bare');
+  }
   placeStack();
 }
 // Each side's outer copper thickness, and the laminate's surface (board z, >= 0) under it.
@@ -1443,6 +1580,7 @@ function placeStack() {
     const f = faces[side], z = laminateZ(side), hcu = sideCu(side);
     for (const m of f.planes) m.position.z = f.sign * (z + levelHeight(m.userData.level, hcu));
     f.walls.position.z = f.sign * z;
+    if (f.railWalls) f.railWalls.position.z = f.sign * z;
     if (detail && detail.side === side) {
       for (const m of detail.planes) m.position.z = f.sign * (z + levelHeight(m.userData.level, hcu));
       for (const m of detail.flat) m.position.z = f.sign * z;
@@ -1501,7 +1639,7 @@ async function ensureExplode() {
     for (let i = 0; i < inner.length; i += 3) {
       await step(`Painting inner copper layers ${inner[i]}–${inner[Math.min(i + 2, inner.length - 1)]}…`, i / inner.length);
       const group = inner.slice(i, i + 3);
-      const r = rasterChannels(board.texInfo, group.map((L, j) => [['#f00', '#0f0', '#00f'][j], (c, minW) => drawCopper(c, board.snap, L, minW)]));
+      const r = rasterChannels(board.texInfo, group.map((L, j) => [['#f00', '#0f0', '#00f'][j], (c, minW) => eachModel(c, board.snap, M => drawCopper(c, board.snap, L, minW, M))]));
       const tex = mkTex(r.canvas);
       group.forEach((L, j) => board.innerTex.push({ L, tex, chan: [j === 0 ? 1 : 0, j === 1 ? 1 : 0, j === 2 ? 1 : 0, 0] }));
     }
@@ -1546,6 +1684,8 @@ function layoutExplode() {
   const T = stackTotal();
   const bare = barrelGroup.getObjectByName('bare');
   if (bare) bare.visible = !exploded;
+  const pnlB = barrelGroup.getObjectByName('panel');
+  if (pnlB) pnlB.visible = !exploded;
   let zTop = laminateZ('top'), zBot = -laminateZ('bottom');
   barrelU.pcbBarrelOn.value = exploded ? 0 : 1;
   if (exploded) {
@@ -1561,7 +1701,7 @@ function layoutExplode() {
     if (cu.length) { zTop = cu[0].position.z; zBot = cu[cu.length - 1].position.z; }
   }
   const plated = barrelGroup.getObjectByName('plated');
-  for (const m of [plated, bare, barrelGroup.getObjectByName('sel')]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
+  for (const m of [plated, bare, barrelGroup.getObjectByName('panel'), barrelGroup.getObjectByName('sel')]) if (m) { m.position.z = (zTop + zBot) / 2; m.scale.z = Math.max(1e-4, zTop - zBot); }
   barrelU.pcbBarrelScale.value = Math.max(1e-4, zTop - zBot);
   // shadow catcher under whatever is lowest
   // under whatever is lowest, with the board either way up
@@ -2159,7 +2299,7 @@ function sideOn(side) {
 }
 const drawingSide = l => l.side3d || (l.side === 'bottom' ? 'bottom' : 'top');
 function drawingLayers() {
-  const M = board.snap.model, roles = boardRoles();
+  const M = board.snap.source || board.snap.model, roles = boardRoles();
   return Object.values(M.layers).filter(l => !l.copper && !l.pseudo && !roles.has(String(l.num)) && (M.byLayer[l.num] || []).length);
 }
 function setupDecals() {
@@ -2181,7 +2321,7 @@ function setupDecals() {
 const toDecal = c => { const i = board.decalInfo; c.setTransform(i.s, 0, 0, -i.s, -i.bb[0] * i.s, i.bb[3] * i.s); c.lineCap = 'round'; c.lineJoin = 'round'; };
 // the drawings of each side, kept apart so a selection change only repaints the selection
 function paintOverlay() {
-  const M = board.snap.model, info = board.decalInfo, colorOf = board.snap.colorOf || (() => '#ffffff');
+  const info = board.decalInfo, colorOf = board.snap.colorOf || (() => '#ffffff');
   const list = drawingLayers().filter(l => l.vis);
   for (const side of ['top', 'bottom']) {
     const d = board.decal[side], c = d.overlay.getContext('2d');
@@ -2193,14 +2333,16 @@ function paintOverlay() {
       // mirrored left-right about the board's centre line, for drawings plotted to read from the other side
       c.save();
       if (l.mirror3d) c.transform(-1, 0, 0, 1, 2 * board.cx, 0);
-      for (const it of M.byLayer[l.num]) {
-        const col = colorOf(it);
-        if (!col) continue;
-        c.fillStyle = c.strokeStyle = col;
-        c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
-        drawItem(c, it, 1 / info.s, side, l.mirror3d);
-        any = true;
-      }
+      eachModel(c, board.snap, MM => {
+        for (const it of MM.byLayer[l.num] || []) {
+          const col = colorOf(it);
+          if (!col || offCopy(it)) continue;
+          c.fillStyle = c.strokeStyle = col;
+          c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+          drawItem(c, it, 1 / info.s, side, l.mirror3d);
+          any = true;
+        }
+      });
       c.restore();
     }
     c.globalCompositeOperation = 'source-over';
@@ -2209,7 +2351,9 @@ function paintOverlay() {
 }
 function paintSelection(c, side, sel) {
   if (!sel) return false;
-  const M = board.snap.model, info = board.decalInfo, outer = board.data[side].copper, roles = boardRoles();
+  // a panel: the selection is in the board's terms, on copy sel.copy
+  const snap = board.snap, M = snap.source || snap.model, only = snap.source ? (sel.copy || 0) : null;
+  const info = board.decalInfo, outer = board.data[side].copper, roles = boardRoles();
   const lw = Math.max(2.5 / info.s, 0.05 / board.k);
   const onSide = it => {
     const l = M.layers[it.L];
@@ -2223,18 +2367,20 @@ function paintSelection(c, side, sel) {
   if (sel.nets.size && outer != null && layerVis(outer)) {
     const col = sel.lighten(sel.layerColor(outer));
     c.fillStyle = c.strokeStyle = col;
-    if (drawNetItems(c, M.byLayer[outer] || [], sel.nets, lw)) any = true;
+    if (eachModel(c, snap, MM => drawNetItems(c, MM.byLayer[outer] || [], sel.nets, lw), only)) any = true;
   }
   // the selected part: its objects outlined in white and its extent dashed, on its own side
   const p = sel.part && M.parts[sel.part];
   if (p && !!p.mir === (side === 'bottom')) {
-    c.strokeStyle = '#ffffff'; c.lineWidth = lw;
-    for (const it of p.items) if (it.t !== 'text' && onSide(it)) c.stroke(pathOf(it));
-    if (p.bb) { c.setLineDash([lw * 4, lw * 3]); c.strokeRect(p.bb[0], p.bb[1], p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); c.setLineDash([]); }
+    eachModel(c, snap, () => {
+      c.strokeStyle = '#ffffff'; c.lineWidth = lw;
+      for (const it of p.items) if (it.t !== 'text' && onSide(it)) c.stroke(pathOf(it));
+      if (p.bb) { c.setLineDash([lw * 4, lw * 3]); c.strokeRect(p.bb[0] - RO.x, p.bb[1] - RO.y, p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]); c.setLineDash([]); }
+    }, only);
     any = true;
   }
   // the selected object, in cyan, unless its net is already lit
-  if (ownOutline(sel) && onSide(sel.item)) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(sel.item)); any = true; }
+  if (ownOutline(sel) && onSide(sel.item)) { eachModel(c, snap, () => { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(sel.item)); }, only); any = true; }
   return any;
 }
 // The selected object gets a cyan outline of its own only when nothing else
@@ -2268,7 +2414,7 @@ let litCanvas = null;
 // lit by the selected nets: its net, or one of its islands (a split pour)
 const litBy = (it, nets) => it.t !== 'text' && (it.net ? nets.has(it.net) : !!(it.islands && it.islands.some(i => nets.has(i.net))));
 function drawNetItems(c, all, nets, lw) {
-  const lit = it => litBy(it, nets);
+  const lit = it => litBy(it, nets) && !offCopy(it);
   if (!all.some(lit)) return false;
   if (!all.some(it => it.neg)) { for (const it of all) if (lit(it)) drawItem(c, it, lw); return true; }
   const t = litCanvas || (litCanvas = document.createElement('canvas'));
@@ -2296,7 +2442,8 @@ function drawNetItems(c, all, nets, lw) {
   return true;
 }
 function paintSheets(sel) {
-  const M = board.snap.model, info = board.decalInfo, lw = Math.max(2.5 / info.s, 0.05 / board.k);
+  const snap = board.snap, M = snap.source || snap.model, only = snap.source && sel ? (sel.copy || 0) : null;
+  const info = board.decalInfo, lw = Math.max(2.5 / info.s, 0.05 / board.k);
   board.sheetSel = board.sheetSel || {};
   for (const g of explodeGroup.children) {
     const u = g.userData.sheetU, L = g.userData.layer.L;
@@ -2315,18 +2462,32 @@ function paintSheets(sel) {
     const c = d.cv.getContext('2d');
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, info.W, info.H);
     toDecal(c);
-    c.fillStyle = c.strokeStyle = sel.lighten(sel.layerColor(L));
-    drawNetItems(c, items, sel.nets, lw);
-    if (item) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(item)); }
+    eachModel(c, snap, MM => {
+      c.fillStyle = c.strokeStyle = sel.lighten(sel.layerColor(L));
+      if (MM === M) drawNetItems(c, items, sel.nets, lw);
+      if (item && MM === M) { c.strokeStyle = '#00ffff'; c.lineWidth = lw * 1.4; c.stroke(pathOf(item)); }
+    }, only);
     d.tex.needsUpdate = true;
     u.pcbSel.value = d.tex; u.pcbSelOn.value = 1;
   }
 }
 // The net of each plated hole: a copper pad or via with a net around its centre.
+// A panel: each hole is taken back to its copy (board.holeCopy) and looked up on the board.
 function holeNets() {
   if (board.holeNets) return board.holeNets;
-  const M = board.snap.model, hs = board.data.holes, out = board.holeNets = new Array(hs.length).fill(null);
-  const cell = Math.max(1e-9, Math.max(board.Wmm, board.Hmm) / board.k / 256), grid = new Map(), key = (i, j) => i + ',' + j;
+  const snap = board.snap, M = snap.source || snap.model, out = board.holeNets = new Array(board.data.holes.length).fill(null);
+  const copyOf = board.holeCopy = new Array(out.length).fill(null);
+  const hs = board.data.holes.map((h, n) => {
+    if (!snap.source) return h;
+    const sb = snap.srcBB;
+    for (let i = 0; i < snap.copies.length; i++) {
+      const [x, y] = mApply(mInv(snap.copies[i]), h.x1, h.y1);
+      if (x >= sb[0] && x <= sb[2] && y >= sb[1] && y <= sb[3]) { copyOf[n] = i; return { x1: x, y1: y, plated: h.plated }; }
+    }
+    return { x1: NaN, y1: NaN, plated: false }; // a panel hole (tooling, mouse bite)
+  });
+  const ext = M.allBB || M.bb, span = Math.max(ext[2] - ext[0], ext[3] - ext[1]);
+  const cell = Math.max(1e-9, (snap.source ? span : Math.max(board.Wmm, board.Hmm) / board.k) / 256), grid = new Map(), key = (i, j) => i + ',' + j;
   hs.forEach((h, n) => { if (h.plated) { const k = key(Math.floor(h.x1 / cell), Math.floor(h.y1 / cell)); (grid.get(k) || grid.set(k, []).get(k)).push(n); } });
   for (const l of Object.values(M.layers)) {
     if (!l.copper || l.pseudo) continue;
@@ -2350,7 +2511,8 @@ function paintBarrels(sel) {
   const old = barrelGroup.getObjectByName('sel');
   if (old) { barrelGroup.remove(old); old.geometry.dispose(); }
   if (!sel || !sel.nets.size || !board.holes.length) return;
-  const nets = holeNets(), list = board.holes.filter((h, i) => h.plated && nets[i] && sel.nets.has(nets[i]));
+  const nets = holeNets(), cp = board.holeCopy || [], only = board.snap.source ? (sel.copy || 0) : null;
+  const list = board.holes.filter((h, i) => h.plated && nets[i] && sel.nets.has(nets[i]) && (only == null || cp[i] === only));
   if (!list.length) return;
   const outer = board.data.top.copper ?? board.data.bottom.copper;
   const col = new THREE.Color(sel.lighten(sel.layerColor(outer)));
@@ -2368,7 +2530,7 @@ function selectionChanged() {
   requestAnimationFrame(() => {
     selQueued = false;
     const src = source(), sel = src && src.selection ? src.selection() : null;
-    const key = sel ? [sel.part, sel.item, [...sel.nets].join('\u0001')] : [];
+    const key = sel ? [sel.copy, sel.part, sel.item, [...sel.nets].join('\u0001')] : [];
     if (selKey && key.length === selKey.length && key.every((v, i) => v === selKey[i])) return;
     selKey = key;
     paintDecal();
@@ -2710,6 +2872,8 @@ window.CAMView3DView = {
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
+  // bytes held by the scene's geometry, by mesh name (diagnostics for memory checks)
+  geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },

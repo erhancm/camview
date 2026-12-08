@@ -661,7 +661,18 @@ function viewBoxLocal(scale) {
     x /= scale; y /= scale;
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
+  // a panel copy shows only what lies on the board: objects wholly outside its
+  // box (a disclaimer below the board) are left out, as the exports leave them out
+  const ob = curInst && panelOnBoardBox(scale);
+  if (ob) { x0 = Math.max(x0, ob[0]); y0 = Math.max(y0, ob[1]); x1 = Math.min(x1, ob[2]); y1 = Math.min(y1, ob[3]); }
   return [x0, y0, x1, y1];
+}
+// The board's box (P.srcBB, the export's on-board test) in the model units of `scale`; null outside panel mode.
+// ODB++ to ODB++ (route B) repeats the board step whole, off-board objects included: the preview shows them too.
+function panelOnBoardBox(scale = 1) {
+  if (!panelOn || !panelP || panelExportState().route === 'B') return null;
+  const k = panelUnit(), t = 1e-3;
+  return [(panelP.srcBB[0] - t) / k / scale, (panelP.srcBB[1] - t) / k / scale, (panelP.srcBB[2] + t) / k / scale, (panelP.srcBB[3] + t) / k / scale];
 }
 // Copies a design is drawn as: every panel copy for the primary design in panel mode.
 const instsOf = model => (panelOn && panelInsts && model === variants.primary.model ? panelInsts : [null]);
@@ -871,7 +882,7 @@ const glBuilt = new Set();
 function glDisable(why, err) {
   console.warn('WebGL renderer off (' + why + '); using Canvas2D.', err || '');
   glr = null; glcv.hidden = true;
-  for (const m of glBuilt) m._gl = null;
+  for (const m of glBuilt) m._gl = m._glPanel = null;
   glBuilt.clear();
   requestDraw();
 }
@@ -888,17 +899,23 @@ const GL_ERASE = typeof GLR !== 'undefined' ? GLR.colorTable(() => [1, 1, 1, 1])
 const glOneColour = (l, css) => new Set(Object.keys(l.tc || {}).map(css).filter(Boolean)).size <= 1;
 const glIsExtra = it => it.t === 'text' || it.cls === 'keepout' || it.cls === 'pourout';
 function glGeo(model) {
-  const scale = modelScale(model), pus = primaryUnitScale(), key = scale + '|' + pus;
-  let g = model._gl;
+  const scale = modelScale(model), pus = primaryUnitScale();
+  // panel copies: a geometry of their own, without what lies wholly outside the board (see viewBoxLocal)
+  const ob = instsOf(model)[0] ? panelOnBoardBox(scale) : null;
+  const key = scale + '|' + pus + '|' + (ob ? ob.join(',') : ''), slot = ob ? '_glPanel' : '_gl';
+  let g = model[slot];
   if (g && g.key === key && g.odb === model.odb) return g;
   if (g) glFreeGeo(g);
   const b = model.bb, t0 = performance.now();
   const outline = it => it.w * scale > 0.02 * pus;
-  const t = GLR.tessellate({ layers: model.byLayer, odb: model.odb ? model.odb.layers : null, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra });
+  const on = o => !ob || !o.bb || !(o.bb[2] < ob[0] || o.bb[0] > ob[2] || o.bb[3] < ob[1] || o.bb[1] > ob[3]);
+  const layers = ob ? Object.fromEntries(Object.entries(model.byLayer).map(([n, l]) => [n, l.filter(on)])) : model.byLayer;
+  const odbL = model.odb ? (ob ? Object.fromEntries(Object.entries(model.odb.layers).map(([n, ol]) => [n, Object.assign({}, ol, { ops: ol.ops.filter(on) })])) : model.odb.layers) : null;
+  const t = GLR.tessellate({ layers, odb: odbL, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra });
   const ext = [Infinity, Infinity, -Infinity, -Infinity], grow = bb => { if (bb[0] < ext[0]) ext[0] = bb[0]; if (bb[1] < ext[1]) ext[1] = bb[1]; if (bb[2] > ext[2]) ext[2] = bb[2]; if (bb[3] > ext[3]) ext[3] = bb[3]; };
   for (const it of model.items) if (it.bb) grow(it.bb);
   if (model.odb) for (const ol of Object.values(model.odb.layers)) for (const op of ol.ops) if (op.bb) grow(op.bb);
-  g = model._gl = { key, odb: model.odb, t, h: glr.upload(t), outline, bright: null, cache: null, extent: ext.every(Number.isFinite) ? ext : b.slice(), settle: 0, settleDue: false };
+  g = model[slot] = { key, odb: model.odb, t, h: glr.upload(t), outline, bright: null, cache: null, extent: ext.every(Number.isFinite) ? ext : b.slice(), settle: 0, settleDue: false };
   glBuilt.add(model);
   console.log(`GPU geometry: ${t.caps.length / GLR.STRIDE} segments, ${t.tris.length / (3 * GLR.TSTRIDE)} triangles, ${(g.h.bytes / 1e6).toFixed(1)} MB in ${(performance.now() - t0).toFixed(0)} ms`);
   return g;
@@ -929,8 +946,8 @@ function glFreeGeo(g) {
 function glFreeStale() {
   for (const m of glBuilt) {
     if (Object.values(variants).some(v => v.model === m)) continue;
-    glFreeGeo(m._gl);
-    m._gl = null; glBuilt.delete(m);
+    for (const slot of ['_gl', '_glPanel']) if (m[slot]) glFreeGeo(m[slot]);
+    m._gl = m._glPanel = null; glBuilt.delete(m);
   }
 }
 // Canvas2D items of one layer, drawn on a scratch canvas and composited by the GPU.
@@ -3672,7 +3689,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261208t';
+const BOARD3D_VERSION = '20261208w';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -3700,15 +3717,16 @@ let panelFlatCache = null;
 function panelFlat() {
   const M = variants.primary.model;
   if (!panelOn || !panelP || !M) return null;
-  if (panelFlatCache && panelFlatCache.P === panelP && panelFlatCache.M === M) return panelFlatCache.flat;
   const k = panelUnit(), sides = {}, silk = {};
   for (const side of ['top', 'bottom']) {
     const i = Board3DData.sideLayers(M, side);
     sides[side] = { copper: i.copper, mask: i.mask };
     silk[side] = i.silk.length ? i.silk[0] : null;
   }
-  const flat = PanelFlat.flatten(M, panelP, { k, sides, silk, board: panelBoardData(), sourceName: panelSourceName() });
-  panelFlatCache = { P: panelP, M, flat };
+  const keepOff = panelExportState().route === 'B';
+  if (panelFlatCache && panelFlatCache.P === panelP && panelFlatCache.M === M && panelFlatCache.keepOff === keepOff) return panelFlatCache.flat;
+  const flat = PanelFlat.flatten(M, panelP, { k, sides, silk, board: panelBoardData(), sourceName: panelSourceName(), keepOffBoard: keepOff, instanced: true });
+  panelFlatCache = { P: panelP, M, flat, keepOff };
   return flat;
 }
 window.CAMView3D = {
@@ -3716,15 +3734,18 @@ window.CAMView3D = {
     const v = variants.primary, M = v.model;
     if (!M) return null;
     const F = panelFlat();
-    return { model: F || M, panel: F ? F.panel : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it.src || it, M), typeVis: state.typeVis };
+    // a panel: its own objects and drills (model), the board drawn once per copy (source, copies)
+    const pnl = F ? { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard } : {};
+    return { model: F || M, ...pnl, panel: F ? F.panel : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it.src || it, M), typeVis: state.typeVis };
   },
   // what is selected in the primary design, for the 3D highlight (in a panel: on the selected copy)
   selection() {
     if (activeVariant !== 'primary' || !variants.primary.model) return null;
     const M = variants.primary.model;
     const sel = { part: state.selPart, item: state.selItem, nets: state.hiNets, lighten, layerColor: n => (M.layers[n] && /^#[0-9a-f]{6}$/i.test(M.layers[n].color) ? M.layers[n].color : '#ffffff') };
-    const F = panelFlat();
-    return F ? Object.assign(sel, PanelFlat.selection(F, state.selInst || 0, sel)) : sel;
+    // a panel: the same selection, shown on the copy it was made on
+    if (panelFlat()) sel.copy = state.selInst || 0;
+    return sel;
   },
   // a click on one face of the 3D board, in primary model units; null: off the board
   // (in a panel: panel units, taken back to the copy and the source design's frame)
@@ -3797,7 +3818,14 @@ function hitLayer3d(x, y, L, tol) {
   return best;
 }
 function notify3D() {
-  if (panelOn) { if (!variants.primary.model) setPanel(false); else relayoutPanel(true); }
+  if (panelOn) {
+    if (!variants.primary.model) setPanel(false);
+    else {
+      // another board: its own settings, not the last one's edits
+      if (panelDesignKey() !== panelSettingsKey) { panelSettings = loadPanelSettings(); state.selInst = 0; panelExportReport = null; }
+      relayoutPanel(true);
+    }
+  }
   if (!variants.primary.model && mode3d) { set3D(false); return; }
   if (mode3d && variants.primary.model !== model3d) {
     leave3dLayers(model3d);
@@ -3847,10 +3875,21 @@ const PANEL_KEY = 'camview.panel.v1';
 let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
 state.selInst = 0;
 function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
-const panelDesignKey = () => variants.primary.files.layout || 'design';
+// Settings are kept per board, keyed by what the board is (outline size, object
+// and layer counts), not by its file name: loose Gerber files are all called
+// "Gerber set (n files)". A board seen for the first time takes the general
+// choices of the last one panelized (Panel.carry), never its layout or hand edits.
+function panelDesignKey() {
+  const M = variants.primary.model;
+  if (!M) return 'design';
+  const b = panelBoardData().bb;
+  return 'b:' + (b[2] - b[0]).toFixed(2) + 'x' + (b[3] - b[1]).toFixed(2) + ':' + M.items.length + ':' + Object.keys(M.layers).length;
+}
+let panelSettingsKey = null;
 function loadPanelSettings() {
-  const st = panelStore();
-  return Panel.normalize((st.designs && st.designs[panelDesignKey()]) || st.last || null);
+  const st = panelStore(), key = panelDesignKey(), own = st.designs && st.designs[key];
+  panelSettingsKey = key;
+  return own ? Panel.normalize(own) : Panel.carry(st.last || null);
 }
 function savePanelSettings() {
   try {
@@ -4320,6 +4359,7 @@ async function setPanel(on) {
     if (curTab === 'panel') selectTab(tabBeforePanel);
     $('dlgPanel').hidden = true;
     panelP = panelInsts = null; panelFlatCache = null;
+    { const M = variants.primary.model; if (M && M._glPanel) { glFreeGeo(M._glPanel); M._glPanel = null; } }
     scoreDrag = scoreHover = panelSpot = markDrag = markHover = null; cv.style.cursor = ''; cv.title = '';
     fit();
   }
@@ -4489,7 +4529,7 @@ function syncPanelUI() {
       : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file'}, fiducials, tooling holes and texts.` + conv) || (st.out === 'odb'
       ? `The ODB++ job with a panel step that repeats the board step, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`
       : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.` +
-      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline (shown in the preview) ${off === 1 ? 'is' : 'are'} left out.` : ''))) : st.why;
+      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline ${off === 1 ? 'is' : 'are'} left out of the preview and the export.` : ''))) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }

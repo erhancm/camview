@@ -102,7 +102,8 @@
     return { loops, holes, fids, texts, grooves };
   }
 
-  // opts: { k: mm per model unit, sides: { top: { copper, mask: [] }, bottom: … }
+  // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),
+  //   instanced (only the drill layer is copied: a viewer draws the board per copy, see board3d.js eachModel), sides: { top: { copper, mask: [] }, bottom: … }
   //   (Board3DData.sideLayers), silk: { top, bottom } (layer numbers or null),
   //   board, sourceName }
   function flatten(M, P, opts) {
@@ -110,7 +111,7 @@
     const insts = P.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
     // objects wholly outside the board's box are left out of every copy, as in the exports
     const sb = P.srcBB.map(u), eps = Math.max(1e-9, Math.hypot(sb[2] - sb[0], sb[3] - sb[1]) * 1e-6);
-    const off = b => !!b && (b[2] < sb[0] - eps || b[0] > sb[2] + eps || b[3] < sb[1] - eps || b[1] > sb[3] + eps);
+    const off = b => !opts.keepOffBoard && !!b && (b[2] < sb[0] - eps || b[0] > sb[2] + eps || b[3] < sb[1] - eps || b[1] > sb[3] + eps);
     const byLayer0 = M.byLayer || M.items.reduce((o, it) => ((o[it.L] || (o[it.L] = [])).push(it), o), {});
     const maps = insts.map(() => new Map());
     const items = [], byLayer = {};
@@ -118,6 +119,8 @@
     const add = it => { items.push(it); (byLayer[it.L] || (byLayer[it.L] = [])).push(it); };
     for (const [L, list] of Object.entries(byLayer0)) {
       if (L === 'BOARD') continue;
+      // instanced: the 3D view draws the board once per copy itself; only the drill holes are real geometry
+      if (opts.instanced && L !== 'DRILL') continue;
       // copy by copy, each in the source's order: a clear object erases only within its copy
       insts.forEach((m, i) => {
         for (const it of list) {
@@ -129,7 +132,7 @@
       });
     }
     let odb = null;
-    if (M.odb && M.odb.layers) {
+    if (M.odb && M.odb.layers && !opts.instanced) {
       odb = Object.assign({}, M.odb, { layers: {} });
       for (const [L, ol] of Object.entries(M.odb.layers)) {
         if (!ol || !ol.ops) { odb.layers[L] = ol; continue; }
@@ -146,7 +149,7 @@
       }
     }
     const parts = {};
-    for (const p of Object.values(M.parts || {})) {
+    for (const p of opts.instanced ? [] : Object.values(M.parts || {})) {
       insts.forEach((m, i) => {
         const ref = partName(p.ref, i);
         const [x, y] = Number.isFinite(p.x) && Number.isFinite(p.y) ? ap(m, p.x, p.y) : [p.x, p.y];
@@ -175,7 +178,7 @@
     const bb = [0, 0, u(P.w), u(P.h)];
     const flat = Object.assign({}, M, {
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
-      panel: { copies: insts.length, insts, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), angle: v ? v.angle : 90, web: v ? v.web : 0 },
+      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), angle: v ? v.angle : 90, web: v ? v.web : 0 },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;
