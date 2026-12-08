@@ -333,3 +333,45 @@ test('tar: long names travel as GNU long-name entries', () => {
   assert.equal(new TextDecoder().decode(back.get(name)), 'hello');
   assert.deepEqual([...back.get('short')], [1, 2, 3]);
 });
+
+test('V-cut router slots: their own Gerber file and ODB++ ROUT layer', () => {
+  // the KIT board: 30 × 20 with its top-right corner cut 3 mm
+  const ring = [0, 0, 30, 0, 30, 17, 27, 20, 0, 20]; ring.closed = true;
+  const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, frame: 'tb' }, { copper: [], outline: [ring] });
+  const on = P.routes.slots.filter(q => !q.off);
+  assert.ok(on.length >= 1, 'the cut corners on the top rail are routed');
+  const x = PE.exportGerber(entries, P, { name: 'b', source: 'b' });
+  const byName = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  const mill = byName['b-Mill.gbr'];
+  assert.ok(mill, 'mill file written');
+  assert.match(mill, /%TF.FileFunction,NonPlated,1,2,NPTH,Rout\*%/);
+  assert.match(mill, new RegExp('%ADD10C,' + P.routes.params.bit.toFixed(6).replace('.', '\\.') + '\\*%'));
+  const items = G.parseGerber(mill, 'm').items;
+  assert.equal(items.length, on.reduce((a, q) => a + q.pts.length / 2 - 1, 0), 'one stroke per slot segment');
+  // drawn at the bit's width along the cutter's centre line
+  assert.ok(items.every(it => Math.abs(it.w - P.routes.params.bit) < 1e-9));
+  const job = JSON.parse(byName['b-panel.gbrjob']);
+  assert.ok(job.FilesAttributes.some(f => f.Path === 'b-Mill.gbr' && f.FileFunction === 'NonPlated,1,2,NPTH,Rout'));
+  assert.match(byName['README.txt'], /Router slots are in b-Mill\.gbr/);
+  assert.match(byName['b-panel-drawing.svg'], /Router slots, bit/);
+  // a slot removed by hand is not written; none left, no file
+  const s = on.reduce((acc, q) => Panel.editRoute(acc, q.id, 'off'), P.settings);
+  const Q = Panel.layout([0, 0, 30, 20], s, { copper: [], outline: [ring] });
+  assert.ok(!PE.exportGerber(entries, Q, { name: 'b', source: 'b' }).files.some(f => /Mill\.gbr$/.test(f.name)));
+});
+
+test('ODB++ export: router slots on a new ROUT layer', () => {
+  const ring = [0, 0, 40, 0, 40, 30, 25, 30, 25, 26, 15, 26, 15, 30, 0, 30]; ring.closed = true; // a notch in the top edge
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb', rail: { t: 8, b: 8 } }, { copper: [], outline: [ring] });
+  assert.equal(P.routes.slots.length, 2);
+  const x = PE.exportOdb(odbJob(), P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const ml = PE.odbMatrix(f.get('demo-panel/matrix/matrix')).layers.find(l => l.NAME === 'MILL');
+  assert.ok(ml && ml.TYPE === 'ROUT');
+  const feats = f.get('demo-panel/steps/panel/layers/mill/features');
+  const lines = feats.split('\n').filter(l => /^L /.test(l));
+  assert.equal(lines.length, P.routes.slots.reduce((a, q) => a + q.pts.length / 2 - 1, 0));
+  assert.match(feats, new RegExp('\\$0 r' + P.routes.params.bit * 1000 + '\\b'));
+  assert.ok(f.has('demo-panel/steps/pcb/layers/mill/features'), 'blank layer in the board step');
+  assert.match(f.get('demo-panel/user/README.txt'), /Router slots are on the ROUT layer MILL/);
+});

@@ -50,6 +50,10 @@
       mill: { tabW: null, tabs: null, d: null, spacing: null, n: null, inset: null },
       // hand edits of tabs by id (R0_1_0 …): 'off' or a shift along the edge in mm
       tedit: {},
+      // V-cut router slots: bit diameter (null = the profile's routing width);
+      // hand edits of the automatic slots by id (s<row>_<col>_<n>): 'off';
+      // the operator's own straight slots { x0, y0, x1, y1 } (cutter centre line, panel mm)
+      rout: { bit: null }, redit: {}, routAdd: [],
       // output format: 'gerber' | 'odb'; null = the source's own (Gerber for PADS)
       out: null,
     };
@@ -108,6 +112,13 @@
     const te = (s && s.tedit && typeof s.tedit === 'object') ? s.tedit : {};
     o.tedit = {};
     for (const [k, v] of Object.entries(te)) if (/^[RTLB]\d+_\d+_\d+$/.test(k) && (v === 'off' || (v !== null && v !== '' && Number.isFinite(+v)))) o.tedit[k] = v === 'off' ? 'off' : +v;
+    o.rout = { bit: num(((s && s.rout) || {}).bit) };
+    if (o.rout.bit !== null && o.rout.bit < 0.1) o.rout.bit = null;
+    const re = (s && s.redit && typeof s.redit === 'object') ? s.redit : {};
+    o.redit = {};
+    for (const [k, v] of Object.entries(re)) if (/^s\d+_\d+_\d+$/.test(k) && v === 'off') o.redit[k] = 'off';
+    const fin = v => Number.isFinite(+v) && v !== null && v !== '';
+    o.routAdd = Array.isArray(s && s.routAdd) ? s.routAdd.filter(q => q && fin(q.x0) && fin(q.y0) && fin(q.x1) && fin(q.y1)).slice(0, 50).map(q => ({ x0: +q.x0, y0: +q.y0, x1: +q.x1, y1: +q.y1 })) : [];
     const ve = (s && s.vedit && typeof s.vedit === 'object') ? s.vedit : {};
     o.vedit = {};
     for (const [k, v] of Object.entries(ve)) if (/^(l|r|b|t|c\d+[ab]?|r\d+[ab]?)$/.test(k) && (v === 'off' || (Number.isFinite(+v) && v !== null && v !== ''))) o.vedit[k] = v === 'off' ? 'off' : +v;
@@ -123,7 +134,7 @@
     return normalize({
       profile: o.profile, method: o.method, frame: o.frame, rail: o.rail,
       vcut: Object.assign({}, o.vcut, { thickness: null }),
-      fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill,
+      fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill, rout: o.rout,
       texts: o.texts, out: o.out,
       rows: d.rows, cols: d.cols, rot: d.rot, pattern: d.pattern, rowRot: d.rowRot, colRot: d.colRot, cellRot: d.cellRot, gapX: d.gapX, gapY: d.gapY,
     });
@@ -224,9 +235,11 @@
     P.vscores = vscores(P);
     P.marks = marks(P, (board && board.fiducial) || null);
     P.mill = s.method === 'milling' && !(opts && opts.lite) ? millTabs(P, board || null) : null;
+    P.routes = s.method === 'vcut' && !(opts && opts.lite) ? vcutRoutes(P, board || null) : null;
     P.findings = check(P);
     P.findings.push(...marksDrc(P));
     if (P.mill) P.findings.push(...P.mill.findings);
+    if (P.routes) P.findings.push(...P.routes.findings);
     if (s.method === 'vcut') {
       // two scores on one line would report the same thing twice
       const seen = new Set(P.findings.map(f => f.text));
@@ -348,14 +361,20 @@
     }
     // copies smaller than their cell (turned a quarter against their column or
     // row): a score on the cell's edge leaves a strip of panel on the board
+    const R = P.routes;
     P.boards.forEach((b, i) => {
-      const sideName = ['left', 'bottom', 'right', 'top'], short = [];
+      const sideName = ['left', 'bottom', 'right', 'top'], short = [], routed = [];
       for (let k = 0; k < 4; k++) {
         if (Math.abs(b.bb[k] - b.cell[k]) < 0.01) continue;
         const ax = k % 2 ? 'y' : 'x', c = b.bb[k];
         // a hand-moved score on the copy's edge separates it there
-        if (!live.some(v => v.axis === ax && Math.abs(v.at - c) < 0.05)) short.push(sideName[k]);
+        if (live.some(v => v.axis === ax && Math.abs(v.at - c) < 0.05)) continue;
+        // so does a router slot along the whole side
+        const lo = ax === 'x' ? 0 : 1;
+        if (R && !R.gaps.some(g => g.copy === i && g.bb[lo] <= c + 0.5 && g.bb[lo + 2] >= c - 0.5) && !R.slots.some(q => q.auto && q.off && q.copy === i)) routed.push(sideName[k]);
+        else short.push(sideName[k]);
       }
+      if (routed.length) out.push({ level: 'info', text: `Copy ${i + 1} (column ${b.col + 1}, row ${b.row + 1}) is set back from the scores on its ${routed.join(', ')} side${routed.length === 1 ? '' : 's'}: the router cuts it free there.`, bb: b.bb.slice() });
       if (short.length) out.push({ level: 'error', text: `Copy ${i + 1} (column ${b.col + 1}, row ${b.row + 1}, turned ${b.rot}°) does not reach the scores on its ${short.join(', ')} side${short.length === 1 ? '' : 's'}: V-cut would leave panel material on it. Turn the copies of its row and column alike, or use milling.`, bb: b.bb.slice() });
     });
     // a score through the middle of a copy cuts the board in two
@@ -409,7 +428,10 @@
       else if (rec && worst.d < rec - 1e-6) out.push({ level: 'warn', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}: allowed, ${name} recommends ${fmt(rec)} mm.`, bb: worst.box });
     }
 
-    // the board's edges along a score must be straight from end to end
+    // the board's edges along a score must be straight from end to end; with
+    // router slots computed, the stretches off the scores are routed and the
+    // router checks name what it cannot reach
+    if (P.routes) return out;
     const O = board.outline && board.outline.length ? outlineSides(board.outline) : null;
     if (!O) { out.push({ level: 'info', text: 'The design has no board outline: whether its edges are straight along the scores is not checked.' }); return out; }
     const bad = new Map(); // board side -> { score, copy }
@@ -440,6 +462,330 @@
       }
     }
     return out;
+  }
+
+  // ---- V-cut panels: router slots ----
+  // A V-score cuts only straight through, edge to edge. Wherever a copy's edge
+  // leaves the live score lines and the panel edge (notches, rounded or
+  // chamfered corners, cut-outs, a side set back from its score) a router has
+  // to cut it free. The automatic slots follow those stretches at the bit's
+  // radius: each slot is the cutter's centre line, so drawn at the bit's width
+  // it is the material removed. They stop where the bit would touch another
+  // copy (or cut back into the board, in an inside corner). The operator can
+  // remove automatic slots and add straight ones.
+
+  // Router bit in effect: the settings, else the profile's routing width.
+  function routParams(P) {
+    const s = P.settings, r = P.rules;
+    return { bit: s.rout.bit ?? r.millGap, profileBit: r.millGap, min: r.millGapMin || 0, custom: s.rout.bit != null };
+  }
+  // The board's edge loops as point lists, each knowing which side is off the
+  // board: right = the right-hand normal of its walking direction points away
+  // from the board (an outer loop counter-clockwise, a cut-out clockwise).
+  function routLoops(G) {
+    if (G._routLoops) return G._routLoops;
+    const polys = G.loops.map(l => {
+      const p = PM.sample(l, Math.PI / 36), n = p.length;
+      if (n > 4 && Math.hypot(p[0] - p[n - 2], p[1] - p[n - 1]) < 1e-9) p.length = n - 2;
+      return p;
+    });
+    const inPoly = (pl, x, y) => {
+      let c = false;
+      for (let i = 0, n = pl.length / 2, j = n - 1; i < n; j = i++) {
+        const xi = pl[2 * i], yi = pl[2 * i + 1], xj = pl[2 * j], yj = pl[2 * j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    const out = polys.map((pl, i) => {
+      let depth = 0;
+      for (let j = 0; j < polys.length; j++) if (j !== i && inPoly(polys[j], pl[0], pl[1])) depth++;
+      let b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < pl.length; k += 2) b = [Math.min(b[0], pl[k]), Math.min(b[1], pl[k + 1]), Math.max(b[2], pl[k]), Math.max(b[3], pl[k + 1])];
+      return { pts: pl, hole: depth % 2 === 1, bb: b, right: (PM.area(G.loops[i]) > 0) !== (depth % 2 === 1) };
+    });
+    Object.defineProperty(G, '_routLoops', { value: out, enumerable: false, configurable: true });
+    return out;
+  }
+  function primDist(p, x, y) {
+    if (p.k === 'arc') {
+      const r = Math.hypot(p.x0 - p.cx, p.y0 - p.cy);
+      if (PM.arcParam(p, x, y) <= Math.abs(PM.sweepOf(p)) + 1e-12) return Math.abs(Math.hypot(x - p.cx, y - p.cy) - r);
+      return Math.min(Math.hypot(x - p.x0, y - p.y0), Math.hypot(x - p.x, y - p.y));
+    }
+    const dx = p.x - p.x0, dy = p.y - p.y0, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - p.x0) * dx + (y - p.y0) * dy) / L)) : 0;
+    return Math.hypot(x - p.x0 - t * dx, y - p.y0 - t * dy);
+  }
+  // Distance from a panel point to one copy's edge, looked at up to `reach`
+  // (Infinity beyond it); 0 inside the board. inv: the copy's panel -> board map.
+  function copyDist(G, inv, x, y, reach) {
+    const [u, v] = apply(inv, x, y), b = G.ix.bb;
+    if (u < b[0] - reach || u > b[2] + reach || v < b[1] - reach || v > b[3] + reach) return Infinity;
+    if (u > b[0] && u < b[2] && v > b[1] && v < b[3] && PM.inside(G.ix, u, v)) return 0;
+    let d = Infinity;
+    for (const i of G.ix.query([u - reach, v - reach, u + reach, v + reach])) d = Math.min(d, primDist(G.ix.prims[i], u, v));
+    return d;
+  }
+  const polyLen = pts => { let l = 0; for (let i = 2; i < pts.length; i += 2) l += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]); return l; };
+  // Douglas-Peucker on a flat point list.
+  function simplify(pts, tol) {
+    const n = pts.length / 2;
+    if (n < 3) return pts.slice();
+    const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const ax = pts[2 * a], ay = pts[2 * a + 1], bx = pts[2 * b], by = pts[2 * b + 1], L = Math.hypot(bx - ax, by - ay);
+      let worst = -1, wd = tol;
+      for (let i = a + 1; i < b; i++) {
+        const x = pts[2 * i], y = pts[2 * i + 1];
+        const d = L < 1e-12 ? Math.hypot(x - ax, y - ay) : Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / L;
+        if (d > wd) { wd = d; worst = i; }
+      }
+      if (worst >= 0) { keep[worst] = 1; stack.push([a, worst], [worst, b]); }
+    }
+    const out = [];
+    for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[2 * i], pts[2 * i + 1]);
+    return out;
+  }
+
+  // The automatic slots of every copy: { slots: [{ id, copy, pts }], gaps:
+  // [{ copy, len, bb }] (stretches of edge off the scores the bit cannot reach) }.
+  function autoRoutes(P, G, live, rad, drills) {
+    // cut-outs: a round one a drill already makes is the drill file's; one the bit does not fit in is left to the fab
+    const skipped = { drilled: 0, small: 0 };
+    const L = routLoops(G).filter(lp => {
+      if (!lp.hole) return true;
+      const w = lp.bb[2] - lp.bb[0], h = lp.bb[3] - lp.bb[1], cx = (lp.bb[0] + lp.bb[2]) / 2, cy = (lp.bb[1] + lp.bb[3]) / 2;
+      if (Math.abs(w - h) < 0.05 && (drills || []).some(d => Math.hypot(d.x - cx, d.y - cy) < 0.1 && Math.abs(d.d - w) < 0.15)) { skipped.drilled++; return false; }
+      if (Math.min(w, h) < 2 * rad + 0.01) { skipped.small++; return false; }
+      return true;
+    }), invs = P.boards.map(b => invert(b.m)), tol = 0.02, STEP = 0.2;
+    const onCut = (ax, ay, bx, by) => {
+      if (Math.abs(ax - bx) < tol) { const x = (ax + bx) / 2; return Math.abs(x) < tol || Math.abs(x - P.w) < tol || live.some(v => v.axis === 'x' && Math.abs(v.at - x) < tol); }
+      if (Math.abs(ay - by) < tol) { const y = (ay + by) / 2; return Math.abs(y) < tol || Math.abs(y - P.h) < tol || live.some(v => v.axis === 'y' && Math.abs(v.at - y) < tol); }
+      return false;
+    };
+    const slots = [], gaps = [];
+    P.boards.forEach((B, ci) => {
+      // the copies the bit could touch while it runs round this one
+      const reach = 2 * rad + 0.5, bb = B.bb;
+      const near = P.boards.map((C, j) => j).filter(j => { const c = P.boards[j].bb; return c[2] >= bb[0] - reach && c[0] <= bb[2] + reach && c[3] >= bb[1] - reach && c[1] <= bb[3] + reach; });
+      const ok = (x, y) => {
+        if (x < -rad || y < -rad || x > P.w + rad || y > P.h + rad) return false;
+        for (const j of near) {
+          const d = copyDist(G, invs[j], x, y, rad + 0.05);
+          if (j === ci ? d < rad - 0.002 : d < rad + 0.01) return false;
+        }
+        return true;
+      };
+      const runs = [];
+      for (const lp of L) {
+        const src = lp.pts, n = src.length / 2, pts = new Array(src.length);
+        for (let i = 0; i < n; i++) { const [x, y] = apply(B.m, src[2 * i], src[2 * i + 1]); pts[2 * i] = x; pts[2 * i + 1] = y; }
+        const cut = [];
+        for (let i = 0; i < n; i++) { const j = (i + 1) % n; cut.push(onCut(pts[2 * i], pts[2 * i + 1], pts[2 * j], pts[2 * j + 1])); }
+        const P2 = i => [pts[2 * (i % n)], pts[2 * (i % n) + 1]];
+        if (!cut.some(c => c)) { runs.push({ pts, closed: true, right: lp.right }); continue; }
+        if (cut.every(c => c)) continue;
+        const s0 = cut.indexOf(true);
+        let cur = null;
+        for (let k = 1; k <= n; k++) {
+          const i = (s0 + k) % n;
+          if (cut[i]) { if (cur) { runs.push(cur); cur = null; } continue; }
+          if (!cur) cur = { pts: [...P2(i)], closed: false, right: lp.right };
+          cur.pts.push(...P2(i + 1));
+        }
+        if (cur) runs.push(cur);
+      }
+      let k = 0;
+      for (const run of runs) {
+        const path = offsetPath(run.pts, run.closed, run.right, rad);
+        // sample densely, keep the points where the bit fits, cut at the edges of the kept stretches
+        const dense = [];
+        for (let i = 0; i + 1 < path.length / 2; i++) {
+          const ax = path[2 * i], ay = path[2 * i + 1], bx = path[2 * i + 2], by = path[2 * i + 3];
+          const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / STEP));
+          for (let q = 0; q < m; q++) dense.push([ax + (bx - ax) * q / m, ay + (by - ay) * q / m]);
+        }
+        if (path.length) dense.push([path[path.length - 2], path[path.length - 1]]);
+        const good = dense.map(p => ok(p[0], p[1]));
+        const edge = (a, b) => { // last good point between a (good) and b (bad)
+          let lo = a, hi = b;
+          for (let it = 0; it < 14; it++) { const m = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2]; if (ok(m[0], m[1])) lo = m; else hi = m; }
+          return lo;
+        };
+        const pieces = [];
+        let cur = null;
+        for (let i = 0; i < dense.length; i++) {
+          if (good[i]) {
+            if (!cur) { cur = []; if (i > 0) cur.push(...edge(dense[i], dense[i - 1])); }
+            cur.push(dense[i][0], dense[i][1]);
+          } else if (cur) { cur.push(...edge(dense[i - 1], dense[i])); pieces.push(cur); cur = null; }
+        }
+        if (cur) pieces.push(cur);
+        // a closed run kept across its start is one piece
+        if (run.closed && pieces.length > 1 && good[0] && good[good.length - 1]) { const last = pieces.pop(); pieces[0] = last.concat(pieces[0].slice(2)); }
+        // pieces split by a hair (an inside corner the bit just fits) join up
+        const joined = [];
+        for (const pc of pieces) {
+          const prev = joined[joined.length - 1];
+          if (prev && Math.hypot(pc[0] - prev[prev.length - 2], pc[1] - prev[prev.length - 1]) < 0.05) prev.push(...pc.slice(2));
+          else joined.push(pc);
+        }
+        // the run's edge, sampled: what each slot reaches decides whether it is worth cutting
+        const ep = run.closed ? run.pts.concat(run.pts.slice(0, 2)) : run.pts, samples = [];
+        for (let i = 0; i + 1 < ep.length / 2; i++) {
+          const ax = ep[2 * i], ay = ep[2 * i + 1], bx = ep[2 * i + 2], by = ep[2 * i + 3], sl = Math.hypot(bx - ax, by - ay);
+          const m = Math.max(1, Math.ceil(sl / 0.25));
+          for (let q = 0; q < m; q++) samples.push([ax + (bx - ax) * (q + 0.5) / m, ay + (by - ay) * (q + 0.5) / m, sl / m]);
+        }
+        const near = (pc, x, y, d) => { for (let i = 0; i < pc.length; i += 2) if (Math.abs(pc[i] - x) <= d && Math.abs(pc[i + 1] - y) <= d && Math.hypot(pc[i] - x, pc[i + 1] - y) <= d) return true; return false; };
+        // a slot that cuts less than 1 mm of the edge frees nothing (a sliver beside a corner)
+        const kept = joined.filter(pc => polyLen(pc) >= 0.3 && samples.reduce((a, q) => a + (near(pc, q[0], q[1], rad + 0.05) ? q[2] : 0), 0) >= 1);
+        for (const pc of kept) slots.push({ id: 's' + B.row + '_' + B.col + '_' + (k++), copy: ci, pts: simplify(pc, 0.002) });
+        // the stretches of this run's edge no kept slot reaches; the fillet a
+        // round bit leaves in an inside corner (up to √2 × its radius off the
+        // cut at a right angle) is not one
+        const reachD = rad * Math.SQRT2 + 0.05;
+        let gap = null;
+        const flush = () => { if (gap && gap.len >= 0.25) gaps.push(gap); gap = null; };
+        {
+          for (const [x, y, sl] of samples) {
+            if (kept.some(pc => near(pc, x, y, reachD))) { flush(); continue; }
+            if (!gap) gap = { copy: ci, len: 0, bb: [x, y, x, y] };
+            gap.len += sl; gap.bb = [Math.min(gap.bb[0], x), Math.min(gap.bb[1], y), Math.max(gap.bb[2], x), Math.max(gap.bb[3], y)];
+          }
+        }
+        flush();
+      }
+    });
+    return { slots, gaps, skipped };
+  }
+  // The cutter-centre path along an edge polyline, `rad` off it on its
+  // outward side (right: the right-hand normal): round outside corners, a
+  // mitre in inside corners (exact for a sampled concave curve). Where an
+  // inside corner is too tight for the bit the mitre falls outside the two
+  // segments; the path is left crossed there and the clearance check trims it.
+  function offsetPath(pts, closed, right, rad) {
+    const n = pts.length / 2, segs = closed ? n : n - 1;
+    const S = [];
+    for (let k = 0; k < segs; k++) {
+      const a = k % n, b = (k + 1) % n, dx = pts[2 * b] - pts[2 * a], dy = pts[2 * b + 1] - pts[2 * a + 1], l = Math.hypot(dx, dy) || 1;
+      const N = right ? [dy / l, -dx / l] : [-dy / l, dx / l];
+      S.push({ N, v: [pts[2 * a], pts[2 * a + 1]], s: [pts[2 * a] + rad * N[0], pts[2 * a + 1] + rad * N[1]], e: [pts[2 * b] + rad * N[0], pts[2 * b + 1] + rad * N[1]] });
+    }
+    // how segment p joins segment q at their shared vertex: arc points, a mitre point, or nothing (crossed)
+    const join = (p, q) => {
+      const ang = Math.atan2(p.N[0] * q.N[1] - p.N[1] * q.N[0], p.N[0] * q.N[0] + p.N[1] * q.N[1]);
+      if (Math.abs(ang) < 1e-9) return { k: 'flat' };
+      if (right ? ang > 0 : ang < 0) {
+        const a0 = Math.atan2(p.N[1], p.N[0]), m = Math.max(1, Math.ceil(Math.abs(ang) / (Math.PI / 36))), arc = [];
+        for (let i = 1; i < m; i++) arc.push(q.v[0] + rad * Math.cos(a0 + ang * i / m), q.v[1] + rad * Math.sin(a0 + ang * i / m));
+        return { k: 'arc', arc };
+      }
+      // inside: where the two offset lines cross, if on both
+      const d1 = [p.e[0] - p.s[0], p.e[1] - p.s[1]], d2 = [q.e[0] - q.s[0], q.e[1] - q.s[1]], den = d1[0] * d2[1] - d1[1] * d2[0];
+      if (Math.abs(den) < 1e-15) return { k: 'cross' };
+      const wx = q.s[0] - p.s[0], wy = q.s[1] - p.s[1], t = (wx * d2[1] - wy * d2[0]) / den, u = (wx * d1[1] - wy * d1[0]) / den;
+      if (t < 0 || t > 1 || u < 0 || u > 1) return { k: 'cross' };
+      return { k: 'mitre', x: [p.s[0] + t * d1[0], p.s[1] + t * d1[1]] };
+    };
+    const J = S.map((q, k) => (k > 0 ? join(S[k - 1], q) : closed ? join(S[segs - 1], q) : null));
+    const out = [];
+    for (let k = 0; k < segs; k++) {
+      const q = S[k], j = J[k], jn = k + 1 < segs ? J[k + 1] : closed ? J[0] : null;
+      const start = j && j.k === 'mitre' ? j.x : q.s, end = jn && jn.k === 'mitre' ? jn.x : q.e;
+      if (j && j.k === 'arc') out.push(...(k === 0 ? S[segs - 1].e : []), ...j.arc);
+      out.push(start[0], start[1], end[0], end[1]);
+    }
+    if (closed && out.length) out.push(out[0], out[1]);
+    return out;
+  }
+
+  // The panel's router slots: the automatic ones (cached per outline and
+  // layout, so editing marks does not recompute them) with their edits, and
+  // the operator's. { params, slots: [{ id, auto, off, pts }], gaps, findings }
+  function vcutRoutes(P, board) {
+    const s = P.settings, RP = routParams(P), rad = RP.bit / 2, G = boardGeom(P, board);
+    const live = P.vscores.filter(v => !v.off);
+    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at)]);
+    let A = G._routCache && G._routCache.key === key ? G._routCache.A : null;
+    if (!A) {
+      A = autoRoutes(P, G, live, rad, board && board.drills);
+      Object.defineProperty(G, '_routCache', { value: { key, A }, enumerable: false, configurable: true, writable: true });
+    }
+    const slots = A.slots.map(q => ({ id: q.id, copy: q.copy, auto: true, off: s.redit[q.id] === 'off', pts: q.pts }));
+    s.routAdd.forEach((q, i) => slots.push({ id: 'h' + i, auto: false, off: false, pts: [q.x0, q.y0, q.x1, q.y1] }));
+    const R = { params: RP, slots, gaps: A.gaps, skipped: A.skipped, findings: [] };
+    R.findings = routDrc(P, R, G);
+    return R;
+  }
+  // Router checks: the bit against the profile, stretches it cannot reach,
+  // hand slots that cut a board, slots through panel marks.
+  function routDrc(P, R, G) {
+    const out = [], RP = R.params, rad = RP.bit / 2, name = PP.byId(P.settings.profile).name;
+    const on = R.slots.filter(q => !q.off);
+    if (on.length && RP.bit < RP.min - EPS) out.push({ level: 'warn', text: `Router bit ${fmt(RP.bit)} mm is below ${name}'s smallest ${fmt(RP.min)} mm.` });
+    const small = R.gaps.filter(g => g.len <= 3), long = R.gaps.filter(g => g.len > 3);
+    const pad = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+    if (small.length) out.push({ level: 'info', text: `${small.length} short stretch${small.length === 1 ? '' : 'es'} of board edge off the score lines (rounded or chamfered corners, narrow notches) ${small.length === 1 ? 'is' : 'are'} too tight for the ${fmt(RP.bit)} mm router bit: there the V-score leaves the panel material square.`, bb: pad(small[0].bb, 1) });
+    for (const g of long.slice(0, 6)) {
+      const b = P.boards[g.copy];
+      out.push({ level: 'warn', text: `${fmt(g.len)} mm of the edge of copy ${g.copy + 1} (column ${b.col + 1}, row ${b.row + 1}) near (${fmt((g.bb[0] + g.bb[2]) / 2)}, ${fmt((g.bb[1] + g.bb[3]) / 2)}) is off the score lines, and the ${fmt(RP.bit)} mm bit cannot reach it (too narrow, or it would cut another copy): it stays joined to the panel.`, bb: pad(g.bb, 1) });
+    }
+    const sk = R.skipped || {};
+    if (sk.drilled) out.push({ level: 'info', text: `${sk.drilled} round cut-out${sk.drilled === 1 ? '' : 's'} in the board outline ${sk.drilled === 1 ? 'is a hole' : 'are holes'} the drill file already makes: not routed.` });
+    if (sk.small) out.push({ level: 'info', text: `${sk.small} cut-out${sk.small === 1 ? '' : 's'} in the board ${sk.small === 1 ? 'is' : 'are'} narrower than the ${fmt(RP.bit)} mm router bit: not routed; check that the fab can make ${sk.small === 1 ? 'it' : 'them'}.` });
+    const offN = R.slots.filter(q => q.auto && q.off).length;
+    if (offN) out.push({ level: 'warn', text: `${offN} automatic router slot${offN === 1 ? '' : 's'} removed by hand: ${offN === 1 ? 'its' : 'their'} board edge stays joined to the panel.` });
+    if (long.length > 6) out.push({ level: 'warn', text: `…and ${long.length - 6} more stretch${long.length - 6 === 1 ? '' : 'es'} of board edge the router cannot reach.` });
+    const invs = P.boards.map(b => invert(b.m));
+    const where = q => `(${fmt(q.pts[0])}, ${fmt(q.pts[1])})–(${fmt(q.pts[q.pts.length - 2])}, ${fmt(q.pts[q.pts.length - 1])})`;
+    const sbb = q => { let b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < q.pts.length; i += 2) b = [Math.min(b[0], q.pts[i]), Math.min(b[1], q.pts[i + 1]), Math.max(b[2], q.pts[i]), Math.max(b[3], q.pts[i + 1])]; return pad(b, rad); };
+    // distance from a point to a slot's centre line
+    const dist = (q, x, y) => { let d = Infinity; for (let i = 2; i < q.pts.length; i += 2) d = Math.min(d, primDist({ k: 'ln', x0: q.pts[i - 2], y0: q.pts[i - 1], x: q.pts[i], y: q.pts[i + 1] }, x, y)); return q.pts.length === 2 ? Math.hypot(q.pts[0] - x, q.pts[1] - y) : d; };
+    for (const q of on.filter(q => !q.auto)) {
+      const len = polyLen(q.pts), m = Math.max(1, Math.ceil(len / 0.2)), hit = new Set();
+      for (let i = 0; i <= m; i++) {
+        const x = q.pts[0] + (q.pts[2] - q.pts[0]) * i / m, y = q.pts[1] + (q.pts[3] - q.pts[1]) * i / m;
+        P.boards.forEach((b, j) => { if (!hit.has(j) && x >= b.bb[0] - rad - 1 && x <= b.bb[2] + rad + 1 && y >= b.bb[1] - rad - 1 && y <= b.bb[3] + rad + 1 && copyDist(G, invs[j], x, y, rad) < rad - 0.01) hit.add(j); });
+      }
+      for (const j of hit) out.push({ level: 'error', text: `The slot ${where(q)} cuts into copy ${j + 1} (column ${P.boards[j].col + 1}, row ${P.boards[j].row + 1}).`, bb: sbb(q) });
+      const B = sbb(q);
+      if (B[2] < 0 || B[0] > P.w || B[3] < 0 || B[1] > P.h) out.push({ level: 'warn', text: `The slot ${where(q)} lies outside the panel.`, bb: B });
+    }
+    const K = P.marks, M = K.params;
+    for (const q of on) {
+      for (const t of K.tools) if (dist(q, t.x, t.y) < rad + M.tool.d / 2 + 0.5 - 1e-6) out.push({ level: 'warn', text: `A router slot passes ${fmt(Math.max(0, dist(q, t.x, t.y) - rad - M.tool.d / 2))} mm from the tooling hole at (${fmt(t.x)}, ${fmt(t.y)}).`, bb: sbb(q) });
+      const seen = new Set();
+      for (const f of K.fids) { if (seen.has(f.id)) continue; seen.add(f.id); if (dist(q, f.x, f.y) < rad + M.fid.clear / 2 - 1e-6) out.push({ level: 'warn', text: `A router slot runs through the clear area of the fiducial at (${fmt(f.x)}, ${fmt(f.y)}).`, bb: sbb(q) }); }
+    }
+    return out;
+  }
+  // Edit a slot: 'toggle' / 'off' / 'reset' an automatic one; a hand slot
+  // ('h<i>') is removed by 'off' and moved by { x0, y0, x1, y1 }.
+  function editRoute(settings, id, change) {
+    const s = normalize(settings);
+    if (/^h\d+$/.test(id)) {
+      const i = +id.slice(1), list = s.routAdd.slice();
+      if (i >= list.length) return s;
+      if (change === 'off') list.splice(i, 1);
+      else if (change && ['x0', 'y0', 'x1', 'y1'].every(k => Number.isFinite(+change[k]))) { const q = v => Math.round(+v * 1000) / 1000; list[i] = { x0: q(change.x0), y0: q(change.y0), x1: q(change.x1), y1: q(change.y1) }; }
+      return normalize(Object.assign({}, s, { routAdd: list }));
+    }
+    const re = Object.assign({}, s.redit);
+    if (change === 'toggle') { if (re[id] === 'off') delete re[id]; else re[id] = 'off'; }
+    else if (change === 'off') re[id] = 'off';
+    else if (change === 'reset') delete re[id];
+    return normalize(Object.assign({}, s, { redit: re }));
+  }
+  // Add a straight slot (cutter centre line, panel mm).
+  function addRoute(settings, seg) {
+    const s = normalize(settings), q = v => Math.round(+v * 1000) / 1000;
+    if (!seg || !['x0', 'y0', 'x1', 'y1'].every(k => Number.isFinite(+seg[k]))) return s;
+    return normalize(Object.assign({}, s, { routAdd: s.routAdd.concat([{ x0: q(seg.x0), y0: q(seg.y0), x1: q(seg.x1), y1: q(seg.y1) }]) }));
   }
 
   // ---- Milling: tabs, mouse bites, the routed contour ----
@@ -1006,5 +1352,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { routParams, vcutRoutes, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

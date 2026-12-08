@@ -473,6 +473,23 @@
     for (const s of P.vscores) if (!s.off) lines.push(s.axis === 'x' ? seg(s.at, s.from, s.at, s.to) : seg(s.from, s.at, s.to, s.at));
     return gerberFile('Vcut', lines, 'V-score lines');
   }
+  // V-cut panels: the router slots in use (cutter centre lines, panel mm).
+  const routSlots = P => (P.routes ? P.routes.slots.filter(q => !q.off && q.pts.length >= 4) : []);
+  // The router slots in a file of their own: each slot's cutter centre line,
+  // drawn with the bit's diameter, so the drawn area is the material removed.
+  function writeMill(P, layers) {
+    const bit = P.routes.params.bit, lines = ['%ADD10C,' + bit.toFixed(6) + '*%', 'D10*'];
+    for (const q of routSlots(P)) {
+      lines.push('X' + ci(q.pts[0]) + 'Y' + ci(q.pts[1]) + 'D02*');
+      for (let i = 2; i < q.pts.length; i += 2) lines.push('X' + ci(q.pts[i]) + 'Y' + ci(q.pts[i + 1]) + 'D01*');
+    }
+    return gerberFile(millFn(layers), lines, 'Router slots, cutter centre lines drawn at the bit diameter ' + bit + ' mm');
+  }
+  const millFn = layers => 'NonPlated,1,' + Math.max(1, layers) + ',NPTH,Rout';
+  function routSummary(P) {
+    const n = routSlots(P).length;
+    return n ? ['Router slots: ' + n + ', bit ' + (Math.round(P.routes.params.bit * 100) / 100) + ' mm (where the board edge leaves the score lines)'] : [];
+  }
   const rectPoly = (w, h) => [0, 0, w, 0, w, h, 0, h, 0, 0];
   // Gerber lines drawing primitives (lines and arcs) with the current aperture.
   function primLines(list) {
@@ -526,6 +543,10 @@
       for (const t of P.mill.tabs) if (!t.off && t.rect) o.push(`<rect x="${X(t.rect[0])}" y="${Y(t.rect[3])}" width="${(t.rect[2] - t.rect[0]) * sc}" height="${(t.rect[3] - t.rect[1]) * sc}" fill="#e8c890" fill-opacity="0.6"/>`);
       for (const b of P.mill.bites) o.push(`<circle cx="${X(b.x)}" cy="${Y(b.y)}" r="${Math.max(0.8, b.d / 2 * sc)}" fill="#fff" stroke="#000" stroke-width="0.4"/>`);
     }
+    if (P.routes) {
+      const bw = Math.max(1, P.routes.params.bit * sc);
+      for (const q of routSlots(P)) o.push(`<polyline points="${q.pts.map((v, i) => (i % 2 ? Y(v) : X(v)).toFixed(2)).join(' ')}" fill="none" stroke="#e07000" stroke-opacity="0.7" stroke-width="${bw.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+    }
     for (const s of P.vscores) if (!s.off) o.push(s.axis === 'x' ? `<line x1="${X(s.at)}" y1="${Y(0)}" x2="${X(s.at)}" y2="${Y(P.h)}" stroke="#c0c" stroke-dasharray="6 3"/>` : `<line x1="${X(0)}" y1="${Y(s.at)}" x2="${X(P.w)}" y2="${Y(s.at)}" stroke="#c0c" stroke-dasharray="6 3"/>`);
     const K = P.marks;
     for (const t of K.tools) o.push(`<circle cx="${X(t.x)}" cy="${Y(t.y)}" r="${Math.max(2, K.params.tool.d / 2 * sc)}" fill="#fff" stroke="#000"/>`);
@@ -542,6 +563,12 @@
     if (P.mill) {
       ty += 6; line('Tabs (centre, from the lower-left corner):');
       for (const t of P.mill.tabs) if (!t.off && t.rect) line('  ' + f((t.rect[0] + t.rect[2]) / 2) + ', ' + f((t.rect[1] + t.rect[3]) / 2) + (t.axis === 'y' ? ' (joins left and right)' : ' (joins below and above)'));
+    }
+    if (routSlots(P).length) {
+      ty += 6; line('Router slots, bit Ø' + f(P.routes.params.bit) + ' (cutter centre, start – end):');
+      const S = routSlots(P);
+      for (const q of S.slice(0, 40)) line('  ' + f(q.pts[0]) + ', ' + f(q.pts[1]) + ' – ' + f(q.pts[q.pts.length - 2]) + ', ' + f(q.pts[q.pts.length - 1]) + (q.pts.length > 4 ? ' (' + (q.pts.length / 2 - 1) + ' segments)' : ''));
+      if (S.length > 40) line('  … ' + (S.length - 40) + ' more');
     }
     ty += 6; line('Fiducials:');
     for (const fd of K.fids) line('  ' + fd.side + ' ' + f(fd.x) + ', ' + f(fd.y));
@@ -736,6 +763,13 @@
       files.push({ name: dir + vcutName, data: writeVcut(P) });
       report.written.push([vcutName, 'V-score lines']); jobFiles.push({ Path: vcutName, FileFunction: 'Vcut', FilePolarity: 'Positive' });
     }
+    // router slots (V-cut)
+    let millName = null;
+    if (routSlots(P).length) {
+      millName = fileName(base + '-Mill.gbr');
+      files.push({ name: dir + millName, data: writeMill(P, copper.length) });
+      report.written.push([millName, 'router slots (' + routSlots(P).length + ', bit ' + P.routes.params.bit + ' mm)']); jobFiles.push({ Path: millName, FileFunction: millFn(copper.length), FilePolarity: 'Positive' });
+    }
     // job, drawing, settings, readme
     const prof = PP.byId(P.settings.profile), vc = P.vcut;
     const job = {
@@ -746,7 +780,7 @@
     files.push({ name: dir + fileName(base + '-panel.gbrjob'), data: JSON.stringify(job, null, 2) + '\n' });
     const f2 = v => (Math.round(v * 100) / 100).toString();
     const info = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'])];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)])];
     files.push({ name: dir + fileName(base + '-panel-drawing.svg'), data: drawingSvg(P, info) });
     files.push({ name: dir + fileName(base + '-panel.json'), data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
@@ -754,6 +788,7 @@
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...info, '',
       'Files:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), not on the outline.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this file in the order remarks.' : ''));
+    if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the ' + P.routes.params.bit + ' mm bit, so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     const dk = Object.entries(report.dropped);
@@ -938,6 +973,8 @@
     const scores = P.vscores.filter(s => !s.off);
     const vLayer = scores.length ? freeLayer('vscore') : null;
     if (vLayer) newLayers.push({ NAME: vLayer.toUpperCase(), TYPE: 'ROUT', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME });
+    const rSlots = routSlots(P), rLayer = rSlots.length ? freeLayer('mill') : null;
+    if (rLayer) newLayers.push({ NAME: rLayer.toUpperCase(), TYPE: 'ROUT', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME });
 
     // the panel step's own features, per layer
     const feats = {};
@@ -963,6 +1000,7 @@
     for (const side of ['top', 'bottom']) if (fids(side).length && !Object.values(role).some(r => r[0] === 'copper' && r[1] === side)) report.notes.push('Fiducials on the ' + side + ' left out: the job has no ' + side + ' copper layer.');
     if (drillLayer) for (const t of K.tools) push(drillLayer, { rec: 'P', x: t.x, y: t.y, d: M.tool.d, attrs: { '.drill': plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
     if (drillLayer) for (const b of bites) push(drillLayer, { rec: 'P', x: b.x, y: b.y, d: b.d, attrs: { '.drill': DRILL_KIND.non_plated } });
+    if (rLayer) for (const q of rSlots) for (let j = 2; j < q.pts.length; j += 2) push(rLayer, { rec: 'L', x0: q.pts[j - 2], y0: q.pts[j - 1], x1: q.pts[j], y1: q.pts[j + 1], d: P.routes.params.bit });
     if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
 
     // copy the job (the matrix and info are rewritten); stale checksums go
@@ -1028,13 +1066,14 @@
     }
     for (const [n, list] of Object.entries(feats)) report.written.push([n, list.length + ' panel feature' + (list.length === 1 ? '' : 's')]);
     if (vLayer) report.written.push([vLayer, 'new ROUT layer: V-score lines (.vcut)']);
+    if (rLayer) report.written.push([rLayer, 'new ROUT layer: router slots (' + rSlots.length + ', bit ' + P.routes.params.bit + ' mm)']);
     if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ')]);
     report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied unchanged']);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
     const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'])];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)])];
     files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
@@ -1043,6 +1082,7 @@
       'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
+    if (rLayer) rd.push('', 'Router slots are on the ROUT layer ' + rLayer.toUpperCase() + ': where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line as lines of the ' + P.routes.params.bit + ' mm bit, so the drawn area is the material removed.');
     if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the boards\' cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
     const dk = Object.entries(opts.dropped || {});
     if (opts.dropped) { if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c)); }
@@ -1055,5 +1095,5 @@
     return { files, report, base, step: stepName };
   }
 
-  return { assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

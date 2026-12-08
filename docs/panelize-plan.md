@@ -1054,3 +1054,30 @@ P7 completes every input → output pair.
   Browser checks: `camview-panel/probe-fixes.mjs 1|2|2gl|3`,
   `rot3d.mjs` (90°/270° copies, ODB++ route B in 3D), `heap-stages.mjs`, and
   `pan3d.mjs` (now including close-ups of the same pad on two copies).
+
+### P8 extra: router slots on V-cut panels (2026-12-08): done
+
+A V-score only cuts straight through, edge to edge, so a V-cut panel still
+needs a router wherever a board edge leaves the score lines.
+
+- **Automatic slots** (`Panel.vcutRoutes`, `P.routes`):
+  - Every stretch of a copy's edge that isn't on a live score line or the panel edge is followed by a slot. That covers notches, rounded or chamfered corners, cut-outs, and the sides of a quarter-turned copy set back from its score.
+  - The slot is the cutter's centre line, offset by the bit's radius to the off-board side. It rolls round outside corners, takes a mitre in inside corners, and is trimmed where the bit would come within its radius of another copy or cut back into the board.
+  - Cut-outs are routed too, except a round one that matches a drilled hole and one narrower than the bit (both noted as info).
+  - Results are cached per outline and layout, so dragging a mark doesn't recompute them.
+- **Bit:** `rout.bit`, with the profile's routing width (`millGap`) as the default. Any size can be typed, and the field lists common sizes. A bit below `millGapMin` is a warning.
+- **Hand edits:**
+  - `redit[id] = 'off'` removes an automatic slot (click on the canvas).
+  - `routAdd` holds straight slots of the operator's own. Shift+drag draws one, drag moves it, right-click removes it, and the dialog's table takes typed coordinates.
+- **Checks:**
+  - Stretches the bit cannot reach: up to 3 mm they are counted in one info; longer ones are a warning each. The fillet a round bit leaves in an inside corner doesn't count.
+  - A removed automatic slot is a warning.
+  - A hand slot cutting into a copy is an error.
+  - A slot near a tooling hole or through a fiducial's clear area is a warning.
+  - A copy set back from its score is no longer an error when the router cuts that side free.
+- **Output:**
+  - Gerber: `<name>-Mill.gbr`, FileFunction `NonPlated,1,n,NPTH,Rout`, centre lines drawn with a C aperture of the bit's diameter, listed in the job file.
+  - ODB++: a new ROUT layer `MILL` with lines of the bit's diameter.
+  - The drawing and the README list the slots.
+  - The outline layer still shows the finished board edges.
+- **Not yet:** the 3D panel view doesn't cut the slots.
