@@ -554,6 +554,7 @@
       if (it.off) { neg = !neg; delete it.off; }
       if (neg) it.neg = true;
       if (obj.N) it.net = obj.N;
+      if (obj.C) it.comp = obj.C;
       items.push(it);
       sawContent = true;
     }
@@ -795,6 +796,8 @@
           it.size = current ? apValue(current, 0) * scale() : 0;
           it.wx = x; it.wy = y;
           if (fn) it.fn = fn; // aperture function (X2), e.g. FiducialPad,Local
+          // X3 component layer: the ComponentMain flash is the placement (refdes, rotation, value, footprint …)
+          if (/^ComponentMain/i.test(fn) && obj.C) it.place = Object.assign({}, obj, { x, y });
           emit(it);
         }
       }
@@ -976,6 +979,35 @@
   }
 
   // ---------- design builder ----------
+  // Parts from Gerber X3 component layers: one per ComponentMain flash. rot is
+  // the common placement rotation (degrees counter-clockwise seen from the top,
+  // the footprint's board angle as KiCad's position file gives it). X3 measures
+  // a bottom part from a footprint mirrored about the Y axis, KiCad about the X
+  // axis: the two differ by 180°. The layer's other objects of that refdes
+  // (courtyard, outline, pins) become the part's items.
+  function componentParts(items, layers, warn) {
+    const parts = {};
+    for (const it of items) {
+      const q = it.place, l = layers[it.L];
+      if (!q || !l || l.type !== 'COMPONENT') continue;
+      const ref = q.C;
+      if (parts[ref]) { warn('Component ' + ref + ' placed twice in the component layers; the second is ignored.'); continue; }
+      const bottom = l.side === 'bottom', crot = Number.isFinite(+q.CRot) ? +q.CRot : 0;
+      const attrs = {};
+      for (const [k, v] of Object.entries(q)) if (/^C[A-Z]/.test(k) && k !== 'CRot') attrs[k.slice(1)] = v;
+      if (q.CVal !== undefined) attrs.Value = q.CVal;
+      parts[ref] = { ref, ptype: q.CVal || q.CFtp || '', decal: q.CFtp || '', x: q.x, y: q.y, ori: crot, mir: bottom,
+        rot: (((bottom ? crot - 180 : crot) % 360) + 360) % 360, glue: '', attrs, items: [], pins: [], bb: null };
+    }
+    for (const it of items) {
+      const l = layers[it.L];
+      if (!it.comp || !l || l.type !== 'COMPONENT' || !parts[it.comp]) continue;
+      const p = parts[it.comp];
+      it.part = it.comp; p.items.push(it); p.bb = unionBB([p.bb, it.bb]);
+    }
+    return parts;
+  }
+
   function buildDesign(entries, opts = {}) {
     const warnings = [];
     const warn = m => { if (warnings.length < 60 && !warnings.includes(m)) warnings.push(m); };
@@ -1096,10 +1128,11 @@
     const allBB = unionBB(items.map(it => it.bb));
     if (!bb || !bb.every(Number.isFinite)) throw new Error('Gerber geometry has no finite bounds.');
 
+    const parts = componentParts(items, layers, warn);
     const model = {
       R: { header: 'Gerber', units: 1, maxLayer },
       gerberDesign: true,
-      items, layers, parts: {}, nets, pinNet: {},
+      items, layers, parts, nets, pinNet: {},
       maxLayer, units: 1, unit: 'mm',
       flipMap, bb, allBB,
       warnings,

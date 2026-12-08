@@ -374,7 +374,7 @@ function buildModel(R) {
     const dec = R.decals[decalName];
     // bottom-side parts: PADS applies the mirror after the rotation (rotation runs clockwise as seen from the top)
     const m = mMul(mMul(mT(p.x, p.y), mS(p.mir ? -1 : 1, 1)), mR(p.ori));
-    const part = M.parts[p.ref] = { ref: p.ref, ptype, decal: decalName, x: p.x, y: p.y, ori: p.ori, mir: p.mir, glue: p.glue, attrs: attrs[p.ref] || {}, items: [], pins: [], bb: null };
+    const part = M.parts[p.ref] = { ref: p.ref, ptype, decal: decalName, x: p.x, y: p.y, ori: p.ori, rot: (((p.mir ? 180 - p.ori : p.ori) % 360) + 360) % 360, mir: p.mir, glue: p.glue, attrs: attrs[p.ref] || {}, items: [], pins: [], bb: null };
     const ex = { part: p.ref };
     const push = it => { if (it) part.items.push(it); };
     if (!dec) { console.warn('Missing decal', decalName, 'for', p.ref); continue; }

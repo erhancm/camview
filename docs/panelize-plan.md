@@ -953,3 +953,37 @@ P7 completes every input → output pair.
 - PADS with an attached ODB++ job (checked on a confidential board): every
   object is written in both formats, with arc errors at the files' resolution
   (a few nm).
+
+### P8 extra: assembly XY (2026-12-08): done
+- **Parts in one convention**: every reader now gives a part `rot`, the
+  footprint's board angle in degrees counter-clockwise seen from the top, as
+  KiCad's position file gives it (bottom parts: mirrored about the X axis, then
+  turned).
+  - Gerber: parts come from the X3 component layers (`pnp_top/bottom.gbr`), one
+    per `ComponentMain` flash with `CRot`, `CVal`, `CFtp`; the layer's other
+    objects of that refdes become the part's items. X3 measures a bottom part
+    from a footprint mirrored about the Y axis, so its `rot` is `CRot − 180`.
+  - PADS: `rot` = ori on top, 180 − ori on the bottom (PADS turns clockwise and
+    mirrors after the turn); checked by putting every decal terminal on its pin.
+  - ODB++: `rot` = step angle − component rotation.
+- **Writer**: `assemblyXY(P, parts)` in `panel-export.js`, one row per part per
+  copy (`R12_3` = R12 on board 3) through the copy's transform, rotation plus
+  the copy's turn, then the panel fiducials (`FID_P1` …). Columns are KiCad's
+  position file plus `Board` and `SourceRef`. Gerber zip: `<name>-panel-xy.csv`;
+  ODB++: `user/<name>-panel-xy.csv`; both READMEs say so. The Output tab says
+  how many parts and copies go in, or why there is no XY (Gerber without X3
+  component layers).
+- **Tests**: `test/panel-assembly.test.js` (4); 142 Node tests pass.
+- **Oracle** (`camview-panel/asm-rt.mjs <set> gerber|odb <pos.csv>
+  [rot]`, browser page): KiCad's video and Coldfire boards, Gerber + X3 and
+  KiCad's ODB++, panelized 2 × 2 with copies turned 90° and alternate rows
+  +180°, exported both ways. Every row, mapped back through its copy, equals
+  KiCad's own position file: position ≤ 1e-13 mm from Gerber, 0.007 mm from
+  ODB++ (its 0.01 mm coordinates), rotation 0°, sides all equal. For ODB++
+  output from ODB++ the reloaded panel's parts (read through STEP-REPEAT)
+  equal the rows.
+  - KiCad's ODB++ has three solder jumpers (video W1–W3) that its position file
+    leaves out (`exclude_from_pos_files`); the ODB++ export does not carry that
+    flag, so the XY lists them.
+  - Converted ODB++ (route C) carries no component layers yet; the CSV is
+    still written.

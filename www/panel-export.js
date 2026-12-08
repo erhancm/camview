@@ -250,6 +250,41 @@
     return s;
   }
 
+  // ---------- assembly XY ----------
+  // Pick-and-place rows for the panel: one per part per copy, named R12_3 (R12
+  // on board 3), plus the panel fiducials (FID_P1 …). parts: [{ ref, value, pkg,
+  // x, y (board mm), rot, side: 'top'|'bottom' }]; rot in degrees counter-
+  // clockwise seen from the top, the footprint's board angle as KiCad's
+  // position file gives it, so a copy turned by r adds r on both sides.
+  // Coordinates are panel mm from the panel's lower-left corner, the same as
+  // the panel files. The first seven columns are KiCad's position file.
+  function assemblyXY(P, parts) {
+    const rows = [], nat = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
+    const list = parts.slice().sort((a, b) => nat(a.ref, b.ref));
+    P.boards.forEach((b, i) => {
+      for (const p of list) {
+        const m = b.m;
+        rows.push({ ref: p.ref + '_' + (i + 1), value: p.value || '', pkg: p.pkg || '', x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5],
+          rot: (((p.rot || 0) + b.rot) % 360 + 360) % 360, side: p.side === 'bottom' ? 'bottom' : 'top', board: i + 1, src: p.ref });
+      }
+    });
+    const K = P.marks, ids = [...new Set(K.fids.map(f => f.id))];
+    for (const f of K.fids) rows.push({ ref: 'FID_P' + (ids.indexOf(f.id) + 1), value: 'Fiducial', pkg: 'Fiducial_' + num(K.params.fid.d) + 'mm', x: f.x, y: f.y, rot: 0, side: f.side, board: '', src: 'panel' });
+    const q = v => '"' + String(v).replace(/"/g, '""') + '"', f6 = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
+    const csv = ['Ref,Val,Package,PosX,PosY,Rot,Side,Board,SourceRef',
+      ...rows.map(r => [q(r.ref), q(r.value), q(r.pkg), f6(r.x), f6(r.y), f6(r.rot), r.side, r.board, q(r.src)].join(','))].join('\n') + '\n';
+    return { csv, rows, parts: list.length, copies: P.boards.length, fids: K.fids.length };
+  }
+  // Adds the assembly XY file and its README lines to an export.
+  function addAssembly(files, report, rd, P, opts, path, label) {
+    if (!opts.parts || !opts.parts.length) return;
+    const A = assemblyXY(P, opts.parts);
+    files.push({ name: path, data: A.csv });
+    report.written.push([label, 'assembly XY: ' + A.parts + ' part' + (A.parts === 1 ? '' : 's') + ' × ' + A.copies + ' cop' + (A.copies === 1 ? 'y' : 'ies') + (A.fids ? ' + ' + A.fids + ' panel fiducial' + (A.fids === 1 ? '' : 's') : '')]);
+    report.assembly = { parts: A.parts, copies: A.copies, fids: A.fids, file: label };
+    rd.push('', 'Assembly XY (pick and place) is in ' + label + ': one row per part per copy (R12_3 is R12 on board 3), positions in panel mm from the panel\'s lower-left corner, rotation in degrees counter-clockwise seen from the top (as in KiCad\'s position file), side top or bottom; panel fiducials as FID_P1 …' + (opts.partsNote ? ' ' + opts.partsNote : ''));
+  }
+
   // ---------- writer ----------
   // copies: [{ m, rot }] (Panel layout boards). opts:
   //   keep(obj, copy) -> bool: obj { k: 'draw'|'flash'|'region', bb (board mm), op }
@@ -725,6 +760,7 @@
     if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
+    if (opts.parts && opts.parts.length) { const xy = fileName(base + '-panel-xy.csv'); addAssembly(files, report, rd, P, opts, dir + xy, xy); }
     files.push({ name: dir + 'README.txt', data: rd.join('\n') + '\n' });
     return { files, report, base };
   }
@@ -1014,9 +1050,10 @@
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
+    addAssembly(files, report, rd, P, opts, out + 'user/' + base + '-panel-xy.csv', 'user/' + base + '-panel-xy.csv');
     files.push({ name: out + 'user/README.txt', data: rd.join('\n') + '\n' });
     return { files, report, base, step: stepName };
   }
 
-  return { odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

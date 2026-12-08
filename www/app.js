@@ -411,7 +411,7 @@ function buildOdbDesign(files) {
         if (M.parts[c.ref]) { warn('Duplicate component ' + c.ref + ' ignored.'); return c; }
         const pkg = e && e.pkgs[c0.pkg];
         const [x, y] = inst.m ? mApply(inst.m, c0.x, c0.y) : [c0.x, c0.y];
-        const part = c.part = M.parts[c.ref] = { ref: c.ref, label: c0.ref, ptype: c.ptype, decal: pkg ? pkg.name : '', x, y, ori: ((c0.rot - inst.angle) % 360 + 360) % 360, mir: side === 'B', glue: '', attrs: c.props, items: [], pins: [], bb: null };
+        const part = c.part = M.parts[c.ref] = { ref: c.ref, label: c0.ref, ptype: c.ptype, decal: pkg ? pkg.name : '', x, y, ori: ((c0.rot - inst.angle) % 360 + 360) % 360, rot: ((inst.angle - c0.rot) % 360 + 360) % 360, mir: side === 'B', glue: '', attrs: c.props, items: [], pins: [], bb: null };
         c.pins = c0.toes.map(t => {
           if (!t) return null;
           const full = c.ref + '.' + t.name, net = netName(inst, t.net);
@@ -4366,6 +4366,16 @@ function panelConvertSource(out, name) {
   const dropped = PanelConvert.dropOffBoard(B, panelP.srcBB);
   return { job: PanelConvert.toOdb(B, { name }), notes, skipped: B.skipped, dropped };
 }
+// Parts for the assembly XY, in board mm: those with a placement (PADS, ODB++, Gerber X3 component layers).
+function panelParts() {
+  const M = variants.primary.model;
+  if (!M || !M.parts) return [];
+  const k = unitMM(M.units);
+  return Object.values(M.parts).filter(p => Number.isFinite(p.rot) && Number.isFinite(p.x) && Number.isFinite(p.y)).map(p => {
+    const v = Object.entries(p.attrs || {}).find(([n]) => /^value$/i.test(n));
+    return { ref: p.label || p.ref, value: (v && v[1]) || p.ptype || '', pkg: p.decal || '', x: p.x * k, y: p.y * k, rot: p.rot, side: p.mir ? 'bottom' : 'top' };
+  });
+}
 async function panelExport() {
   const st = panelExportState();
   if (!panelP || panelExporting || !st.ok) return;
@@ -4378,12 +4388,13 @@ async function panelExport() {
     const t0 = performance.now();
     const src = variants.primary.source, odb = st.out === 'odb', guid = crypto.randomUUID ? crypto.randomUUID() : undefined;
     let x;
-    if (st.route === 'A') x = PanelExport.exportGerber(src.entries, panelP, { name, source: name, guid });
-    else if (st.route === 'B') x = PanelExport.exportOdb(src.files, panelP, { name, source: name, step: variants.primary.model.step });
+    const parts = panelParts();
+    if (st.route === 'A') x = PanelExport.exportGerber(src.entries, panelP, { name, source: name, guid, parts });
+    else if (st.route === 'B') x = PanelExport.exportOdb(src.files, panelP, { name, source: name, step: variants.primary.model.step, parts });
     else {
       const c = panelConvertSource(st.out, name), from = 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).';
-      x = odb ? PanelExport.exportOdb(c.job.files, panelP, { name, source: name, step: c.job.step, notes: c.notes, skipped: c.skipped, preface: from, dropped: c.dropped })
-        : PanelExport.exportGerber(c.entries, panelP, { name, source: name, guid, notes: c.notes, skipped: c.skipped, preface: from });
+      x = odb ? PanelExport.exportOdb(c.job.files, panelP, { name, source: name, step: c.job.step, notes: c.notes, skipped: c.skipped, preface: from, dropped: c.dropped, parts })
+        : PanelExport.exportGerber(c.entries, panelP, { name, source: name, guid, notes: c.notes, skipped: c.skipped, preface: from, parts });
     }
     const u8 = odb ? await PanelExport.tgz(x.files) : PanelExport.zip(x.files), zipName = x.base + (odb ? '-panel.tgz' : '-panel.zip');
     const url = URL.createObjectURL(new Blob([u8], { type: odb ? 'application/gzip' : 'application/zip' }));
@@ -4583,6 +4594,11 @@ function renderPanelDialog() {
     } else {
     h += '<p class="note">Gerber, with Excellon drill files: every source layer of the fabrication set (copper, soldermask, silkscreen, paste, outline, drills) written once per copy, turned and moved, coordinates in mm (4.6). Nothing is redrawn: pads keep their apertures, arcs stay arcs. Added: ' + (s.method === 'milling' ? 'the routed contour on the outline (boards, tabs and frame as one shape; the board\'s own edge strokes are replaced by it, arcs kept as arcs), the mouse-bite holes in the non-plated drill file' : 'the panel edge on the outline, the V-scores in their own file (FileFunction Vcut)') + ', fiducials on the outer copper and soldermask, tooling holes in the non-plated drill file, rail texts on the silkscreen, a job file (.gbrjob), a drawing (SVG), the settings (JSON) and a README.</p>';
     h += '<p class="note">Left out: documentation, assembly and component layers, and objects that lie wholly outside the board outline. Nets, components and pins in X2 attributes get the copy\'s number (Board_2-GND), so the copies do not share a netlist.</p>';
+    }
+    {
+      const np = panelParts().length;
+      h += np ? `<p class="note">Assembly XY (pick and place, CSV${st.out === 'odb' ? ', in the user folder' : ''}): ${np} part${np === 1 ? '' : 's'} × ${P.boards.length} cop${P.boards.length === 1 ? 'y' : 'ies'}, named R12_3 for R12 on board 3, plus the panel fiducials; positions in panel mm, rotation counter-clockwise seen from the top as in KiCad's position file.</p>`
+        : `<p class="note">No assembly XY: this design has no part placements${st.kind === 'gerber' ? ' (Gerber needs the X3 component layers, the pick-and-place .gbr files KiCad and others write)' : ''}.</p>`;
     }
     h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>${st.out === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)'}</button></p>`;
     if (!st.ok) h += `<p class="note">${escHtml(st.why)}</p>`;
