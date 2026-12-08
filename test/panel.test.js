@@ -329,3 +329,21 @@ test('fiducials go to typed panel coordinates', () => {
   // reset puts the automatic one back
   assert.ok(!('f1' in Panel.editMark(s, 'f1', 'reset').medit));
 });
+
+test('tooling holes go to typed panel coordinates', () => {
+  let s = Panel.normalize({ rows: 2, cols: 2, frame: 'tb', tool: { count: 3 } });
+  s = Panel.moveMark(s, 't2', { x: 12.5, y: 66.25 });
+  const P = Panel.layout(BB, s), t2 = P.marks.tools.find(t => t.id === 't2');
+  assert.ok(t2 && t2.x === 12.5 && t2.y === 66.25 && t2.moved, JSON.stringify(t2));
+  assert.strictEqual(P.marks.tools.length, 3);
+  // on top of another hole: reported
+  const t1 = P.marks.tools.find(t => t.id === 't1');
+  const O = Panel.layout(BB, Panel.moveMark(s, 't0', { x: t1.x + 1.5, y: t1.y }));
+  assert.ok(O.findings.some(f => /Tooling holes at .* are 1.5 mm apart/.test(f.text)), JSON.stringify(O.findings.map(f => f.text)));
+  // two fiducials with overlapping clear areas
+  const F = Panel.layout(BB, Panel.moveMark(Panel.moveMark(s, 'f0', { x: 50, y: 2.5 }), 'f1', { x: 51, y: 2.5 }));
+  assert.ok(F.findings.some(f => /Fiducials at \(50, 2.5\) and \(51, 2.5\) are 1 mm apart/.test(f.text)));
+  // on a board: reported
+  const Q = Panel.layout(BB, Panel.moveMark(s, 't0', { x: 25, y: 20 }));
+  assert.ok(Q.findings.some(f => f.level === 'error' && /Tooling hole at \(25, 20\) cuts into copy/.test(f.text)));
+});

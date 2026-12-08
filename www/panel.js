@@ -946,6 +946,16 @@
       const sc = P.vscores.find(v => !v.off && Math.abs((v.axis === 'x' ? t.x : t.y) - v.at) < M.tool.d / 2 + 0.5);
       if (sc) out.push({ level: 'warn', text: `Tooling hole at ${at} sits on the V-score at ${sc.axis} = ${fmt(sc.at)} mm.`, bb: q });
     }
+    // typed or dragged marks on top of each other
+    for (let i = 0; i < K.tools.length; i++) for (let j = i + 1; j < K.tools.length; j++) {
+      const a = K.tools[i], b = K.tools[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < M.tool.d + 1 - 1e-6) out.push({ level: 'warn', text: `Tooling holes at (${fmt(a.x)}, ${fmt(a.y)}) and (${fmt(b.x)}, ${fmt(b.y)}) are ${fmt(d)} mm apart (centre to centre): they need at least ${fmt(M.tool.d + 1)} mm.`, bb: [Math.min(a.x, b.x) - M.tool.d, Math.min(a.y, b.y) - M.tool.d, Math.max(a.x, b.x) + M.tool.d, Math.max(a.y, b.y) + M.tool.d] });
+    }
+    const spots = [...new Map(K.fids.map(f => [f.id, f])).values()];
+    for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+      const a = spots[i], b = spots[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < M.fid.clear - 1e-6) out.push({ level: 'warn', text: `Fiducials at (${fmt(a.x)}, ${fmt(a.y)}) and (${fmt(b.x)}, ${fmt(b.y)}) are ${fmt(d)} mm apart: their ${fmt(M.fid.clear)} mm clear areas overlap.`, bb: [Math.min(a.x, b.x) - M.fid.clear / 2, Math.min(a.y, b.y) - M.fid.clear / 2, Math.max(a.x, b.x) + M.fid.clear / 2, Math.max(a.y, b.y) + M.fid.clear / 2] });
+    }
     if (K.tools.length >= 2) { const sym = symmetric(K.tools, P); if (sym) out.push({ level: 'info', text: `The tooling holes are symmetric (${sym}): fine for pinning, but they cannot key the orientation.` }); }
     for (const t of K.texts) {
       if (t.missing) { out.push({ level: 'warn', text: `Text "${t.text}" is set on the ${({ b: 'bottom', t: 'top', l: 'left', r: 'right' })[t.rail]} rail, which this frame does not have.` }); continue; }

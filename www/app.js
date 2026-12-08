@@ -4567,25 +4567,26 @@ function panelTurnsHtml(s, P) {
   if (edits || s.pattern !== 'none') h += '<p><button id="dpTurnReset">Clear the pattern and every extra turn</button></p>';
   return h;
 }
-// The panel's fiducials with their positions, editable: one row per spot
-// (top and bottom share it), the removed automatic ones at the end to restore.
-function panelFidTableHtml(s, P) {
-  const K = P.marks, seen = new Set(), rows = [];
-  for (const f of K.fids) {
-    if (seen.has(f.id)) { rows.find(r => r.id === f.id).sides.push(f.side); continue; }
-    seen.add(f.id); rows.push({ id: f.id, x: f.x, y: f.y, sides: [f.side], auto: f.auto, moved: !!f.moved });
+// The panel's fiducials ('f') or tooling holes ('t') with their positions,
+// editable: one row per spot (top and bottom fiducials share it), the removed
+// automatic ones at the end to restore.
+function panelMarkTableHtml(s, P, kind) {
+  const K = P.marks, seen = new Set(), rows = [], fid = kind === 'f';
+  for (const m of fid ? K.fids : K.tools) {
+    if (seen.has(m.id)) { rows.find(r => r.id === m.id).sides.push(m.side); continue; }
+    seen.add(m.id); rows.push({ id: m.id, x: m.x, y: m.y, sides: fid ? [m.side] : [], auto: m.auto, moved: !!m.moved });
   }
-  const off = Object.keys(s.medit).filter(k => k[0] === 'f' && s.medit[k] === 'off').sort();
+  const off = Object.keys(s.medit).filter(k => k[0] === kind && s.medit[k] === 'off').sort();
   if (!rows.length && !off.length) return '';
-  const name = id => (id[0] === 'x' ? 'Added ' : 'Auto ') + (+id.slice(1) + 1);
-  const xy = (id, a, v) => `<input type="number" step="0.01" id="dpF${a}_${id}" data-fxy="${id}" value="${+v.toFixed(3)}" style="width:6.5em" aria-label="${name(id)}: ${a} (mm)">`;
-  let h = '<h4>Panel fiducials</h4><table class="fidxy"><thead><tr><th>Fiducial</th><th>X (mm)</th><th>Y (mm)</th><th>Side</th><th></th></tr></thead><tbody>';
+  const name = id => (id[0] === 'x' ? 'Added ' : fid ? 'Auto ' : 'Hole ') + (+id.slice(1) + 1);
+  const xy = (id, a, v) => `<input type="number" step="0.01" id="dpM${a}_${id}" data-mxy="${id}" value="${+v.toFixed(3)}" style="width:6.5em" aria-label="${name(id)}: ${a} (mm)">`;
+  let h = `<h4>${fid ? 'Panel fiducials' : 'Tooling holes'}</h4><table class="fidxy"><thead><tr><th>${fid ? 'Fiducial' : 'Hole'}</th><th>X (mm)</th><th>Y (mm)</th>${fid ? '<th>Side</th>' : ''}<th></th></tr></thead><tbody>`;
   for (const r of rows) {
-    const state = r.auto ? (r.moved ? ' <span class="dflt">moved</span>' : '') : '';
-    const acts = (r.moved ? `<button data-fid="${r.id}" data-fact="reset" title="Back to its automatic place">Reset</button> ` : '') + `<button data-fid="${r.id}" data-fact="off" title="Remove this fiducial">✕</button>`;
-    h += `<tr><td>${name(r.id)}${state}</td><td>${xy(r.id, 'X', r.x)}</td><td>${xy(r.id, 'Y', r.y)}</td><td>${escHtml(r.sides.join(', '))}</td><td style="white-space:nowrap">${acts}</td></tr>`;
+    const state = r.auto && r.moved ? ' <span class="dflt">moved</span>' : '';
+    const acts = (r.moved ? `<button data-mid="${r.id}" data-mact="reset" title="Back to its automatic place">Reset</button> ` : '') + `<button data-mid="${r.id}" data-mact="off" title="Remove this ${fid ? 'fiducial' : 'hole'}">✕</button>`;
+    h += `<tr><td>${name(r.id)}${state}</td><td>${xy(r.id, 'X', r.x)}</td><td>${xy(r.id, 'Y', r.y)}</td>${fid ? `<td>${escHtml(r.sides.join(', '))}</td>` : ''}<td style="white-space:nowrap">${acts}</td></tr>`;
   }
-  for (const id of off) h += `<tr class="off"><td>${name(id)} <span class="dflt">removed</span></td><td></td><td></td><td></td><td><button data-fid="${id}" data-fact="reset" title="Put it back">Restore</button></td></tr>`;
+  for (const id of off) h += `<tr class="off"><td>${name(id)} <span class="dflt">removed</span></td><td></td><td></td>${fid ? '<td></td>' : ''}<td><button data-mid="${id}" data-mact="reset" title="Put it back">Restore</button></td></tr>`;
   h += `</tbody></table><p class="note">Centres in panel mm, from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm), as in the exported files. Typing a position or dragging on the canvas sets it; the checks below still apply.</p>`;
   return h;
 }
@@ -4678,7 +4679,7 @@ function renderPanelDialog() {
     h += numRow('dpFEdge', 'Centre to panel edge', F.edge, M.edge, 'mm', 'Empty: the profile');
     h += '</div>';
     h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas or type a position below; right-click removes one.</p>`;
-    h += panelFidTableHtml(s, P);
+    h += panelMarkTableHtml(s, P, 'f');
     h += '<p><button id="dpFAdd">Add a fiducial</button> ' + (Object.keys(s.medit).some(k => k[0] === 'f' || k[0] === 'x') || s.fidAdd.length ? '<button id="dpFReset">Restore the automatic fiducials</button>' : '') + '</p>';
     h += `<h4>On the board (${bf.length})</h4>`;
     if (!bf.length) h += '<p class="note">No fiducial found: none is declared (X2 FiducialPad, ODB++ fiducial attribute, FID parts) and no lone round pad in a wide mask opening looks like one.</p>';
@@ -4693,7 +4694,8 @@ function renderPanelDialog() {
     h += numRow('dpTInset', 'Centre from the panel side', T.inset, M.inset, 'mm', 'Along the rail, from the panel\'s left/right (or bottom/top) edge. Empty: 5 mm', 'default, mm');
     h += `<label for="dpTPlated">Plated</label><label><input type="checkbox" id="dpTPlated"${M.plated ? ' checked' : ''}> plated through (usually not)</label><span></span>`;
     h += '</div>';
-    h += `<p class="note">Holes on the rails at the corners, centred across the rail. ${escHtml(prof.name)}: ${fmtMM(P.rules.toolDia)} mm${P.rules.toolPlated ? ', plated' : ', not plated'}, ${P.rules.toolCount} per panel.</p>`;
+    h += `<p class="note">Holes on the rails at the corners, centred across the rail; drag them on the canvas or type a position below. ${escHtml(prof.name)}: ${fmtMM(P.rules.toolDia)} mm${P.rules.toolPlated ? ', plated' : ', not plated'}, ${P.rules.toolCount} per panel.</p>`;
+    h += panelMarkTableHtml(s, P, 't');
     if (Object.keys(s.medit).some(k => k[0] === 't')) h += '<p><button id="dpTReset">Restore the automatic tooling holes</button></p>';
   } else if (panelTabShown === 'text') {
     h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
@@ -4780,14 +4782,14 @@ function renderPanelDialog() {
   on('dpFReset', 'click', () => setPanelSetting({ medit: dropEdits('fx'), fidAdd: [] }));
   on('dpTReset', 'click', () => setPanelSetting({ medit: dropEdits('t') }));
   // typed positions: both boxes of the row together
-  for (const el of body.querySelectorAll('input[data-fxy]')) el.addEventListener('change', () => {
-    const id = el.dataset.fxy, x = $('dpFX_' + id), y = $('dpFY_' + id);
+  for (const el of body.querySelectorAll('input[data-mxy]')) el.addEventListener('change', () => {
+    const id = el.dataset.mxy, x = $('dpMX_' + id), y = $('dpMY_' + id);
     if (x.value === '' || y.value === '' || !Number.isFinite(+x.value) || !Number.isFinite(+y.value)) { renderPanelDialog(); return; }
     panelSettings = Panel.moveMark(panelSettings, id, { x: +x.value, y: +y.value });
     relayoutPanel(false);
   });
-  for (const el of body.querySelectorAll('button[data-fact]')) el.addEventListener('click', () => {
-    panelSettings = Panel.editMark(panelSettings, el.dataset.fid, el.dataset.fact);
+  for (const el of body.querySelectorAll('button[data-mact]')) el.addEventListener('click', () => {
+    panelSettings = Panel.editMark(panelSettings, el.dataset.mid, el.dataset.mact);
     relayoutPanel(false);
   });
   on('dpFAdd', 'click', () => {
