@@ -987,3 +987,41 @@ P7 completes every input → output pair.
     flag, so the XY lists them.
   - Converted ODB++ (route C) carries no component layers yet; the CSV is
     still written.
+
+### P8 extra: 3D panel view with grooves (2026-12-08): done
+- **The 3D button works in Panelize mode** and shows the panel; Panelize and
+  3D are now independent toggles (each used to switch the other off). The 3D
+  tab and the Panel tab are both shown; a change in the Panel tab rebuilds the
+  3D panel where the camera is. Esc leaves 3D and keeps the panel.
+- **`www/panel-flat.js`** (no DOM, Node-tested): `flatten(model, P, opts)` is
+  the panel as one design in the source's units.
+  - Every object, ODB++ feature and part once per copy, turned and moved;
+    clear objects stay in source order within their copy.
+  - Nets and parts per copy as the exports name them (`Board_3-GND`); each
+    copy keeps `src` and `copy`. Layers are shared with the source, so the
+    layer list drives the panel.
+  - Objects wholly outside the board are left out (the Uno's disclaimer no
+    longer lands on the rails), as in the exports.
+  - Outline: V-cut, the panel rectangle with every copy's cut-outs; milling,
+    the routed contour (boards, tabs and frame as one shape).
+  - Added: tooling holes and mouse bites (drills), fiducials (copper and a
+    soldermask opening per side), rail texts (silkscreen).
+- **Grooves** (`board3d.js`): each V-score is cut into both faces (a strip as
+  wide as the groove at the surface) and drawn as V walls from each face down
+  to the web, `(thickness − web) / 2` deep per side at the profile's angle,
+  shaded with the edge's stackup bands. The edge walls are notched where a
+  groove leaves the panel. The grooves follow the 3D stackup's thickness; the
+  web and angle come from the Separation tab. Exploded layers are shown whole.
+- **Selection**: a click on a copy selects the source object on that copy
+  (`state.selInst`), the highlight shows on that copy only; focus maps into
+  the panel.
+- **Tests**: `test/panel-flat.test.js` (4); 146 Node tests pass.
+- **Browser** (`camview-panel/pan3d.mjs <set> [rot]`, browser page, 9
+  checks: size, grooves, holes, click on copy 3, milling in 3D, leaving 3D):
+  kicad-video at 0° and 90°, arduino-uno, private-odb at 90°, irregular and
+  pads-synth all pass. kicad-video 2 × 2 V-cut: 4 grooves 0.23 mm wide at the
+  face, web 0.53 mm, 6884 holes = 4 × 1720 + 4 tooling holes; milled: 280
+  mouse bites.
+- Not done: a groove crossing a cut-out has its walls drawn across the
+  opening; a non-rectangular board in a V-cut panel shows the panel material
+  around it (the V-cut checks already suggest milling there).

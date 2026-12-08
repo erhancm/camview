@@ -539,10 +539,13 @@ const U = {
   pcbHoles: { value: null }, pcbCells: { value: null }, pcbIndex: { value: null },
   pcbGridO: { value: new THREE.Vector2() }, pcbGridCell: { value: new THREE.Vector2(1, 1) }, pcbGridN: { value: new THREE.Vector2(1, 1) },
   pcbHoleCount: { value: 0 },
+  // a panel's V-scores, cut into both faces: (axis: 0 a line x = at, 1 a line y = at; at; from; to), mm
+  pcbGrooves: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) }, pcbGrooveN: { value: 0 }, pcbGrooveHalf: { value: 0 },
   pcbDim: { value: 1 }, pcbDecalGlow: { value: 0.45 },
   pcbBoardRot: { value: new THREE.Matrix3() }, // the board's turn (Bottom view): board to scene directions
 };
 const GRID_MAX = 48;
+const MAX_GROOVES = 64;
 const TEXW = 2048; // width of the hole data textures
 
 const HOLE_PARS = /* glsl */`
@@ -551,13 +554,28 @@ uniform vec2 pcbUvMin, pcbUvSize, pcbTexel;
 uniform highp sampler2D pcbHoles, pcbCells, pcbIndex;
 uniform vec2 pcbGridO, pcbGridCell, pcbGridN;
 uniform float pcbHoleCount;
+uniform vec4 pcbGrooves[${MAX_GROOVES}];
+uniform float pcbGrooveN, pcbGrooveHalf;
 float pcbRough, pcbMetal, pcbCoat;
 vec4 pcbTexel4(highp sampler2D t, int i) { return texelFetch(t, ivec2(i % ${TEXW}, i / ${TEXW}), 0); }
 // signed distance (mm) from p to the nearest drill hole, negative inside
+// signed distance (mm) from p to the nearest V-score groove's opening on the faces
+float pcbGrooveDist(vec2 p) {
+  float d = 1e6;
+  for (int i = 0; i < ${MAX_GROOVES}; i++) {
+    if (float(i) >= pcbGrooveN) break;
+    vec4 g = pcbGrooves[i];
+    float along = g.x < 0.5 ? p.y : p.x, across = g.x < 0.5 ? p.x : p.y;
+    if (along < g.z || along > g.w) continue;
+    d = min(d, abs(across - g.y) - pcbGrooveHalf);
+  }
+  return d;
+}
 float pcbHoleDist(vec2 p) {
-  if (pcbHoleCount < 0.5) return 1e6;
+  float gd = pcbGrooveN > 0.5 ? pcbGrooveDist(p) : 1e6;
+  if (pcbHoleCount < 0.5) return gd;
   vec2 g = floor((p - pcbGridO) / pcbGridCell);
-  if (g.x < 0.0 || g.y < 0.0 || g.x >= pcbGridN.x || g.y >= pcbGridN.y) return 1e6;
+  if (g.x < 0.0 || g.y < 0.0 || g.x >= pcbGridN.x || g.y >= pcbGridN.y) return gd;
   vec4 cell = pcbTexel4(pcbCells, int(g.y * pcbGridN.x + g.x));
   int start = int(cell.x), count = int(cell.y);
   float d = 1e6;
@@ -570,7 +588,7 @@ float pcbHoleDist(vec2 p) {
     float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
     d = min(d, length(p - a - ab * t) - r);
   }
-  return d;
+  return min(d, gd);
 }
 // coverage of this pixel by board material (holes cut, edges anti-aliased)
 float pcbHoleAlpha() {
@@ -808,6 +826,7 @@ function sheetMaterial(opts) {
     pcbInvert: { value: opts.invert ? 1 : 0 }, pcbSolid: { value: opts.solid ? 1 : 0 },
     pcbSheetColor: { value: new THREE.Color(opts.color || '#ffffff') }, pcbSheetRough: { value: opts.rough ?? 0.6 }, pcbSheetMetal: { value: opts.metal ?? 0 },
     pcbSel: { value: opts.sel || null }, pcbSelOn: { value: 0 }, pcbFade: { value: opts.fade ? 1 : 0 },
+    pcbGrooveN: { value: 0 }, // an exploded layer is shown whole: the grooves are a cut through the assembled panel
   };
   return patchShader(m, 'pcb-sheet', Object.assign({}, U, m.userData.u), SHEET_PARS, SHEET_MAP, null,
     [['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pcbGlow;']]);
@@ -819,14 +838,38 @@ function sheetMaterial(opts) {
 const STACK_ROWS = 2048;
 const stackTex = new THREE.DataTexture(new Uint8Array(4 * STACK_ROWS), 1, STACK_ROWS, THREE.RGBAFormat);
 stackTex.colorSpace = THREE.SRGBColorSpace; stackTex.magFilter = THREE.NearestFilter; stackTex.minFilter = THREE.LinearFilter;
-const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0 });
+// A panel's V-score grooves: V-shaped, from each face down to the web left in
+// the middle (board z = ±web / 2), as wide at the face as the angle makes them.
+// The edge walls give way inside a groove (the notch where it leaves the panel);
+// the groove's own sloped walls use this material too, so they show the stackup.
+const grooveU = { pcbEdgeSpan: { value: new THREE.Vector2(-0.8, 0.8) }, pcbWeb: { value: 0 }, pcbVTan: { value: 0 } };
+const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0, side: THREE.DoubleSide });
 edgeMaterial.onBeforeCompile = sh => {
-  sh.uniforms.pcbStack = { value: stackTex };
+  Object.assign(sh.uniforms, grooveU, { pcbStack: { value: stackTex }, pcbGrooves: U.pcbGrooves, pcbGrooveN: U.pcbGrooveN });
   sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying float vPcbZ;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbZ = position.z + 0.5;');
+    .replace('#include <common>', '#include <common>\nvarying float vPcbZ;\nvarying vec2 vPcbXY;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbZ = position.z + 0.5;\nvPcbXY = position.xy;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vPcbZ;\nuniform sampler2D pcbStack;\nvec4 pcbBand;')
+    .replace('#include <common>', `#include <common>
+varying float vPcbZ;
+varying vec2 vPcbXY;
+uniform sampler2D pcbStack;
+uniform vec4 pcbGrooves[${MAX_GROOVES}];
+uniform float pcbGrooveN, pcbWeb, pcbVTan;
+uniform vec2 pcbEdgeSpan;
+vec4 pcbBand;`)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+{
+  float z = mix(pcbEdgeSpan.x, pcbEdgeSpan.y, vPcbZ), e = 1e-4;
+  for (int i = 0; i < ${MAX_GROOVES}; i++) {
+    if (float(i) >= pcbGrooveN) break;
+    vec4 g = pcbGrooves[i];
+    float along = g.x < 0.5 ? vPcbXY.y : vPcbXY.x, across = abs((g.x < 0.5 ? vPcbXY.x : vPcbXY.y) - g.y);
+    if (along < g.z - e || along > g.w + e) continue;
+    float lift = max(z - pcbWeb * 0.5, -pcbWeb * 0.5 - z); // height into the groove from its tip
+    if (lift > 0.0 && across < lift * pcbVTan - e) discard;
+  }
+}`)
     .replace('#include <map_fragment>', 'pcbBand = texture2D(pcbStack, vec2(0.5, clamp(vPcbZ, 0.0, 1.0)));\ndiffuseColor.rgb *= pcbBand.rgb;')
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.35, pcbBand.a);')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pcbBand.a;');
@@ -1290,9 +1333,17 @@ async function build(reason) {
   U.pcbHoles.value = holeTex.holes; U.pcbCells.value = holeTex.cells; U.pcbIndex.value = holeTex.index;
   U.pcbGridO.value.set(grid.x0, grid.y0); U.pcbGridCell.value.set(grid.cw, grid.ch); U.pcbGridN.value.set(grid.nx, grid.ny);
   U.pcbHoleCount.value = holes.length;
+  // a panel's V-scores (model units, panel frame) -> board mm about the centre
+  const pnl = snap.panel || null;
+  const grooves = pnl ? pnl.grooves.slice(0, MAX_GROOVES).map(g => {
+    const [ca, cb] = g.axis === 'x' ? [cx, cy] : [cy, cx];
+    return { axis: g.axis, at: (g.at - ca) * k, from: (g.from - cb) * k, to: (g.to - cb) * k };
+  }) : [];
+  grooves.forEach((g, i) => U.pcbGrooves.value[i].set(g.axis === 'x' ? 0 : 1, g.at, g.from, g.to));
+  U.pcbGrooveN.value = grooves.length;
 
   const copper = designCopper(model);
-  board = { snap, data, regions, holes, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid,
+  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid,
     stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
@@ -1350,6 +1401,37 @@ function placeEdge() {
   const e = paintStackTex();
   board.edgeMesh.position.z = (e.top + e.bottom) / 2;
   board.edgeMesh.scale.z = Math.max(e.top - e.bottom, 1e-4);
+  placeGrooves(e);
+}
+// The V-score grooves' sloped walls, for the edge's span e: two per face per
+// score, from the face (as wide as the angle makes it there) down to the web.
+// Built in the edge's unit height, placed and stretched as the edge is.
+function placeGrooves(e) {
+  const old = boardGroup.getObjectByName('grooves');
+  if (old) { boardGroup.remove(old); old.geometry.dispose(); }
+  grooveU.pcbEdgeSpan.value.set(e.bottom, e.top);
+  const G = board.grooves || [];
+  if (!G.length) { U.pcbGrooveHalf.value = 0; return; }
+  const T = Math.max(e.top - e.bottom, 1e-4), mid = (e.top + e.bottom) / 2;
+  const web = Math.min(Math.max(board.vcut.web || 0, 0), stackTotal() * 0.95);
+  const tan = Math.tan(Math.max(1, Math.min(170, board.vcut.angle || 30)) / 2 * Math.PI / 180);
+  grooveU.pcbWeb.value = web; grooveU.pcbVTan.value = tan;
+  U.pcbGrooveHalf.value = Math.max(0, (e.top - web / 2) * tan);
+  const pos = [], zu = z => (z - mid) / T;
+  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (const g of G) {
+    const P = (along, across, z) => g.axis === 'x' ? [g.at + across, along, zu(z)] : [along, g.at + across, zu(z)];
+    for (const [zs, zt] of [[e.top, web / 2], [e.bottom, -web / 2]]) {
+      const h = Math.max(0, Math.abs(zs - zt)) * tan;
+      for (const sg of [-1, 1]) quad(P(g.from, sg * h, zs), P(g.to, sg * h, zs), P(g.to, 0, zt), P(g.from, 0, zt));
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, edgeMaterial);
+  m.name = 'grooves'; m.position.z = mid; m.scale.z = T; m.castShadow = true;
+  boardGroup.add(m);
 }
 // Fit the board to the stackup: the levels' heights, each side's copper
 // thickness, the edge's span and bands, the close-up patch, the exploded sheets.
@@ -2616,6 +2698,10 @@ export { selectionChanged, focus, goTo };
 export function designChanged() {
   if (active) rebuild('design'); else stale = true;
 }
+// the panel's layout changed: build it again where the camera is
+export function panelChanged() {
+  if (active) rebuild('refresh'); else stale = true;
+}
 
 // for tests: the scene state, without exposing internals to app.js
 window.CAMView3DView = {
@@ -2623,6 +2709,7 @@ window.CAMView3DView = {
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
+  grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },

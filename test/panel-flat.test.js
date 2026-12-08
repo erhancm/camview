@@ -1,0 +1,113 @@
+'use strict';
+// The panel as one design for the 3D view (P8): every object once per copy,
+// turned and moved; nets and parts per copy; the panel's own outline, holes,
+// fiducials, texts; V-scores as grooves; selection and clicks mapped per copy.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Panel = require('../www/panel.js');
+const PF = require('../www/panel-flat.js');
+
+// a 40 × 30 mm board in mils (k = 0.0254 mm per unit), so unit handling is checked too
+const k = 0.0254, U = v => v / k;
+function board() {
+  const items = [
+    { t: 'poly', L: 'BOARD', pts: [0, 0, U(40), 0, U(40), U(30), 0, U(30), 0, 0].map(Number), closed: true, w: 0, bb: [0, 0, U(40), U(30)] },
+    { t: 'poly', L: 'BOARD', pts: [U(18), U(13), U(22), U(13), U(22), U(17), U(18), U(17)], closed: true, w: 0, bb: [U(18), U(13), U(22), U(17)] },
+    { t: 'poly', L: 1, pts: [U(5), U(5), U(15), U(5)], w: U(0.3), net: 'GND', part: 'R1', cls: 'trace', bb: [U(5), U(4.85), U(15), U(5.15)] },
+    { t: 'circ', L: 1, cx: U(10), cy: U(20), r: U(0.5), fill: true, net: 'VCC', cls: 'pad', bb: [U(9.5), U(19.5), U(10.5), U(20.5)] },
+    { t: 'poly', L: 1, pts: [U(2), U(2), U(8), U(2), U(8), U(8), U(2), U(8)], closed: true, fill: true, neg: true, bb: [U(2), U(2), U(8), U(8)], islands: [{ net: 'GND', bb: [U(2), U(2), U(8), U(8)], rects: [U(2), U(2), U(4), U(8)] }] },
+    { t: 'text', L: 2, str: 'R1', h: U(1), m: [1, 0, 0, 1, U(12), U(25)], part: 'R1', bb: [U(12), U(25), U(14), U(26)] },
+    { t: 'poly', L: 1, pts: [U(5), U(-10), U(30), U(-10)], w: U(1), cls: 'text', bb: [U(5), U(-10.5), U(30), U(-9.5)] }, // a disclaimer below the board
+    { t: 'circ', L: 'DRILL', cx: U(10), cy: U(20), r: U(0.4), plated: true, bb: [U(9.6), U(19.6), U(10.4), U(20.4)] },
+  ];
+  const byLayer = {};
+  for (const it of items) (byLayer[it.L] || (byLayer[it.L] = [])).push(it);
+  const M = { units: 'mil', items, byLayer, layers: { 1: { num: 1, copper: true }, 2: { num: 2 }, BOARD: { num: 'BOARD' }, DRILL: { num: 'DRILL' } }, maxLayer: 1, bb: [0, 0, U(40), U(30)],
+    parts: { R1: { ref: 'R1', mir: false, x: U(10), y: U(5), bb: [U(5), U(4), U(15), U(6)], items: [items[2], items[5]] } }, nets: {} };
+  return M;
+}
+const outline = [[0, 0, 40, 0, 40, 30, 0, 30, 0, 0], [18, 13, 22, 13, 22, 17, 18, 17, 18, 13]];
+const opts = { k, sides: { top: { copper: 1, mask: [] }, bottom: { copper: null, mask: [] } }, silk: { top: 2, bottom: null }, board: { copper: [], outline, fids: [] }, sourceName: 'b' };
+
+test('every object once per copy, turned and moved; off-board objects left out', () => {
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, rot: 90, altRot: true, frame: 'tb' }, opts.board);
+  const F = PF.flatten(M, P, opts);
+  assert.equal(F.panel.copies, 4);
+  assert.equal(F.panel.dropped, 1);
+  assert.equal(F.byLayer[1].filter(it => !it.panel).length, 3 * 4);
+  for (const it of F.byLayer[1].filter(it => it.src && it.src.t === 'circ')) {
+    const b = P.boards[it.copy], [x, y] = Panel.apply(b.m, 10, 20);
+    assert.ok(Math.abs(it.cx * k - x) < 1e-9 && Math.abs(it.cy * k - y) < 1e-9);
+    assert.equal(it.net, 'Board_' + (it.copy + 1) + '-VCC');
+  }
+  // a text keeps its matrix, composed with the copy's
+  const t = F.byLayer[2].find(it => it.t === 'text' && it.copy === 1), b1 = P.boards[1];
+  assert.ok(Math.abs(t.m[4] * k - Panel.apply(b1.m, 12, 25)[0]) < 1e-9);
+  assert.deepEqual(t.m.slice(0, 4).map(v => Math.round(v)), b1.m.slice(0, 4).map(v => Math.round(v)));
+  // clear objects stay in source order within each copy
+  const L1 = F.byLayer[1].filter(it => !it.panel);
+  assert.deepEqual(L1.map(it => it.copy), [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]);
+  // islands renamed and their rectangles still upright
+  const isl = L1.find(it => it.islands && it.copy === 2).islands[0];
+  assert.equal(isl.net, 'Board_3-GND');
+  assert.ok(isl.rects[2] > isl.rects[0] && isl.rects[3] > isl.rects[1]);
+  // parts per copy, with their own copied items
+  assert.deepEqual(Object.keys(F.parts).sort(), ['Board_1-R1', 'Board_2-R1', 'Board_3-R1', 'Board_4-R1']);
+  assert.ok(F.parts['Board_2-R1'].items.every(it => it.copy === 1 && it.part === 'Board_2-R1'));
+  // the source is untouched; layers are shared
+  assert.equal(M.items.length, 8);
+  assert.equal(F.layers, M.layers);
+  assert.ok(F.bb.map(v => v * k).every((v, i) => Math.abs(v - [0, 0, P.w, P.h][i]) < 1e-9));
+});
+
+test('V-cut outline: the panel with every copy\'s cut-out; V-scores as grooves', () => {
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, opts.board);
+  const F = PF.flatten(board(), P, opts);
+  const loops = F.byLayer.BOARD;
+  assert.equal(loops.length, 1 + 3);
+  assert.deepEqual(loops[0].bb.map(v => +(v * k).toFixed(9)), [0, 0, P.w, P.h]);
+  for (const [i, l] of loops.slice(1).entries()) {
+    const c = Panel.apply(P.boards[i].m, 20, 15), b = l.bb.map(v => v * k);
+    assert.ok(Math.abs((b[0] + b[2]) / 2 - c[0]) < 1e-6 && Math.abs((b[1] + b[3]) / 2 - c[1]) < 1e-6);
+  }
+  const on = P.vscores.filter(v => !v.off);
+  assert.equal(F.panel.grooves.length, on.length);
+  assert.ok(on.length >= 4);
+  for (const g of F.panel.grooves) assert.ok(g.from >= 0 && g.to * k <= (g.axis === 'x' ? P.h : P.w) + 1e-9);
+  const v = Panel.vcutParams(P);
+  assert.equal(F.panel.angle, v.angle); assert.equal(F.panel.web, v.web);
+});
+
+test('milled outline is the routed contour; mouse bites, tooling holes, fiducials and texts are added', () => {
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 2, frame: 'tb', fid: { sides: 'both' }, texts: [{ text: 'PANEL', rail: 'b', size: 1.5 }] }, opts.board);
+  const F = PF.flatten(board(), P, opts);
+  assert.equal(F.panel.grooves.length, 0);
+  assert.equal(F.byLayer.BOARD.length, P.mill.contour.loops.length);
+  const drills = F.byLayer.DRILL.filter(it => it.panel);
+  assert.equal(drills.length, P.mill.bites.length + P.marks.tools.length);
+  assert.ok(P.mill.bites.length > 0);
+  assert.ok(drills.filter(d => d.plated === false).length >= P.mill.bites.length);
+  // fiducials: top ones on copper 1; there is no bottom copper here
+  const fids = F.byLayer[1].filter(it => it.panel);
+  assert.equal(fids.length, P.marks.fids.filter(f => f.side === 'top').length);
+  assert.ok(fids.every(f => f.fill && Math.abs(f.r * 2 * k - P.marks.params.fid.d) < 1e-9));
+  // rail texts on the top silkscreen layer
+  assert.ok(F.byLayer[2].some(it => it.panel && it.pts.length >= 4));
+});
+
+test('selection and clicks map between the source and one copy', () => {
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, rot: 90, frame: 'tb' }, opts.board);
+  const F = PF.flatten(M, P, opts);
+  const s = PF.selection(F, 2, { item: M.items[3], part: 'R1', nets: new Set(['VCC']) });
+  assert.equal(s.item.src, M.items[3]); assert.equal(s.item.copy, 2);
+  assert.equal(s.part, 'Board_3-R1');
+  assert.deepEqual([...s.nets], ['Board_3-VCC']);
+  // a click on copy 2's pad comes back to the pad in the source frame
+  const at = PF.locate(F, M.bb, s.item.cx, s.item.cy);
+  assert.equal(at.i, 2);
+  assert.ok(Math.abs(at.x - U(10)) < 1e-6 && Math.abs(at.y - U(20)) < 1e-6);
+  // a rail is no copy
+  assert.equal(PF.locate(F, M.bb, U(P.w / 2), U(1)), null);
+});

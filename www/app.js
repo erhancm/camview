@@ -3031,7 +3031,11 @@ function zoomTo(bb, minSize, side) {
   minSize *= primaryUnitScale();
   const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
   const w = Math.max(bb[2] - bb[0], minSize), h = Math.max(bb[3] - bb[1], minSize);
-  if (mode3d) { if (view3d && D === variants.primary.model) view3d.focus([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], side); return; }
+  if (mode3d) {
+    const box3 = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+    if (view3d && D === variants.primary.model) view3d.focus(panelOn && panelInsts ? Panel.mapBB(panelInsts[state.selInst] || panelInsts[0], box3) : box3, side);
+    return;
+  }
   const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
   fit(panelOn && panelInsts ? Panel.mapBB(panelInsts[state.selInst] || panelInsts[0], box) : box);
 }
@@ -3668,7 +3672,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261207s';
+const BOARD3D_VERSION = '20261208t';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -3690,23 +3694,51 @@ function leave3dLayers(M) {
   M._in3d = false;
   for (const l of Object.values(M.layers)) { l.vis3d = l.vis; l.vis = l.vis2d; delete l.vis2d; }
 }
+// In panel mode the 3D view shows the whole panel: the design flattened once
+// per copy (panel-flat.js), rebuilt when the layout changes.
+let panelFlatCache = null;
+function panelFlat() {
+  const M = variants.primary.model;
+  if (!panelOn || !panelP || !M) return null;
+  if (panelFlatCache && panelFlatCache.P === panelP && panelFlatCache.M === M) return panelFlatCache.flat;
+  const k = panelUnit(), sides = {}, silk = {};
+  for (const side of ['top', 'bottom']) {
+    const i = Board3DData.sideLayers(M, side);
+    sides[side] = { copper: i.copper, mask: i.mask };
+    silk[side] = i.silk.length ? i.silk[0] : null;
+  }
+  const flat = PanelFlat.flatten(M, panelP, { k, sides, silk, board: panelBoardData(), sourceName: panelSourceName() });
+  panelFlatCache = { P: panelP, M, flat };
+  return flat;
+}
 window.CAMView3D = {
   snapshot() {
     const v = variants.primary, M = v.model;
     if (!M) return null;
-    return { model: M, name: v.files.layout, odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it, M), typeVis: state.typeVis };
+    const F = panelFlat();
+    return { model: F || M, panel: F ? F.panel : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it.src || it, M), typeVis: state.typeVis };
   },
-  // what is selected in the primary design, for the 3D highlight
+  // what is selected in the primary design, for the 3D highlight (in a panel: on the selected copy)
   selection() {
     if (activeVariant !== 'primary' || !variants.primary.model) return null;
     const M = variants.primary.model;
-    return { part: state.selPart, item: state.selItem, nets: state.hiNets, lighten, layerColor: n => (M.layers[n] && /^#[0-9a-f]{6}$/i.test(M.layers[n].color) ? M.layers[n].color : '#ffffff') };
+    const sel = { part: state.selPart, item: state.selItem, nets: state.hiNets, lighten, layerColor: n => (M.layers[n] && /^#[0-9a-f]{6}$/i.test(M.layers[n].color) ? M.layers[n].color : '#ffffff') };
+    const F = panelFlat();
+    return F ? Object.assign(sel, PanelFlat.selection(F, state.selInst || 0, sel)) : sel;
   },
   // a click on one face of the 3D board, in primary model units; null: off the board
+  // (in a panel: panel units, taken back to the copy and the source design's frame)
   pick(p) {
     if (!p) { clearSel(); return; }
     if (!variants.primary.model) return;
     if (activeVariant !== 'primary') setActiveVariant('primary');
+    const F = panelFlat();
+    if (F) {
+      const at = PanelFlat.locate(F, variants.primary.model.bb, p.x, p.y);
+      if (!at) { clearSel(); return false; }
+      state.selInst = at.i;
+      p = Object.assign({}, p, { x: at.x, y: at.y });
+    }
     // a copper sheet of the exploded stack: its objects and nets only, no parts
     if (p.L != null) {
       const h = hitLayer3d(p.x, p.y, p.L, p.tol);
@@ -3779,7 +3811,6 @@ async function set3D(on) {
   on = !!on && !!variants.primary.model;
   if (on === mode3d) return;
   if (on && state.measure) toggleMeasure(false);
-  if (on && panelOn) await setPanel(false);
   mode3d = on;
   document.body.classList.toggle('mode3d', on);
   $('btn3d').classList.toggle('on', on);
@@ -4047,6 +4078,7 @@ function relayoutPanel(refit) {
   if (!(state.selInst < panelInsts.length)) state.selInst = 0;
   savePanelSettings();
   syncPanelUI();
+  if (mode3d && view3d) view3d.panelChanged();
   if (refit) fit(); else requestDraw();
 }
 function setPanelSetting(patch) {
@@ -4262,7 +4294,6 @@ async function setPanel(on) {
   on = !!on && !!variants.primary.model;
   if (on === panelOn) return;
   if (on) {
-    if (mode3d) await set3D(false);
     if (state.measure) toggleMeasure(false);
     if (activeVariant !== 'primary') setActiveVariant('primary');
     panelSettings = loadPanelSettings();
@@ -4272,8 +4303,8 @@ async function setPanel(on) {
   document.body.classList.toggle('modePanel', on);
   $('btnPanel').classList.toggle('on', on);
   $('btnPanel').setAttribute('aria-pressed', String(on));
-  // measuring across copies comes later; the 3D view shows one board
-  for (const id of ['btnMeasure', 'btn3d']) {
+  // measuring across copies comes later; the 3D view shows the panel
+  for (const id of ['btnMeasure']) {
     const el = $(id);
     if (on) { el.dataset.offPanel = el.disabled ? '' : '1'; el.disabled = true; }
     else { if (el.dataset.offPanel) el.disabled = false; delete el.dataset.offPanel; }
@@ -4288,10 +4319,11 @@ async function setPanel(on) {
   } else {
     if (curTab === 'panel') selectTab(tabBeforePanel);
     $('dlgPanel').hidden = true;
-    panelP = panelInsts = null;
+    panelP = panelInsts = null; panelFlatCache = null;
     scoreDrag = scoreHover = panelSpot = markDrag = markHover = null; cv.style.cursor = ''; cv.title = '';
     fit();
   }
+  if (mode3d && view3d) view3d.designChanged();
 }
 $('btnPanel').onclick = () => setPanel(!panelOn);
 
