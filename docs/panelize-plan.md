@@ -823,3 +823,133 @@ P7 completes every input → output pair.
 - Not done: a rout layer with cutter-centre paths (the outline/profile carries
   the routed contour; fab CAM adds the tool compensation); the KiKit oracle for
   tab placement (KiKit places tabs differently by design).
+
+### P7 route C, model writer (2026-12-08): done
+
+- **The shared model** (`www/panel-convert.js`, pure, Node-tested) holds a
+  board in mm, as true geometry: layers by kind (copper, mask, paste, silk),
+  side and copper order. Objects: pads (`x, y`, an aperture shape c / r / o /
+  rr / ch / di / p or a group of objects, counter-clockwise rotation, clear
+  polarity, net); strokes; arcs (centre, ends, direction); surfaces (islands
+  with holes, loops of lines and arcs). Drills are plated or not (holes,
+  slots, routs), and the profile is outline loops. Readers:
+  - `fromGerber` reads the aperture table, evaluating macros into object
+    groups with the viewer's own parser, plus `%LP%` and `TO.N`.
+  - `fromOdb` reads features with their arcs; user symbols become groups,
+    nets come from `eda/data`, and negative layers become a positive image.
+  - `fromPads` uses true geometry that `pads.js` now keeps beside the sampled
+    points:
+    - `segs` / `holeSegs`: lines and arcs of pieces, pours, cut-outs and routes.
+    - `geo`: square and finger pad shapes at their angle, and slotted drills.
+    - `lw`: the text stroke width.
+- **PADS parser split out** of `app.js` into `www/pads.js` (UMD, so Node can
+  test it); the viewer is unchanged.
+- **Gerber writer** (`toGerber`):
+  - Apertures are made as needed: C, R, O and P, with a round hole when the
+    shape has one.
+  - Rotated or non-standard shapes become literal macros (21 / 1 / 4
+    primitives; the hole as an exposure-off circle).
+  - Arcs are written as `G02`/`G03` with I/J, and nets as `TO.N`.
+  - Clear objects use `%LPC%`.
+  - A surface with holes becomes one region with cut-ins: a ray from each
+    hole's rightmost point splits the outer loop there, so arcs stay arcs.
+  - The drills are Excellon files from route A's writer, and the outline is
+    `Edge_Cuts`.
+- **ODB++ writer** (`toOdb`):
+  - Standard symbols in microns (`r`, `s`, `rect…xr/xc`, `oval`, `di`,
+    `donut_r`). Other shapes become user symbols named by their content, so
+    two files' D10 never collide.
+  - Pads are written as `P … 8 <angle>`, with `L`, `A` and `S` records.
+    Islands run clockwise and holes counter-clockwise.
+  - The matrix is ordered silk, paste, mask, copper by side, then the drill
+    layers (plated, non-plated).
+  - The profile is written, and `eda/data` gets the nets (`NET` / `SNT TRC` /
+    `FID`).
+  - `fonts/standard` is made from the panel's plotter font.
+- **The panel writers are unchanged.** Route C writes a single-board Gerber
+  set or ODB++ job and hands it to route A or B. Those routes now also take
+  `notes` / `skipped` / `preface` for the README ("converted job", what is
+  approximated, what was left out).
+- **UI**: a Format select in the Output tab. Gerber in, ODB++ in and PADS can
+  each go out as Gerber or ODB++. The default stays the source's own format
+  (or Gerber for PADS), so routes A/B are chosen unless the user changes it.
+  The export note says when the files are converted.
+- **What is approximated** (listed in the README):
+  - PADS texts are drawn in the plotter font (KiCad's newstroke is GPL-2, so
+    it is not used), upper case only.
+  - Copper pours come out as the poured outline that PADS stores.
+  - When an ODB++ job is attached to a PADS board, its copper replaces the
+    PADS copper layer by layer, as the viewer shows it.
+- **Arc error** (`arcError`): every arc of the source must be in the result
+  with the same centre, radius and direction. It must have the same ends
+  (either way round), or pieces on its circle that cover it end to end (a
+  cut-in may split an arc). The result is measured in mm.
+  - Gerber → ODB++ → Gerber on 11 sets (kicad-video, arduino-uno, ucamco1,
+    irregular, synthetic, split-plane, bus-pirate, hellboard, pcb-tools,
+    ucamco3, private-gerber): every arc back, worst 3e-14 mm.
+  - Every layer matches by object count, and every drawn item's box is within
+    1 µm (the inch sources round once).
+  - ODB++ → Gerber → ODB++ (ecc83, irregular): arc error 0.
+  - A confidential PADS job to Gerber and to ODB++: object counts equal on
+    every layer, worst arc 0.7 nm, which is the source's mil resolution.
+  - One real fix came out of the corpus: ucamco1's source arcs have ends at
+    radii 10 nm apart. The model takes the mean radius and keeps both ends,
+    so the arc is written back as given.
+- **Viewer fix**: a standard Gerber aperture's round hole (`C,1.2X0.5`,
+  `R,…X…X0.4`, …) is now drawn as a hole in the flash. It was drawn as a full
+  pad.
+- **Tests**: 138 Node tests; `test/panel-convert.test.js` has 14 (the last one: off-board objects).
+  - A synthetic PADS layout, `test/fixtures/synthetic-pads.asc`, has:
+    - an arc corner, a silk arc and circle, a copper area with an arc, a
+      hatched pour with an arc and a cut-out
+    - square, round and finger pads, a 45° finger, parts at 30° and 120°, a
+      mirrored part, a slotted hole, routes with an arc and a via
+  - PADS → Gerber / ODB++ is checked by layers, drills, profile, arc error,
+    nets in `eda/data`, and the image of each copper, mask and paste layer
+    (as the viewer parses the written file) against the viewer's drawing of
+    the layout.
+  - A hand-written Gerber layer covers macros with a clear part, rotated
+    polygons, obrounds, holes in apertures, a full circle, and a region with
+    an arc and a clear hole. Gerber → ODB++ → Gerber draws pixel-identical.
+  - A model board covers rotated, rounded, chamfered and diamond pads, a
+    donut, a negative pad, and a surface with round and square holes. ODB++ →
+    Gerber has its symbols, macros, `%LPC%` and image checked.
+  - Cut-in area is exact. A PADS board is panelized through both writers.
+  - The fetched corpus (6 sets) runs Gerber → ODB++ → Gerber, with item boxes
+    and arc error checked.
+- **Browser round trip** (`camview-panel/conv-rt.mjs <set>
+  gerber|odb`, browser page):
+  - The test opens the source, panelizes it (2 × 2 V-cut, JLCPCB), picks the
+    other format in the Output tab, presses Export and catches the archive.
+  - It reads the archive back with the viewer's readers. Each copy of each
+    copper, mask and paste layer is drawn at 0.05 mm in board coordinates,
+    against the source as the viewer draws it. For ODB++ the drawing uses the
+    feature ops, so negatives erase as on screen.
+  - Results, worst copy per layer: all pass.
+    - Gerber → ODB++: synthetic 0.48 %, kicad-video 0.96 %, arduino-uno
+      0.02 %; hellboard, ucamco1, bus-pirate and irregular also pass.
+    - ODB++ → Gerber: ecc83 0.2 %, irregular 0.
+    - PADS → Gerber 0.37 % and PADS → ODB++ 0.32 % (synthetic).
+    - A confidential job and a confidential PADS board also pass.
+    - What differs is the viewer's sampling of arcs and obround ends, which
+      the files keep exact.
+  - Empty source layers are not required; a layer only in the export must be
+    empty (an empty mask file stays a layer).
+  - The harness deletes the session's IndexedDB before it opens a source. The
+    reload's session restore otherwise races a slow `.tgz` open, and the test
+    then compares against the last board; `odb-rt.mjs` had the same latent
+    race.
+- **Off-board objects** (found by the round trip on the Uno):
+  - An ODB++ panel repeats the board step whole, so a converted job now
+    leaves out what lies wholly outside the board box. This is the Gerber
+    panel writer's rule.
+  - `dropOffBoard`, per layer and per hole kind, is listed in the README as
+    "left out of every copy". Before this, the Uno's copper disclaimer from
+    the copy above landed on the copies below it.
+  - Route B (ODB++ in, ODB++ out) still keeps them, as its README says.
+- **Viewer fix**: a PADS layout whose text looks like Excellon to the file
+  sniffer was refused as "Gerber and PADS at once". A layout is never taken
+  as a drill file now.
+- PADS with an attached ODB++ job (checked on a confidential board): every
+  object is written in both formats, with arc errors at the files' resolution
+  (a few nm).

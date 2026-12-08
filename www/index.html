@@ -166,7 +166,8 @@
       <details open>
         <summary>Export</summary>
         <p id="pnExportNote" class="note"></p>
-        <div class="checks"><button id="pnExport" class="mini" title="Write the panel: from Gerber, Gerber and Excellon files with a V-score file, a job file, a drawing and the settings, in one .zip; from ODB++, the job with a panel step and a V-score layer, as .tgz. Nothing leaves the browser.">Download Gerber panel (.zip)</button></div>
+        <div class="grid"><label for="pnOut" title="The format of the panel files, whatever the board was opened from">Format</label><select id="pnOut" title="Gerber + Excellon (.zip) or ODB++ (.tgz). From the same format the source files are stepped as they are; from another format (or from PADS) the board is converted first, keeping its lines, arcs and pad shapes."><option value="gerber">Gerber + Excellon (.zip)</option><option value="odb">ODB++ (.tgz)</option></select></div>
+        <div class="checks"><button id="pnExport" class="mini" title="Write the panel files: Gerber and Excellon with a V-score file, a job file, a drawing and the settings, in one .zip; or an ODB++ job with a panel step, as .tgz. Nothing leaves the browser.">Download Gerber panel (.zip)</button></div>
       </details>
     </div>
     <div id="panel3d">
@@ -309,7 +310,7 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: turn freely · Right-drag: pan · Wheel: zoom · T / B / A / H views · axes (top right): click to look along, drag to turn · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · F fit · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d-trace-worker.js with board3d-trace.js's, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
-<script src="gerber.js?v=20261208g"></script>
+<script src="gerber.js?v=20261208p"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261208a"></script>
 <script src="board3d-data.js?v=20261206g"></script>
@@ -318,8 +319,10 @@
 <script src="archive.js?v=20261207a"></script>
 <script src="panel-profiles.js?v=20261208m"></script>
 <script src="panel-mill.js?v=20261208m"></script>
-<script src="panel.js?v=20261208m"></script>
-<script src="panel-export.js?v=20261208m"></script>
-<script src="app.js?v=20261208m"></script>
+<script src="panel.js?v=20261208p"></script>
+<script src="panel-export.js?v=20261208p"></script>
+<script src="panel-convert.js?v=20261208p"></script>
+<script src="pads.js?v=20261208p"></script>
+<script src="app.js?v=20261208p"></script>
 </body>
 </html>

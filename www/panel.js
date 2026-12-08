@@ -45,6 +45,8 @@
       mill: { tabW: null, tabs: null, d: null, spacing: null, n: null, inset: null },
       // hand edits of tabs by id (R0_1_0 …): 'off' or a shift along the edge in mm
       tedit: {},
+      // output format: 'gerber' | 'odb'; null = the source's own (Gerber for PADS)
+      out: null,
     };
   }
   // Fill in anything missing or invalid (settings come from storage or a file).
@@ -57,6 +59,7 @@
     o.rows = clampInt(o.rows, 1, 50, d.rows); o.cols = clampInt(o.cols, 1, 50, d.cols);
     o.rot = ROTATIONS.includes(+o.rot) ? +o.rot : 0;
     o.altRot = !!o.altRot;
+    o.out = o.out === 'gerber' || o.out === 'odb' ? o.out : null;
     for (const k of ['gapX', 'gapY']) o[k] = num(o[k]);
     for (const k of ['t', 'b', 'l', 'r']) o.rail[k] = num(o.rail[k]);
     o.vcut = Object.assign({}, d.vcut, (s && s.vcut) || {});
@@ -907,5 +910,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

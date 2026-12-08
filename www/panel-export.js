@@ -562,7 +562,7 @@
     if (mill && !P.mill) throw new Error('The milled panel has no tabs computed.');
     const base = String(opts.name || 'board').replace(/[^\w.-]+/g, '_') || 'board';
     const dir = base + '-panel/';
-    const report = { written: [], skipped: [], notes: [], dropped: {} };
+    const report = { written: [], skipped: (opts.skipped || []).slice(), notes: (opts.notes || []).slice(), dropped: {} };
     const files = [], used = new Set();
     const fileName = n => { let b = String(n).replace(/\\/g, '/').split('/').pop() || 'file'; let c = b, i = 2; while (used.has(c.toLowerCase())) c = b.replace(/(\.[^.]*)?$/, '-' + (i++) + '$1'); used.add(c.toLowerCase()); return c; };
     const sb = P.srcBB, tol = 1e-3;
@@ -716,7 +716,7 @@
     files.push({ name: dir + fileName(base + '-panel.json'), data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel fabrication files written by CAMView (camview.erhancm.com).', '',
-      'Source: ' + (opts.source || base), ...info, '',
+      'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...info, '',
       'Files:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), not on the outline.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this file in the order remarks.' : ''));
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
@@ -861,7 +861,7 @@
     for (const p of src.keys()) { const m = /^(.*?)matrix\/matrix$/.exec(p); if (m) { root = m[1]; break; } }
     if (root === null) throw new Error('No matrix/matrix found: not an ODB++ job.');
     const get = p => src.get(root + p);
-    const report = { written: [], skipped: [], notes: [], dropped: {} };
+    const report = { written: [], skipped: (opts.skipped || []).slice(), notes: (opts.notes || []).slice(), dropped: Object.assign({}, opts.dropped) };
     const mx = odbMatrix(get('matrix/matrix'));
     const info = odbStepHeader(get('misc/info'));
     // the board step: the one the viewer shows (a step with a profile, in matrix order)
@@ -1003,12 +1003,15 @@
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
-      'Source: ' + (opts.source || base), ...sum, '',
-      'The source job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
+      'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...sum, '',
+      'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
     if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the boards\' cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
-    rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
+    const dk = Object.entries(opts.dropped || {});
+    if (opts.dropped) { if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c)); }
+    else rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
+    if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
     files.push({ name: out + 'user/README.txt', data: rd.join('\n') + '\n' });

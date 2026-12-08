@@ -402,26 +402,29 @@
     function flashItems(ap, px, py) {
       if (!ap) { warn('Flash without a selected aperture ignored.'); return []; }
       const k = scale();
+      // a standard aperture's round hole (its last parameter) is a hole in the flash, not a clear object
+      const holed = (it, idx) => { const hd = apValue(ap, idx, 0) * k; if (hd > 0) it.holes = [circlePts(px, py, hd / 2)]; return [it]; };
       switch (ap.type) {
         case 'C': {
           const d = apValue(ap, 0);
           if (!(d > 0)) { warn('Zero-size circle aperture ignored.'); return []; }
+          if (apValue(ap, 1, 0) > 0) return holed({ t: 'poly', pts: circlePts(px, py, d * k / 2), w: 0, closed: true, fill: true }, 1);
           return [{ t: 'circ', cx: px, cy: py, r: d * k / 2, w: 0, fill: true }];
         }
         case 'R': {
           const w = apValue(ap, 0), h = apValue(ap, 1, w);
           if (!(w > 0) || !(h > 0)) return [];
-          return [{ t: 'poly', pts: rectPts(px, py, w * k, h * k), w: 0, closed: true, fill: true }];
+          return holed({ t: 'poly', pts: rectPts(px, py, w * k, h * k), w: 0, closed: true, fill: true }, 2);
         }
         case 'O': {
           const w = apValue(ap, 0), h = apValue(ap, 1, w);
           if (!(w > 0) || !(h > 0)) return [];
-          return [{ t: 'poly', pts: stadiumPts(px, py, w * k, h * k), w: 0, closed: true, fill: true }];
+          return holed({ t: 'poly', pts: stadiumPts(px, py, w * k, h * k), w: 0, closed: true, fill: true }, 2);
         }
         case 'P': {
           const d = apValue(ap, 0), n = Math.max(3, Math.round(apValue(ap, 1, 3))), rot = apValue(ap, 2, 0);
           if (!(d > 0)) return [];
-          return [{ t: 'poly', pts: regularPolygon(px, py, n, d * k, rot), w: 0, closed: true, fill: true }];
+          return holed({ t: 'poly', pts: regularPolygon(px, py, n, d * k, rot), w: 0, closed: true, fill: true }, 3);
         }
         default: {
           const macro = ap.macro;
