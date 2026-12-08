@@ -640,5 +640,247 @@
     return { files, report, base };
   }
 
-  return { tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber };
+  // ---------- route B: ODB++ in, ODB++ out ----------
+  // The source job is copied unchanged (its board step stays the child) and a
+  // step `panel` is added: its stephdr places one STEP-REPEAT record per board
+  // copy, its profile is the panel edge, and its own features carry the panel
+  // marks. V-scores go on a new ROUT layer whose lines carry `.vcut`. See
+  // docs/panelize-plan.md §5.2.
+  // back to bytes: the viewer reads files with TextDecoder('latin1'), which is windows-1252 (0x80 -> U+20AC …)
+  const CP1252 = (() => { const m = new Map(), d = new TextDecoder('latin1').decode(Uint8Array.from({ length: 256 }, (_, i) => i)); for (let i = 0; i < 256; i++) m.set(d.charCodeAt(i), i); return m; })();
+  const latin1 = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); u[i] = c < 128 ? c : (CP1252.get(c) ?? c & 255); } return u; };
+  // matrix/matrix -> { steps: [{ COL, NAME }], layers: [{ ROW, NAME, TYPE, … }] } (keys upper case, values as written)
+  function odbMatrix(text) {
+    const steps = [], layers = [];
+    for (const m of String(text).matchAll(/\b(LAYER|STEP)\s*\{([^}]*)\}/g)) {
+      const o = {};
+      for (const line of m[2].split(/\r?\n/)) { const kv = line.match(/^\s*([A-Z_0-9]+)\s*=\s*(.*?)\s*$/); if (kv) o[kv[1]] = kv[2]; }
+      (m[1] === 'LAYER' ? layers : steps).push(o);
+    }
+    layers.sort((a, b) => (+a.ROW || 0) - (+b.ROW || 0));
+    return { steps, layers };
+  }
+  // stephdr / info key=value lines and STEP-REPEAT blocks
+  function odbStepHeader(text) {
+    const o = { repeats: [] };
+    const body = String(text || '').replace(/STEP-REPEAT\s*\{([^}]*)\}/g, (_, b) => {
+      const r = {};
+      for (const line of b.split(/\r?\n/)) { const kv = line.match(/^\s*([A-Z_0-9]+)\s*=\s*(.*?)\s*$/); if (kv) r[kv[1]] = kv[2]; }
+      o.repeats.push(r);
+      return '';
+    });
+    for (const line of body.split(/\r?\n/)) { const kv = line.match(/^\s*([A-Z_0-9]+)\s*=\s*(.*?)\s*$/); if (kv) o[kv[1]] = kv[2]; }
+    return o;
+  }
+  const odbUnitsOf = (hdr, info) => { const u = (hdr && hdr.UNITS) || (info && info.UNITS) || 'INCH'; return /^MM$/i.test(u) ? 1 : MM; };
+  // .pad_usage options (ODB++ 8.1 system attributes): toeprint, via, g_fiducial, l_fiducial, tooling_hole, bond_finger
+  const PAD_USAGE = { toeprint: 0, via: 1, g_fiducial: 2, l_fiducial: 3, tooling_hole: 4, bond_finger: 5 };
+  const DRILL_KIND = { plated: 0, non_plated: 1, via: 2 };
+  // A features file in mm. feats: { rec: 'P', x, y, d, attrs } (round pad) | { rec: 'L', x0, y0, x1, y1, d, attrs } |
+  // { rec: 'S', ring: [x0, y0, …] } (one island); attrs: { name: value | true }.
+  function odbFeatures(feats) {
+    const syms = [], symIx = {}, attrs = [], attrIx = {};
+    const sym = d => { const n = 'r' + num(d * 1000); if (!(n in symIx)) { symIx[n] = syms.length; syms.push(n); } return symIx[n]; };
+    const att = a => {
+      if (!a) return '';
+      const parts = [];
+      for (const [k, v] of Object.entries(a)) { if (!(k in attrIx)) { attrIx[k] = attrs.length; attrs.push(k); } parts.push(v === true ? String(attrIx[k]) : attrIx[k] + '=' + v); }
+      return parts.length ? ' ;' + parts.join(',') : '';
+    };
+    const body = [];
+    for (const f of feats) {
+      if (f.rec === 'P') body.push('P ' + num(f.x) + ' ' + num(f.y) + ' ' + sym(f.d) + ' P 0 0' + att(f.attrs));
+      else if (f.rec === 'L') body.push('L ' + num(f.x0) + ' ' + num(f.y0) + ' ' + num(f.x1) + ' ' + num(f.y1) + ' ' + sym(f.d) + ' P 0' + att(f.attrs));
+      else if (f.rec === 'S') {
+        const r = f.ring;
+        body.push('S P 0' + att(f.attrs), 'OB ' + num(r[0]) + ' ' + num(r[1]) + ' I');
+        for (let i = 2; i < r.length; i += 2) body.push('OS ' + num(r[i]) + ' ' + num(r[i + 1]));
+        if (r[r.length - 2] !== r[0] || r[r.length - 1] !== r[1]) body.push('OS ' + num(r[0]) + ' ' + num(r[1]));
+        body.push('OE', 'SE');
+      }
+    }
+    return ['UNITS=MM', '#', '#Num Features', '#', 'F ' + feats.length, '', '#', '#Feature symbol names', '#', ...syms.map((s, i) => '$' + i + ' ' + s),
+      '', '#', '#Feature attribute names', '#', ...attrs.map((s, i) => '@' + i + ' ' + s), '', '#', '#Feature attribute text strings', '#',
+      '#', '#Layer features', '#', ...body].join('\n') + '\n';
+  }
+  const odbBlock = (kind, o) => kind + ' {\n' + Object.entries(o).map(([k, v]) => '    ' + k + '=' + v).join('\n') + '\n}\n';
+
+  // ---------- tar + gzip ----------
+  // ustar with GNU long-name entries (names over 100 bytes), as Archive.untar reads them.
+  function tar(files, date = new Date()) {
+    const enc = new TextEncoder(), parts = [], mtime = Math.floor(date.getTime() / 1000).toString(8);
+    const header = (name, size, type) => {
+      const h = new Uint8Array(512), put = (s, o, n) => { const b = enc.encode(s); h.set(b.subarray(0, n), o); };
+      put(name, 0, 100); put('0000644\0', 100, 8); put('0000000\0', 108, 8); put('0000000\0', 116, 8);
+      put(size.toString(8).padStart(11, '0') + '\0', 124, 12); put(mtime.padStart(11, '0') + '\0', 136, 12);
+      put('        ', 148, 8); h[156] = type.charCodeAt(0); put('ustar\0', 257, 6); put('00', 263, 2);
+      let sum = 0; for (let i = 0; i < 512; i++) sum += h[i];
+      put(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8);
+      return h;
+    };
+    const pad = n => new Uint8Array((512 - n % 512) % 512);
+    for (const f of files) {
+      const name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+      if (name.length > 100) { const ln = new Uint8Array(name.length + 1); ln.set(name); parts.push(header('././@LongLink', ln.length, 'L'), ln, pad(ln.length)); }
+      parts.push(header(f.name, data.length, '0'), data, pad(data.length));
+    }
+    parts.push(new Uint8Array(1024));
+    const u8 = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; }
+    return u8;
+  }
+  async function gzip(u8) {
+    const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  const tgz = async files => gzip(tar(files));
+
+  // files: Map(lower-case path -> latin-1 text) of the source job, as the viewer read it; P: Panel.layout(...)
+  // of the open board (model mm = the board step's coordinates in mm). opts: { name, source, step (the step shown) }.
+  // Returns { files: [{ name, data }], report, base, step } with every path under `<base>-panel/`.
+  function exportOdb(src, P, opts = {}) {
+    if (P.settings.method !== 'vcut') throw new Error('Only V-cut panels can be exported for now; milled panels (tabs and mouse bites) come later.');
+    const base = String(opts.name || 'board').replace(/[^\w.-]+/g, '_') || 'board';
+    const out = base.toLowerCase() + '-panel/';
+    let root = null;
+    for (const p of src.keys()) { const m = /^(.*?)matrix\/matrix$/.exec(p); if (m) { root = m[1]; break; } }
+    if (root === null) throw new Error('No matrix/matrix found: not an ODB++ job.');
+    const get = p => src.get(root + p);
+    const report = { written: [], skipped: [], notes: [], dropped: {} };
+    const mx = odbMatrix(get('matrix/matrix'));
+    const info = odbStepHeader(get('misc/info'));
+    // the board step: the one the viewer shows (a step with a profile, in matrix order)
+    const stepDirs = new Set([...src.keys()].filter(p => p.startsWith(root + 'steps/')).map(p => p.slice(root.length + 6).split('/')[0]));
+    const boardStep = (opts.step && mx.steps.find(s => String(s.NAME).toLowerCase() === String(opts.step).toLowerCase()))
+      || mx.steps.find(s => stepDirs.has(String(s.NAME).toLowerCase()) && get('steps/' + String(s.NAME).toLowerCase() + '/profile') !== undefined) || mx.steps[0];
+    if (!boardStep) throw new Error('The ODB++ job has no steps.');
+    if (odbStepHeader(get('steps/' + boardStep.NAME.toLowerCase() + '/stephdr')).repeats.length) throw new Error('The ODB++ job is already a panel (step ' + boardStep.NAME + ' repeats other steps).');
+    const names = new Set(mx.steps.map(s => String(s.NAME).toLowerCase()));
+    let stepName = 'panel', i = 2;
+    while (names.has(stepName)) stepName = 'panel' + (i++);
+    const layerNames = new Set(mx.layers.map(l => String(l.NAME).toLowerCase()));
+    const freeLayer = n => { let c = n, k = 2; while (layerNames.has(c)) c = n + '_' + (k++); layerNames.add(c); return c; };
+
+    // layer roles: outer copper by row, mask/silk by their side of the copper
+    const board = mx.layers.filter(l => l.CONTEXT === 'BOARD');
+    const copper = board.filter(l => /^(SIGNAL|MIXED|POWER_GROUND)$/.test(l.TYPE));
+    if (!copper.length) throw new Error('No copper layers in the ODB++ job.');
+    const rows = copper.map(l => +l.ROW), first = Math.min(...rows), last = Math.max(...rows);
+    const sideOfRow = l => (+l.ROW < first ? 'top' : +l.ROW > last ? 'bottom' : 'inner');
+    const outer = { top: copper.find(l => +l.ROW === first), bottom: copper.length > 1 ? copper.find(l => +l.ROW === last) : null };
+    const role = {}; // layer name (lower) -> [kind, side]
+    for (const l of board) {
+      const n = l.NAME.toLowerCase();
+      if (l === outer.top) role[n] = ['copper', 'top'];
+      else if (l === outer.bottom) role[n] = ['copper', 'bottom'];
+      else if (l.TYPE === 'SOLDER_MASK') role[n] = ['mask', sideOfRow(l)];
+      else if (l.TYPE === 'SILK_SCREEN') role[n] = ['silk', sideOfRow(l)];
+    }
+    // tooling holes: the first drill layer through the whole board, else a new one
+    const through = board.filter(l => l.TYPE === 'DRILL' && (!l.START_NAME || !l.END_NAME || (l.START_NAME.toUpperCase() === outer.top.NAME.toUpperCase() && (!outer.bottom || l.END_NAME.toUpperCase() === outer.bottom.NAME.toUpperCase()))));
+    const K = P.marks, M = K.params, plated = M.tool.plated, ring = 0.3, maskGrow = 0.05;
+    const newLayers = [];
+    let drillLayer = K.tools.length ? (through[0] ? through[0].NAME.toLowerCase() : null) : null;
+    if (K.tools.length && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
+    const scores = P.vscores.filter(s => !s.off);
+    const vLayer = scores.length ? freeLayer('vscore') : null;
+    if (vLayer) newLayers.push({ NAME: vLayer.toUpperCase(), TYPE: 'ROUT', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME });
+
+    // the panel step's own features, per layer
+    const feats = {};
+    const push = (n, f) => (feats[n] = feats[n] || []).push(f);
+    const fids = side => K.fids.filter(f => f.side === side);
+    for (const [n, [kind, side]] of Object.entries(role)) {
+      if (kind === 'copper') {
+        for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+      } else if (kind === 'mask' && side !== 'inner') {
+        for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.mask, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+      } else if (kind === 'silk' && side !== 'inner') {
+        for (const t of K.texts) if (!t.missing && (t.side || 'top') === side) {
+          const st = Panel.textStrokes(t, P, opts.source);
+          for (const pl of st.lines) for (let j = 2; j < pl.length; j += 2) push(n, { rec: 'L', x0: pl[j - 2], y0: pl[j - 1], x1: pl[j], y1: pl[j + 1], d: st.w });
+        }
+      }
+    }
+    const silkSides = new Set(Object.values(role).filter(r => r[0] === 'silk').map(r => r[1]));
+    const lostTexts = K.texts.filter(t => !t.missing && !silkSides.has(t.side || 'top')).length;
+    if (lostTexts) report.notes.push(lostTexts + ' rail text' + (lostTexts === 1 ? '' : 's') + ' left out: the job has no silkscreen layer on that side.');
+    for (const side of ['top', 'bottom']) if (fids(side).length && !Object.values(role).some(r => r[0] === 'copper' && r[1] === side)) report.notes.push('Fiducials on the ' + side + ' left out: the job has no ' + side + ' copper layer.');
+    if (drillLayer) for (const t of K.tools) push(drillLayer, { rec: 'P', x: t.x, y: t.y, d: M.tool.d, attrs: { '.drill': plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
+    if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
+
+    // copy the job (the matrix and info are rewritten); stale checksums go
+    const files = [];
+    const rewritten = new Set(['matrix/matrix', 'misc/info']), stale = new Set(['matrix/.matrix.sum', 'misc/.info.sum']);
+    for (const [p, text] of src) {
+      if (!p.startsWith(root)) continue;
+      const rel = p.slice(root.length);
+      if (rewritten.has(rel) || stale.has(rel) || rel.startsWith('steps/' + stepName + '/')) continue;
+      files.push({ name: out + rel, data: typeof text === 'string' ? latin1(text) : text });
+    }
+    const copied = files.length;
+    // matrix: the new step after the last one, the new layers at the end
+    let mtext = get('matrix/matrix');
+    const col = Math.max(0, ...mx.steps.map(s => +s.COL || 0)) + 1;
+    const stepBlock = odbBlock('STEP', { COL: col, NAME: stepName.toUpperCase() });
+    const lastStep = [...mtext.matchAll(/\bSTEP\s*\{[^}]*\}/g)].pop();
+    mtext = lastStep ? mtext.slice(0, lastStep.index + lastStep[0].length) + '\n\n' + stepBlock.trimEnd() + mtext.slice(lastStep.index + lastStep[0].length) : stepBlock + '\n' + mtext;
+    let row = Math.max(0, ...mx.layers.map(l => +l.ROW || 0));
+    for (const l of newLayers) mtext = mtext.replace(/\s*$/, '\n\n') + odbBlock('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: l.TYPE, NAME: l.NAME, OLD_NAME: '', POLARITY: 'POSITIVE', START_NAME: l.START_NAME, END_NAME: l.END_NAME, COLOR: 0 });
+    files.push({ name: out + 'matrix/matrix', data: latin1(mtext) });
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/^(\d{8})T(\d{6}).*$/, '$1.$2');
+    const infoText = String(get('misc/info') || 'UNITS=INCH\nODB_VERSION_MAJOR=8\nODB_VERSION_MINOR=1\n');
+    const setKey = (t, k, v) => (new RegExp('^\\s*' + k + '\\s*=.*$', 'm').test(t) ? t.replace(new RegExp('^\\s*' + k + '\\s*=.*$', 'm'), k + '=' + v) : t.replace(/\s*$/, '\n') + k + '=' + v + '\n');
+    let it = setKey(infoText, 'JOB_NAME', base.toLowerCase() + '-panel');
+    it = setKey(setKey(it, 'SAVE_DATE', stamp), 'SAVE_APP', 'CAMView Panelize');
+    files.push({ name: out + 'misc/info', data: latin1(it) });
+    // new layers need a (blank) features file in every existing step
+    for (const s of mx.steps) for (const l of newLayers) files.push({ name: out + 'steps/' + String(s.NAME).toLowerCase() + '/layers/' + l.NAME.toLowerCase() + '/features', data: odbFeatures([]) });
+
+    // the panel step: header with one STEP-REPEAT per copy, profile, layers
+    const child = boardStep.NAME.toLowerCase(), chdr = odbStepHeader(get('steps/' + child + '/stephdr'));
+    const ck = odbUnitsOf(chdr, info), dx = (+chdr.X_DATUM || 0) * ck, dy = (+chdr.Y_DATUM || 0) * ck;
+    const a = P.array || [0, 0, P.w, P.h];
+    const hdr = ['UNITS=MM', 'X_DATUM=0', 'Y_DATUM=0', 'X_ORIGIN=0', 'Y_ORIGIN=0',
+      'TOP_ACTIVE=' + num(P.h - a[3]), 'BOTTOM_ACTIVE=' + num(a[1]), 'RIGHT_ACTIVE=' + num(P.w - a[2]), 'LEFT_ACTIVE=' + num(a[0]),
+      'AFFECTING_BOM=', 'AFFECTING_BOM_CHANGED=0', ''].join('\n') + '\n';
+    const reps = P.boards.map(b => {
+      const m = b.m, x = m[0] * dx + m[2] * dy + m[4], y = m[1] * dx + m[3] * dy + m[5];
+      return odbBlock('STEP-REPEAT', { NAME: boardStep.NAME.toUpperCase(), X: num(x), Y: num(y), DX: 0, DY: 0, NX: 1, NY: 1, ANGLE: num((360 - b.rot) % 360), FLIP: 'NO', MIRROR: 'NO' });
+    });
+    const sp = out + 'steps/' + stepName + '/';
+    files.push({ name: sp + 'stephdr', data: hdr + '\n' + reps.join('\n') });
+    files.push({ name: sp + 'profile', data: odbFeatures([{ rec: 'S', ring: [0, 0, P.w, 0, P.w, P.h, 0, P.h] }]) });
+    for (const l of [...mx.layers, ...newLayers]) {
+      const n = l.NAME.toLowerCase();
+      files.push({ name: sp + 'layers/' + n + '/features', data: odbFeatures(feats[n] || []) });
+      if (n === drillLayer) files.push({ name: sp + 'layers/' + n + '/tools', data: ['UNITS=MM', 'THICKNESS=0', 'USER_PARAMS=', odbBlock('TOOLS', { NUM: 1, TYPE: plated ? 'PLATED' : 'NON_PLATED', TYPE2: 'STANDARD', MIN_TOL: 0, MAX_TOL: 0, BIT: '', FINISH_SIZE: num(M.tool.d * 1000), DRILL_SIZE: num(M.tool.d * 1000) })].join('\n') });
+    }
+    for (const [n, list] of Object.entries(feats)) report.written.push([n, list.length + ' panel feature' + (list.length === 1 ? '' : 's')]);
+    if (vLayer) report.written.push([vLayer, 'new ROUT layer: V-score lines (.vcut)']);
+    if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: tooling holes']);
+    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), panel edge, panel marks'], ['(job)', copied + ' files copied unchanged']);
+
+    // drawing, settings, readme in the job's user folder
+    const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
+    const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
+      'V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'];
+    files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
+    files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
+    const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
+    const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
+      'Source: ' + (opts.source || base), ...sum, '',
+      'The source job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
+      'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
+    if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
+    rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
+    if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
+    if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
+    files.push({ name: out + 'user/README.txt', data: rd.join('\n') + '\n' });
+    return { files, report, base, step: stepName };
+  }
+
+  return { tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

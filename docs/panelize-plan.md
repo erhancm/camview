@@ -665,3 +665,60 @@ P7 completes every input → output pair.
   would fix it. Large sets export on the main thread (hellboard 3 s, 48 MB).
   Excellon route arcs (G02/G03 in route mode) are not parsed, so not written.
 
+
+### P5 ODB++ export, route B (2026-12-08): done
+
+- **Writer** (`PanelExport.exportOdb`, `panel-export.js`): the source job is
+  copied byte for byte (the viewer reads archives with
+  `TextDecoder('latin1')`, which is windows-1252, so the writer maps
+  0x80–0x9F back), the board step stays the child. Added: step `PANEL`
+  (`matrix` gets a `STEP` block after the last one) whose `stephdr` holds one
+  `STEP-REPEAT` per copy (`X/Y` = the copy's transform applied to the child's
+  `X_DATUM/Y_DATUM`, `ANGLE` = 360 − rot, clockwise; `NX=NY=1`, so mixed
+  rotations need nothing special) and the rail widths as `*_ACTIVE`; its
+  `profile` is the panel edge; its own features are the marks: fiducials on
+  the outer copper and mask (`.pad_usage=g_fiducial`), tooling holes on the
+  first through drill layer (`.drill` plated/non_plated + `.pad_usage=
+  tooling_hole`, a `tools` file; a new `DRILL_PANEL` layer when the job has
+  none; plated: copper ring + mask opening), rail texts as `L` strokes on the
+  `SILK_SCREEN` layers (a note when the job has none on that side). V-scores:
+  new matrix layer `VSCORE`, `TYPE=ROUT`, span outer copper, lines with the
+  boolean `.vcut`; every existing step gets a blank features file for it.
+  `misc/info` gets the new `JOB_NAME`/`SAVE_DATE`/`SAVE_APP`; the stale
+  `.matrix.sum`/`.info.sum` are dropped. Drawing, `panel.json` and README go
+  in the job's `user/` folder. Units MM throughout; file syntax as in KiCad
+  10's ODB++ writer (`kicad-cli pcb export odb`), checked side by side.
+- **Packaging**: `PanelExport.tar` (ustar, GNU long-name entries) +
+  `gzip` (`CompressionStream`), `.tgz`. Nothing new to load.
+- **Reader honours STEP-REPEAT** (`app.js`): `odbStep` shows the top panel
+  step (one that repeats others and that nothing repeats), else the old
+  choice; `odbInstances` walks the repeats (datum, clockwise `ANGLE`,
+  `MIRROR` flips x first, `NX/NY/DX/DY` grids, nested up to 4 levels).
+  `buildOdbDesign` and `buildOdb` parse each step once and move the features
+  per copy; nets, parts and pins get the copy's tag (`Board_2-GND`,
+  `Board_2-R12`, like the Gerber export's X2 tags); ref labels on the board
+  stay plain. Attaching ODB++ copper to a PADS layout still uses the board
+  step. Folder drops of an ODB++ job now keep the whole job (stephdr, tools,
+  symbols, misc), byte for byte, so it can be exported.
+- **UI**: the Export button reads "Download ODB++ panel (.tgz)" for ODB++
+  boards; the Output tab describes route B. A job that is already a panel
+  cannot be panelized again.
+- **Round trip** (`camview-panel/odb-rt.mjs <set> rows cols rot
+  [alt]`, in the browser page: export, tgz, `readArchiveText`, `buildOdbDesign`):
+  every item of the reloaded panel is a source item moved by one copy (layer,
+  bb to 1 µm, ±1 µm for rounding of the moved coordinates, net and part with
+  the copy's tag), each source item appears once per copy, and the rest is
+  exactly the panel marks (fiducial pads, mask openings, tooling holes, score
+  lines, panel edge, text strokes); nets, parts and pin links = copies ×
+  board. private-odb at 2×3/0°, 3×2/90° alternating and 2×2/270°; KiCad's ecc83
+  demo exported with `kicad-cli pcb export odb` (`sets/odb-ecc83`) at 2×3/0°
+  and 3×2/90° alternating (11 364 items, 78 nets, 90 parts at 6 copies): all pass.
+- **Preview = export** (`export-odb-ui.mjs <set> <tag> gl|2d rot [x,y,w]`):
+  ecc83 GL 2 px of 783k outside the marks, 2D at 90° 0 px; private-odb zoomed GL
+  2 and 1 px, 2D 0 px. At fit zoom private-odb differs on ~1.6% of pixels along
+  object edges: the instanced-vs-plain antialiasing noted in P4, gone when
+  zoomed in. The 3D view opens on a reloaded panel (`odb-3d.mjs`).
+- Tests: 118 Node (+3: ODB++ export structure, refusals, tar long names).
+- Not checked by an independent ODB++ reader: the STEP-REPEAT reading
+  (datum, clockwise angle) follows the 8.1 spec and KiCad cannot import
+  ODB++, so writer and reader agree with each other and the spec text only.

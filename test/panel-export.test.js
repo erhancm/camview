@@ -261,3 +261,81 @@ test('rail text strokes: 0.6 × size per character, bottom mirrored', () => {
   assert.ok(Math.abs(b.lines[0][0] - P.marks.texts[1].x) > 1);
   assert.equal(a.w, 0.36);
 });
+
+// ---------- route B: ODB++ ----------
+// A small job: one board step with its datum at (1, 2) mm, two copper layers, mask and silk on each side,
+// one through drill layer, and a binary file with bytes the viewer's latin-1 (windows-1252) reading remaps.
+const odbJob = () => {
+  const L = (row, type, name, extra = '') => `LAYER {\n    ROW=${row}\n    CONTEXT=BOARD\n    TYPE=${type}\n    NAME=${name}\n    POLARITY=POSITIVE\n${extra}}\n`;
+  const matrix = 'STEP {\n    COL=1\n    NAME=PCB\n}\n\n' + [L(1, 'SILK_SCREEN', 'SST'), L(2, 'SOLDER_MASK', 'SMT'), L(3, 'SIGNAL', 'TOP'), L(4, 'SIGNAL', 'BOT'),
+    L(5, 'SOLDER_MASK', 'SMB'), L(6, 'SILK_SCREEN', 'SSB'), L(7, 'DRILL', 'DRILL', '    START_NAME=TOP\n    END_NAME=BOT\n')].join('\n');
+  const bin = String.fromCharCode(...new TextDecoder('latin1').decode(Uint8Array.from({ length: 256 }, (_, i) => i)).split('').map(c => c.charCodeAt(0)));
+  return new Map([
+    ['job/matrix/matrix', matrix], ['job/matrix/.matrix.sum', 'x'], ['job/misc/info', 'UNITS=MM\nJOB_NAME=job\nSAVE_DATE=1\n'],
+    ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=1\nY_DATUM=2\n'], ['job/steps/pcb/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 40 0\nOS 40 30\nOS 0 30\nOS 0 0\nOE\nSE\n'],
+    ['job/steps/pcb/layers/top/features', 'U MM\n$0 r500\nP 5 5 0 P 0 0\n'], ['job/steps/pcb/layers/top/features.z', bin],
+  ]);
+};
+test('ODB++ export: panel step, STEP-REPEAT per copy, marks, V-score layer, unchanged job', async () => {
+  const src = odbJob();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, rot: 90, frame: 'tb', rail: { t: 8, b: 8 },
+    fid: { sides: 'both' }, texts: [{ text: 'TOP', side: 'top', size: 2, rail: 'b', align: 'l' }, { text: 'BOT', side: 'bottom', size: 2, rail: 't', align: 'r' }] });
+  const x = PE.exportOdb(src, P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const raw = new Map(x.files.map(e => [e.name, e.data]));
+  // matrix: the new step and layer, the job's own kept
+  const mx = PE.odbMatrix(f.get('demo-panel/matrix/matrix'));
+  assert.deepEqual(mx.steps.map(s => s.NAME), ['PCB', 'PANEL']);
+  const vs = mx.layers.find(l => l.NAME === 'VSCORE');
+  assert.equal(vs.TYPE, 'ROUT'); assert.equal(vs.START_NAME, 'TOP'); assert.equal(vs.END_NAME, 'BOT');
+  assert.equal(mx.layers.length, 8);
+  assert.ok(!f.has('demo-panel/matrix/.matrix.sum'), 'stale checksum dropped');
+  assert.match(f.get('demo-panel/misc/info'), /JOB_NAME=demo-panel/);
+  // stephdr: one record per copy; X/Y = the copy's transform applied to the child datum; ANGLE clockwise
+  const h = PE.odbStepHeader(f.get('demo-panel/steps/panel/stephdr'));
+  assert.equal(h.repeats.length, 4);
+  P.boards.forEach((b, i) => {
+    const r = h.repeats[i], [x0, y0] = Panel.apply(b.m, 1, 2);
+    assert.equal(r.NAME, 'PCB'); assert.equal(+r.ANGLE, (360 - b.rot) % 360);
+    assert.ok(Math.abs(+r.X - x0) < 1e-6 && Math.abs(+r.Y - y0) < 1e-6, `copy ${i} at ${r.X},${r.Y}, want ${x0},${y0}`);
+  });
+  assert.equal(+h.BOTTOM_ACTIVE, P.array[1]); assert.equal(+h.LEFT_ACTIVE, P.array[0]);
+  // marks: fiducials on both outer copper and mask layers, tooling holes, score lines, texts on both silks
+  const feat = n => f.get('demo-panel/steps/panel/layers/' + n + '/features');
+  const fidsT = P.marks.fids.filter(q => q.side === 'top').length, fidsB = P.marks.fids.filter(q => q.side === 'bottom').length;
+  assert.ok(fidsT > 0 && fidsB > 0);
+  for (const [n, k] of [['top', fidsT], ['smt', fidsT], ['bot', fidsB], ['smb', fidsB]]) {
+    assert.match(feat(n), /@0 \.pad_usage/);
+    assert.equal((feat(n).match(/^P .* ;0=2$/mg) || []).length, k, n);
+  }
+  assert.equal((feat('drill').match(/^P /mg) || []).length, P.marks.tools.length);
+  assert.match(feat('drill'), /\.drill/); assert.match(feat('drill'), /\.pad_usage/);
+  assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /TYPE=NON_PLATED/);
+  assert.equal((feat('vscore').match(/^L .* ;0$/mg) || []).length, P.vscores.filter(s => !s.off).length);
+  assert.match(feat('vscore'), /@0 \.vcut/);
+  assert.ok((feat('sst').match(/^L /mg) || []).length > 3 && (feat('ssb').match(/^L /mg) || []).length > 3);
+  assert.match(f.get('demo-panel/steps/panel/profile'), new RegExp('OS ' + P.w + ' 0'));
+  // every existing step gets a blank features file for the new layer
+  assert.match(f.get('demo-panel/steps/pcb/layers/vscore/features'), /^UNITS=MM/);
+  // the job is copied byte for byte, including bytes windows-1252 reads as other characters
+  const bin = raw.get('demo-panel/steps/pcb/layers/top/features.z');
+  assert.deepEqual([...bin], Array.from({ length: 256 }, (_, i) => i));
+  assert.equal(f.get('demo-panel/steps/pcb/layers/top/features'), src.get('job/steps/pcb/layers/top/features'));
+  assert.ok(f.has('demo-panel/user/README.txt'));
+  // tar + gzip read back by the viewer's archive reader
+  const back = await A.read(await PE.tgz(x.files), 'demo-panel.tgz', {});
+  assert.equal(back.size, x.files.length);
+  assert.deepEqual([...back.get('demo-panel/steps/pcb/layers/top/features.z')], [...bin]);
+});
+test('ODB++ export refuses milled panels and jobs that are already panels', () => {
+  const src = odbJob();
+  assert.throws(() => PE.exportOdb(src, Panel.layout([0, 0, 40, 30], { method: 'milling' })), /V-cut/);
+  src.set('job/steps/pcb/stephdr', 'UNITS=MM\nSTEP-REPEAT {\n NAME=OTHER\n X=0\n Y=0\n}\n');
+  assert.throws(() => PE.exportOdb(src, Panel.layout([0, 0, 40, 30], { method: 'vcut' })), /already a panel/);
+});
+test('tar: long names travel as GNU long-name entries', () => {
+  const name = 'a/'.repeat(70) + 'file.txt';
+  const back = A.untar(PE.tar([{ name, data: 'hello' }, { name: 'short', data: new Uint8Array([1, 2, 3]) }]));
+  assert.equal(new TextDecoder().decode(back.get(name)), 'hello');
+  assert.deepEqual([...back.get('short')], [1, 2, 3]);
+});

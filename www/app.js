@@ -602,7 +602,7 @@ function parseOdbFeatures(text, symbolFeatures, cache = {}, warn = () => {}) {
   let mm = 1, fi = -1;
   const syms = [], ops = [], attrNames = [];
   const attrsOf = s => { const o = {}; if (s) for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; } return o; };
-  for (const raw of lines) { const u = raw.match(/^\s*U\s+(MM|INCH)/i); if (u) { mm = /MM/i.test(u[1]) ? 1 : 25.4; break; } }
+  for (const raw of lines) { const u = raw.match(/^\s*(?:U\s+|UNITS\s*=\s*)(MM|INCH)/i); if (u) { mm = /MM/i.test(u[1]) ? 1 : 25.4; break; } }
   const symUnit = mm === 1 ? 0.001 : 0.0254;
   const symbol = idx => {
     const s = syms[idx];
@@ -678,36 +678,97 @@ function odbOpBB(op) {
   if (op.rings) for (const r of op.rings) add(r, 0); else add(op.pts, op.w / 2);
   return b;
 }
-// Maps the ODB++ board copper layers (in stack order) onto the model's copper layers 1..maxLayer
-function odbStep(files, root, matrix) {
+// The step to show. With panel (the default), a panel step (one that repeats other steps and that no
+// step repeats) wins; otherwise the first step that has a profile.
+const odbStepHdr = (files, root, s) => PanelExport.odbStepHeader(files.get(root + 'steps/' + s + '/stephdr'));
+function odbStep(files, root, matrix, panel = true) {
   const stepNames = [...new Set([...files.keys()].filter(p => p.startsWith(root + 'steps/')).map(p => p.slice(root.length + 6).split('/')[0]))];
+  if (panel) {
+    const kids = new Set(), panels = [];
+    for (const s of stepNames) { const r = odbStepHdr(files, root, s).repeats; if (r.length) { panels.push(s); for (const x of r) kids.add(String(x.NAME || '').toLowerCase()); } }
+    const top = panels.find(s => !kids.has(s));
+    if (top) return top;
+  }
   const step = stepNames.find(s => matrix.steps.some(m => (m.NAME || '').toLowerCase() === s) && files.has(root + 'steps/' + s + '/profile')) || stepNames[0];
   if (!step) throw new Error('ODB++ job has no steps.');
   return step;
 }
+// The step and every copy of the steps it repeats (stephdr STEP-REPEAT: X/Y place the child's datum,
+// ANGLE turns clockwise, MIRROR flips x first), depth first. Each: { step, m (child mm -> shown step mm,
+// null for the step itself), tag (prefix for the copy's net and part names), leaf, angle (deg, ccw) }.
+function odbInstances(files, root, step) {
+  const info = PanelExport.odbStepHeader(files.get(root + 'misc/info'));
+  const unitsOf = h => /^MM$/i.test(h.UNITS || info.UNITS || 'INCH') ? 1 : 25.4;
+  const has = s => [...files.keys()].some(p => p.startsWith(root + 'steps/' + s + '/'));
+  const out = [];
+  const walk = (s, m, tag, angle, depth) => {
+    const h = odbStepHdr(files, root, s);
+    out.push({ step: s, m, tag, angle, leaf: !h.repeats.length });
+    if (depth > 3) return;
+    const k = unitsOf(h);
+    let n = 0;
+    for (const r of h.repeats) {
+      const c = String(r.NAME || '').toLowerCase();
+      if (!c || c === s || !has(c)) continue;
+      const ch = odbStepHdr(files, root, c), ck = unitsOf(ch);
+      const turn = mMul(mMul(mR(-(+r.ANGLE || 0)), mS(/^YES$/i.test(r.MIRROR || '') ? -1 : 1, 1)), mT(-(+ch.X_DATUM || 0) * ck, -(+ch.Y_DATUM || 0) * ck));
+      for (let j = 0; j < (+r.NY || 1); j++) for (let i = 0; i < (+r.NX || 1); i++) {
+        const local = mMul(mT(((+r.X || 0) + i * (+r.DX || 0)) * k, ((+r.Y || 0) + j * (+r.DY || 0)) * k), turn);
+        walk(c, m ? mMul(m, local) : local, tag + 'Board_' + (++n) + '-', angle - (+r.ANGLE || 0), depth + 1);
+      }
+    }
+  };
+  walk(step, null, '', 0, 0);
+  return out;
+}
+// A parsed feature moved into the shown step (a copy; the parse is shared by every copy)
+function odbOpMove(op, m) {
+  if (!m) return Object.assign({}, op);
+  const o = Object.assign({}, op);
+  if (op.rings) o.rings = op.rings.map(r => mPts(m, r));
+  if (op.pts) o.pts = mPts(m, op.pts);
+  if (op.x !== undefined) [o.x, o.y] = mApply(m, op.x, op.y);
+  return o;
+}
 const odbCopperLayers = matrix => matrix.layers.filter(l => l.CONTEXT === 'BOARD' && /^(SIGNAL|MIXED|POWER_GROUND)$/.test(l.TYPE));
-function buildOdb(files, model) {
+// opts: { step, insts } (the design's own); without them the board step (not a panel), for attaching to a layout
+function buildOdb(files, model, opts = {}) {
   const root = odbJobRoot(files);
   const get = p => files.get(root + p);
   const matrix = parseOdbMatrix(get('matrix/matrix'));
-  const step = odbStep(files, root, matrix);
+  const step = opts.step || odbStep(files, root, matrix, false);
+  const insts = opts.insts || [{ step, m: null, tag: '', leaf: true }];
   const copper = odbCopperLayers(matrix);
-  const warnings = new Set(), cache = {};
+  const warnings = new Set(), cache = {}, parsed = new Map();
   const symbolFeatures = name => get('symbols/' + name + '/features');
+  const parse = (s, rel) => {
+    const key = s + '/' + rel;
+    if (!parsed.has(key)) {
+      const text = get('steps/' + key);
+      if (text === undefined && get('steps/' + key + '.z') !== undefined) warnings.add(rel.split('/')[1] + ': compressed features.z files are not supported; export ODB++ without compression.');
+      parsed.set(key, text === undefined ? null : parseOdbFeatures(text, symbolFeatures, cache, w => warnings.add(w)));
+    }
+    return parsed.get(key);
+  };
   const k = 1 / unitMM(model.units);
   const toModel = ops => { for (const op of ops) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } op.bb = odbOpBB(op); } return ops; };
   const max = model.maxLayer, out = { step, layers: {}, warnings: [], bb: null };
   if (copper.length !== max) warnings.add(`ODB++ has ${copper.length} copper layers, the layout has ${max}.`);
   copper.forEach((l, i) => {
     const L = i === copper.length - 1 ? max : Math.min(i + 1, max);
-    const text = get('steps/' + step + '/layers/' + l.NAME.toLowerCase() + '/features');
-    if (text === undefined) { if (get('steps/' + step + '/layers/' + l.NAME.toLowerCase() + '/features.z') !== undefined) warnings.add(l.NAME + ': compressed features.z files are not supported; export ODB++ without compression.'); return; }
-    let ops = parseOdbFeatures(text, symbolFeatures, cache, w => warnings.add(w));
-    if (l.POLARITY === 'NEGATIVE') {
-      const prof = get('steps/' + step + '/profile');
-      const base = prof ? parseOdbFeatures(prof, symbolFeatures, cache).filter(op => op.rings) : [];
-      ops = base.map(op => ({ neg: false, rings: op.rings })).concat(ops.map(op => ({ ...op, neg: !op.neg })));
+    const ops = [];
+    let any = false;
+    for (const inst of insts) {
+      const own = parse(inst.step, 'layers/' + l.NAME.toLowerCase() + '/features');
+      if (own) any = true;
+      let list = (own || []).map(op => odbOpMove(op, inst.m));
+      if (l.POLARITY === 'NEGATIVE') {
+        const base = inst.leaf ? (parse(inst.step, 'profile') || []).filter(op => op.rings).map(op => ({ neg: false, rings: odbOpMove(op, inst.m).rings })) : [];
+        list = base.concat(list.map(op => ({ ...op, neg: !op.neg })));
+      }
+      for (const op of list) ops.push(op);
     }
+    if (!any) return;
     out.layers[L] = { name: l.NAME, ops: toModel(ops), bb: unionBB(ops.map(op => op.bb)) };
   });
   out.bb = unionBB(Object.values(out.layers).map(l => l.bb));
@@ -784,18 +845,30 @@ function odbPlacement(c, pkg) {
 function buildOdbDesign(files) {
   const root = odbJobRoot(files), get = p => files.get(root + p);
   const matrix = parseOdbMatrix(get('matrix/matrix'));
-  const step = odbStep(files, root, matrix), sp = 'steps/' + step + '/';
+  const step = odbStep(files, root, matrix);
+  const insts = odbInstances(files, root, step);
   const copper = odbCopperLayers(matrix);
   if (!copper.length) throw new Error('No copper layers in the ODB++ job.');
   const max = copper.length, warnings = new Set(), cache = {};
   const warn = w => warnings.add(w);
   const symbolFeatures = name => get('symbols/' + name + '/features');
-  const featuresOf = l => {
-    const base = sp + 'layers/' + l.NAME.toLowerCase() + '/features', text = get(base);
-    if (text === undefined && get(base + '.z') !== undefined) warn(l.NAME + ': compressed features.z files are not supported; export ODB++ without compression.');
-    return text ? parseOdbFeatures(text, symbolFeatures, cache, warn) : [];
+  const parsed = new Map();
+  const parse = (s, rel) => {
+    const key = s + '/' + rel;
+    if (!parsed.has(key)) {
+      const text = get('steps/' + key);
+      if (text === undefined && get('steps/' + key + '.z') !== undefined) warn(rel.split('/')[1] + ': compressed features.z files are not supported; export ODB++ without compression.');
+      parsed.set(key, text ? parseOdbFeatures(text, symbolFeatures, cache, warn) : []);
+    }
+    return parsed.get(key);
   };
-  const M = { R: { header: 'ODB++', units: 1, maxLayer: max }, odbDesign: true, step, items: [], layers: {}, parts: {}, nets: {}, pinNet: {}, maxLayer: max, units: 1, unit: 'mm' };
+  // every copy's features of a layer, in the shown step's coordinates, each with its copy (inst)
+  const featuresOf = l => {
+    const out = [];
+    for (const inst of insts) for (const op of parse(inst.step, 'layers/' + l.NAME.toLowerCase() + '/features')) { const o = odbOpMove(op, inst.m); o.inst = inst; out.push(o); }
+    return out;
+  };
+  const M = { R: { header: 'ODB++', units: 1, maxLayer: max }, odbDesign: true, step, copies: insts.filter(i => i.m).length, items: [], layers: {}, parts: {}, nets: {}, pinNet: {}, maxLayer: max, units: 1, unit: 'mm' };
 
   // ---- layers: copper 1..max in stack order, the other layers from 101 on in matrix order
   const rows = copper.map(l => +l.ROW || 0), firstRow = Math.min(...rows), lastRow = Math.max(...rows);
@@ -840,48 +913,59 @@ function buildOdbDesign(files) {
     return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
   };
 
-  // ---- nets, parts and pins (eda/data + components)
-  const edaText = get(sp + 'eda/data');
-  const eda = edaText ? parseOdbEda(edaText) : { layers: [], nets: [], pkgs: [], fids: new Map() };
-  if (!edaText) warn('No eda/data in the ODB++ job: nets, packages and pin links are not available.');
-  const netName = i => { const n = eda.nets[i]; return n && n !== '$NONE$' ? n : undefined; };
+  // ---- nets, parts and pins (eda/data + components), per copy: names get the copy's tag
+  const edas = new Map();
+  const edaOf = st => {
+    if (!edas.has(st)) { const t = get('steps/' + st + '/eda/data'); edas.set(st, t ? parseOdbEda(t) : null); }
+    return edas.get(st);
+  };
+  if (!insts.some(i => edaOf(i.step))) warn('No eda/data in the ODB++ job: nets, packages and pin links are not available.');
+  const netName = (inst, i) => { const e = edaOf(inst.step), n = e && e.nets[i]; return n && n !== '$NONE$' ? inst.tag + n : undefined; };
   const netOf = name => M.nets[name] || (M.nets[name] = { name, pins: new Set(), bb: null });
-  for (const n of eda.nets) if (n !== '$NONE$') netOf(n);
-  const comps = {};
-  for (const [side, nm] of [['T', 'comp_+_top'], ['B', 'comp_+_bot']]) {
-    const text = get(sp + 'layers/' + nm + '/components');
-    comps[side] = text ? parseOdbComponents(text) : [];
-    for (const c of comps[side]) {
-      if (M.parts[c.ref]) { warn('Duplicate component ' + c.ref + ' ignored.'); continue; }
-      const pkg = eda.pkgs[c.pkg];
-      const part = c.part = M.parts[c.ref] = { ref: c.ref, ptype: c.ptype, decal: pkg ? pkg.name : '', x: c.x, y: c.y, ori: c.rot, mir: side === 'B', glue: '', attrs: c.props, items: [], pins: [], bb: null };
-      c.pins = c.toes.map(t => {
-        if (!t) return null;
-        const full = c.ref + '.' + t.name, net = netName(t.net);
-        const pin = { name: t.name, full, net, items: [], x: t.x, y: t.y, drill: 0 };
-        part.pins.push(pin);
-        if (net) { netOf(net).pins.add(full); M.pinNet[full] = net; }
-        return pin;
+  for (const inst of insts) { const e = edaOf(inst.step); if (e) for (const n of e.nets) if (n !== '$NONE$') netOf(inst.tag + n); }
+  const rawComps = new Map(), comps = new Map(); // step|side -> parsed; inst -> { T, B } placed copies
+  for (const inst of insts) {
+    const e = edaOf(inst.step), mine = {};
+    comps.set(inst, mine);
+    for (const [side, nm] of [['T', 'comp_+_top'], ['B', 'comp_+_bot']]) {
+      const key = inst.step + '|' + side;
+      if (!rawComps.has(key)) { const text = get('steps/' + inst.step + '/layers/' + nm + '/components'); rawComps.set(key, text ? parseOdbComponents(text) : []); }
+      mine[side] = rawComps.get(key).map(c0 => {
+        const c = { ...c0, ref: inst.tag + c0.ref };
+        if (M.parts[c.ref]) { warn('Duplicate component ' + c.ref + ' ignored.'); return c; }
+        const pkg = e && e.pkgs[c0.pkg];
+        const [x, y] = inst.m ? mApply(inst.m, c0.x, c0.y) : [c0.x, c0.y];
+        const part = c.part = M.parts[c.ref] = { ref: c.ref, label: c0.ref, ptype: c.ptype, decal: pkg ? pkg.name : '', x, y, ori: ((c0.rot - inst.angle) % 360 + 360) % 360, mir: side === 'B', glue: '', attrs: c.props, items: [], pins: [], bb: null };
+        c.pins = c0.toes.map(t => {
+          if (!t) return null;
+          const full = c.ref + '.' + t.name, net = netName(inst, t.net);
+          const [px, py] = inst.m ? mApply(inst.m, t.x, t.y) : [t.x, t.y];
+          const pin = { name: t.name, full, net, items: [], x: px, y: py, drill: 0 };
+          part.pins.push(pin);
+          if (net) { netOf(net).pins.add(full); M.pinNet[full] = net; }
+          return pin;
+        });
+        if (pkg) {
+          const m0 = odbPlacement(c0, pkg), m = inst.m ? mMul(inst.m, m0) : m0, [x0, y0, x1, y1] = pkg.bb;
+          for (const pts of pkg.outline.length ? pkg.outline : [[x0, y0, x1, y0, x1, y1, x0, y1]])
+            part.items.push(add({ t: 'poly', L: compLayer[side], pts: mPts(m, pts), w: 0, closed: true, cls: 'outline', part: c.ref }));
+        }
+        return c;
       });
-      if (pkg) {
-        const m = odbPlacement(c, pkg), [x0, y0, x1, y1] = pkg.bb;
-        for (const pts of pkg.outline.length ? pkg.outline : [[x0, y0, x1, y0, x1, y1, x0, y1]])
-          part.items.push(add({ t: 'poly', L: compLayer[side], pts: mPts(m, pts), w: 0, closed: true, cls: 'outline', part: c.ref }));
-      }
     }
   }
-  const linkOf = (l, op) => { const m = eda.fids.get(l.NAME.toLowerCase()); return m && m.get(op.fi); };
-  const pinOf = s => { const c = s && s.kind === 'TOP' && (comps[s.side] || [])[s.comp]; return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : []; };
+  const linkOf = (l, op) => { const e = edaOf(op.inst.step), m = e && e.fids.get(l.NAME.toLowerCase()); return m && m.get(op.fi); };
+  const pinOf = (s, inst) => { const c = s && s.kind === 'TOP' && (comps.get(inst)[s.side] || [])[s.comp]; return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : []; };
 
   // ---- drill holes (before copper so via pads get their drill)
   const viaDrill = new Map(), key = (x, y) => x.toFixed(3) + ',' + y.toFixed(3);
   for (const l of drills) for (const op of featuresOf(l)) {
     if (op.neg) continue;
-    const s = linkOf(l, op), [part, pin] = pinOf(s);
+    const s = linkOf(l, op), [part, pin] = pinOf(s, op.inst);
     const size = op.rec === 'P' ? op.size : op.w;
     const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
     for (const it of opItems(op, 'DRILL')) {
-      Object.assign(it, { cls: 'drill', net: s ? netName(s.net) : undefined, drill: size, plated });
+      Object.assign(it, { cls: 'drill', net: s ? netName(op.inst, s.net) : undefined, drill: size, plated });
       if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
       else if (op.rec === 'P') { it.via = op.sym; viaDrill.set(key(op.x, op.y), size); }
       add(it);
@@ -894,7 +978,7 @@ function buildOdbDesign(files) {
     if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
     for (const op of featuresOf(l)) {
       if (op.neg) continue;
-      const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s), net = s ? netName(s.net) : undefined;
+      const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s, op.inst), net = s ? netName(op.inst, s.net) : undefined;
       const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
         : op.rec === 'P' ? (op.attrs['.pad_usage'] === '1' ? 'via' : 'pad')
         : op.rec === 'S' ? (kind === 'PLN' ? 'pour' : 'copper') : kind === 'PLN' ? 'copper' : 'trace';
@@ -912,15 +996,14 @@ function buildOdbDesign(files) {
 
   // ---- other layers (mask, paste, documentation, rout) and the board outline
   for (const [l, num] of others) for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
-  const prof = get(sp + 'profile');
-  for (const op of prof ? parseOdbFeatures(prof, symbolFeatures, cache, warn) : []) if (op.rings) for (const r of op.rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });
+  for (const inst of insts) for (const op0 of parse(inst.step, 'profile')) if (op0.rings) for (const r of odbOpMove(op0, inst.m).rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });
 
   // ---- part outlines, reference designators and bookkeeping
   for (const part of Object.values(M.parts)) {
     part.bb = unionBB(part.items.map(it => it.bb)) || unionBB(part.pins.map(p => [p.x, p.y, p.x, p.y]));
     if (!part.bb) continue;
     const h = Math.min(1.5, Math.max(0.4, Math.min(part.bb[2] - part.bb[0], part.bb[3] - part.bb[1]) * 0.3));
-    part.items.push(add({ t: 'text', L: compLayer[part.mir ? 'B' : 'T'], m: mT((part.bb[0] + part.bb[2]) / 2, (part.bb[1] + part.bb[3]) / 2), h, hj: 'CENTER', vj: 'CENTER', str: part.ref, cls: 'label', ref: true, part: part.ref }));
+    part.items.push(add({ t: 'text', L: compLayer[part.mir ? 'B' : 'T'], m: mT((part.bb[0] + part.bb[2]) / 2, (part.bb[1] + part.bb[3]) / 2), h, hj: 'CENTER', vj: 'CENTER', str: part.label || part.ref, cls: 'label', ref: true, part: part.ref }));
   }
   for (const it of M.items) {
     if (it.net) { const n = netOf(it.net); n.bb = unionBB([n.bb, it.bb]); }
@@ -929,7 +1012,7 @@ function buildOdbDesign(files) {
   const board = M.items.filter(it => it.L === 'BOARD');
   M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
   M.allBB = unionBB(M.items.map(it => it.bb));
-  M.odb = buildOdb(files, M);
+  M.odb = buildOdb(files, M, { step, insts });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   return M;
 }
@@ -1928,8 +2011,16 @@ async function readImportFolder(dir) {
   // read any other small file that is not plainly a document or an image,
   // and let the content say whether it is Gerber or Excellon.
   const notCam = /\.(pdf|png|jpe?g|gif|bmp|tiff?|svg|webp|zip|7z|rar|tgz|gz|tar|docx?|xlsx?|pptx?|odt|ods|csv|html?|xml|json|exe|dll|bin|step|stp|wrl|iges?|dxf|dwg|pcbdoc|schdoc|kicad_\w+|brd|sch|lib|log|bak)$/i;
+  // an ODB++ job is kept whole (stephdr, tools, symbols, misc…), byte for byte, so a panel export can copy it
+  const odbRoots = entries.map(e => e.fullPath.replace(/^\//, '').toLowerCase()).filter(p => /(^|\/)matrix\/matrix$/.test(p)).map(p => p.slice(0, -'matrix/matrix'.length));
+  const latin = new TextDecoder('latin1');
   for (const e of entries) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
+    if (odbRoots.some(r => p.startsWith(r) && /^(matrix|steps|symbols|misc|fonts|wheels|input|user|ext)\//.test(p.slice(r.length)))) {
+      const file = await new Promise((ok, ko) => e.file(ok, ko));
+      if (file.size <= 64 << 20) files.set(p, latin.decode(await file.arrayBuffer()));
+      continue;
+    }
     const known = wanted.test(p) || odbPath.test(p);
     if (!known && (notCam.test(p) || p.includes('/matrix/') || p.includes('/steps/'))) continue;
     const file = await new Promise((ok, ko) => e.file(ok, ko));
@@ -4684,13 +4775,14 @@ function panelShowFinding(e) {
 }
 $('pnFindings').addEventListener('click', panelShowFinding);
 $('dpBody').addEventListener('click', panelShowFinding);
-// ---- export (route A: Gerber in, Gerber out) ----
+// ---- export (route A: Gerber in, Gerber out; route B: ODB++ in, ODB++ out) ----
 let panelExportReport = null, panelExportMsg = '', panelExporting = false;
 function panelExportState() {
   const src = variants.primary.source;
-  if (!src || src.kind !== 'gerber') return { ok: false, why: 'Export needs a board opened from Gerber files for now. ODB++ and PADS boards will export in a later version.' };
+  if (!src || (src.kind !== 'gerber' && src.kind !== 'odb')) return { ok: false, why: 'Export needs a board opened from Gerber files or an ODB++ job for now. PADS boards will export in a later version.' };
+  if (src.kind === 'odb' && variants.primary.model && variants.primary.model.copies) return { ok: false, why: 'This ODB++ job is already a panel (step ' + variants.primary.model.step + ' repeats other steps); it cannot be panelized again.' };
   if (panelSettings.method !== 'vcut') return { ok: false, why: 'Milled panels (tabs and mouse bites) cannot be exported yet. Choose V-cut to export.' };
-  return { ok: true };
+  return { ok: true, kind: src.kind };
 }
 async function panelExport() {
   if (!panelP || panelExporting || !panelExportState().ok) return;
@@ -4701,9 +4793,11 @@ async function panelExport() {
   try {
     const name = panelSourceName() || 'board';
     const t0 = performance.now();
-    const x = PanelExport.exportGerber(variants.primary.source.entries, panelP, { name, source: name, guid: crypto.randomUUID ? crypto.randomUUID() : undefined });
-    const u8 = PanelExport.zip(x.files), zipName = x.base + '-panel.zip';
-    const url = URL.createObjectURL(new Blob([u8], { type: 'application/zip' }));
+    const src = variants.primary.source, odb = src.kind === 'odb';
+    const x = odb ? PanelExport.exportOdb(src.files, panelP, { name, source: name, step: variants.primary.model.step })
+      : PanelExport.exportGerber(src.entries, panelP, { name, source: name, guid: crypto.randomUUID ? crypto.randomUUID() : undefined });
+    const u8 = odb ? await PanelExport.tgz(x.files) : PanelExport.zip(x.files), zipName = x.base + (odb ? '-panel.tgz' : '-panel.zip');
+    const url = URL.createObjectURL(new Blob([u8], { type: odb ? 'application/gzip' : 'application/zip' }));
     const link = document.createElement('a');
     link.href = url; link.download = zipName;
     document.body.appendChild(link); link.click(); link.remove();
@@ -4749,8 +4843,11 @@ function syncPanelUI() {
     const st = panelExportState();
     $('pnExport').disabled = !st.ok || panelExporting;
     const off = panelBoardData().offBoard;
-    if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || 'Gerber and Excellon, one copy per board, with the V-score file, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.' +
-      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline (shown in the preview) ${off === 1 ? 'is' : 'are'} left out.` : '')) : st.why;
+    $('pnExport').textContent = st.kind === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)';
+    if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || (st.kind === 'odb'
+      ? 'The ODB++ job with a panel step that repeats the board step, plus a V-score layer, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.'
+      : 'Gerber and Excellon, one copy per board, with the V-score file, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.' +
+      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline (shown in the preview) ${off === 1 ? 'is' : 'are'} left out.` : ''))) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }
@@ -4862,9 +4959,14 @@ function renderPanelDialog() {
     h += '</tbody></table><p><button id="dpTxAdd">Add a text</button></p>';
   } else if (panelTabShown === 'out') {
     const st = panelExportState();
+    if (st.kind === 'odb') {
+      h += '<p class="note">ODB++, packed as .tgz: the source job unchanged, plus a step PANEL whose header repeats the board step once per copy (STEP-REPEAT, turned as laid out), with the panel edge as its profile. Added on the panel step: fiducials on the outer copper and soldermask (.pad_usage g_fiducial), tooling holes on the through drill layer (.pad_usage tooling_hole), rail texts on the silkscreen, and a new ROUT layer VSCORE whose lines carry .vcut. The drawing (SVG), the settings (JSON) and a README go in the job\'s user folder.</p>';
+      h += '<p class="note">Nothing is left out: the board step is shared by every copy, so its nets, components and documentation layers stay as they are; a viewer names them per copy (Board_2-GND).</p>';
+    } else {
     h += '<p class="note">Gerber, with Excellon drill files: every source layer of the fabrication set (copper, soldermask, silkscreen, paste, outline, drills) written once per copy, turned and moved, coordinates in mm (4.6). Nothing is redrawn: pads keep their apertures, arcs stay arcs. Added: the panel edge on the outline, the V-scores in their own file (FileFunction Vcut), fiducials on the outer copper and soldermask, tooling holes in the non-plated drill file, rail texts on the silkscreen, a job file (.gbrjob), a drawing (SVG), the settings (JSON) and a README.</p>';
     h += '<p class="note">Left out: documentation, assembly and component layers, and objects that lie wholly outside the board outline. Nets, components and pins in X2 attributes get the copy\'s number (Board_2-GND), so the copies do not share a netlist.</p>';
-    h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>Download Gerber panel (.zip)</button></p>`;
+    }
+    h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>${st.kind === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)'}</button></p>`;
     if (!st.ok) h += `<p class="note">${escHtml(st.why)}</p>`;
     if (panelExportReport) {
       const R = panelExportReport;
