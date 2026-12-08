@@ -79,9 +79,16 @@ test('a copy turned a quarter widens its column and raises its row', () => {
   assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [60, 0, 90, 50]);
   // and the lying one beside it in the middle of the tall row
   assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 10, 50, 40]);
-  // scores stay on the cell edges: V-cut leaves panel material on the two copies smaller than their cell
-  const err = P.findings.filter(f => f.level === 'error' && /does not reach the scores/.test(f.text));
-  assert.deepStrictEqual(err.map(f => f.text.match(/Copy (\d+)/)[1]), ['1', '2']);
+  // scores stay on the cell edges: the two copies smaller than their cell are routed free on the set-back sides
+  const routed = P.findings.filter(f => f.level === 'info' && /router cuts it free/.test(f.text));
+  assert.deepStrictEqual(routed.map(f => f.text.match(/Copy (\d+)/)[1]), ['1', '2']);
+  assert.ok(!P.findings.some(f => /does not reach the scores/.test(f.text)));
+  // copy 1 lies 0..50 in a 50-tall row: slots 1 mm (the bit's radius) above and below it
+  const ys = P.routes.slots.filter(q => q.copy === 0).map(q => +q.pts[1].toFixed(3)).sort((a, b) => a - b);
+  assert.deepStrictEqual(ys, [9, 41]);
+  // with those slots removed, the copy is not cut free there
+  const Q = Panel.layout(BB, { method: 'vcut', rows: 2, cols: 2, frame: 'none', cellRot: { '0_1': 90 }, redit: { s0_0_0: 'off' } });
+  assert.ok(Q.findings.some(f => f.level === 'error' && /Copy 1 .*does not reach the scores/.test(f.text)));
   // copy edges are snap targets
   assert.ok(Panel.scoreTargets(P, 'x').includes(60) && Panel.scoreTargets(P, 'y').includes(10));
 });
@@ -193,16 +200,70 @@ test('copper check follows rotated copies', () => {
   assert.strictEqual(errs(Q).length, 0, 'columns of turned boards meet at the copper-free sides');
 });
 
-test('rectangularity: rounded corners are info, a notch is a warning', () => {
-  const run = ring => { ring.closed = true; return Panel.layout(BB, { method: 'vcut', rows: 1, cols: 2, frame: 'none' }, { copper: [], outline: [ring] }); };
+test('rectangularity: edges off the scores are routed; what the bit cannot reach is reported', () => {
+  const run = (ring, extra) => { ring.closed = true; return Panel.layout(BB, Object.assign({ method: 'vcut', rows: 1, cols: 2, frame: 'none' }, extra), { copper: [], outline: [ring] }); };
   const square = run([10, 20, 60, 20, 60, 50, 10, 50]);
   assert.ok(!square.findings.some(f => /edge/.test(f.text)), 'square board: nothing');
-  // 1 mm chamfers on all corners
+  assert.strictEqual(square.routes.slots.length, 0, 'square board: no slots');
+  // 1 mm chamfers on all corners: the outer ones are routed from outside the panel, the two V-notches where the copies meet are too tight
   const ch = run([11, 20, 59, 20, 60, 21, 60, 49, 59, 50, 11, 50, 10, 49, 10, 21]);
-  assert.ok(ch.findings.some(f => f.level === 'info' && /corners/.test(f.text)));
-  // a 10 mm notch in the right edge
+  assert.ok(ch.findings.some(f => f.level === 'info' && /too tight/.test(f.text)));
+  assert.ok(ch.routes.slots.length >= 4);
+  // a 10 x 5 mm notch in the right edge, on the score between the copies: routed along its three sides, the bit's radius inside
   const notch = run([10, 20, 60, 20, 60, 30, 55, 30, 55, 40, 60, 40, 60, 50, 10, 50]);
-  assert.ok(notch.findings.some(f => f.level === 'warn' && /right edge/.test(f.text) && /2 pieces/.test(f.text)));
+  const nq = notch.routes.slots.filter(q => q.copy === 0);
+  assert.strictEqual(nq.length, 1);
+  const xs = nq[0].pts.filter((_, i) => i % 2 === 0), ys = nq[0].pts.filter((_, i) => i % 2 === 1);
+  const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-3, m + ': ' + a);
+  close(Math.min(...xs), 46, 'slot centre 1 mm off the notch bottom'); close(Math.min(...ys), 11, 'and off its lower wall'); close(Math.max(...ys), 19, 'and its upper wall');
+  assert.ok(Math.max(...xs) <= 49 + 1e-6, 'it stops a radius short of the other copy');
+  assert.ok(!notch.findings.some(f => f.level !== 'info' && /edge|slot/.test(f.text)));
+  // a notch narrower than the bit: reported, not routed
+  const slit = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50]);
+  assert.ok(slit.findings.some(f => f.level === 'warn' && /cannot reach/.test(f.text)));
+  // a 1 mm bit fits it
+  const fine = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50], { rout: { bit: 1 } });
+  assert.ok(!fine.findings.some(f => /cannot reach/.test(f.text)), 'a 1 mm bit fits a 1.5 mm slit');
+  assert.ok(fine.findings.some(f => f.level === 'warn' && /bit 1 mm is below/.test(f.text)), 'JLCPCB routes 1.2 mm and up');
+});
+
+test('router slots: hand slots, removing automatic ones, marks in the way', () => {
+  const ring = [10, 20, 60, 20, 60, 50, 40, 50, 40, 45, 30, 45, 30, 50, 10, 50]; ring.closed = true;
+  const B = { copper: [], outline: [ring] };
+  const S0 = { method: 'vcut', rows: 1, cols: 2, frame: 'tb', rail: { t: 8, b: 8 } };
+  const P = Panel.layout(BB, S0, B);
+  // one notch per copy, opening onto the top rail: the slots run up into the rail
+  assert.strictEqual(P.routes.slots.length, 2);
+  assert.ok(P.routes.slots.every(q => q.auto && Math.max(...q.pts.filter((_, i) => i % 2)) >= 38 - 1e-6));
+  let s = Panel.editRoute(S0, 's0_0_0', 'toggle');
+  assert.deepStrictEqual(s.redit, { s0_0_0: 'off' });
+  let Q = Panel.layout(BB, s, B);
+  assert.ok(Q.routes.slots.find(q => q.id === 's0_0_0').off);
+  assert.ok(Q.findings.some(f => f.level === 'warn' && /1 automatic router slot removed/.test(f.text)));
+  assert.deepStrictEqual(Panel.editRoute(s, 's0_0_0', 'toggle').redit, {});
+  // a hand slot on the bottom rail is fine; one across a copy is an error
+  s = Panel.addRoute(S0, { x0: 10, y0: 4, x1: 30, y1: 4 });
+  assert.strictEqual(Panel.layout(BB, s, B).findings.filter(f => /slot/.test(f.text) && f.level === 'error').length, 0);
+  s = Panel.addRoute(s, { x0: 45, y0: 10, x1: 55, y1: 10 });
+  Q = Panel.layout(BB, s, B);
+  assert.deepStrictEqual(Q.routes.slots.filter(q => !q.auto).map(q => q.id), ['h0', 'h1']);
+  assert.ok(Q.findings.some(f => f.level === 'error' && /slot \(45, 10\)–\(55, 10\) cuts into copy 1/.test(f.text)) && Q.findings.some(f => /cuts into copy 2/.test(f.text)));
+  // moved by typing, then removed
+  s = Panel.editRoute(s, 'h1', { x0: 45, y0: 2, x1: 55, y1: 2 });
+  assert.deepStrictEqual(s.routAdd[1], { x0: 45, y0: 2, x1: 55, y1: 2 });
+  assert.ok(Panel.layout(BB, s, B).findings.some(f => /tooling hole/.test(f.text) && /router slot/.test(f.text)) === false);
+  s = Panel.editRoute(s, 'h0', 'off');
+  assert.deepStrictEqual(s.routAdd, [{ x0: 45, y0: 2, x1: 55, y1: 2 }]);
+  // through a tooling hole (5 mm from the left, centred on the 8 mm rail)
+  s = Panel.addRoute(S0, { x0: 2, y0: 4, x1: 8, y1: 4 });
+  assert.ok(Panel.layout(BB, s, B).findings.some(f => f.level === 'warn' && /router slot passes 0 mm from the tooling hole at \(5, 4\)/.test(f.text)));
+  // normalize keeps only valid entries; carry drops the edits but keeps the bit
+  const n = Panel.normalize({ rout: { bit: 1.6 }, redit: { s0_0_0: 'off', bad: 'off', s1_1_1: 3 }, routAdd: [{ x0: 1, y0: 2, x1: 3, y1: 4 }, { x0: 'a' }] });
+  assert.deepStrictEqual([n.rout, n.redit, n.routAdd], [{ bit: 1.6 }, { s0_0_0: 'off' }, [{ x0: 1, y0: 2, x1: 3, y1: 4 }]]);
+  const c = Panel.carry(n);
+  assert.deepStrictEqual([c.rout, c.redit, c.routAdd], [{ bit: 1.6 }, {}, []]);
+  // milled panels have no router slots of this kind
+  assert.strictEqual(Panel.layout(BB, Object.assign({}, S0, { method: 'milling' }), B).routes, null);
 });
 
 test('V-cut thickness range and score spacing', () => {
@@ -346,4 +407,32 @@ test('tooling holes go to typed panel coordinates', () => {
   // on a board: reported
   const Q = Panel.layout(BB, Panel.moveMark(s, 't0', { x: 25, y: 20 }));
   assert.ok(Q.findings.some(f => f.level === 'error' && /Tooling hole at \(25, 20\) cuts into copy/.test(f.text)));
+});
+
+test('router slots: cut-outs in the board', () => {
+  const circle = (cx, cy, r, n = 72) => { const p = []; for (let i = 0; i < n; i++) p.push(cx + r * Math.cos(-2 * Math.PI * i / n), cy + r * Math.sin(-2 * Math.PI * i / n)); p.closed = true; return p; };
+  const outer = [10, 20, 60, 20, 60, 50, 10, 50]; outer.closed = true;
+  const win = [30, 30, 30, 40, 45, 40, 45, 30]; win.closed = true; // a 15 x 10 window, clockwise
+  const run = (loops, extra, drills) => Panel.layout(BB, Object.assign({ method: 'vcut', rows: 1, cols: 1, frame: 'none' }, extra), { copper: [], outline: loops, drills });
+  // the window: one closed slot, the bit's radius inside it, corners mitred
+  const W = run([outer, win]);
+  assert.strictEqual(W.routes.slots.length, 1);
+  const p = W.routes.slots[0].pts, xs = p.filter((_, i) => i % 2 === 0), ys = p.filter((_, i) => i % 2);
+  assert.deepStrictEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(v => +v.toFixed(6)), [21, 34, 11, 19]);
+  assert.ok(Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) < 1e-9, 'closed');
+  assert.ok(!W.findings.some(f => f.level !== 'info' && /rout|bit|slot|edge/.test(f.text)));
+  // a 3.2 mm round hole: routed on a 0.6 mm radius with the 2 mm bit, whole
+  const H = run([outer, circle(25, 35, 1.6)]);
+  assert.strictEqual(H.routes.slots.length, 1);
+  const hp = H.routes.slots[0].pts;
+  for (let i = 0; i < hp.length; i += 2) assert.ok(Math.abs(Math.hypot(hp[i] - 15, hp[i + 1] - 15) - 0.6) < 0.01, 'on the offset circle');
+  assert.ok(!H.findings.some(f => /cannot reach/.test(f.text)));
+  // the same hole in the drill file: not routed
+  const D = run([outer, circle(25, 35, 1.6)], {}, [{ x: 25, y: 35, d: 3.2 }]);
+  assert.strictEqual(D.routes.slots.length, 0);
+  assert.ok(D.findings.some(f => f.level === 'info' && /1 round cut-out .* drill file already makes/.test(f.text)));
+  // a 1.5 mm hole with no drill: too small for the bit, an info
+  const S = run([outer, circle(25, 35, 0.75)]);
+  assert.strictEqual(S.routes.slots.length, 0);
+  assert.ok(S.findings.some(f => f.level === 'info' && /narrower than the 2 mm router bit/.test(f.text)));
 });

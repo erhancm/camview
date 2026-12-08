@@ -3431,6 +3431,12 @@ cv.addEventListener('mousedown', e => {
   if (e.button === 0 && panelOn && D) {
     const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
     if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
+    if (panelP && panelP.routes) {
+      const [wx, wy] = s2w(e.offsetX, e.offsetY);
+      if (e.shiftKey) { routeDraw = { x0: routeSnap(wx), y0: routeSnap(wy), x1: routeSnap(wx), y1: routeSnap(wy), x: e.offsetX, y: e.offsetY, moved: false }; return; }
+      const q = panelRouteAt(wx, wy);
+      if (q) { routeDrag = { id: q.id, auto: q.auto, x: e.offsetX, y: e.offsetY, moved: false, at: [routeSnap(wx), routeSnap(wy)], orig: q.pts.slice(0, 4) }; return; }
+    }
     const v = panelScoreAt(...s2w(e.offsetX, e.offsetY));
     if (v) { scoreDrag = { anchor: v.anchor, x: e.offsetX, y: e.offsetY, moved: false }; return; }
     const t = panelTabAt(...s2w(e.offsetX, e.offsetY));
@@ -3439,6 +3445,8 @@ cv.addEventListener('mousedown', e => {
   drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button };
 });
 window.addEventListener('mouseup', e => {
+  if (routeDraw) { routeDrawEnd(); return; }
+  if (routeDrag) { routeDragEnd(); return; }
   if (scoreDrag) { scoreDragEnd(); return; }
   if (tabDrag) { tabDragEnd(); return; }
   if (markDrag) { markDrag = null; requestDraw(); return; }
@@ -3472,6 +3480,16 @@ cv.addEventListener('mousemove', e => {
   if (!D) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   $('stPos').textContent = `x: ${wx.toFixed(3)}  y: ${wy.toFixed(3)} ${D.unit}`;
+  if (routeDraw) {
+    if (!routeDraw.moved && Math.hypot(e.offsetX - routeDraw.x, e.offsetY - routeDraw.y) > 3) routeDraw.moved = true;
+    if (routeDraw.moved) routeDrawMove(wx, wy);
+    return;
+  }
+  if (routeDrag) {
+    if (!routeDrag.moved && !routeDrag.auto && Math.hypot(e.offsetX - routeDrag.x, e.offsetY - routeDrag.y) > 3) routeDrag.moved = true;
+    if (routeDrag.moved) routeDragMove(wx, wy);
+    return;
+  }
   if (scoreDrag) {
     if (!scoreDrag.moved && Math.hypot(e.offsetX - scoreDrag.x, e.offsetY - scoreDrag.y) > 3) scoreDrag.moved = true;
     if (scoreDrag.moved) scoreDragMove(wx, wy);
@@ -3491,6 +3509,14 @@ cv.addEventListener('mousemove', e => {
     const m = panelMarkAt(wx, wy), mid = m ? m.id : null;
     if (mid !== markHover) { markHover = mid; requestDraw(); }
     if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it, right-click to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
+    const rq = panelRouteAt(wx, wy), rid = rq ? rq.id : null;
+    if (rid !== routeHover) { routeHover = rid; requestDraw(); }
+    if (rq) {
+      cv.style.cursor = rq.auto ? 'pointer' : 'move';
+      cv.title = rq.auto ? (rq.off ? 'Removed router slot: click to put it back' : 'Router slot: click or right-click to remove it') : 'Your router slot: drag to move it, right-click to remove it';
+      if (scoreHover) { scoreHover = null; requestDraw(); }
+      return;
+    }
     const v = panelScoreAt(wx, wy), a = v ? v.anchor : null;
     cv.style.cursor = v ? (v.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (a !== scoreHover) { scoreHover = a; cv.title = v ? (v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it') : ''; requestDraw(); }
@@ -3957,6 +3983,8 @@ function panelBoardData() {
     return best * k > 3 ? Infinity : best * k;
   };
   D.fids = panelFindFiducials(M, k);
+  // round holes, for the router: a cut-out drawn on the outline that a drill already makes is not routed
+  D.drills = (M.byLayer.DRILL || []).filter(it => it.t === 'circ').map(it => ({ x: it.cx * k, y: it.cy * k, d: 2 * it.r * k }));
   // fabrication objects wholly outside the outline (a disclaimer, a title block): the export leaves them out
   const ob = D.bb, t = 1e-3, fab = L => L === 'DRILL' || (M.layers[L] && !M.layers[L].pseudo && !/DOCUMENT|ASSEMBLY|COMPONENT/i.test(M.layers[L].type || ''));
   D.offBoard = 0;
@@ -4158,6 +4186,7 @@ function drawPanelOverlay() {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+  if (panelP.routes) drawPanelRoutes(k, minW);
   if (panelP.mill) drawPanelMill(k, minW);
   drawPanelMarks(k, minW);
   // the spot a finding in the list points at
@@ -4191,6 +4220,70 @@ function drawPanelMill(k, minW) {
   }
   ctx.fillStyle = '#05070a'; ctx.strokeStyle = '#e6edf3'; ctx.lineWidth = minW;
   for (const b of Mi.bites) { ctx.beginPath(); ctx.arc(b.x / k, b.y / k, Math.max(b.d / 2 / k, 1.5 * minW), 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+}
+// V-cut router slots: the bit's width along its centre line (what it removes),
+// an outline of the centre line on top; removed automatic slots faint and
+// dashed, so a click brings them back. A slot being drawn (Shift+drag) too.
+function drawPanelRoutes(k, minW) {
+  const R = panelP.routes, bit = R.params.bit;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const path = pts => { ctx.beginPath(); ctx.moveTo(pts[0] / k, pts[1] / k); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] / k, pts[i + 1] / k); };
+  const slot = (pts, auto, hot) => {
+    path(pts);
+    ctx.strokeStyle = auto ? 'rgba(255, 159, 67, 0.5)' : 'rgba(255, 214, 102, 0.55)'; ctx.lineWidth = Math.max(bit / k, 2 * minW); ctx.stroke();
+    ctx.strokeStyle = hot ? '#fff' : auto ? '#ff9f43' : '#ffd666'; ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.stroke();
+  };
+  for (const q of R.slots) {
+    const hot = routeHover === q.id || (routeDrag && routeDrag.id === q.id && routeDrag.moved);
+    if (!q.off) { slot(q.pts, q.auto, hot); continue; }
+    path(q.pts);
+    ctx.strokeStyle = hot ? '#fff' : 'rgba(255, 159, 67, 0.6)'; ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (routeDraw && routeDraw.moved) slot([routeDraw.x0, routeDraw.y0, routeDraw.x1, routeDraw.y1], false, true);
+}
+// ---- editing router slots on the canvas: click removes / restores an automatic
+// slot; Shift+drag draws a slot of your own, drag moves it; right-click removes either ----
+let routeDrag = null, routeHover = null, routeDraw = null;
+function panelRouteAt(wx, wy) {
+  if (!panelOn || !panelP || !panelP.routes) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, tol = Math.max(panelP.routes.params.bit / 2, 5 / view.s * k);
+  let best = null, bd = Infinity;
+  for (const q of panelP.routes.slots) {
+    const p = q.pts;
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], ay = p[i - 1], dx = p[i] - ax, dy = p[i + 1] - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0, d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+      if (d <= tol && d < bd) { bd = d; best = q; }
+    }
+  }
+  return best;
+}
+// a point for a hand slot: panel mm, rounded to 0.05 mm
+const routeSnap = v => Math.round(v * panelUnit() * 20) / 20;
+function routeDragMove(wx, wy) {
+  const q = panelP.routes.slots.find(r => r.id === routeDrag.id);
+  if (!q || q.auto) return;
+  const dx = routeSnap(wx) - routeDrag.at[0], dy = routeSnap(wy) - routeDrag.at[1], o = routeDrag.orig;
+  panelSettings = Panel.editRoute(panelSettings, q.id, { x0: o[0] + dx, y0: o[1] + dy, x1: o[2] + dx, y1: o[3] + dy });
+  relayoutPanel(false);
+}
+function routeDragEnd() {
+  const d = routeDrag; routeDrag = null;
+  if (!d.moved && d.auto) { panelSettings = Panel.editRoute(panelSettings, d.id, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
+}
+function routeDrawMove(wx, wy) {
+  let x = routeSnap(wx), y = routeSnap(wy);
+  // nearly level or plumb: exactly so
+  const dx = x - routeDraw.x0, dy = y - routeDraw.y0;
+  if (Math.abs(dy) < Math.abs(dx) * 0.1) y = routeDraw.y0; else if (Math.abs(dx) < Math.abs(dy) * 0.1) x = routeDraw.x0;
+  routeDraw.x1 = x; routeDraw.y1 = y;
+  requestDraw();
+}
+function routeDrawEnd() {
+  const d = routeDraw; routeDraw = null;
+  if (d.moved && Math.hypot(d.x1 - d.x0, d.y1 - d.y0) >= 0.2) { panelSettings = Panel.addRoute(panelSettings, d); relayoutPanel(false); }
+  else requestDraw();
 }
 // ---- editing tabs on the canvas: click removes / restores, drag moves along the edge ----
 let tabDrag = null, tabHover = null;
@@ -4294,7 +4387,14 @@ function markDragMove(wx, wy) {
 cv.addEventListener('contextmenu', e => {
   if (!panelOn || !D) return;
   const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
-  if (!m) return;
+  if (!m) {
+    const q = panelRouteAt(...s2w(e.offsetX, e.offsetY));
+    if (!q || q.off) return;
+    e.preventDefault();
+    panelSettings = Panel.editRoute(panelSettings, q.id, 'off');
+    routeHover = null; cv.style.cursor = ''; relayoutPanel(false);
+    return;
+  }
   panelSettings = Panel.editMark(panelSettings, m.id, 'off');
   markHover = null; cv.style.cursor = ''; relayoutPanel(false);
 });
@@ -4359,7 +4459,7 @@ async function setPanel(on) {
     $('dlgPanel').hidden = true;
     panelP = panelInsts = null; panelFlatCache = null;
     { const M = variants.primary.model; if (M && M._glPanel) { glFreeGeo(M._glPanel); M._glPanel = null; } }
-    scoreDrag = scoreHover = panelSpot = markDrag = markHover = null; cv.style.cursor = ''; cv.title = '';
+    scoreDrag = scoreHover = panelSpot = markDrag = markHover = routeDrag = routeHover = routeDraw = null; cv.style.cursor = ''; cv.title = '';
     fit();
   }
   if (mode3d && view3d) view3d.designChanged();
@@ -4503,6 +4603,10 @@ function syncPanelUI() {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
       (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
+    if (P.routes) {
+      const rs = P.routes.slots, ron = rs.filter(q => !q.off).length, roff = rs.length - ron;
+      if (rs.length) $('pnSummary').innerHTML += `<br>${ron} router slot${ron === 1 ? '' : 's'}${roff ? `, ${roff} removed` : ''} · bit ${fmtMM(P.routes.params.bit)} mm`;
+    }
   } else if (P.mill) {
     const T = P.mill.tabs, on = T.filter(t => !t.off && !t.missing).length, off = T.filter(t => t.off).length, moved = T.filter(t => !t.off && t.moved).length, MP = P.mill.params;
     $('pnSummary').innerHTML += `<br>${on} tab${on === 1 ? '' : 's'} of ${fmtMM(MP.w)} mm${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · ${P.mill.bites.length} mouse-bite holes Ø${fmtMM(MP.d)} mm · slots ${fmtMM(MP.cutter)} mm` +
@@ -4524,10 +4628,10 @@ function syncPanelUI() {
     $('pnOut').disabled = !st.kind;
     const conv = st.route === 'C' ? ` Converted from ${SRC_NAME[st.kind]}: lines, arcs and pad shapes are kept; anything approximated is listed in the README.` : '';
     if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || conv.trim() && (st.out === 'odb'
-      ? `An ODB++ job of the board (step PCB) with a panel step that repeats it, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer'}, fiducials, tooling holes and texts.` + conv
-      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file'}, fiducials, tooling holes and texts.` + conv) || (st.out === 'odb'
-      ? `The ODB++ job with a panel step that repeats the board step, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`
-      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.` +
+      ? `An ODB++ job of the board (step PCB) with a panel step that repeats it, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts.` + conv
+      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file' + (P.routes && P.routes.slots.some(q => !q.off) ? ', the router slots in their own file' : '')}, fiducials, tooling holes and texts.` + conv) || (st.out === 'odb'
+      ? `The ODB++ job with a panel step that repeats the board step, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`
+      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file' + (P.routes && P.routes.slots.some(q => !q.off) ? ', the router slots in their own file' : '')}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.` +
       (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline ${off === 1 ? 'is' : 'are'} left out of the preview and the export.` : ''))) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
@@ -4590,6 +4694,29 @@ function panelMarkTableHtml(s, P, kind) {
   h += `</tbody></table><p class="note">Centres in panel mm, from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm), as in the exported files. Typing a position or dragging on the canvas sets it; the checks below still apply.</p>`;
   return h;
 }
+// V-cut router slots: the bit, what was placed, the operator's own slots.
+const ROUTER_BITS = [0.8, 1, 1.2, 1.5, 1.6, 2, 2.4, 3];
+function panelRoutesHtml(s, P) {
+  const R = P.routes;
+  if (!R) return '';
+  const RP = R.params, auto = R.slots.filter(q => q.auto), off = auto.filter(q => q.off).length;
+  let h = '<h4>Router slots</h4><div class="grid">';
+  h += `<label for="dpRBit" title="Diameter of the router bit that cuts the slots. Empty: the profile's routing width">Router bit</label>` +
+    `<input type="number" id="dpRBit" list="dpRBits" min="0.1" step="0.1" value="${s.rout.bit ?? ''}" placeholder="${fmtMM(RP.profileBit)}" title="Any size; the list has the common ones. Empty: the profile's routing width (${fmtMM(RP.profileBit)} mm)">` +
+    `<span class="dflt">${s.rout.bit == null ? 'from profile' : 'mm'}</span>` +
+    `<datalist id="dpRBits">${ROUTER_BITS.map(b => `<option value="${b}">`).join('')}</datalist>`;
+  h += '</div>';
+  h += `<p class="note">${auto.length ? `${auto.length} slot${auto.length === 1 ? '' : 's'} placed where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs, sides set back from their score)${off ? `, ${off} removed by hand` : ''}.` : 'No board edge leaves the score lines, so no slot is needed.'} ` +
+    `Each slot is the bit's centre line, drawn at its width: what the router removes. Slots stop where the bit would touch another copy. On the canvas, click an automatic slot to remove or restore it; Shift+drag draws a slot of your own, drag moves it, right-click removes it. Slots go to their own file (Gerber …-Mill.gbr, or an ODB++ ROUT layer).</p>`;
+  if (s.routAdd.length) {
+    const inp = (i, k, v) => `<input type="number" step="0.01" id="dpR${k}_${i}" data-rxy="${i}" value="${+(+v).toFixed(3)}" style="width:5.5em" aria-label="Slot ${i + 1}: ${k} (mm)">`;
+    h += '<table class="fidxy"><thead><tr><th>Your slot</th><th>X1</th><th>Y1</th><th>X2</th><th>Y2</th><th></th></tr></thead><tbody>';
+    s.routAdd.forEach((q, i) => { h += `<tr><td>Slot ${i + 1}</td><td>${inp(i, 'x0', q.x0)}</td><td>${inp(i, 'y0', q.y0)}</td><td>${inp(i, 'x1', q.x1)}</td><td>${inp(i, 'y1', q.y1)}</td><td><button data-rdel="${i}" title="Remove this slot">✕</button></td></tr>`; });
+    h += `</tbody></table><p class="note">Cutter centre line, start to end, in panel mm from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm).</p>`;
+  }
+  h += '<p><button id="dpRAdd">Add a slot</button>' + (off ? ' <button id="dpRReset">Restore the automatic slots</button>' : '') + '</p>';
+  return h;
+}
 function setPanelTurn(kind, at, rot) {
   panelSettings = Panel.editTurn(panelSettings, kind, at, rot);
   relayoutPanel(false);
@@ -4650,6 +4777,7 @@ function renderPanelDialog() {
       h += `<p class="note">Each groove ${fmtMM(depth)} mm deep from each side, ${fmtMM(open)} mm wide at the surface.</p>`;
       h += `<p class="note">${P.vscores.length} score line${P.vscores.length === 1 ? '' : 's'} placed on the board-to-board and board-to-rail boundaries${edits ? `, ${edits} edited by hand` : ''}. On the canvas, click a score to remove or restore it and drag it to move it; it snaps to board edges and gap centres.</p>`;
       if (edits) h += '<p><button id="dpVReset">Restore the automatic scores</button></p>';
+      h += panelRoutesHtml(s, P);
     } else if (P.mill) {
       const m = s.mill, MP = P.mill.params, edits = Object.keys(s.tedit).length;
       h += '<div class="grid">';
@@ -4765,6 +4893,19 @@ function renderPanelDialog() {
   on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
   for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
   on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
+  numIn('dpRBit', v => setPanelSetting({ rout: { bit: v } }));
+  on('dpRReset', 'click', () => setPanelSetting({ redit: {} }));
+  on('dpRAdd', 'click', () => {
+    // 10 mm along the bottom rail (or the left one, else the panel's middle), to be typed or dragged into place
+    const g = P.gaps.rail, at = g.b > 0 ? { x0: P.w / 2 - 5, y0: g.b / 2, x1: P.w / 2 + 5, y1: g.b / 2 } : g.l > 0 ? { x0: g.l / 2, y0: P.h / 2 - 5, x1: g.l / 2, y1: P.h / 2 + 5 } : { x0: P.w / 2 - 5, y0: P.h / 2, x1: P.w / 2 + 5, y1: P.h / 2 };
+    panelSettings = Panel.addRoute(panelSettings, at); relayoutPanel(false);
+  });
+  for (const el of body.querySelectorAll('input[data-rxy]')) el.addEventListener('change', () => {
+    const i = el.dataset.rxy, v = {};
+    for (const k of ['x0', 'y0', 'x1', 'y1']) { const b = $('dpR' + k + '_' + i); if (!b || b.value === '' || !Number.isFinite(+b.value)) { renderPanelDialog(); return; } v[k] = +b.value; }
+    panelSettings = Panel.editRoute(panelSettings, 'h' + i, v); relayoutPanel(false);
+  });
+  for (const el of body.querySelectorAll('button[data-rdel]')) el.addEventListener('click', () => { panelSettings = Panel.editRoute(panelSettings, 'h' + el.dataset.rdel, 'off'); relayoutPanel(false); });
   const millSet = patch => setPanelSetting({ mill: Object.assign({}, panelSettings.mill, patch) });
   for (const [id, key] of [['dpMTabW', 'tabW'], ['dpMD', 'd'], ['dpMSp', 'spacing'], ['dpMN', 'n']]) numIn(id, v => millSet({ [key]: v }));
   on('dpMIn', 'change', e => millSet({ inset: e.target.value === '' ? null : +e.target.value }));
