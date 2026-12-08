@@ -246,11 +246,6 @@ test('exported package: files, panel marks, V-score file, job and readme', () =>
   assert.equal(d.maxLayer, 2);
 });
 
-test('milled panels are refused until milling export exists', () => {
-  const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 2 });
-  assert.throws(() => PE.exportGerber(entries, P, { name: 'b' }), /V-cut/);
-});
-
 test('rail text strokes: 0.6 × size per character, bottom mirrored', () => {
   const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, texts: [{ text: 'AB', side: 'top', size: 3, rail: 'b', align: 'l' }, { text: 'AB', side: 'bottom', size: 3, rail: 't', align: 'l' }] });
   const [a, b] = P.marks.texts.map(t => Panel.textStrokes(t, P, ''));
@@ -327,9 +322,8 @@ test('ODB++ export: panel step, STEP-REPEAT per copy, marks, V-score layer, unch
   assert.equal(back.size, x.files.length);
   assert.deepEqual([...back.get('demo-panel/steps/pcb/layers/top/features.z')], [...bin]);
 });
-test('ODB++ export refuses milled panels and jobs that are already panels', () => {
+test('ODB++ export refuses jobs that are already panels', () => {
   const src = odbJob();
-  assert.throws(() => PE.exportOdb(src, Panel.layout([0, 0, 40, 30], { method: 'milling' })), /V-cut/);
   src.set('job/steps/pcb/stephdr', 'UNITS=MM\nSTEP-REPEAT {\n NAME=OTHER\n X=0\n Y=0\n}\n');
   assert.throws(() => PE.exportOdb(src, Panel.layout([0, 0, 40, 30], { method: 'vcut' })), /already a panel/);
 });

@@ -3935,11 +3935,14 @@ cv.addEventListener('mousedown', e => {
     if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
     const v = panelScoreAt(...s2w(e.offsetX, e.offsetY));
     if (v) { scoreDrag = { anchor: v.anchor, x: e.offsetX, y: e.offsetY, moved: false }; return; }
+    const t = panelTabAt(...s2w(e.offsetX, e.offsetY));
+    if (t) { tabDrag = { id: t.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
   }
   drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button };
 });
 window.addEventListener('mouseup', e => {
   if (scoreDrag) { scoreDragEnd(); return; }
+  if (tabDrag) { tabDragEnd(); return; }
   if (markDrag) { markDrag = null; requestDraw(); return; }
   if (!drag) return;
   const d = drag; drag = null;
@@ -3976,6 +3979,11 @@ cv.addEventListener('mousemove', e => {
     if (scoreDrag.moved) scoreDragMove(wx, wy);
     return;
   }
+  if (tabDrag) {
+    if (!tabDrag.moved && Math.hypot(e.offsetX - tabDrag.x, e.offsetY - tabDrag.y) > 3) tabDrag.moved = true;
+    if (tabDrag.moved) tabDragMove(wx, wy);
+    return;
+  }
   if (markDrag) {
     if (!markDrag.moved && Math.hypot(e.offsetX - markDrag.x, e.offsetY - markDrag.y) > 3) markDrag.moved = true;
     if (markDrag.moved) markDragMove(wx, wy);
@@ -3988,6 +3996,11 @@ cv.addEventListener('mousemove', e => {
     const v = panelScoreAt(wx, wy), a = v ? v.anchor : null;
     cv.style.cursor = v ? (v.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (a !== scoreHover) { scoreHover = a; cv.title = v ? (v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it') : ''; requestDraw(); }
+    if (!v) {
+      const t = panelTabAt(wx, wy), tid = t ? t.id : null;
+      if (t) cv.style.cursor = t.axis === 'y' ? 'row-resize' : 'col-resize';
+      if (tid !== tabHover) { tabHover = tid; cv.title = t ? (t.off ? 'Removed tab: click to put it back' : 'Tab: click to remove it, drag to move it along the edge') : ''; requestDraw(); }
+    }
   }
   if (drag) {
     if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) drag.moved = true;
@@ -4366,6 +4379,36 @@ function panelBoardData() {
   // the board's edge is the outline's centreline, not the outside of its line width
   const O = outline.length ? Panel.outlineSides(outline) : null;
   const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
+  // distance (mm, board frame) from a point to the nearest copper item, up to 3 mm (Infinity beyond):
+  // the milling check for copper near mouse-bite holes; real shapes, not boxes, so a plane counts where it is
+  let cuGrid = null;
+  const cuMemo = new Map(); // board-frame points repeat between relayouts (the same bites)
+  D.copperDist = (x, y) => {
+    const mk = Math.round(x * 1000) + ',' + Math.round(y * 1000);
+    if (cuMemo.has(mk)) return cuMemo.get(mk);
+    const v = copperDistAt(x, y);
+    if (cuMemo.size > 20000) cuMemo.clear();
+    cuMemo.set(mk, v);
+    return v;
+  };
+  const copperDistAt = (x, y) => {
+    const cell = 2 / k, R = 3 / k;
+    if (!cuGrid) {
+      cuGrid = new Map();
+      for (const it of M.items) {
+        if (!it.bb || it.neg || it.L === 'BOARD' || !isCu(it.L) || /^(pourout|void|keepout)$/.test(it.cls || '') || (!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) continue;
+        for (let i = Math.floor(it.bb[0] / cell); i <= Math.floor(it.bb[2] / cell); i++) for (let j = Math.floor(it.bb[1] / cell); j <= Math.floor(it.bb[3] / cell); j++) { const kk = i + ',' + j; (cuGrid.get(kk) || cuGrid.set(kk, []).get(kk)).push(it); }
+      }
+    }
+    const xd = x / k, yd = y / k, seen = new Set();
+    let best = Infinity;
+    for (let i = Math.floor((xd - R) / cell); i <= Math.floor((xd + R) / cell); i++) for (let j = Math.floor((yd - R) / cell); j <= Math.floor((yd + R) / cell); j++) for (const it of cuGrid.get(i + ',' + j) || []) {
+      if (seen.has(it)) continue; seen.add(it);
+      if (it.bb[0] - xd > R || xd - it.bb[2] > R || it.bb[1] - yd > R || yd - it.bb[3] > R) continue;
+      best = Math.min(best, pointItemDist(it, xd, yd));
+    }
+    return best * k > 3 ? Infinity : best * k;
+  };
   D.fids = panelFindFiducials(M, k);
   // fabrication objects wholly outside the outline (a disclaimer, a title block): the export leaves them out
   const ob = D.bb, t = 1e-3, fab = L => L === 'DRILL' || (M.layers[L] && !M.layers[L].pseudo && !/DOCUMENT|ASSEMBLY|COMPONENT/i.test(M.layers[L].type || ''));
@@ -4567,6 +4610,7 @@ function drawPanelOverlay() {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+  if (panelP.mill) drawPanelMill(k, minW);
   drawPanelMarks(k, minW);
   // the spot a finding in the list points at
   if (panelSpot) {
@@ -4574,6 +4618,51 @@ function drawPanelOverlay() {
     ctx.strokeStyle = '#ff7b72'; ctx.lineWidth = 2 * minW;
     ctx.strokeRect(q[0] - pad, q[1] - pad, q[2] - q[0] + 2 * pad, q[3] - q[1] + 2 * pad);
   }
+}
+// Milled panel: the routed contour (orange), the tabs (filled; removed ones as a
+// dashed box so a click brings them back) and the mouse-bite holes.
+function drawPanelMill(k, minW) {
+  const Mi = panelP.mill;
+  if (Mi.contour) {
+    ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 1.5 * minW; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const l of Mi.contour.loops) { const p = PanelMill.sample(l, Math.PI / 36); ctx.moveTo(p[0] / k, p[1] / k); for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k); ctx.closePath(); }
+    ctx.stroke();
+  }
+  for (const t of Mi.tabs) {
+    if (!t.rect) {
+      if (t.hitRect) { const r = t.hitRect; ctx.strokeStyle = '#ff7b72'; ctx.lineWidth = 1.5 * minW; ctx.setLineDash([3 * minW, 3 * minW]); ctx.strokeRect(r[0] / k, r[1] / k, (r[2] - r[0]) / k, (r[3] - r[1]) / k); ctx.setLineDash([]); }
+      continue;
+    }
+    const hot = tabHover === t.id || (tabDrag && tabDrag.id === t.id && tabDrag.moved);
+    const q = [t.rect[0] / k, t.rect[1] / k, (t.rect[2] - t.rect[0]) / k, (t.rect[3] - t.rect[1]) / k];
+    if (t.off) { ctx.strokeStyle = 'rgba(255, 159, 67, 0.5)'; ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.strokeRect(...q); ctx.setLineDash([]); continue; }
+    ctx.fillStyle = t.uneven ? 'rgba(255, 123, 114, 0.45)' : 'rgba(255, 159, 67, 0.35)';
+    ctx.fillRect(...q);
+    if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * minW; ctx.strokeRect(...q); }
+  }
+  ctx.fillStyle = '#05070a'; ctx.strokeStyle = '#e6edf3'; ctx.lineWidth = minW;
+  for (const b of Mi.bites) { ctx.beginPath(); ctx.arc(b.x / k, b.y / k, Math.max(b.d / 2 / k, 1.5 * minW), 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+}
+// ---- editing tabs on the canvas: click removes / restores, drag moves along the edge ----
+let tabDrag = null, tabHover = null;
+function panelTabAt(wx, wy) {
+  if (!panelOn || !panelP || !panelP.mill) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, pad = 4 / view.s * k;
+  return panelP.mill.tabs.find(t => { const r = t.rect || t.hitRect; return r && x >= r[0] - pad && x <= r[2] + pad && y >= r[1] - pad && y <= r[3] + pad; }) || null;
+}
+function tabDragMove(wx, wy) {
+  const t = panelP.mill.tabs.find(q => q.id === tabDrag.id);
+  if (!t) return;
+  const along = (t.axis === 'y' ? wy : wx) * panelUnit();
+  const v = Math.min(t.hi, Math.max(t.lo, Math.round(along * 20) / 20));
+  const shift = Math.round((v - t.nominal) * 1000) / 1000;
+  if (!t.moved || Math.abs(shift - t.shift) > 1e-9) { panelSettings = Panel.editTab(panelSettings, t.id, { shift }); relayoutPanel(false); }
+}
+function tabDragEnd() {
+  const d = tabDrag; tabDrag = null;
+  if (!d.moved) { panelSettings = Panel.editTab(panelSettings, d.id, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
 }
 // The source's name for {source} in rail texts and the exported file names.
 // The job file's project, else the label of the set unless it is generic, else the
@@ -4781,7 +4870,6 @@ function panelExportState() {
   const src = variants.primary.source;
   if (!src || (src.kind !== 'gerber' && src.kind !== 'odb')) return { ok: false, why: 'Export needs a board opened from Gerber files or an ODB++ job for now. PADS boards will export in a later version.' };
   if (src.kind === 'odb' && variants.primary.model && variants.primary.model.copies) return { ok: false, why: 'This ODB++ job is already a panel (step ' + variants.primary.model.step + ' repeats other steps); it cannot be panelized again.' };
-  if (panelSettings.method !== 'vcut') return { ok: false, why: 'Milled panels (tabs and mouse bites) cannot be exported yet. Choose V-cut to export.' };
   return { ok: true, kind: src.kind };
 }
 async function panelExport() {
@@ -4831,6 +4919,10 @@ function syncPanelUI() {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
       (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
+  } else if (P.mill) {
+    const T = P.mill.tabs, on = T.filter(t => !t.off && !t.missing).length, off = T.filter(t => t.off).length, moved = T.filter(t => !t.off && t.moved).length, MP = P.mill.params;
+    $('pnSummary').innerHTML += `<br>${on} tab${on === 1 ? '' : 's'} of ${fmtMM(MP.w)} mm${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · ${P.mill.bites.length} mouse-bite holes Ø${fmtMM(MP.d)} mm · slots ${fmtMM(MP.cutter)} mm` +
+      (T.length ? '<br><span class="hint">Click a tab to remove or restore it; drag it along its edge.</span>' : '');
   }
   {
     const K = P.marks, nf = new Set(K.fids.map(f => f.id)).size, bf = panelBoardData().fids;
@@ -4845,8 +4937,8 @@ function syncPanelUI() {
     const off = panelBoardData().offBoard;
     $('pnExport').textContent = st.kind === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)';
     if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || (st.kind === 'odb'
-      ? 'The ODB++ job with a panel step that repeats the board step, plus a V-score layer, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.'
-      : 'Gerber and Excellon, one copy per board, with the V-score file, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.' +
+      ? `The ODB++ job with a panel step that repeats the board step, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`
+      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file'}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.` +
       (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline (shown in the preview) ${off === 1 ? 'is' : 'are'} left out.` : ''))) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
@@ -4912,6 +5004,18 @@ function renderPanelDialog() {
       h += `<p class="note">Each groove ${fmtMM(depth)} mm deep from each side, ${fmtMM(open)} mm wide at the surface.</p>`;
       h += `<p class="note">${P.vscores.length} score line${P.vscores.length === 1 ? '' : 's'} placed on the board-to-board and board-to-rail boundaries${edits ? `, ${edits} edited by hand` : ''}. On the canvas, click a score to remove or restore it and drag it to move it; it snaps to board edges and gap centres.</p>`;
       if (edits) h += '<p><button id="dpVReset">Restore the automatic scores</button></p>';
+    } else if (P.mill) {
+      const m = s.mill, MP = P.mill.params, edits = Object.keys(s.tedit).length;
+      h += '<div class="grid">';
+      h += numRow('dpMTabW', 'Tab width', m.tabW, MP.w, 'mm', `Width of each tab along the board edge. Empty: wide enough for the mouse-bite holes, at least ${fmtMM(P.rules.tabWidth)} mm`, 'from holes');
+      h += `<label for="dpMTabs">Tabs per side</label><select id="dpMTabs"><option value=""${m.tabs == null ? ' selected' : ''}>By length (one per ${fmtMM(P.rules.tabEvery)} mm, at least 2)</option>${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}"${m.tabs === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span></span>`;
+      h += numRow('dpMD', 'Mouse-bite hole', m.d, P.rules.biteDia, 'mm', 'Diameter of the perforation holes. Empty: the profile value');
+      h += numRow('dpMSp', 'Hole spacing', m.spacing, P.rules.biteSpacing, 'mm', 'Hole edge to hole edge. Empty: the profile value');
+      h += `<label for="dpMN" title="Holes across each board end of a tab; 0 = no mouse bites">Holes per tab</label><input type="number" id="dpMN" min="0" max="20" step="1" value="${m.n ?? ''}" placeholder="${P.rules.bitesPerTab}"><span class="dflt">${m.n == null ? 'from profile' : ''}</span>`;
+      h += `<label for="dpMIn" title="Hole centre from the board edge into the board, in hole diameters (negative: out into the tab)">Holes into the board</label><input type="number" id="dpMIn" min="-1" max="1" step="0.05" value="${m.inset ?? ''}" placeholder="${fmtMM(P.rules.biteInset)}"><span class="dflt">${m.inset == null ? 'from profile' : '× hole'}</span>`;
+      h += '</div>';
+      h += `<p class="note">${P.mill.tabs.length} tab position${P.mill.tabs.length === 1 ? '' : 's'} on the board-to-board and board-to-rail edges, each moved to the nearest stretch where both edges are straight${edits ? `; ${edits} edited by hand` : ''}. On the canvas, click a tab to remove or restore it and drag it along its edge. The routed slots are as wide as the gap (${fmtMM(MP.cutter)} mm).</p>`;
+      if (edits) h += '<p><button id="dpTReset">Restore the automatic tabs</button></p>';
     }
     h += s.method === 'vcut'
       ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file.</p>`
@@ -4960,10 +5064,10 @@ function renderPanelDialog() {
   } else if (panelTabShown === 'out') {
     const st = panelExportState();
     if (st.kind === 'odb') {
-      h += '<p class="note">ODB++, packed as .tgz: the source job unchanged, plus a step PANEL whose header repeats the board step once per copy (STEP-REPEAT, turned as laid out), with the panel edge as its profile. Added on the panel step: fiducials on the outer copper and soldermask (.pad_usage g_fiducial), tooling holes on the through drill layer (.pad_usage tooling_hole), rail texts on the silkscreen, and a new ROUT layer VSCORE whose lines carry .vcut. The drawing (SVG), the settings (JSON) and a README go in the job\'s user folder.</p>';
+      h += '<p class="note">ODB++, packed as .tgz: the source job unchanged, plus a step PANEL whose header repeats the board step once per copy (STEP-REPEAT, turned as laid out), with ' + (s.method === 'milling' ? 'the routed contour as its profile (one island: boards, tabs and frame; the routed slots and cut-outs as holes; board edges as lines and arcs)' : 'the panel edge as its profile') + '. Added on the panel step: fiducials on the outer copper and soldermask (.pad_usage g_fiducial), tooling holes on the through drill layer (.pad_usage tooling_hole), rail texts on the silkscreen, and ' + (s.method === 'milling' ? 'the mouse-bite holes as non-plated holes on the drill layer' : 'a new ROUT layer VSCORE whose lines carry .vcut') + '. The drawing (SVG), the settings (JSON) and a README go in the job\'s user folder.</p>';
       h += '<p class="note">Nothing is left out: the board step is shared by every copy, so its nets, components and documentation layers stay as they are; a viewer names them per copy (Board_2-GND).</p>';
     } else {
-    h += '<p class="note">Gerber, with Excellon drill files: every source layer of the fabrication set (copper, soldermask, silkscreen, paste, outline, drills) written once per copy, turned and moved, coordinates in mm (4.6). Nothing is redrawn: pads keep their apertures, arcs stay arcs. Added: the panel edge on the outline, the V-scores in their own file (FileFunction Vcut), fiducials on the outer copper and soldermask, tooling holes in the non-plated drill file, rail texts on the silkscreen, a job file (.gbrjob), a drawing (SVG), the settings (JSON) and a README.</p>';
+    h += '<p class="note">Gerber, with Excellon drill files: every source layer of the fabrication set (copper, soldermask, silkscreen, paste, outline, drills) written once per copy, turned and moved, coordinates in mm (4.6). Nothing is redrawn: pads keep their apertures, arcs stay arcs. Added: ' + (s.method === 'milling' ? 'the routed contour on the outline (boards, tabs and frame as one shape; the board\'s own edge strokes are replaced by it, arcs kept as arcs), the mouse-bite holes in the non-plated drill file' : 'the panel edge on the outline, the V-scores in their own file (FileFunction Vcut)') + ', fiducials on the outer copper and soldermask, tooling holes in the non-plated drill file, rail texts on the silkscreen, a job file (.gbrjob), a drawing (SVG), the settings (JSON) and a README.</p>';
     h += '<p class="note">Left out: documentation, assembly and component layers, and objects that lie wholly outside the board outline. Nets, components and pins in X2 attributes get the copy\'s number (Board_2-GND), so the copies do not share a netlist.</p>';
     }
     h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>${st.kind === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)'}</button></p>`;
@@ -4995,6 +5099,11 @@ function renderPanelDialog() {
   on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
   for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
   on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
+  const millSet = patch => setPanelSetting({ mill: Object.assign({}, panelSettings.mill, patch) });
+  for (const [id, key] of [['dpMTabW', 'tabW'], ['dpMD', 'd'], ['dpMSp', 'spacing'], ['dpMN', 'n']]) numIn(id, v => millSet({ [key]: v }));
+  on('dpMIn', 'change', e => millSet({ inset: e.target.value === '' ? null : +e.target.value }));
+  on('dpMTabs', 'change', e => millSet({ tabs: e.target.value === '' ? null : +e.target.value }));
+  on('dpTReset', 'click', () => setPanelSetting({ tedit: {} }));
   const fidSet = patch => setPanelSetting({ fid: Object.assign({}, panelSettings.fid, patch) });
   const toolSet = patch => setPanelSetting({ tool: Object.assign({}, panelSettings.tool, patch) });
   on('dpFSides', 'change', e => fidSet({ sides: e.target.value }));

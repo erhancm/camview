@@ -13,10 +13,10 @@
  */
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
-  const api = factory(root.Gerber || req('./gerber.js'), root.Panel || req('./panel.js'), root.PanelProfiles || req('./panel-profiles.js'));
+  const api = factory(root.Gerber || req('./gerber.js'), root.Panel || req('./panel.js'), root.PanelProfiles || req('./panel-profiles.js'), root.PanelMill || req('./panel-mill.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelExport = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PP) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PP, PM) {
   'use strict';
 
   const MM = 25.4, TAU = Math.PI * 2;
@@ -359,6 +359,17 @@
           out.push((e.flash.fn ? '%TA.AperFunction,' + e.flash.fn + '*%' : '') + '%ADD' + d + 'C,' + num(e.flash.d) + '*%' + (e.flash.fn ? '%TD*%' : ''));
           setD(d);
           for (const [x, y] of e.flash.pts) { const p = [ci(x), ci(y)]; out.push(XY(p[0], p[1]) + 'D03*'); pos = p; }
+        } else if (e.prims && e.prims.list.length) {
+          // lines and arcs (the routed contour)
+          const d = nextD++;
+          out.push((e.prims.fn ? '%TA.AperFunction,' + e.prims.fn + '*%' : '') + '%ADD' + d + 'C,' + num(e.prims.w) + '*%' + (e.prims.fn ? '%TD*%' : ''));
+          setD(d);
+          for (const o of e.prims.list) {
+            const a = [ci(o.x0), ci(o.y0)], b = [ci(o.x), ci(o.y)];
+            if (o.k === 'arc') { setG(o.cw ? 2 : 3); moveTo(a); out.push(XY(b[0], b[1]) + 'I' + (ci(o.cx) - a[0]) + 'J' + (ci(o.cy) - a[1]) + 'D01*'); }
+            else { setG(1); moveTo(a); out.push(XY(b[0], b[1]) + 'D01*'); }
+            pos = b;
+          }
         } else if (e.lines && e.lines.polys.length) {
           const d = nextD++;
           out.push((e.lines.fn ? '%TA.AperFunction,' + e.lines.fn + '*%' : '') + '%ADD' + d + 'C,' + num(e.lines.w) + '*%' + (e.lines.fn ? '%TD*%' : ''));
@@ -428,20 +439,58 @@
     return gerberFile('Vcut', lines, 'V-score lines');
   }
   const rectPoly = (w, h) => [0, 0, w, 0, w, h, 0, h, 0, 0];
+  // Gerber lines drawing primitives (lines and arcs) with the current aperture.
+  function primLines(list) {
+    const out = [];
+    let pos = null;
+    for (const o of list) {
+      const a = 'X' + ci(o.x0) + 'Y' + ci(o.y0);
+      if (pos !== a) out.push(a + 'D02*');
+      const b = 'X' + ci(o.x) + 'Y' + ci(o.y);
+      out.push(o.k === 'arc' ? (o.cw ? 'G02*' : 'G03*') + b + 'I' + (ci(o.cx) - ci(o.x0)) + 'J' + (ci(o.cy) - ci(o.y0)) + 'D01*' : 'G01*' + b + 'D01*');
+      pos = b;
+    }
+    return out;
+  }
+  // The milled panel's routed contour (boards ∪ frame ∪ tabs) from the board's
+  // true edge: loops of lines and arcs in the board's frame (mm). Returns the
+  // contour as drawing order (loops, then any open pieces) and its report.
+  function millContourOf(P, loops) {
+    const C = Panel.millContour(P, loops, P.mill.tabs);
+    return { C, list: [].concat(...C.loops, ...C.open) };
+  }
+  // Closed loops of a source's lines and arcs (objects that form none come back as `rest`).
+  const edgeLoops = (prims, bb) => PM.edgeLoops(prims, bb);
+  // Text lines describing a milled panel.
+  function millSummary(P) {
+    const MP = P.mill.params, f2 = v => (Math.round(v * 100) / 100).toString(), on = P.mill.tabs.filter(t => !t.off && !t.missing).length;
+    return ['Milled: ' + f2(MP.cutter) + ' mm routed slots, ' + on + ' tabs of ' + f2(MP.w) + ' mm', MP.n > 0 ? 'Mouse bites: ' + MP.n + ' holes Ø' + f2(MP.d) + ' mm, ' + f2(MP.spacing) + ' mm apart, per board end of a tab' : 'No mouse bites'];
+  }
 
   // ---------- drawing ----------
   function drawingSvg(P, info) {
-    const pad = 30, sc = Math.min(8, 900 / Math.max(P.w, P.h)), W = P.w * sc + 2 * pad + 260, H = P.h * sc + 2 * pad + 40;
+    const pad = 30, sc = Math.min(8, 900 / Math.max(P.w, P.h)), W = P.w * sc + 2 * pad + 340, H = P.h * sc + 2 * pad + 40;
     const X = x => pad + x * sc, Y = y => pad + (P.h - y) * sc, f = v => (Math.round(v * 100) / 100).toString();
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const o = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" font-family="sans-serif" font-size="11">`,
       `<rect width="100%" height="100%" fill="#fff"/>`,
       `<rect x="${X(0)}" y="${Y(P.h)}" width="${P.w * sc}" height="${P.h * sc}" fill="#e8f0e0" stroke="#000" stroke-width="1.2"/>`];
     for (const r of P.rails) o.push(`<rect x="${X(r[0])}" y="${Y(r[3])}" width="${(r[2] - r[0]) * sc}" height="${(r[3] - r[1]) * sc}" fill="#d0d8c8"/>`);
+    const milled = !!(P.mill && P.mill.contour);
+    if (milled) {
+      // the panel as it comes off the router: the contour, filled even-odd (slots and cut-outs open)
+      let d = '';
+      for (const l of P.mill.contour.loops) { const p = PM.sample(l, Math.PI / 36); d += 'M' + p.map((v, i) => (i % 2 ? Y(v) : X(v)).toFixed(2)).join(' ') + 'Z'; }
+      o.push(`<path d="${d}" fill="#b8d0a8" fill-rule="evenodd" stroke="#a40" stroke-width="1"/>`);
+    }
     P.boards.forEach((b, i) => {
-      o.push(`<rect x="${X(b.bb[0])}" y="${Y(b.bb[3])}" width="${(b.bb[2] - b.bb[0]) * sc}" height="${(b.bb[3] - b.bb[1]) * sc}" fill="#b8d0a8" stroke="#355" stroke-width="0.8"/>`);
+      if (!milled) o.push(`<rect x="${X(b.bb[0])}" y="${Y(b.bb[3])}" width="${(b.bb[2] - b.bb[0]) * sc}" height="${(b.bb[3] - b.bb[1]) * sc}" fill="#b8d0a8" stroke="#355" stroke-width="0.8"/>`);
       o.push(`<text x="${X((b.bb[0] + b.bb[2]) / 2)}" y="${Y((b.bb[1] + b.bb[3]) / 2)}" text-anchor="middle">${i + 1}${b.rot ? ' (' + b.rot + '°)' : ''}</text>`);
     });
+    if (milled) {
+      for (const t of P.mill.tabs) if (!t.off && t.rect) o.push(`<rect x="${X(t.rect[0])}" y="${Y(t.rect[3])}" width="${(t.rect[2] - t.rect[0]) * sc}" height="${(t.rect[3] - t.rect[1]) * sc}" fill="#e8c890" fill-opacity="0.6"/>`);
+      for (const b of P.mill.bites) o.push(`<circle cx="${X(b.x)}" cy="${Y(b.y)}" r="${Math.max(0.8, b.d / 2 * sc)}" fill="#fff" stroke="#000" stroke-width="0.4"/>`);
+    }
     for (const s of P.vscores) if (!s.off) o.push(s.axis === 'x' ? `<line x1="${X(s.at)}" y1="${Y(0)}" x2="${X(s.at)}" y2="${Y(P.h)}" stroke="#c0c" stroke-dasharray="6 3"/>` : `<line x1="${X(0)}" y1="${Y(s.at)}" x2="${X(P.w)}" y2="${Y(s.at)}" stroke="#c0c" stroke-dasharray="6 3"/>`);
     const K = P.marks;
     for (const t of K.tools) o.push(`<circle cx="${X(t.x)}" cy="${Y(t.y)}" r="${Math.max(2, K.params.tool.d / 2 * sc)}" fill="#fff" stroke="#000"/>`);
@@ -451,8 +500,14 @@
     let ty = pad, tx = X(P.w) + 24;
     const line = s => { o.push(`<text x="${tx}" y="${ty}">${esc(s)}</text>`); ty += 14; };
     for (const s of info) line(s);
-    ty += 6; line('V-scores (from the lower-left corner):');
-    for (const s of P.vscores) if (!s.off) line((s.axis === 'x' ? '  x = ' : '  y = ') + f(s.at) + ' mm');
+    if (P.vscores.length) {
+      ty += 6; line('V-scores (from the lower-left corner):');
+      for (const s of P.vscores) if (!s.off) line((s.axis === 'x' ? '  x = ' : '  y = ') + f(s.at) + ' mm');
+    }
+    if (P.mill) {
+      ty += 6; line('Tabs (centre, from the lower-left corner):');
+      for (const t of P.mill.tabs) if (!t.off && t.rect) line('  ' + f((t.rect[0] + t.rect[2]) / 2) + ', ' + f((t.rect[1] + t.rect[3]) / 2) + (t.axis === 'y' ? ' (joins left and right)' : ' (joins below and above)'));
+    }
     ty += 6; line('Fiducials:');
     for (const fd of K.fids) line('  ' + fd.side + ' ' + f(fd.x) + ', ' + f(fd.y));
     ty += 6; line('Tooling holes Ø' + f(K.params.tool.d) + (K.params.tool.plated ? ' plated' : ' non-plated') + ':');
@@ -503,7 +558,8 @@
   // opts: { name (base name), source (for {source} texts), thickness }
   // Returns { files: [{ name, data }], report: { written: [...], skipped: [...], notes: [...], dropped } }.
   function exportGerber(entries, P, opts = {}) {
-    if (P.settings.method !== 'vcut') throw new Error('Only V-cut panels can be exported for now; milled panels (tabs and mouse bites) come later.');
+    const mill = P.settings.method === 'milling';
+    if (mill && !P.mill) throw new Error('The milled panel has no tabs computed.');
     const base = String(opts.name || 'board').replace(/[^\w.-]+/g, '_') || 'board';
     const dir = base + '-panel/';
     const report = { written: [], skipped: [], notes: [], dropped: {} };
@@ -554,6 +610,26 @@
     const ring = 0.3, maskGrow = 0.05;
     const jobFiles = [];
     let profileDone = false;
+    // milled: the routed contour from the outline's true lines and arcs; the
+    // outline objects that make up the board's edge are replaced by it
+    let millOut = null, edgeOps = new Set();
+    if (mill) {
+      const os = src.find(s => s.kind === 'outline');
+      let loops = [];
+      if (os) {
+        const prims = [];
+        let inReg = false;
+        for (const o of os.R.ops) { if (o.k === 'rs') inReg = true; else if (o.k === 're') inReg = false; else if (!inReg && (o.k === 'ln' || o.k === 'arc')) prims.push(Object.assign({}, o, { src: o })); }
+        const E = edgeLoops(prims, P.srcBB);
+        loops = E.loops; edgeOps = E.used;
+        const stray = prims.filter(p => !edgeOps.has(p.src) && (p.k === 'arc' || Math.hypot(p.x - p.x0, p.y - p.y0) > 1e-9)).length;
+        if (stray && loops.length) report.notes.push(stray + ' outline object(s) per copy are not part of the board edge (open lines, such as a connector overhang) and are kept as drawn: on a milled panel they cross the routed slots; check that the fab does not rout them.');
+        if (E.bridges.length) report.notes.push('The board outline has ' + E.bridges.length + ' gap(s), largest ' + (Math.round(Math.max(...E.bridges) * 100) / 100) + ' mm: the routed contour closes them with straight lines.');
+      }
+      if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('No closed board outline in the outline file: the routed contour follows the board\'s bounding box.'); }
+      millOut = millContourOf(P, loops);
+      if (millOut.C.open.length) report.notes.push('The routed contour has ' + millOut.C.open.length + ' open piece(s): check the board outline for gaps.');
+    }
     for (const s of src) {
       if (s.kind === 'excellon') continue;
       const nm = fileName(s.e.name);
@@ -573,13 +649,19 @@
         for (const t of K.texts) if (!t.missing && (t.side || 'top') === s.side) { const st = Panel.textStrokes(t, P, opts.source); polys.push(...st.lines); w = Math.max(w, st.w); }
         if (polys.length) extra.push({ lines: { w, polys } });
       } else if (s.kind === 'outline') {
-        keep = (o, c) => !onScore(o, c);
-        extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
+        if (mill) {
+          keep = o => !(o.k === 'draw' && edgeOps.has(o.op));
+          extra.push({ prims: { w: 0.1, list: millOut.list, fn: 'Profile' } });
+        } else {
+          keep = (o, c) => !onScore(o, c);
+          extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
+        }
         profileDone = true;
       }
       const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name });
       files.push({ name: dir + nm, data: w.text });
-      const n = w.dropped.draw + w.dropped.flash + w.dropped.region;
+      // the board-edge strokes a milled outline replaces by the contour are not "left out"
+      const n = w.dropped.draw + w.dropped.flash + w.dropped.region - (mill && s.kind === 'outline' ? edgeOps.size * copies.length : 0);
       if (n) report.dropped[nm] = n;
       for (const t of s.R.notes) report.notes.push(nm + ': ' + t);
       report.written.push([nm, s.kind + (s.side && s.kind !== 'outline' && s.kind !== 'drill' ? ' ' + s.side : '')]);
@@ -587,24 +669,30 @@
     }
     if (!profileDone) {
       const nm = fileName(base + '-Profile.gbr');
-      files.push({ name: dir + nm, data: gerberFile('Profile,NP', ['%TA.AperFunction,Profile*%%ADD10C,0.100000*%%TD*%', 'D10*', 'X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'], 'Panel edge') });
-      report.written.push([nm, 'panel edge']); jobFiles.push({ Path: nm, FileFunction: 'Profile,NP', FilePolarity: 'Positive' });
+      const body = mill ? primLines(millOut.list) : ['X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'];
+      files.push({ name: dir + nm, data: gerberFile('Profile,NP', ['%TA.AperFunction,Profile*%%ADD10C,0.100000*%%TD*%', 'D10*', ...body], mill ? 'Routed panel contour' : 'Panel edge') });
+      report.written.push([nm, mill ? 'routed panel contour' : 'panel edge']); jobFiles.push({ Path: nm, FileFunction: 'Profile,NP', FilePolarity: 'Positive' });
     }
-    // drills: tooling holes go into the NPTH file (the PTH file when plated)
+    // drills: tooling holes go into the NPTH file (the PTH file when plated), mouse bites into the NPTH file
     const ex = src.filter(s => s.kind === 'excellon');
-    let toolTarget = tools.length ? (ex.find(s => s.plated === plated) || null) : null;
+    const bites = mill ? P.mill.bites.map(b => ({ x: b.x, y: b.y, d: b.d })) : [];
+    const extraFor = pl => [...(pl === plated ? tools : []), ...(pl ? [] : bites)];
+    const whatFor = pl => [pl === plated && tools.length ? 'tooling holes' : '', !pl && bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ');
+    const target = { true: ex.find(s => s.plated) || null, false: ex.find(s => !s.plated) || null };
     for (const s of ex) {
       const nm = fileName(s.e.name), fn = s.plated ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
-      const w = writeExcellon(s.ex.items, copies, { keep: onBoard, fn, plated: s.plated, extra: s === toolTarget ? tools : [] });
+      const mine = s === target[s.plated];
+      const w = writeExcellon(s.ex.items, copies, { keep: onBoard, fn, plated: s.plated, extra: mine ? extraFor(s.plated) : [] });
       files.push({ name: dir + nm, data: w.text });
       if (w.dropped) report.dropped[nm] = w.dropped;
-      report.written.push([nm, (s.plated ? 'plated' : 'non-plated') + ' drill' + (s === toolTarget ? ' + tooling holes' : '')]);
+      report.written.push([nm, (s.plated ? 'plated' : 'non-plated') + ' drill' + (mine && whatFor(s.plated) ? ' + ' + whatFor(s.plated) : '')]);
       jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
     }
-    if (tools.length && !toolTarget) {
-      const nm = fileName(base + (plated ? '-PTH.drl' : '-NPTH.drl')), fn = plated ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
-      files.push({ name: dir + nm, data: writeExcellon([], [], { fn, plated, extra: tools }).text });
-      report.written.push([nm, 'tooling holes']); jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
+    for (const pl of [true, false]) {
+      if (target[pl] || !extraFor(pl).length) continue;
+      const nm = fileName(base + (pl ? '-PTH.drl' : '-NPTH.drl')), fn = pl ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
+      files.push({ name: dir + nm, data: writeExcellon([], [], { fn, plated: pl, extra: extraFor(pl) }).text });
+      report.written.push([nm, whatFor(pl)]); jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
     }
     // V-scores
     let vcutName = null;
@@ -623,7 +711,7 @@
     files.push({ name: dir + fileName(base + '-panel.gbrjob'), data: JSON.stringify(job, null, 2) + '\n' });
     const f2 = v => (Math.round(v * 100) / 100).toString();
     const info = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      'V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'])];
     files.push({ name: dir + fileName(base + '-panel-drawing.svg'), data: drawingSvg(P, info) });
     files.push({ name: dir + fileName(base + '-panel.json'), data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
@@ -631,6 +719,7 @@
       'Source: ' + (opts.source || base), ...info, '',
       'Files:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), not on the outline.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this file in the order remarks.' : ''));
+    if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     const dk = Object.entries(report.dropped);
     if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c));
@@ -691,7 +780,17 @@
     for (const f of feats) {
       if (f.rec === 'P') body.push('P ' + num(f.x) + ' ' + num(f.y) + ' ' + sym(f.d) + ' P 0 0' + att(f.attrs));
       else if (f.rec === 'L') body.push('L ' + num(f.x0) + ' ' + num(f.y0) + ' ' + num(f.x1) + ' ' + num(f.y1) + ' ' + sym(f.d) + ' P 0' + att(f.attrs));
-      else if (f.rec === 'S') {
+      else if (f.rec === 'S' && f.polys) {
+        // islands clockwise, holes counter-clockwise (as KiCad writes them); lines and arcs
+        body.push('S P 0' + att(f.attrs));
+        for (const { hole, loop } of f.polys) {
+          const ccw = PM.area(loop) > 0, L = ccw === !!hole ? loop : loop.slice().reverse().map(PM.reverse);
+          body.push('OB ' + num(L[0].x0) + ' ' + num(L[0].y0) + (hole ? ' H' : ' I'));
+          for (const o of L) body.push(o.k === 'arc' ? 'OC ' + num(o.x) + ' ' + num(o.y) + ' ' + num(o.cx) + ' ' + num(o.cy) + (o.cw ? ' Y' : ' N') : 'OS ' + num(o.x) + ' ' + num(o.y));
+          body.push('OE');
+        }
+        body.push('SE');
+      } else if (f.rec === 'S') {
         const r = f.ring;
         body.push('S P 0' + att(f.attrs), 'OB ' + num(r[0]) + ' ' + num(r[1]) + ' I');
         for (let i = 2; i < r.length; i += 2) body.push('OS ' + num(r[i]) + ' ' + num(r[i + 1]));
@@ -738,8 +837,24 @@
   // files: Map(lower-case path -> latin-1 text) of the source job, as the viewer read it; P: Panel.layout(...)
   // of the open board (model mm = the board step's coordinates in mm). opts: { name, source, step (the step shown) }.
   // Returns { files: [{ name, data }], report, base, step } with every path under `<base>-panel/`.
+  // A step's profile (or any surface features) as closed loops of lines and arcs in mm.
+  function odbLoops(text, k) {
+    const prims = [];
+    let start = null, cur = null;
+    const n = v => +v * k;
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const f = raw.trim().split(/\s+/);
+      if (f[0] === 'OB') { start = cur = [n(f[1]), n(f[2])]; }
+      else if (f[0] === 'OS' && cur) { const q = [n(f[1]), n(f[2])]; prims.push({ k: 'ln', x0: cur[0], y0: cur[1], x: q[0], y: q[1] }); cur = q; }
+      else if (f[0] === 'OC' && cur) { const q = [n(f[1]), n(f[2])]; prims.push({ k: 'arc', x0: cur[0], y0: cur[1], x: q[0], y: q[1], cx: n(f[3]), cy: n(f[4]), cw: /^y/i.test(f[5] || '') }); cur = q; }
+      else if (f[0] === 'OE') { if (cur && start && (cur[0] !== start[0] || cur[1] !== start[1])) prims.push({ k: 'ln', x0: cur[0], y0: cur[1], x: start[0], y: start[1] }); cur = start = null; }
+    }
+    return edgeLoops(prims, null).loops;
+  }
+
   function exportOdb(src, P, opts = {}) {
-    if (P.settings.method !== 'vcut') throw new Error('Only V-cut panels can be exported for now; milled panels (tabs and mouse bites) come later.');
+    const mill = P.settings.method === 'milling';
+    if (mill && !P.mill) throw new Error('The milled panel has no tabs computed.');
     const base = String(opts.name || 'board').replace(/[^\w.-]+/g, '_') || 'board';
     const out = base.toLowerCase() + '-panel/';
     let root = null;
@@ -780,8 +895,10 @@
     const through = board.filter(l => l.TYPE === 'DRILL' && (!l.START_NAME || !l.END_NAME || (l.START_NAME.toUpperCase() === outer.top.NAME.toUpperCase() && (!outer.bottom || l.END_NAME.toUpperCase() === outer.bottom.NAME.toUpperCase()))));
     const K = P.marks, M = K.params, plated = M.tool.plated, ring = 0.3, maskGrow = 0.05;
     const newLayers = [];
-    let drillLayer = K.tools.length ? (through[0] ? through[0].NAME.toLowerCase() : null) : null;
-    if (K.tools.length && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
+    const bites = mill ? P.mill.bites : [];
+    const needDrill = K.tools.length || bites.length;
+    let drillLayer = needDrill ? (through[0] ? through[0].NAME.toLowerCase() : null) : null;
+    if (needDrill && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
     const scores = P.vscores.filter(s => !s.off);
     const vLayer = scores.length ? freeLayer('vscore') : null;
     if (vLayer) newLayers.push({ NAME: vLayer.toUpperCase(), TYPE: 'ROUT', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME });
@@ -809,6 +926,7 @@
     if (lostTexts) report.notes.push(lostTexts + ' rail text' + (lostTexts === 1 ? '' : 's') + ' left out: the job has no silkscreen layer on that side.');
     for (const side of ['top', 'bottom']) if (fids(side).length && !Object.values(role).some(r => r[0] === 'copper' && r[1] === side)) report.notes.push('Fiducials on the ' + side + ' left out: the job has no ' + side + ' copper layer.');
     if (drillLayer) for (const t of K.tools) push(drillLayer, { rec: 'P', x: t.x, y: t.y, d: M.tool.d, attrs: { '.drill': plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
+    if (drillLayer) for (const b of bites) push(drillLayer, { rec: 'P', x: b.x, y: b.y, d: b.d, attrs: { '.drill': DRILL_KIND.non_plated } });
     if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
 
     // copy the job (the matrix and info are rewritten); stale checksums go
@@ -852,21 +970,35 @@
     });
     const sp = out + 'steps/' + stepName + '/';
     files.push({ name: sp + 'stephdr', data: hdr + '\n' + reps.join('\n') });
-    files.push({ name: sp + 'profile', data: odbFeatures([{ rec: 'S', ring: [0, 0, P.w, 0, P.w, P.h, 0, P.h] }]) });
+    // profile: the panel edge; milled, the routed contour (an island with the slots and cut-outs as holes)
+    let prof0 = [{ rec: 'S', polys: [{ hole: false, loop: PM.rectPrims([0, 0, P.w, 0 + P.h]) }] }];
+    if (mill) {
+      const cpText = get('steps/' + child + '/profile'), cpUnits = /^\s*U(NITS)?\s*=?\s*MM\b/im.test(String(cpText || '')) ? 1 : /^\s*U(NITS)?\s*=?\s*INCH\b/im.test(String(cpText || '')) ? MM : ck;
+      let loops = odbLoops(cpText, cpUnits);
+      if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('Step ' + boardStep.NAME + ' has no closed profile: the routed contour follows the board\'s bounding box.'); }
+      const { C } = millContourOf(P, loops);
+      if (C.open.length) report.notes.push('The routed contour has ' + C.open.length + ' open piece(s): check the board profile for gaps.');
+      prof0 = [{ rec: 'S', polys: C.loops.map((loop, i) => ({ hole: i !== C.outer, loop })) }];
+    }
+    files.push({ name: sp + 'profile', data: odbFeatures(prof0) });
+    // drill tools of the panel step: tooling holes and mouse bites
+    const toolList = [];
+    if (K.tools.length) toolList.push({ d: M.tool.d, plated });
+    if (bites.length && !toolList.some(t => Math.abs(t.d - bites[0].d) < 1e-9 && !t.plated)) toolList.push({ d: bites[0].d, plated: false });
     for (const l of [...mx.layers, ...newLayers]) {
       const n = l.NAME.toLowerCase();
       files.push({ name: sp + 'layers/' + n + '/features', data: odbFeatures(feats[n] || []) });
-      if (n === drillLayer) files.push({ name: sp + 'layers/' + n + '/tools', data: ['UNITS=MM', 'THICKNESS=0', 'USER_PARAMS=', odbBlock('TOOLS', { NUM: 1, TYPE: plated ? 'PLATED' : 'NON_PLATED', TYPE2: 'STANDARD', MIN_TOL: 0, MAX_TOL: 0, BIT: '', FINISH_SIZE: num(M.tool.d * 1000), DRILL_SIZE: num(M.tool.d * 1000) })].join('\n') });
+      if (n === drillLayer) files.push({ name: sp + 'layers/' + n + '/tools', data: ['UNITS=MM', 'THICKNESS=0', 'USER_PARAMS=', ...toolList.map((t, i) => odbBlock('TOOLS', { NUM: i + 1, TYPE: t.plated ? 'PLATED' : 'NON_PLATED', TYPE2: 'STANDARD', MIN_TOL: 0, MAX_TOL: 0, BIT: '', FINISH_SIZE: num(t.d * 1000), DRILL_SIZE: num(t.d * 1000) }))].join('\n') });
     }
     for (const [n, list] of Object.entries(feats)) report.written.push([n, list.length + ' panel feature' + (list.length === 1 ? '' : 's')]);
     if (vLayer) report.written.push([vLayer, 'new ROUT layer: V-score lines (.vcut)']);
-    if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: tooling holes']);
-    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), panel edge, panel marks'], ['(job)', copied + ' files copied unchanged']);
+    if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ')]);
+    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied unchanged']);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
     const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      'V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm'])];
     files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
@@ -875,6 +1007,7 @@
       'The source job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
+    if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the boards\' cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
     rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
@@ -882,5 +1015,5 @@
     return { files, report, base, step: stepName };
   }
 
-  return { tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

@@ -1,6 +1,6 @@
 # CAMView panelization: plan
 
-Status: revision 3 (2026-12-08). **P0–P4 built** (P0+P1 PR #26, P2 PR #27, P3 PR #28 live; P4 on branch `panelize-gerber-export`); see §10.
+Status: revision 4 (2026-12-08). **P0–P6 built** (P0+P1 PR #26, P2 PR #27, P3 PR #28, P4 PR #29, P5 PR #30 live; P6 on branch `panelize-milling`); see §10.
 Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
 V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
 the board's own fiducials, tooling holes, and an advanced settings window. Then
@@ -305,8 +305,9 @@ fiducials sit at the same physical spots as the top ones.
 ### 4.5 Tabs and mouse bites (milling mode)
 
 Needs polygon booleans (panel substrate = frame ∪ boards ∪ tabs − routed
-slots). Vendor **Clipper2** (JS port; licence checked in P0) in `www/vendor/`,
-lazily imported like three.js, run in a worker. The rout path = the substrate's
+slots). ~~Vendor Clipper2~~ — built in P6 without it (`www/panel-mill.js`, see
+§10 P6): boards and frame never overlap, only axis-parallel tabs cut them, so
+the union is an edge split plus inside tests, on true lines and arcs. The rout path = the substrate's
 boundary, offset by the cutter radius; mouse-bite holes are NPTH hits along each
 tab's board-side edge, offset into the board. Works for any board outline, not
 only rectangles.
@@ -483,7 +484,7 @@ P7 completes every input → output pair.
   0.5 with a note); PCBWay capabilities added angle, thickness, residual web and
   tolerance.
 - Milling geometry library: **`clipper2-ts` 3.0.0** (BSL-1.0, no dependencies),
-  vendored in P6.
+  vendored in P6. *(P6: not used; see there.)*
 - Moved: KiKit oracle to P4, `kicad-cli` reference ODB++/Gerber exports to P4/P5
   (where they are first compared against).
 
@@ -722,3 +723,103 @@ P7 completes every input → output pair.
 - Not checked by an independent ODB++ reader: the STEP-REPEAT reading
   (datum, clockwise angle) follows the 8.1 spec and KiCad cannot import
   ODB++, so writer and reader agree with each other and the spec text only.
+
+### P6 milling (2026-12-08): done
+
+- **No Clipper2.** Running the downloaded package was refused in this
+  session's sandbox, and the panel does not need general booleans: boards and
+  the frame never overlap (the layout keeps the routed gap), and only the tabs,
+  axis-parallel rectangles, cut them. `www/panel-mill.js` (pure, Node-tested)
+  works on the readers' own primitives (`ln` / `arc` with centre and
+  direction): `chain` (endpoints into closed loops, 5 µm), a grid `index`,
+  `hits` along an axis line, even-odd `inside`, `contour(shapes, rects)` = the
+  boundary of shapes ∪ tabs (split every primitive where a tab edge crosses
+  it, keep the pieces outside every tab, keep the tab-edge pieces outside every
+  shape and other tab, chain), `area` (arcs exact), `sample`. The same
+  function runs on the viewer's sampled outline for the preview and on the
+  source's true lines and arcs for the export.
+- **Tabs** (`Panel.millTabs`): on every copy side that faces a neighbour (next
+  column/row) or a rail; one per `tabEvery` mm, at least two on a side that
+  fits them (`tabs` overrides). Each is probed across its band (7 lines plus
+  one just outside each side, so a step cannot run along a tab side): the
+  facing edge of both boards must be straight within 0.25 mm and the gap open;
+  else the nearest straight stretch within the tab's share of the side, else
+  the least uneven spot, reported. The tab runs from 0.5 mm inside one board
+  to 0.5 mm inside the other (or the rail). Width = the bites' span (5 × 0.6 +
+  4 × 0.35 = 4.4 mm for JLCPCB), at least the profile's minimum.
+- **Mouse bites**: a row of `n` holes across each board end of a tab (only
+  the board side of a rail tab), each centre found by a ray to the board edge
+  at its own position (so curved edges work), moved `inset × d` into the board.
+- **Editing**: click a tab to remove or restore it, drag it along its edge
+  (`settings.tedit`, by id `R0_1_0` = right side of row 0 col 1, tab 0);
+  Separation tab: tab width, tabs per side, hole diameter, spacing, holes per
+  tab, inset, "Restore the automatic tabs". Preview: the routed contour
+  (orange), tabs (red when uneven), holes.
+- **Checks** (`millDrc`): copy held by no tab (error); fewer tabs on a side
+  than the profile asks; tab on an uneven edge; no board edge under a tab;
+  tab width, hole size, spacing and count against the profile; holes wider
+  than the tab; copper near a mouse-bite hole (new rule `biteCopper`, generic
+  0.5 mm, measured on the real item shapes via `copperDist`, worst hole per
+  tab end); contour not closed; no closed outline (bounding box used).
+- **Gerber**: the outline file's board-edge strokes (those that chain into
+  closed loops) are replaced by the contour, written with the source's true
+  arcs (`G02/G03`, cut where a tab joins) and `AperFunction,Profile`; other
+  outline objects stay. Bites go into the NPTH file (new when the set has
+  none) with the non-plated tooling holes. README, drawing (contour filled
+  even-odd, tabs, holes, tab list), job file as before.
+- **ODB++**: the panel step's profile is the contour as one surface: the
+  outer loop an island (clockwise), slots and cut-outs holes
+  (counter-clockwise), `OS`/`OC` from the board step's profile (KiCad writes
+  its arcs there as short `OS` runs, which stay so). Bites are non-plated
+  pads (`.drill=non_plated`) on the through drill layer, with a second tool
+  in its `tools`. No `VSCORE` layer on milled panels. P5's V-cut profile
+  island is now clockwise too.
+- **Fixture**: an irregular 40 × 30 mm board made with KiCad 10's Python API
+  (`camview-panel/irregular/make.py`: r3 and r10 arcs, a 45°
+  chamfer, a 7 × 8 mm notch, a round cut-out, tracks, vias, pads), exported by
+  `kicad-cli` as Gerber + Excellon (`sets/irregular`) and ODB++
+  (`sets/odb-irregular`).
+- **Round trip** (`camview-panel/mill-rt.mjs <set> rows cols rot
+  [alt] frame`, browser page): export, read back with the viewer's readers, and
+  check that the contour closes with no open piece, has the preview's loops
+  with the same areas, every bite is in the drill data at its place and size,
+  inside its board, its centre inset × d from that board's edge (so it cuts
+  the break line), across its tab; copper = copies × source + marks; no
+  milling error. All pass: the irregular board as Gerber at 2×2/0° rails top
+  and bottom, 3×2/90° alternating with a full frame, 2×3/270° rails left and
+  right; as ODB++ at 2×2/0°, 3×2/90° alternating, 3×3/180°; and the corpus:
+  kicad-video, arduino-uno (90° alternating), ucamco1, bus-pirate, hellboard,
+  private-gerber (Gerber), ecc83 (ODB++, 0° and 90° alternating) and the
+  confidential ODB++ job. Read-back loop areas agree with the preview within
+  0.007 mm² (Gerber; the reader samples arcs at 5°) and 1e-7 mm² (ODB++); bite
+  centres lie within 0.005 mm of inset × d from their board's edge.
+- **What the real boards showed**: copper near the bites on kicad-video,
+  ucamco1 and bus-pirate (planes and pours run to the edge), ecc83 (0.13 mm)
+  and the Uno (0.29 mm): real, as a hole reaches (inset + ½) × d = 0.5 mm into
+  the board; `biteCopper` is 0.3 mm (generic), not 0.5 (which would ask for
+  1 mm from every milled edge). Bus-pirate's Eagle outline draws 128 strokes
+  twice: duplicates are dropped before chaining (and replaced with their
+  twin). An outline with gaps is closed with straight lines up to ¼ of the
+  board's short side (a run closes on itself only if that encloses ¼ of the
+  box: no corner-arc "lenses"), reported as a warning; hellboard has no
+  closed outline at all and milling follows its bounding box (info). The
+  Uno's outline layer has open lines (USB and power-jack overhang) that stay
+  as drawn and now cross the routed slots: the README says so. The irregular
+  board at 0° has one tab per column pair where no 4.4 mm stretch is straight
+  on both boards (r10 arc against the chamfer): placed at the least uneven
+  spot and reported.
+- **UI** (`mill-ui.mjs [set] gl|2d`): Milling button, hover, click removes and
+  restores a tab (bites go and come back), drag moves it along its edge (the
+  bites follow, the contour stays closed), Separation fields (3 holes and 3
+  tabs per side take effect, warning), restore, export button.
+- Milled relayout (tabs, bites, contour, checks): 3–17 ms on the corpus;
+  kicad-video took 136 ms in the copper check against its large pours, now
+  memoised per board-frame point.
+- Tests: 124 Node (`test/panel-mill.test.js`, 7: loops/arcs/inside; tabs
+  avoid the notch, contour closes, cut-outs stay holes, bites per board end;
+  tab edits and the no-tab error; bite and copper checks; Gerber export with
+  true arcs and bites; ODB++ profile island/holes/arcs and bites; outline
+  gaps. The two "milled panels are refused" tests went).
+- Not done: a rout layer with cutter-centre paths (the outline/profile carries
+  the routed contour; fab CAM adds the tool compensation); the KiKit oracle for
+  tab placement (KiKit places tabs differently by design).
