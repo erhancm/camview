@@ -971,6 +971,22 @@
     return normalize(Object.assign({}, s, { medit: me }));
   }
 
+  // Put a mark at { x, y } (panel mm, origin the panel's lower-left corner):
+  // an added fiducial (x…) moves itself, an automatic mark gets a hand edit.
+  // Positions round to 0.001 mm.
+  function moveMark(settings, id, at) {
+    const s = normalize(settings), q = v => Math.round(+v * 1000) / 1000;
+    if (!at || !Number.isFinite(+at.x) || !Number.isFinite(+at.y)) return s;
+    const p = { x: q(at.x), y: q(at.y) };
+    if (/^x\d+$/.test(id)) {
+      const i = +id.slice(1);
+      if (i >= s.fidAdd.length) return s;
+      const fa = s.fidAdd.slice(); fa[i] = p;
+      return normalize(Object.assign({}, s, { fidAdd: fa }));
+    }
+    return editMark(s, id, p);
+  }
+
   // Score edits: remove/restore by anchor, or move a score to `at` (mm).
   function editScore(settings, anchor, change) {
     const s = normalize(settings), ve = Object.assign({}, s.vedit);
@@ -980,5 +996,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

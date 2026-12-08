@@ -336,3 +336,5 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #pnSummary .hint { color: #9aa4ae; }
 #dpBody table.texts td { padding: 2px 3px; }
 #dpBody table.texts input:not([type]), #dpBody table.texts input[type=text] { width: 100%; min-width: 14em; box-sizing: border-box; }
+#dlgPanel table.fidxy td { vertical-align: middle; }
+#dlgPanel table.fidxy tr.off td { color: #888; }

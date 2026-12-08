@@ -305,3 +305,27 @@ test('panel fiducial sides follow the board by default', () => {
   assert.strictEqual(run(['top', 'bottom']), 'both');
   assert.strictEqual(run([]), 'top');
 });
+
+test('fiducials go to typed panel coordinates', () => {
+  let s = Panel.normalize({ rows: 2, cols: 2, frame: 'tb' });
+  // an automatic one: a hand edit, both sides together
+  s = Panel.moveMark(s, 'f1', { x: 42.12345, y: 3.3 });
+  let P = Panel.layout(BB, s);
+  const f1 = P.marks.fids.filter(f => f.id === 'f1');
+  assert.ok(f1.length && f1.every(f => f.x === 42.123 && f.y === 3.3 && f.moved), JSON.stringify(f1));
+  // an added one moves itself, not a hand edit
+  s = Panel.normalize(Object.assign({}, s, { fidAdd: [{ x: 1, y: 1 }] }));
+  s = Panel.moveMark(s, 'x0', { x: 80, y: 66 });
+  assert.deepStrictEqual(s.fidAdd, [{ x: 80, y: 66 }]);
+  assert.ok(!('x0' in s.medit));
+  P = Panel.layout(BB, s);
+  assert.ok(P.marks.fids.some(f => f.id === 'x0' && f.x === 80 && f.y === 66));
+  // nonsense is ignored; an unknown added id too
+  assert.deepStrictEqual(Panel.moveMark(s, 'f0', { x: 'a', y: 2 }).medit, s.medit);
+  assert.deepStrictEqual(Panel.moveMark(s, 'x5', { x: 1, y: 2 }).fidAdd, s.fidAdd);
+  // a typed spot on a board is still reported
+  P = Panel.layout(BB, Panel.moveMark(s, 'f0', { x: 25, y: 20 }));
+  assert.ok(P.findings.some(f => f.level === 'error' && /fiducial at \(25, 20\).*reaches into copy/.test(f.text)), JSON.stringify(P.findings.map(f => f.text)));
+  // reset puts the automatic one back
+  assert.ok(!('f1' in Panel.editMark(s, 'f1', 'reset').medit));
+});

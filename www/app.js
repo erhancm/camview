@@ -4288,8 +4288,7 @@ function markDragMove(wx, wy) {
   // keep the mark inside the panel; round to 0.05 mm
   const q = v => Math.round(v * 20) / 20;
   const x = q(Math.min(panelP.w, Math.max(0, wx * k))), y = q(Math.min(panelP.h, Math.max(0, wy * k)));
-  if (/^x\d+$/.test(markDrag.id)) { const fa = panelSettings.fidAdd.slice(); fa[+markDrag.id.slice(1)] = { x, y }; panelSettings = Panel.normalize(Object.assign({}, panelSettings, { fidAdd: fa })); }
-  else panelSettings = Panel.editMark(panelSettings, markDrag.id, { x, y });
+  panelSettings = Panel.moveMark(panelSettings, markDrag.id, { x, y });
   relayoutPanel(false);
 }
 cv.addEventListener('contextmenu', e => {
@@ -4568,6 +4567,28 @@ function panelTurnsHtml(s, P) {
   if (edits || s.pattern !== 'none') h += '<p><button id="dpTurnReset">Clear the pattern and every extra turn</button></p>';
   return h;
 }
+// The panel's fiducials with their positions, editable: one row per spot
+// (top and bottom share it), the removed automatic ones at the end to restore.
+function panelFidTableHtml(s, P) {
+  const K = P.marks, seen = new Set(), rows = [];
+  for (const f of K.fids) {
+    if (seen.has(f.id)) { rows.find(r => r.id === f.id).sides.push(f.side); continue; }
+    seen.add(f.id); rows.push({ id: f.id, x: f.x, y: f.y, sides: [f.side], auto: f.auto, moved: !!f.moved });
+  }
+  const off = Object.keys(s.medit).filter(k => k[0] === 'f' && s.medit[k] === 'off').sort();
+  if (!rows.length && !off.length) return '';
+  const name = id => (id[0] === 'x' ? 'Added ' : 'Auto ') + (+id.slice(1) + 1);
+  const xy = (id, a, v) => `<input type="number" step="0.01" id="dpF${a}_${id}" data-fxy="${id}" value="${+v.toFixed(3)}" style="width:6.5em" aria-label="${name(id)}: ${a} (mm)">`;
+  let h = '<h4>Panel fiducials</h4><table class="fidxy"><thead><tr><th>Fiducial</th><th>X (mm)</th><th>Y (mm)</th><th>Side</th><th></th></tr></thead><tbody>';
+  for (const r of rows) {
+    const state = r.auto ? (r.moved ? ' <span class="dflt">moved</span>' : '') : '';
+    const acts = (r.moved ? `<button data-fid="${r.id}" data-fact="reset" title="Back to its automatic place">Reset</button> ` : '') + `<button data-fid="${r.id}" data-fact="off" title="Remove this fiducial">✕</button>`;
+    h += `<tr><td>${name(r.id)}${state}</td><td>${xy(r.id, 'X', r.x)}</td><td>${xy(r.id, 'Y', r.y)}</td><td>${escHtml(r.sides.join(', '))}</td><td style="white-space:nowrap">${acts}</td></tr>`;
+  }
+  for (const id of off) h += `<tr class="off"><td>${name(id)} <span class="dflt">removed</span></td><td></td><td></td><td></td><td><button data-fid="${id}" data-fact="reset" title="Put it back">Restore</button></td></tr>`;
+  h += `</tbody></table><p class="note">Centres in panel mm, from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm), as in the exported files. Typing a position or dragging on the canvas sets it; the checks below still apply.</p>`;
+  return h;
+}
 function setPanelTurn(kind, at, rot) {
   panelSettings = Panel.editTurn(panelSettings, kind, at, rot);
   relayoutPanel(false);
@@ -4656,7 +4677,8 @@ function renderPanelDialog() {
     h += numRow('dpFClear', 'Clear area', F.clear, M.clear, 'mm', 'Diameter kept free of copper, silk and holes. Empty: the profile, at least the mask opening', 'from profile');
     h += numRow('dpFEdge', 'Centre to panel edge', F.edge, M.edge, 'mm', 'Empty: the profile');
     h += '</div>';
-    h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas; right-click removes one.</p>`;
+    h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas or type a position below; right-click removes one.</p>`;
+    h += panelFidTableHtml(s, P);
     h += '<p><button id="dpFAdd">Add a fiducial</button> ' + (Object.keys(s.medit).some(k => k[0] === 'f' || k[0] === 'x') || s.fidAdd.length ? '<button id="dpFReset">Restore the automatic fiducials</button>' : '') + '</p>';
     h += `<h4>On the board (${bf.length})</h4>`;
     if (!bf.length) h += '<p class="note">No fiducial found: none is declared (X2 FiducialPad, ODB++ fiducial attribute, FID parts) and no lone round pad in a wide mask opening looks like one.</p>';
@@ -4757,6 +4779,17 @@ function renderPanelDialog() {
   const dropEdits = pre => { const me = {}; for (const [k, v] of Object.entries(panelSettings.medit)) if (!pre.includes(k[0])) me[k] = v; return me; };
   on('dpFReset', 'click', () => setPanelSetting({ medit: dropEdits('fx'), fidAdd: [] }));
   on('dpTReset', 'click', () => setPanelSetting({ medit: dropEdits('t') }));
+  // typed positions: both boxes of the row together
+  for (const el of body.querySelectorAll('input[data-fxy]')) el.addEventListener('change', () => {
+    const id = el.dataset.fxy, x = $('dpFX_' + id), y = $('dpFY_' + id);
+    if (x.value === '' || y.value === '' || !Number.isFinite(+x.value) || !Number.isFinite(+y.value)) { renderPanelDialog(); return; }
+    panelSettings = Panel.moveMark(panelSettings, id, { x: +x.value, y: +y.value });
+    relayoutPanel(false);
+  });
+  for (const el of body.querySelectorAll('button[data-fact]')) el.addEventListener('click', () => {
+    panelSettings = Panel.editMark(panelSettings, el.dataset.fid, el.dataset.fact);
+    relayoutPanel(false);
+  });
   on('dpFAdd', 'click', () => {
     const K = P.marks, g = P.gaps.rail;
     const at = K.rails === 'lr' ? { x: g.l / 2, y: P.h / 2 } : g.b > 0 ? { x: P.w / 2, y: g.b / 2 } : { x: P.w / 2, y: P.h / 2 };
