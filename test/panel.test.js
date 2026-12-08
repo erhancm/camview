@@ -40,6 +40,63 @@ test('alternate rows turn 180° more', () => {
   assert.deepStrictEqual(P.boards.map(b => b.rot), [0, 180, 0]);
 });
 
+test('rotation patterns: rows, columns, checkerboard', () => {
+  const rots = pattern => Panel.layout(BB, { rows: 2, cols: 2, rot: 90, pattern, frame: 'none' }).boards.map(b => b.rot);
+  // boards run row by row from the bottom left
+  assert.deepStrictEqual(rots('rows'), [90, 90, 270, 270]);
+  assert.deepStrictEqual(rots('cols'), [90, 270, 90, 270]);
+  assert.deepStrictEqual(rots('checker'), [90, 270, 270, 90]);
+  assert.deepStrictEqual(rots('none'), [90, 90, 90, 90]);
+  assert.strictEqual(Panel.normalize({ pattern: 'bogus' }).pattern, 'none');
+  assert.strictEqual(Panel.normalize({ altRot: true, pattern: 'cols' }).pattern, 'cols', 'an explicit pattern wins over the old checkbox');
+});
+
+test('row, column and copy turns add up', () => {
+  let s = Panel.normalize({ rows: 2, cols: 3, rot: 0, pattern: 'rows', frame: 'none' });
+  s = Panel.editTurn(s, 'row', '0', 180);
+  s = Panel.editTurn(s, 'col', '2', 180);
+  s = Panel.editTurn(s, 'cell', '1_1', 180);
+  const P = Panel.layout(BB, s);
+  assert.deepStrictEqual(P.boards.map(b => b.rot), [180, 180, 0, 180, 0, 0]);
+  assert.ok(P.uniform, 'half turns keep every cell the same');
+  // turning back to 0 removes the entry; reset clears everything
+  assert.deepStrictEqual(Panel.editTurn(s, 'row', '0', 360).rowRot, {});
+  const r = Panel.editTurn(s, 'reset');
+  assert.deepStrictEqual([r.pattern, r.rowRot, r.colRot, r.cellRot], ['none', {}, {}, {}]);
+  // junk from storage is dropped
+  const n = Panel.normalize({ rowRot: { 0: 45, 1: 90, x: 90 }, cellRot: { '1_2': 270, '1-2': 90 } });
+  assert.deepStrictEqual([n.rowRot, n.cellRot], [{ 1: 90 }, { '1_2': 270 }]);
+});
+
+test('a copy turned a quarter widens its column and raises its row', () => {
+  // 50 x 30 board; copy (row 0, col 1) stands up: 30 wide, 50 tall
+  const P = Panel.layout(BB, { method: 'vcut', rows: 2, cols: 2, frame: 'none', cellRot: { '0_1': 90 } });
+  assert.ok(!P.uniform);
+  assert.deepStrictEqual(P.cols.map(c => c.map(n => +n.toFixed(9))), [[0, 50], [50, 100]]);
+  assert.deepStrictEqual(P.rows.map(c => c.map(n => +n.toFixed(9))), [[0, 50], [50, 80]]);
+  near(P.w, 100, 'w'); near(P.h, 80, 'h');
+  // the standing copy is centred in its 50 x 50 cell
+  assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [60, 0, 90, 50]);
+  // and the lying one beside it in the middle of the tall row
+  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 10, 50, 40]);
+  // scores stay on the cell edges: V-cut leaves panel material on the two copies smaller than their cell
+  const err = P.findings.filter(f => f.level === 'error' && /does not reach the scores/.test(f.text));
+  assert.deepStrictEqual(err.map(f => f.text.match(/Copy (\d+)/)[1]), ['1', '2']);
+  // copy edges are snap targets
+  assert.ok(Panel.scoreTargets(P, 'x').includes(60) && Panel.scoreTargets(P, 'y').includes(10));
+});
+
+test('milled panel with mixed turns: every copy held, tabs on the shared stretch', () => {
+  const P = Panel.layout(BB, { method: 'milling', rows: 1, cols: 2, frame: 'tb', cellRot: { '0_1': 90 } });
+  assert.ok(!P.findings.some(f => /held by no tab/.test(f.text)), JSON.stringify(P.findings));
+  const between = P.mill.tabs.filter(t => t.dir === 'R' && t.b === 1);
+  assert.ok(between.length >= 1);
+  // the lying copy is 30 tall, the standing one 50: tabs stay within the 30 mm they share
+  const A = P.boards[0].bb;
+  for (const t of between) assert.ok(t.v - t.w / 2 >= A[1] - 1e-9 && t.v + t.w / 2 <= A[3] + 1e-9, `tab at ${t.v}`);
+  assert.ok(P.findings.some(f => /bridges/.test(f.text)), 'the wide slot to the standing copy is reported');
+});
+
 test('invert undoes the transform', () => {
   const m = Panel.transformOf(BB, 270, 100, -40), inv = Panel.invert(m);
   const [x, y] = Panel.apply(m, 17, 44), [bx, by] = Panel.apply(inv, x, y);
