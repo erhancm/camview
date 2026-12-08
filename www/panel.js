@@ -18,13 +18,18 @@
   const ROTATIONS = [0, 90, 180, 270];
   const FRAMES = { none: 'No rails', tb: 'Rails top and bottom', lr: 'Rails left and right', frame: 'Full frame' };
   const METHODS = { vcut: 'V-cut', milling: 'Milling (tabs and mouse bites)' };
+  const PATTERNS = { none: 'None', rows: 'Every second row 180°', cols: 'Every second column 180°', checker: 'Checkerboard 180°' };
   const FID_SIDES = { auto: 'As on the board', top: 'Top', bottom: 'Bottom', both: 'Top and bottom', none: 'None' };
 
   // Settings a new panel starts from. null = take the value from the fab profile.
   function defaults() {
     return {
       v: 1, profile: 'jlcpcb', method: 'vcut',
-      rows: 2, cols: 2, rot: 0, altRot: false,
+      rows: 2, cols: 2, rot: 0,
+      // extra turns, added to rot: a pattern of 180° turns ('none' | 'rows' |
+      // 'cols' | 'checker'), per row and per column (by index from the bottom /
+      // left) and per copy ('row_col'); each 0 / 90 / 180 / 270
+      pattern: 'none', rowRot: {}, colRot: {}, cellRot: {},
       gapX: null, gapY: null,
       frame: 'tb', rail: { t: null, b: null, l: null, r: null },
       // V-cut: angle (°), residual web (mm), board thickness (mm), score extension past the panel edge (mm); null = profile/default
@@ -58,7 +63,15 @@
     if (!FRAMES[o.frame]) o.frame = d.frame;
     o.rows = clampInt(o.rows, 1, 50, d.rows); o.cols = clampInt(o.cols, 1, 50, d.cols);
     o.rot = ROTATIONS.includes(+o.rot) ? +o.rot : 0;
-    o.altRot = !!o.altRot;
+    // the old 'alternate rows' checkbox is the 'rows' pattern
+    if (!PATTERNS[o.pattern] || (s && s.altRot && s.pattern === undefined)) o.pattern = s && s.altRot ? 'rows' : 'none';
+    delete o.altRot;
+    const turns = (v, re) => {
+      const out = {};
+      if (v && typeof v === 'object') for (const [k, r] of Object.entries(v)) if (re.test(k) && ROTATIONS.includes(+r) && +r) out[k] = +r;
+      return out;
+    };
+    o.rowRot = turns(o.rowRot, /^\d{1,2}$/); o.colRot = turns(o.colRot, /^\d{1,2}$/); o.cellRot = turns(o.cellRot, /^\d{1,2}_\d{1,2}$/);
     o.out = o.out === 'gerber' || o.out === 'odb' ? o.out : null;
     for (const k of ['gapX', 'gapY']) o[k] = num(o[k]);
     for (const k of ['t', 'b', 'l', 'r']) o.rail[k] = num(o.rail[k]);
@@ -112,7 +125,7 @@
       vcut: Object.assign({}, o.vcut, { thickness: null }),
       fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill,
       texts: o.texts, out: o.out,
-      rows: d.rows, cols: d.cols, rot: d.rot, altRot: d.altRot, gapX: d.gapX, gapY: d.gapY,
+      rows: d.rows, cols: d.cols, rot: d.rot, pattern: d.pattern, rowRot: d.rowRot, colRot: d.colRot, cellRot: d.cellRot, gapX: d.gapX, gapY: d.gapY,
     });
   }
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(+v) || +v < 0 ? null : +v);
@@ -130,8 +143,23 @@
     return { gapX, gapY, rail, railGap };
   }
 
-  // Rotation of the copy in row `row`: alternate rows turn 180° more.
-  const rotOf = (s, row) => (s.rot + (s.altRot && row % 2 ? 180 : 0)) % 360;
+  // Rotation of the copy at (row, col): the panel's rotation plus the pattern,
+  // its row's, its column's and its own extra turn.
+  function rotOf(s, row, col) {
+    const odd = { none: 0, rows: row % 2, cols: col % 2, checker: (row + col) % 2 }[s.pattern] || 0;
+    return (s.rot + 180 * odd + (s.rowRot[row] || 0) + (s.colRot[col] || 0) + (s.cellRot[row + '_' + col] || 0)) % 360;
+  }
+  // Extra turn of one row ('row'), column ('col') or copy ('cell', at 'row_col'):
+  // a rotation sets it, 'reset' clears every extra turn and the pattern.
+  function editTurn(settings, kind, at, rot) {
+    const s = normalize(settings);
+    if (kind === 'reset') return normalize(Object.assign({}, s, { pattern: 'none', rowRot: {}, colRot: {}, cellRot: {} }));
+    const key = { row: 'rowRot', col: 'colRot', cell: 'cellRot' }[kind];
+    if (!key) return s;
+    const t = Object.assign({}, s[key]), r = ((Math.round(+rot / 90) * 90) % 360 + 360) % 360;
+    if (r) t[at] = r; else delete t[at];
+    return normalize(Object.assign({}, s, { [key]: t }));
+  }
 
   // Affine transform of one copy, board mm -> panel mm, as [a, b, c, d, e, f]
   // (x' = a x + c y + e, y' = b x + d y + f; the Canvas2D order). The board's
@@ -162,25 +190,36 @@
     const e = effective(s, rules);
     const bw = bb[2] - bb[0], bh = bb[3] - bb[1];
     const quarter = r => r === 90 || r === 270;
-    // every copy in a row has the same footprint; alternate rows only add 180°
-    const cw = quarter(s.rot) ? bh : bw, ch = quarter(s.rot) ? bw : bh;
+    // a copy turned a quarter takes the board's height as its width; each column
+    // is as wide as its widest copy, each row as tall as its tallest, and every
+    // copy sits in the middle of its cell
+    const rots = [];
+    for (let row = 0; row < s.rows; row++) for (let col = 0; col < s.cols; col++) rots.push(rotOf(s, row, col));
+    const fw = r => (quarter(r) ? bh : bw), fh = r => (quarter(r) ? bw : bh);
+    const colW = [], rowH = [];
+    for (let col = 0; col < s.cols; col++) colW.push(Math.max(...rots.filter((_, i) => i % s.cols === col).map(fw)));
+    for (let row = 0; row < s.rows; row++) rowH.push(Math.max(...rots.slice(row * s.cols, (row + 1) * s.cols).map(fh)));
     const x0 = e.rail.l + (e.rail.l ? e.railGap : 0), y0 = e.rail.b + (e.rail.b ? e.railGap : 0);
-    const arrayW = s.cols * cw + (s.cols - 1) * e.gapX, arrayH = s.rows * ch + (s.rows - 1) * e.gapY;
+    const cols = [], rowsY = [];
+    for (let c = 0, x = x0; c < s.cols; c++) { cols.push([x, x + colW[c]]); x += colW[c] + e.gapX; }
+    for (let r = 0, y = y0; r < s.rows; r++) { rowsY.push([y, y + rowH[r]]); y += rowH[r] + e.gapY; }
+    const arrayW = cols[s.cols - 1][1] - x0, arrayH = rowsY[s.rows - 1][1] - y0;
+    const cw = colW[0], ch = rowH[0];
     const w = x0 + arrayW + (e.rail.r ? e.railGap : 0) + e.rail.r;
     const h = y0 + arrayH + (e.rail.t ? e.railGap : 0) + e.rail.t;
     const boards = [];
     for (let row = 0; row < s.rows; row++) for (let col = 0; col < s.cols; col++) {
-      const rot = rotOf(s, row);
-      const cx = x0 + col * (cw + e.gapX) + cw / 2, cy = y0 + row * (ch + e.gapY) + ch / 2;
+      const rot = rots[row * s.cols + col];
+      const cx = (cols[col][0] + cols[col][1]) / 2, cy = (rowsY[row][0] + rowsY[row][1]) / 2;
       const m = transformOf(bb, rot, cx, cy);
-      boards.push({ row, col, rot, m, bb: mapBB(m, bb) });
+      boards.push({ row, col, rot, m, bb: mapBB(m, bb), cell: [cols[col][0], rowsY[row][0], cols[col][1], rowsY[row][1]] });
     }
     const rails = [];
     if (e.rail.b) rails.push([0, 0, w, e.rail.b]);
     if (e.rail.t) rails.push([0, h - e.rail.t, w, h]);
     if (e.rail.l) rails.push([0, e.rail.b, e.rail.l, h - e.rail.t]);
     if (e.rail.r) rails.push([w - e.rail.r, e.rail.b, w, h - e.rail.t]);
-    const P = { settings: s, rules, w, h, srcBB: bb.slice(), board: { w: bw, h: bh }, cell: { w: cw, h: ch }, boards, rails, gaps: e, array: [x0, y0, x0 + arrayW, y0 + arrayH] };
+    const P = { settings: s, rules, w, h, srcBB: bb.slice(), board: { w: bw, h: bh }, cell: { w: cw, h: ch }, cols, rows: rowsY, uniform: colW.every(v => Math.abs(v - cw) < EPS) && rowH.every(v => Math.abs(v - ch) < EPS), boards, rails, gaps: e, array: [x0, y0, x0 + arrayW, y0 + arrayH] };
     P.vcut = vcutParams(P);
     P.vscores = vscores(P);
     P.marks = marks(P, (board && board.fiducial) || null);
@@ -210,15 +249,14 @@
   // 'y': horizontal lines at y = at): every board edge, every gap centre and
   // every board-rail boundary. Dragged scores snap to these.
   function scoreTargets(P, axis) {
-    const g = P.gaps, n = axis === 'x' ? P.settings.cols : P.settings.rows;
-    const size = axis === 'x' ? P.cell.w : P.cell.h, gap = axis === 'x' ? g.gapX : g.gapY;
-    const a0 = axis === 'x' ? P.array[0] : P.array[1];
+    const g = P.gaps, cells = axis === 'x' ? P.cols : P.rows, gap = axis === 'x' ? g.gapX : g.gapY;
     const out = [];
-    for (let i = 0; i < n; i++) {
-      const lo = a0 + i * (size + gap);
-      out.push(lo, lo + size);
-      if (i < n - 1 && gap > 0) out.push(lo + size + gap / 2);
-    }
+    cells.forEach(([lo, hi], i) => {
+      out.push(lo, hi);
+      if (i < cells.length - 1 && gap > 0) out.push(hi + gap / 2);
+    });
+    // the edges of copies narrower than their column / lower than their row
+    for (const b of P.boards) out.push(...(axis === 'x' ? [b.bb[0], b.bb[2]] : [b.bb[1], b.bb[3]]));
     return [...new Set(out.map(v => Math.round(v * 1e6) / 1e6))].sort((a, b) => a - b);
   }
 
@@ -236,15 +274,14 @@
       const len = axis === 'x' ? P.h : P.w;
       out.push({ axis, anchor, auto: at, at: at + shift, shift, off, from: -ext, to: len + ext });
     };
-    for (const [axis, n, size, gap, lo, hi, a0] of [['x', s.cols, P.cell.w, g.gapX, 'l', 'r', P.array[0]], ['y', s.rows, P.cell.h, g.gapY, 'b', 't', P.array[1]]]) {
-      const pre = axis === 'x' ? 'c' : 'r';
-      if (g.rail[lo] > 0) add(axis, lo, a0);
+    for (const [axis, cells, gap, lo, hi] of [['x', P.cols, g.gapX, 'l', 'r'], ['y', P.rows, g.gapY, 'b', 't']]) {
+      const pre = axis === 'x' ? 'c' : 'r', n = cells.length;
+      if (g.rail[lo] > 0) add(axis, lo, cells[0][0]);
       for (let i = 0; i < n - 1; i++) {
-        const edge = a0 + (i + 1) * size + i * gap;
-        if (gap > 0) { add(axis, pre + i + 'a', edge); add(axis, pre + i + 'b', edge + gap); }
-        else add(axis, pre + i, edge);
+        if (gap > 0) { add(axis, pre + i + 'a', cells[i][1]); add(axis, pre + i + 'b', cells[i + 1][0]); }
+        else add(axis, pre + i, cells[i][1]);
       }
-      if (g.rail[hi] > 0) add(axis, hi, a0 + n * size + (n - 1) * gap);
+      if (g.rail[hi] > 0) add(axis, hi, cells[n - 1][1]);
     }
     return out;
   }
@@ -309,6 +346,18 @@
         else if (d < r.vcutSpacing - EPS) out.push({ level: 'warn', text: `Scores at ${where(at[i - 1])} and ${fmt(at[i].at)} mm are ${fmt(d)} mm apart; ${name} wants at least ${fmt(r.vcutSpacing)} mm.`, bb: ax === 'x' ? [at[i - 1].at, 0, at[i].at, P.h] : [0, at[i - 1].at, P.w, at[i].at] });
       }
     }
+    // copies smaller than their cell (turned a quarter against their column or
+    // row): a score on the cell's edge leaves a strip of panel on the board
+    P.boards.forEach((b, i) => {
+      const sideName = ['left', 'bottom', 'right', 'top'], short = [];
+      for (let k = 0; k < 4; k++) {
+        if (Math.abs(b.bb[k] - b.cell[k]) < 0.01) continue;
+        const ax = k % 2 ? 'y' : 'x', c = b.bb[k];
+        // a hand-moved score on the copy's edge separates it there
+        if (!live.some(v => v.axis === ax && Math.abs(v.at - c) < 0.05)) short.push(sideName[k]);
+      }
+      if (short.length) out.push({ level: 'error', text: `Copy ${i + 1} (column ${b.col + 1}, row ${b.row + 1}, turned ${b.rot}°) does not reach the scores on its ${short.join(', ')} side${short.length === 1 ? '' : 's'}: V-cut would leave panel material on it. Turn the copies of its row and column alike, or use milling.`, bb: b.bb.slice() });
+    });
     // a score through the middle of a copy cuts the board in two
     for (const v of live) {
       const hit = P.boards.findIndex(b => v.axis === 'x' ? v.at > b.bb[0] + 0.01 && v.at < b.bb[2] - 0.01 : v.at > b.bb[1] + 0.01 && v.at < b.bb[3] - 0.01);
@@ -448,7 +497,10 @@
         else if (dir === 'L') { if (A.col !== 0 || !(g.rail.l > 0)) continue; rail = 'l'; }
         else { if (A.row !== 0 || !(g.rail.b > 0)) continue; rail = 'b'; }
         const axis = dir === 'R' || dir === 'L' ? 'y' : 'x', sgn = dir === 'R' || dir === 'T' ? 1 : -1;
-        const lo = axis === 'y' ? A.bb[1] : A.bb[0], hi = axis === 'y' ? A.bb[3] : A.bb[2], len = hi - lo;
+        // along the side, the stretch shared with the neighbour (copies of mixed turns differ in size)
+        const Bb = other >= 0 ? P.boards[other].bb : null;
+        const lo = Math.max(axis === 'y' ? A.bb[1] : A.bb[0], Bb ? (axis === 'y' ? Bb[1] : Bb[0]) : -Infinity);
+        const hi = Math.min(axis === 'y' ? A.bb[3] : A.bb[2], Bb ? (axis === 'y' ? Bb[3] : Bb[2]) : Infinity), len = hi - lo;
         const n = MP.tabs ?? (len < 2.5 * W ? 1 : Math.max(2, Math.ceil(len / MP.every)));
         const Bm = other >= 0 ? P.boards[other].m : null;
         // the edges across the band [v - W/2, v + W/2], sampled, plus just outside it (a step there would make a tab side run along an edge)
@@ -581,6 +633,9 @@
       const where = `copy ${t.a + 1}, ${sideName[t.dir]} side`;
       if (t.missing) { out.push({ level: 'error', text: `No board edge under the tab on ${where} at ${fmt(t.v)} mm: move it along the edge.`, bb: t.axis === 'y' ? near((P.boards[t.a].bb[0] + P.boards[t.a].bb[2]) / 2, t.v, MP.w) : near(t.v, (P.boards[t.a].bb[1] + P.boards[t.a].bb[3]) / 2, MP.w) }); continue; }
       if (t.uneven) out.push({ level: 'warn', text: `The tab on ${where} at ${t.axis === 'y' ? 'y' : 'x'} = ${fmt(t.v)} mm sits on an edge that is not straight across it: the break will be ragged. Drag it to a straight stretch.`, bb: t.rect });
+      // a copy turned a quarter against its neighbours leaves a wider slot: the tab has to bridge it
+      const slot = t.axis === 'y' ? P.gaps.gapX : P.gaps.gapY;
+      if (t.gap != null && t.gap > slot + 1 && t.gap > 3) out.push({ level: 'warn', text: `The tab on ${where} bridges ${fmt(t.gap)} mm (the slot is ${fmt(slot)} mm): a copy smaller than its cell leaves a long, weak tab.`, bb: t.rect });
     }
     // copper near the mouse-bite holes, per tab end (the worst hole)
     const rule = r.biteCopper;
@@ -925,5 +980,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

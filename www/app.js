@@ -4539,6 +4539,39 @@ function numRow(id, label, value, dflt, unit, title, dfltText = 'from profile') 
     `<input type="number" id="${id}" min="0" step="0.1" value="${value ?? ''}" placeholder="${fmtMM(dflt)}" title="${escHtml(title || '')}">` +
     `<span class="dflt">${value == null ? dfltText : unit}</span>`;
 }
+// Extra turns per column (top), per row (left) and per copy (the grid,
+// arranged as on the panel: top row first). Each adds to the panel's rotation
+// and the pattern.
+const PANEL_TURN_GRID_MAX = 20;
+function panelTurnsHtml(s, P) {
+  const opt = v => Panel.ROTATIONS.map(r => `<option value="${r}"${r === (v || 0) ? ' selected' : ''}>+${r}°</option>`).join('');
+  const edits = Object.keys(s.rowRot).length + Object.keys(s.colRot).length + Object.keys(s.cellRot).length;
+  let h = '<h4>Turns per row, column and copy</h4>';
+  if (s.rows > PANEL_TURN_GRID_MAX || s.cols > PANEL_TURN_GRID_MAX) {
+    h += `<p class="note">The turn grid is shown up to ${PANEL_TURN_GRID_MAX} × ${PANEL_TURN_GRID_MAX} copies.</p>`;
+    return h;
+  }
+  h += '<table class="turns"><thead><tr><th></th>';
+  for (let c = 0; c < s.cols; c++) h += `<th><select data-turn="col:${c}" aria-label="Column ${c + 1}: extra turn" title="Column ${c + 1}: extra turn">${opt(s.colRot[c])}</select></th>`;
+  h += '</tr></thead><tbody>';
+  for (let r = s.rows - 1; r >= 0; r--) {
+    h += `<tr><th><select data-turn="row:${r}" aria-label="Row ${r + 1} from the bottom: extra turn" title="Row ${r + 1} from the bottom: extra turn">${opt(s.rowRot[r])}</select></th>`;
+    for (let c = 0; c < s.cols; c++) {
+      const i = r * s.cols + c, b = P.boards[i], own = s.cellRot[r + '_' + c] || 0;
+      const tip = `Copy ${i + 1} (column ${c + 1}, row ${r + 1} from the bottom): turned ${b.rot}°${own ? `, ${own}° of it its own` : ''}. Click: +90°, Shift+click: −90°.`;
+      h += `<td><button data-turn="cell:${r}_${c}" data-i="${i}" class="${own ? 'own' : ''}${i === state.selInst ? ' sel' : ''}" title="${escHtml(tip)}" aria-label="${escHtml(tip)}"><span class="arw" style="transform: rotate(${-b.rot}deg)">▲</span> ${b.rot}°</button></td>`;
+    }
+    h += '</tr>';
+  }
+  h += '</tbody></table>';
+  h += `<p class="note">The arrow shows where each copy's top points. A copy's turn is the rotation + pattern + its column + its row + its own; outlined copies have their own turn.${P.uniform ? '' : ' Copies turned a quarter against the others make their column wider or their row taller and sit centred in it.'}</p>`;
+  if (edits || s.pattern !== 'none') h += '<p><button id="dpTurnReset">Clear the pattern and every extra turn</button></p>';
+  return h;
+}
+function setPanelTurn(kind, at, rot) {
+  panelSettings = Panel.editTurn(panelSettings, kind, at, rot);
+  relayoutPanel(false);
+}
 function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
@@ -4565,10 +4598,11 @@ function renderPanelDialog() {
     h += `<label for="dpCols">Columns</label><input type="number" id="dpCols" min="1" max="50" step="1" value="${s.cols}"><span></span>`;
     h += `<label for="dpRows">Rows</label><input type="number" id="dpRows" min="1" max="50" step="1" value="${s.rows}"><span></span>`;
     h += `<label for="dpRot">Rotation</label><select id="dpRot">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === s.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select><span class="dflt">counter-clockwise</span>`;
-    h += `<label for="dpAlt">Alternate rows</label><label><input type="checkbox" id="dpAlt"${s.altRot ? ' checked' : ''}> turn every second row 180° more</label><span></span>`;
+    h += `<label for="dpPattern">Pattern</label><select id="dpPattern" title="Turn alternate copies 180° more">${Object.entries(Panel.PATTERNS).map(([k, v]) => `<option value="${k}"${k === s.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">added to the rotation</span>`;
     h += numRow('dpGapX', 'Gap between columns', s.gapX, dGap, 'mm', 'Space between boards side by side. Empty: the profile value for the separation method');
     h += numRow('dpGapY', 'Gap between rows', s.gapY, dGap, 'mm', 'Space between boards above each other. Empty: the profile value for the separation method');
     h += '</div>';
+    h += panelTurnsHtml(s, P);
     h += `<p class="note">Panel ${fmtMM(P.w)} × ${fmtMM(P.h)} mm with ${P.boards.length} boards. Board outline ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm.</p>`;
     h += '<p><button id="dpFill" title="As many copies as the profile\'s largest panel takes, either orientation">Fill the largest panel</button></p>';
   } else if (panelTabShown === 'frame') {
@@ -4691,7 +4725,13 @@ function renderPanelDialog() {
   on('dpCols', 'change', e => setPanelSetting({ cols: +e.target.value }));
   on('dpRows', 'change', e => setPanelSetting({ rows: +e.target.value }));
   on('dpRot', 'change', e => setPanelSetting({ rot: +e.target.value }));
-  on('dpAlt', 'change', e => setPanelSetting({ altRot: e.target.checked }));
+  on('dpPattern', 'change', e => setPanelSetting({ pattern: e.target.value }));
+  for (const el of body.querySelectorAll('[data-turn]')) {
+    const [kind, at] = el.dataset.turn.split(':');
+    if (el.tagName === 'SELECT') el.addEventListener('change', () => setPanelTurn(kind, at, +el.value));
+    else el.addEventListener('click', e => { state.selInst = +el.dataset.i; setPanelTurn(kind, at, (panelSettings.cellRot[at] || 0) + (e.shiftKey ? 270 : 90)); });
+  }
+  on('dpTurnReset', 'click', () => setPanelTurn('reset'));
   numIn('dpGapX', v => setPanelSetting({ gapX: v }));
   numIn('dpGapY', v => setPanelSetting({ gapY: v }));
   on('dpFill', 'click', panelFill);

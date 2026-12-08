@@ -320,6 +320,13 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #dlgPanel td.v { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #dlgPanel td.gen { color: #999; }
 #dlgPanel td.note { color: #aaa; font-size: 12px; }
+#dlgPanel table.turns { width: auto; border-collapse: separate; border-spacing: 3px; margin-top: 4px; }
+#dlgPanel table.turns th, #dlgPanel table.turns td { padding: 0; border: 0; position: static; text-align: center; }
+#dlgPanel table.turns select { padding: 1px 2px; font-size: 12px; }
+#dlgPanel table.turns td button { min-width: 56px; padding: 2px 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+#dlgPanel table.turns td button.own { border-color: #d7ba7d; color: #fff; }
+#dlgPanel table.turns td button.sel { box-shadow: 0 0 0 1px #3794ff; }
+#dlgPanel table.turns .arw { display: inline-block; color: #4ec9b0; }
 #dlgPanel a { color: #6cb6ff; }
 #dlgPanel h4 { margin: 12px 0 4px; color: #ddd; font-size: 13px; }
 #dlgPanel ul.notes { margin: 4px 0 0; padding-left: 18px; color: #ccc; line-height: 1.45; }
