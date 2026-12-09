@@ -1165,3 +1165,55 @@ scrap, the board edges and the routed openings match what the fab will make.
   dragging a slot end (and Reset in the dialog), 3D V-score and Milling
   toggles (`grooves 4 → 0`, `holeMode all → drill`, slot walls hidden), and a
   milled panel's single Milling row.
+
+### Milling tab: tools, auto-route and per-section bits (2026-12-09): done
+
+The router is now a tool-aware layer, not one bit for the whole panel.
+
+- **Milling tab** in Advanced settings (after Separation). The V-cut settings
+  stay on Separation; every router-slot setting moved here.
+  - **Default bit**: a list of the common diameters (Profile, 0.8, 1, 1.2,
+    1.5, 1.6, 2, 2.4, 3 mm). Sections without a bit of their own use it.
+  - **Tools for auto-route**: checkboxes for the same list; the default
+    selection is 1.2 / 1.5 / 2 mm. Bits below the fab profile's minimum are
+    marked (but can still be selected).
+  - **Auto-route (most efficient)**: for every section, try the selected tools
+    and keep the largest tool that leaves at most 1 mm of that edge unmilled
+    (a sliver the V-score covers); if none does, keep the tool with the least
+    unmilled edge, ties to the larger bit. This keeps tool changes down and
+    uses a smaller bit only where a larger one cannot reach. The report gives
+    the sections per bit and the total left.
+  - **Default for all sections** and **Reset the automatic slots**.
+  - **Section table**: every stretch of board edge that leaves the score
+    lines, per copy, with its length, unmilled length, a bit selector and a
+    **Show** button that zooms to it. A bit set in a row recomputes that
+    section's centre line and slot width (a smaller bit runs closer to the
+    edge). The table also shows the hand-edited slot ends with their Reset.
+  - Hand slots stay in the same tab and use the default bit.
+- **Engine** (`www/panel.js`):
+  - `sectionRuns` enumerates the edge runs independent of the bit;
+    `routeSection` routes one run with its radius; `autoRoutes` applies
+    `rout.sectBits` by section id. `rout.tools` and `rout.sectBits` are
+    normalized and validated; `carry` keeps the tool list but never another
+    board's section bits.
+  - `routeGaps` uses each slot's own radius; `routDrc` names the bit of the
+    gap's section, checks every bit against the profile minimum, and checks
+    per-slot radii for cuts into copies and clearance to marks.
+  - Section ids are `r<copy>_<index>`; a layout or score change clears the
+    section bits (the edges they named no longer exist). A hand-edited slot
+    end is cleared when a section bit changes.
+- **Exports** use one aperture per bit in the Gerber `-Mill.gbr` (D10, D11, …
+  by increasing diameter), write each ODB++ ROUT line with its own `d`, and
+  draw each slot at its own width in the drawing. The tool list appears in
+  the panel summary, drawing, README and file report.
+- **3D** carries a radius per path (`panel-flat.js` → `routes.radii`) and
+  builds each slot capsule with its own radius; face cuts and walls follow.
+- **Tests**: 162 Node tests (original single-bit routing is unchanged; new
+  cases cover a slit that only 1.5 mm fits, auto-route selecting per section,
+  a hand-set section bit moving the path, carry, and a multi-bit Gerber/ODB++
+  export with two apertures/tools). Browser `milltab.mjs`: the tab, default
+  select and tool chips, auto-route using more than one bit, a section bit
+  changed by hand, one aperture per used bit in the exported mill file, 3D
+  radii, and the Milling tab's explanation on a milled panel.
+  A private production panel was also checked manually; its data is not in
+  the repo.

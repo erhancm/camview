@@ -477,18 +477,30 @@
   const routSlots = P => (P.routes ? P.routes.slots.filter(q => !q.off && q.pts.length >= 4) : []);
   // The router slots in a file of their own: each slot's cutter centre line,
   // drawn with the bit's diameter, so the drawn area is the material removed.
+  // One aperture per bit in use: a section can have a smaller tool than the rest.
+  function millBits(P) {
+    const slots = routSlots(P), def = P.routes.params.bit;
+    return [...new Set(slots.map(q => Number(q.bit) || def))].sort((a, b) => a - b);
+  }
   function writeMill(P, layers) {
-    const bit = P.routes.params.bit, lines = ['%ADD10C,' + bit.toFixed(6) + '*%', 'D10*'];
-    for (const q of routSlots(P)) {
+    const slots = routSlots(P), bits = millBits(P), def = P.routes.params.bit;
+    const ap = new Map(bits.map((bit, i) => [bit, 'D' + (10 + i)]));
+    const lines = bits.map((bit, i) => '%ADD' + (10 + i) + 'C,' + bit.toFixed(6) + '*%');
+    let cur = null;
+    for (const q of slots) {
+      const d = ap.get(Number(q.bit) || def);
+      if (d !== cur) { lines.push(d + '*'); cur = d; }
       lines.push('X' + ci(q.pts[0]) + 'Y' + ci(q.pts[1]) + 'D02*');
       for (let i = 2; i < q.pts.length; i += 2) lines.push('X' + ci(q.pts[i]) + 'Y' + ci(q.pts[i + 1]) + 'D01*');
     }
-    return gerberFile(millFn(layers), lines, 'Router slots, cutter centre lines drawn at the bit diameter ' + bit + ' mm');
+    return gerberFile(millFn(layers), lines, 'Router slots, cutter centre lines drawn at the bit diameters ' + bits.join(' / ') + ' mm');
   }
   const millFn = layers => 'NonPlated,1,' + Math.max(1, layers) + ',NPTH,Rout';
   function routSummary(P) {
     const n = routSlots(P).length;
-    return n ? ['Router slots: ' + n + ', bit ' + (Math.round(P.routes.params.bit * 100) / 100) + ' mm (where the board edge leaves the score lines)'] : [];
+    if (!n) return [];
+    const bits = millBits(P).map(b => Math.round(b * 100) / 100).join(' / ');
+    return ['Router slots: ' + n + ', bit' + (millBits(P).length === 1 ? ' ' : 's ') + bits + ' mm (where the board edge leaves the score lines)'];
   }
   const rectPoly = (w, h) => [0, 0, w, 0, w, h, 0, h, 0, 0];
   // Gerber lines drawing primitives (lines and arcs) with the current aperture.
@@ -544,8 +556,10 @@
       for (const b of P.mill.bites) o.push(`<circle cx="${X(b.x)}" cy="${Y(b.y)}" r="${Math.max(0.8, b.d / 2 * sc)}" fill="#fff" stroke="#000" stroke-width="0.4"/>`);
     }
     if (P.routes) {
-      const bw = Math.max(1, P.routes.params.bit * sc);
-      for (const q of routSlots(P)) o.push(`<polyline points="${q.pts.map((v, i) => (i % 2 ? Y(v) : X(v)).toFixed(2)).join(' ')}" fill="none" stroke="#e07000" stroke-opacity="0.7" stroke-width="${bw.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+      for (const q of routSlots(P)) {
+        const bw = Math.max(1, (Number(q.bit) || P.routes.params.bit) * sc);
+        o.push(`<polyline points="${q.pts.map((v, i) => (i % 2 ? Y(v) : X(v)).toFixed(2)).join(' ')}" fill="none" stroke="#e07000" stroke-opacity="0.7" stroke-width="${bw.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+      }
     }
     for (const s of P.vscores) if (!s.off) o.push(s.axis === 'x' ? `<line x1="${X(s.at)}" y1="${Y(0)}" x2="${X(s.at)}" y2="${Y(P.h)}" stroke="#c0c" stroke-dasharray="6 3"/>` : `<line x1="${X(0)}" y1="${Y(s.at)}" x2="${X(P.w)}" y2="${Y(s.at)}" stroke="#c0c" stroke-dasharray="6 3"/>`);
     const K = P.marks;
@@ -565,9 +579,10 @@
       for (const t of P.mill.tabs) if (!t.off && t.rect) line('  ' + f((t.rect[0] + t.rect[2]) / 2) + ', ' + f((t.rect[1] + t.rect[3]) / 2) + (t.axis === 'y' ? ' (joins left and right)' : ' (joins below and above)'));
     }
     if (routSlots(P).length) {
-      ty += 6; line('Router slots, bit Ø' + f(P.routes.params.bit) + ' (cutter centre, start – end):');
+      const bits = millBits(P);
+      ty += 6; line('Router slots, bit' + (bits.length === 1 ? ' Ø' + f(bits[0]) : 's Ø' + bits.map(f).join(' / ')) + ' (cutter centre, start – end):');
       const S = routSlots(P);
-      for (const q of S.slice(0, 40)) line('  ' + f(q.pts[0]) + ', ' + f(q.pts[1]) + ' – ' + f(q.pts[q.pts.length - 2]) + ', ' + f(q.pts[q.pts.length - 1]) + (q.pts.length > 4 ? ' (' + (q.pts.length / 2 - 1) + ' segments)' : ''));
+      for (const q of S.slice(0, 40)) line('  ' + f(q.pts[0]) + ', ' + f(q.pts[1]) + ' – ' + f(q.pts[q.pts.length - 2]) + ', ' + f(q.pts[q.pts.length - 1]) + (q.pts.length > 4 ? ' (' + (q.pts.length / 2 - 1) + ' segments)' : '') + (bits.length > 1 ? '  Ø' + f(Number(q.bit) || P.routes.params.bit) : ''));
       if (S.length > 40) line('  … ' + (S.length - 40) + ' more');
     }
     ty += 6; line('Fiducials:');
@@ -768,7 +783,7 @@
     if (routSlots(P).length) {
       millName = fileName(base + '-Mill.gbr');
       files.push({ name: dir + millName, data: writeMill(P, copper.length) });
-      report.written.push([millName, 'router slots (' + routSlots(P).length + ', bit ' + P.routes.params.bit + ' mm)']); jobFiles.push({ Path: millName, FileFunction: millFn(copper.length), FilePolarity: 'Positive' });
+      report.written.push([millName, 'router slots (' + routSlots(P).length + ', bit' + (millBits(P).length > 1 ? 's ' : ' ') + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm)']); jobFiles.push({ Path: millName, FileFunction: millFn(copper.length), FilePolarity: 'Positive' });
     }
     // job, drawing, settings, readme
     const prof = PP.byId(P.settings.profile), vc = P.vcut;
@@ -788,7 +803,7 @@
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...info, '',
       'Files:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), not on the outline.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this file in the order remarks.' : ''));
-    if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the ' + P.routes.params.bit + ' mm bit, so the drawn area is the material removed. The outline layer still shows the finished board edges.');
+    if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each slot carries the bit of its section and has its own aperture), so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     const dk = Object.entries(report.dropped);
@@ -1000,7 +1015,7 @@
     for (const side of ['top', 'bottom']) if (fids(side).length && !Object.values(role).some(r => r[0] === 'copper' && r[1] === side)) report.notes.push('Fiducials on the ' + side + ' left out: the job has no ' + side + ' copper layer.');
     if (drillLayer) for (const t of K.tools) push(drillLayer, { rec: 'P', x: t.x, y: t.y, d: M.tool.d, attrs: { '.drill': plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
     if (drillLayer) for (const b of bites) push(drillLayer, { rec: 'P', x: b.x, y: b.y, d: b.d, attrs: { '.drill': DRILL_KIND.non_plated } });
-    if (rLayer) for (const q of rSlots) for (let j = 2; j < q.pts.length; j += 2) push(rLayer, { rec: 'L', x0: q.pts[j - 2], y0: q.pts[j - 1], x1: q.pts[j], y1: q.pts[j + 1], d: P.routes.params.bit });
+    if (rLayer) for (const q of rSlots) for (let j = 2; j < q.pts.length; j += 2) push(rLayer, { rec: 'L', x0: q.pts[j - 2], y0: q.pts[j - 1], x1: q.pts[j], y1: q.pts[j + 1], d: Number(q.bit) || P.routes.params.bit });
     if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
 
     // copy the job (the matrix and info are rewritten); stale checksums go
@@ -1066,7 +1081,7 @@
     }
     for (const [n, list] of Object.entries(feats)) report.written.push([n, list.length + ' panel feature' + (list.length === 1 ? '' : 's')]);
     if (vLayer) report.written.push([vLayer, 'new ROUT layer: V-score lines (.vcut)']);
-    if (rLayer) report.written.push([rLayer, 'new ROUT layer: router slots (' + rSlots.length + ', bit ' + P.routes.params.bit + ' mm)']);
+    if (rLayer) report.written.push([rLayer, 'new ROUT layer: router slots (' + rSlots.length + ', bit' + (millBits(P).length > 1 ? 's ' : ' ') + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm)']);
     if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ')]);
     report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied unchanged']);
 
@@ -1082,7 +1097,7 @@
       'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
-    if (rLayer) rd.push('', 'Router slots are on the ROUT layer ' + rLayer.toUpperCase() + ': where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line as lines of the ' + P.routes.params.bit + ' mm bit, so the drawn area is the material removed.');
+    if (rLayer) rd.push('', 'Router slots are on the ROUT layer ' + rLayer.toUpperCase() + ': where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line as lines of the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each line carries its section\'s bit), so the drawn area is the material removed.');
     if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the boards\' cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
     const dk = Object.entries(opts.dropped || {});
     if (opts.dropped) { if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c)); }

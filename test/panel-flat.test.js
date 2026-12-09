@@ -87,7 +87,9 @@ test('V-cut router slots: the cutter lines and bit radius for the 3D cut', () =>
   // the 3D view gets the slots in its model units: centre lines and radius
   assert.ok(Math.abs(F.panel.routes.r * k - P.routes.params.bit / 2) < 1e-9);
   assert.equal(F.panel.routes.paths.length, on.length);
+  assert.equal(F.panel.routes.radii.length, on.length);
   for (const [i, p] of F.panel.routes.paths.entries()) {
+    assert.ok(Math.abs(F.panel.routes.radii[i] * k - P.routes.params.bit / 2) < 1e-9);
     assert.equal(p.length, on[i].pts.length);
     for (let j = 0; j < p.length; j++) assert.ok(Math.abs(p[j] * k - on[i].pts[j]) < 1e-9);
   }
@@ -97,7 +99,7 @@ test('V-cut router slots: the cutter lines and bit radius for the 3D cut', () =>
   assert.equal(PF.flatten(board(), P, Object.assign({}, opts, { instanced: true })).panel.routes.paths.length, on.length);
   // a milled panel has no V-cut slots; the 3D view cuts nothing
   const mil = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 3, frame: 'tb' }, opts.board);
-  assert.deepEqual(PF.flatten(board(), mil, opts).panel.routes, { r: 0, paths: [] });
+  assert.deepEqual(PF.flatten(board(), mil, opts).panel.routes, { r: 0, paths: [], radii: [] });
 });
 
 test('milled outline is the routed contour; mouse bites, tooling holes, fiducials and texts are added', () => {

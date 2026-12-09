@@ -3720,7 +3720,7 @@ async function restoreSession() {
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261209a';
+const BOARD3D_VERSION = '20261209b';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -4237,7 +4237,11 @@ function setPanelSetting(patch) {
   // hand-edited slot ends belong to one layout: a change that moves the
   // boards or the bit would map them onto other slots, so they start fresh
   const layoutKeys = ['method', 'profile', 'rows', 'cols', 'rot', 'pattern', 'rowRot', 'colRot', 'cellRot', 'gapX', 'gapY', 'frame', 'rail', 'rout', 'vedit'];
-  if (Object.keys(patch).some(k => layoutKeys.includes(k))) patch = Object.assign({}, patch, { routEnds: {} });
+  if (Object.keys(patch).some(k => layoutKeys.includes(k))) { patch = Object.assign({}, patch, { routEnds: {} }); panelAutoReport = null; }
+  // moving the boards, the scores or the frame reassigns the section ids:
+  // per-section bits no longer belong to the same edge
+  const geomKeys = ['method', 'profile', 'rows', 'cols', 'rot', 'pattern', 'rowRot', 'colRot', 'cellRot', 'gapX', 'gapY', 'frame', 'rail', 'vedit'];
+  if (Object.keys(patch).some(k => geomKeys.includes(k))) patch = Object.assign({}, patch, { rout: Object.assign({}, panelSettings.rout, { sectBits: {} }, patch.rout || {}) });
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch, patch.rail ? { rail: Object.assign({}, panelSettings.rail, patch.rail) } : {}));
   relayoutPanel(false);
 }
@@ -4320,15 +4324,15 @@ function drawPanelRoutes(k, minW) {
   const R = panelP.routes, bit = R.params.bit, col = panelLayerConfig().mill.color;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const path = pts => { ctx.beginPath(); ctx.moveTo(pts[0] / k, pts[1] / k); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] / k, pts[i + 1] / k); };
-  const slot = (pts, hot) => {
+  const slot = (pts, hot, b = bit) => {
     path(pts);
-    ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = Math.max(bit / k, 2 * minW); ctx.stroke();
+    ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = Math.max(b / k, 2 * minW); ctx.stroke();
     ctx.strokeStyle = hot ? '#fff' : col; ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.stroke();
   };
   for (const q of R.slots) {
     const hot = routeHover === q.id || (routeDrag && routeDrag.id === q.id && routeDrag.moved);
     if (!q.off) {
-      slot(q.pts, hot);
+      slot(q.pts, hot, Number(q.bit) || bit);
       // the ends of an open slot are handles: drag one to extend or trim it
       const n = q.pts.length, closed = n >= 6 && Math.hypot(q.pts[0] - q.pts[n - 2], q.pts[1] - q.pts[n - 1]) < 1e-6;
       if (hot && !closed) {
@@ -4651,6 +4655,14 @@ function panelShowFinding(e) {
   panelSpot = f.bb.slice();
   fit([f.bb[0] - pad, f.bb[1] - pad, f.bb[2] + pad, f.bb[3] + pad].map(n => n / k));
 }
+function panelShowSection(id) {
+  if (!panelP || !panelP.routes) return;
+  const sec = panelP.routes.sections.find(x => x.id === id);
+  if (!sec) return;
+  const k = panelUnit(), pad = 3;
+  panelSpot = sec.bb.slice();
+  fit([sec.bb[0] - pad, sec.bb[1] - pad, sec.bb[2] + pad, sec.bb[3] + pad].map(n => n / k));
+}
 $('pnFindings').addEventListener('click', panelShowFinding);
 $('dpBody').addEventListener('click', panelShowFinding);
 // ---- export ----
@@ -4747,7 +4759,7 @@ function syncPanelUI() {
       (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
     if (P.routes) {
       const rs = P.routes.slots, ron = rs.filter(q => !q.off).length, roff = rs.length - ron;
-      if (rs.length) $('pnSummary').innerHTML += `<br>${ron} router slot${ron === 1 ? '' : 's'}${roff ? `, ${roff} removed` : ''} · bit ${fmtMM(P.routes.params.bit)} mm`;
+      if (rs.length) { const ub = P.routes.usedBits || [P.routes.params.bit]; $('pnSummary').innerHTML += `<br>${ron} router slot${ron === 1 ? '' : 's'}${roff ? `, ${roff} removed` : ''} · bit${ub.length === 1 ? '' : 's'} ${ub.map(fmtMM).join(' / ')} mm`; }
       const gaps = P.routes.gaps || [];
       if (gaps.length) {
         const total = gaps.reduce((a, g) => a + g.len, 0);
@@ -4846,34 +4858,66 @@ function panelMarkTableHtml(s, P, kind) {
   h += `</tbody></table><p class="note">Centres in panel mm, from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm), as in the exported files. Typing a position or dragging on the canvas sets it; the checks below still apply.</p>`;
   return h;
 }
-// V-cut router slots: the bit, what was placed, the operator's own slots.
+// V-cut router slots: the tool table, per-section bits, the automatic routing
+// and the operator's own slots.
 const ROUTER_BITS = [0.8, 1, 1.2, 1.5, 1.6, 2, 2.4, 3];
+let panelAutoReport = null;
 function panelRoutesHtml(s, P) {
   const R = P.routes;
   if (!R) return '';
   const RP = R.params, auto = R.slots.filter(q => q.auto), off = auto.filter(q => q.off).length;
-  let h = '<h4>Router slots</h4><div class="grid">';
-  h += `<label for="dpRBit" title="Diameter of the router bit that cuts the slots. Empty: the profile's routing width">Router bit</label>` +
-    `<input type="number" id="dpRBit" list="dpRBits" min="0.1" step="0.1" value="${s.rout.bit ?? ''}" placeholder="${fmtMM(RP.profileBit)}" title="Any size; the list has the common ones. Empty: the profile's routing width (${fmtMM(RP.profileBit)} mm)">` +
-    `<span class="dflt">${s.rout.bit == null ? 'from profile' : 'mm'}</span>` +
-    `<datalist id="dpRBits">${ROUTER_BITS.map(b => `<option value="${b}">`).join('')}</datalist>`;
+  const def = s.rout.bit ?? RP.bit, tools = s.rout.tools || [];
+  const bits = [...new Set([...ROUTER_BITS, def, ...tools, ...R.sections.map(x => x.bit), ...R.usedBits].filter(v => Number.isFinite(v) && v >= 0.1))].sort((a, b) => a - b);
+  let h = '<h4>Router tools</h4><div class="grid">';
+  h += `<label for="dpRBit" title="The bit used for a section that has no bit of its own. The profile's routing width is the fallback.">Default bit</label>` +
+    `<select id="dpRBit"><option value=""${s.rout.bit == null ? ' selected' : ''}>Profile (Ø${fmtMM(RP.profileBit)} mm)</option>` +
+    bits.map(b => `<option value="${b}"${Math.abs((s.rout.bit ?? 0) - b) < 1e-9 ? ' selected' : ''}>Ø${b} mm</option>`).join('') + '</select><span class="dflt">mm</span>';
+  h += `<span>Tools for auto-route</span><span class="toolChips">` +
+    bits.map(b => `<label title="${b < RP.min ? 'Below ' + escHtml(PanelProfiles.byId(s.profile).name) + '\'s smallest router bit (' + fmtMM(RP.min) + ' mm)' : ''}"><input type="checkbox" data-rtool="${b}" value="${b}"${tools.includes(b) ? ' checked' : ''}>Ø${b}</label>`).join('') + '</span><span></span>';
   h += '</div>';
-  h += `<p class="note">${auto.length ? `${auto.length} slot${auto.length === 1 ? '' : 's'} placed where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs, sides set back from their score)${off ? `, ${off} removed by hand` : ''}.` : 'No board edge leaves the score lines, so no slot is needed.'} ` +
-    `Each slot is the bit's centre line, drawn at its width: what the router removes. Slots stop where the bit would touch another copy. On the canvas, drag a slot's end to extend or trim it (hand slots can also be dragged as a whole), click an automatic slot to remove or restore it, Shift+drag draws a slot of your own, right-click removes one. Slots go to their own file (Gerber …-Mill.gbr, or an ODB++ ROUT layer).</p>`;
-  const edited = Object.entries(s.routEnds).filter(([id]) => P.routes.slots.some(q => q.id === id && !q.off));
-  if (edited.length) {
+  h += '<p><button id="dpRAuto" title="Use the largest tool that routes each section; a section with up to 1 mm left keeps its larger bit">Auto-route (most efficient)</button> ' +
+    '<button id="dpRAll" title="Use the default bit for every section">Default for all sections</button> ' +
+    (off || Object.keys(s.rout.sectBits || {}).length ? '<button id="dpRReset" title="Restore the automatic slots and their automatic bits">Reset the automatic slots</button>' : '') + '</p>';
+  if (panelAutoReport) {
+    const rep = panelAutoReport, parts = Object.entries(rep.byBit).sort((a, b) => b[0] - a[0]).map(([b, n]) => `Ø${fmtMM(+b)} mm on ${n} section${n === 1 ? '' : 's'}`);
+    h += `<p class="note">Auto-route: ${parts.join(', ')}; ${fmtMM(rep.totalGap)} mm left unmilled in total (up to 1 mm per section is accepted).</p>`;
+  }
+  h += `<p class="note">Each section of board edge can use its own bit. Auto-route picks the largest tool that cuts the section (a sliver of up to 1 mm is accepted), so one bit need not do everything. Change a section's bit in the table; the slot's centre line and width follow it. Slots stop where the bit would touch another copy.</p>`;
+  if (R.sections.length) {
+    h += '<table class="fidxy sectable"><thead><tr><th>Section</th><th>Edge</th><th>Unmilled</th><th>Bit</th><th></th></tr></thead><tbody>';
+    for (const sec of R.sections) {
+      const own = s.rout.sectBits && s.rout.sectBits[sec.id];
+      h += `<tr data-sec="${escHtml(sec.id)}"${sec.gapLen ? ' class="hasgap"' : ''}><td>Copy ${sec.copy + 1} · section ${sec.index + 1}</td><td>${fmtMM(sec.len)} mm</td>` +
+        `<td class="${sec.gapLen ? 'bad' : sec.slots ? 'ok' : 'bad'}">${sec.slots ? (sec.gapLen ? fmtMM(sec.gapLen) + ' mm' : 'cut') : 'no slot'}</td><td>` +
+        `<select data-secbit="${escHtml(sec.id)}" title="Bit for this section">` +
+        `<option value=""${!own ? ' selected' : ''}>default · Ø${fmtMM(RP.bit)}</option>` +
+        bits.map(b => `<option value="${b}"${Math.abs((own || 0) - b) < 1e-9 ? ' selected' : ''}>Ø${b} mm</option>`).join('') +
+        `</select></td><td><button data-seclocate="${escHtml(sec.id)}" title="Show this section on the canvas">Show</button></td></tr>`;
+    }
+    h += '</tbody></table><p class="note">Unmilled is the stretch of that section no slot reaches. The canvas marks it red; click Show to zoom there, or change the bit in the row.</p>';
+  }
+  const editedEnds = Object.entries(s.routEnds).filter(([id]) => R.slots.some(q => q.id === id && !q.off));
+  if (editedEnds.length) {
     h += '<table class="fidxy"><thead><tr><th>Slot extended by hand</th><th>From</th><th>To</th><th></th></tr></thead><tbody>';
-    edited.forEach(([id, e]) => { h += `<tr><td>${escHtml(id)}</td><td>(${fmtMM(e[0])}, ${fmtMM(e[1])})</td><td>(${fmtMM(e[2])}, ${fmtMM(e[3])})</td><td><button data-rreset="${escHtml(id)}" title="Back to the automatic ends">Reset</button></td></tr>`; });
+    editedEnds.forEach(([id, e]) => { h += `<tr><td>${escHtml(id)}</td><td>(${fmtMM(e[0])}, ${fmtMM(e[1])})</td><td>(${fmtMM(e[2])}, ${fmtMM(e[3])})</td><td><button data-rreset="${escHtml(id)}" title="Back to the automatic ends">Reset</button></td></tr>`; });
     h += '</tbody></table>';
   }
+  h += `<p class="note">${auto.length ? `${auto.length} slot${auto.length === 1 ? '' : 's'} placed where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs, sides set back from their score)${off ? `, ${off} removed by hand` : ''}.` : 'No board edge leaves the score lines, so no slot is needed.'} ` +
+    `Slots are the bit's centre line, drawn at its width: what the router removes. On the canvas, drag a slot's end to extend or trim it, click an automatic slot to remove or restore it, Shift+drag draws a slot of your own, right-click removes one. Slots go to their own file (Gerber …-Mill.gbr, or an ODB++ ROUT layer).</p>`;
   if (s.routAdd.length) {
     const inp = (i, k, v) => `<input type="number" step="0.01" id="dpR${k}_${i}" data-rxy="${i}" value="${+(+v).toFixed(3)}" style="width:5.5em" aria-label="Slot ${i + 1}: ${k} (mm)">`;
-    h += '<table class="fidxy"><thead><tr><th>Your slot</th><th>X1</th><th>Y1</th><th>X2</th><th>Y2</th><th></th></tr></thead><tbody>';
-    s.routAdd.forEach((q, i) => { h += `<tr><td>Slot ${i + 1}</td><td>${inp(i, 'x0', q.x0)}</td><td>${inp(i, 'y0', q.y0)}</td><td>${inp(i, 'x1', q.x1)}</td><td>${inp(i, 'y1', q.y1)}</td><td><button data-rdel="${i}" title="Remove this slot">✕</button></td></tr>`; });
-    h += `</tbody></table><p class="note">Cutter centre line, start to end, in panel mm from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm).</p>`;
+    h += '<table class="fidxy"><thead><tr><th>Your slot</th><th>X1</th><th>Y1</th><th>X2</th><th>Y2</th><th>Bit</th><th></th></tr></thead><tbody>';
+    s.routAdd.forEach((q, i) => { h += `<tr><td>Slot ${i + 1}</td><td>${inp(i, 'x0', q.x0)}</td><td>${inp(i, 'y0', q.y0)}</td><td>${inp(i, 'x1', q.x1)}</td><td>${inp(i, 'y1', q.y1)}</td><td>Ø${fmtMM(def)}</td><td><button data-rdel="${i}" title="Remove this slot">✕</button></td></tr>`; });
+    h += `</tbody></table><p class="note">Cutter centre line, start to end, in panel mm from the panel's lower-left corner (${fmtMM(P.w)} × ${fmtMM(P.h)} mm). Hand slots use the default bit.</p>`;
   }
-  h += '<p><button id="dpRAdd">Add a slot</button>' + (off ? ' <button id="dpRReset">Restore the automatic slots</button>' : '') + '</p>';
+  h += '<p><button id="dpRAdd">Add a slot</button></p>';
   return h;
+}
+function panelMillHtml(s, P) {
+  if (s.method !== 'vcut') {
+    return '<p class="note">This is a milled panel: the routed contour is the board shape, held by tabs with mouse bites. The cutter is the gap width (' + fmtMM(Math.min(P.gaps.gapX, P.gaps.gapY)) + ' mm); tab and mouse-bite settings are on the Separation tab. A separate router-slot layer is only used on V-cut panels.</p>';
+  }
+  return panelRoutesHtml(s, P);
 }
 function setPanelTurn(kind, at, rot) {
   panelSettings = Panel.editTurn(panelSettings, kind, at, rot);
@@ -4935,7 +4979,6 @@ function renderPanelDialog() {
       h += `<p class="note">Each groove ${fmtMM(depth)} mm deep from each side, ${fmtMM(open)} mm wide at the surface.</p>`;
       h += `<p class="note">${P.vscores.length} score line${P.vscores.length === 1 ? '' : 's'} placed on the board-to-board and board-to-rail boundaries${edits ? `, ${edits} edited by hand` : ''}. On the canvas, click a score to remove or restore it and drag it to move it; it snaps to board edges and gap centres.</p>`;
       if (edits) h += '<p><button id="dpVReset">Restore the automatic scores</button></p>';
-      h += panelRoutesHtml(s, P);
     } else if (P.mill) {
       const m = s.mill, MP = P.mill.params, edits = Object.keys(s.tedit).length;
       h += '<div class="grid">';
@@ -4950,8 +4993,10 @@ function renderPanelDialog() {
       if (edits) h += '<p><button id="dpTReset">Restore the automatic tabs</button></p>';
     }
     h += s.method === 'vcut'
-      ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file.</p>`
+      ? `<p class="note">V-cut: straight grooves from both sides, edge to edge across the whole panel, horizontal and vertical only. Boards butt against each other (gap ${fmtMM(P.rules.vcutGap)} mm). ${escHtml(prof.name)}: copper at least ${fmtMM(P.rules.vcutCopper)} mm from a score; board ${fmtMM(P.rules.vcutThicknessMin)}–${fmtMM(P.rules.vcutThicknessMax)} mm thick. The score lines are written to their own file. Router slots and their tools are on the Milling tab.</p>`
       : `<p class="note">Milling: each board is routed free with a ${fmtMM(P.rules.millGap)} mm cutter and held by tabs with mouse bites (${fmtMM(P.rules.biteDia)} mm holes, ${fmtMM(P.rules.biteSpacing)} mm apart). Works for any board shape.</p>`;
+  } else if (panelTabShown === 'mill') {
+    h += panelMillHtml(s, P);
   } else if (panelTabShown === 'fid') {
     const F = s.fid, M = P.marks.params.fid, bf = panelBoardData().fids;
     h += '<div class="grid">';
@@ -5051,8 +5096,29 @@ function renderPanelDialog() {
   on('dpMill', 'click', () => setPanelSetting({ method: 'milling' }));
   for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
   on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
-  numIn('dpRBit', v => setPanelSetting({ rout: { bit: v } }));
-  on('dpRReset', 'click', () => setPanelSetting({ redit: {}, routEnds: {} }));
+  numIn('dpRBit', v => setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { bit: v }) }));
+  for (const el of body.querySelectorAll('input[data-rtool]')) el.addEventListener('change', () => {
+    const tools = [...body.querySelectorAll('input[data-rtool]:checked')].map(x => +x.value);
+    panelAutoReport = null;
+    setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { tools }) });
+  });
+  on('dpRAuto', 'click', () => {
+    const res = Panel.autoRoute(panelBoardMM(), panelSettings, panelBoardData());
+    if (!res.report) return;
+    panelSettings = res.settings; panelAutoReport = res.report;
+    relayoutPanel(false); renderPanelDialog();
+  });
+  on('dpRAll', 'click', () => {
+    panelAutoReport = null;
+    setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { sectBits: {} }) });
+    renderPanelDialog();
+  });
+  for (const el of body.querySelectorAll('select[data-secbit]')) el.addEventListener('change', () => {
+    panelSettings = Panel.editSectionBit(panelSettings, el.dataset.secbit, el.value === '' ? null : +el.value);
+    panelAutoReport = null; relayoutPanel(false); renderPanelDialog();
+  });
+  for (const el of body.querySelectorAll('button[data-seclocate]')) el.addEventListener('click', () => panelShowSection(el.dataset.seclocate));
+  on('dpRReset', 'click', () => { panelAutoReport = null; setPanelSetting({ redit: {}, routEnds: {}, rout: Object.assign({}, panelSettings.rout, { sectBits: {} }) }); renderPanelDialog(); });
   for (const el of body.querySelectorAll('button[data-rreset]')) el.addEventListener('click', () => { panelSettings = Panel.editRoute(panelSettings, el.dataset.rreset, 'resetEnds'); relayoutPanel(false); });
   on('dpRAdd', 'click', () => {
     // 10 mm along the bottom rail (or the left one, else the panel's middle), to be typed or dragged into place

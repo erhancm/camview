@@ -101,8 +101,12 @@
       const len = v.axis === 'x' ? P.h : P.w;
       return { axis: v.axis, at: v.at, from: Math.max(0, v.from), to: Math.min(len, v.to) };
     }).filter(g => g.to > g.from);
-    // V-cut router slots: the cutter's centre lines and its radius; the 3D view cuts them out
-    const routes = P.routes ? { r: P.routes.params.bit / 2, paths: P.routes.slots.filter(q => !q.off && q.pts.length >= 4).map(q => q.pts) } : { r: 0, paths: [] };
+    // V-cut router slots: the cutter's centre lines, the default radius and
+    // one radius per path (sections can use different bits); the 3D view cuts them out
+    const rq = P.routes ? P.routes.slots.filter(q => !q.off && q.pts.length >= 4) : [];
+    const routes = P.routes
+      ? { r: P.routes.params.bit / 2, paths: rq.map(q => q.pts), radii: rq.map(q => (Number(q.bit) || P.routes.params.bit) / 2) }
+      : { r: 0, paths: [], radii: [] };
     return { loops, holes, fids, texts, grooves, routes };
   }
 
@@ -182,7 +186,7 @@
     const bb = [0, 0, u(P.w), u(P.h)];
     const flat = Object.assign({}, M, {
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
-      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)) }, angle: v ? v.angle : 90, web: v ? v.web : 0 },
+      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) }, angle: v ? v.angle : 90, web: v ? v.web : 0 },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;
