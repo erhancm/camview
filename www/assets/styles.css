@@ -108,6 +108,10 @@
   .layerCell.comparison { justify-content: flex-end; }
   .layerCell input[type=checkbox] { margin: 3px; }
   .layerLabel { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.toolChips { display: inline-flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; }
+.toolChips label { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; white-space: nowrap; }
+.sectable select { max-width: 7.5em; }
+.sectable tr.hasgap td:first-child { color: #e2b76a; }
   #layerHint { color: #999; font-size: 11px; margin: 0 0 6px; }
   #panelLayers { margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid #444; }
   #panelLayers[hidden] { display: none; }

@@ -360,6 +360,30 @@ test('V-cut router slots: their own Gerber file and ODB++ ROUT layer', () => {
   assert.ok(!PE.exportGerber(entries, Q, { name: 'b', source: 'b' }).files.some(f => /Mill\.gbr$/.test(f.name)));
 });
 
+test('router sections with different bits: one aperture per tool, ODB lines carry their bit', () => {
+  const ring = [0, 0, 30, 0, 30, 17, 27, 20, 0, 20]; ring.closed = true;
+  const base = { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, frame: 'tb' };
+  const P = Panel.layout([0, 0, 30, 20], base, { copper: [], outline: [ring] });
+  const secs = P.routes.sections.filter(s => s.slots > 0);
+  assert.ok(secs.length >= 2, 'several routed sections');
+  let s = base;
+  s = Panel.editSectionBit(s, secs[0].id, 1.2);
+  s = Panel.editSectionBit(s, secs[1].id, 2);
+  const Q = Panel.layout([0, 0, 30, 20], s, { copper: [], outline: [ring] });
+  assert.deepStrictEqual(Q.routes.usedBits, [1.2, 2]);
+  const x = PE.exportGerber(entries, Q, { name: 'b', source: 'b' });
+  const mill = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]))['b-Mill.gbr'];
+  assert.match(mill, /%ADD10C,1\.200000\*%/);
+  assert.match(mill, /%ADD11C,2\.000000\*%/);
+  const widths = [...new Set(G.parseGerber(mill, 'm').items.map(it => +it.w.toFixed(6)))].sort((a, b) => a - b);
+  assert.deepStrictEqual(widths, [1.2, 2]);
+  const o = PE.exportOdb(odbJob(), Q, { name: 'demo', source: 'demo' });
+  const f = new Map(o.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const feats = f.get('demo-panel/steps/panel/layers/mill/features');
+  assert.match(feats, /\$0 r1200\b/);
+  assert.match(feats, /\$1 r2000\b/);
+});
+
 test('ODB++ export: router slots on a new ROUT layer', () => {
   const ring = [0, 0, 40, 0, 40, 30, 25, 30, 25, 26, 15, 26, 15, 30, 0, 30]; ring.closed = true; // a notch in the top edge
   const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb', rail: { t: 8, b: 8 } }, { copper: [], outline: [ring] });

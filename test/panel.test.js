@@ -259,9 +259,9 @@ test('router slots: hand slots, removing automatic ones, marks in the way', () =
   assert.ok(Panel.layout(BB, s, B).findings.some(f => f.level === 'warn' && /router slot passes 0 mm from the tooling hole at \(5, 4\)/.test(f.text)));
   // normalize keeps only valid entries; carry drops the edits but keeps the bit
   const n = Panel.normalize({ rout: { bit: 1.6 }, redit: { s0_0_0: 'off', bad: 'off', s1_1_1: 3 }, routAdd: [{ x0: 1, y0: 2, x1: 3, y1: 4 }, { x0: 'a' }] });
-  assert.deepStrictEqual([n.rout, n.redit, n.routAdd], [{ bit: 1.6 }, { s0_0_0: 'off' }, [{ x0: 1, y0: 2, x1: 3, y1: 4 }]]);
+  assert.deepStrictEqual([n.rout.bit, n.rout.tools, n.rout.sectBits, n.redit, n.routAdd], [1.6, [1.2, 1.5, 2], {}, { s0_0_0: 'off' }, [{ x0: 1, y0: 2, x1: 3, y1: 4 }]]);
   const c = Panel.carry(n);
-  assert.deepStrictEqual([c.rout, c.redit, c.routAdd], [{ bit: 1.6 }, {}, []]);
+  assert.deepStrictEqual([c.rout.bit, c.rout.tools, c.rout.sectBits, c.redit, c.routAdd], [1.6, [1.2, 1.5, 2], {}, {}, []]);
   // milled panels have no router slots of this kind
   assert.strictEqual(Panel.layout(BB, Object.assign({}, S0, { method: 'milling' }), B).routes, null);
 });
@@ -440,6 +440,30 @@ test('router slots: hand-edited ends and hand slots clear the unmilled warnings'
   // dragging an end across the board is an error
   const cut = Panel.editRoute(S, q.id, { a: [16, 0], b: [14, 0] });
   assert.ok(Panel.layout(BB, cut, B).findings.some(f => f.level === 'error' && /cuts into copy 1/.test(f.text)));
+});
+
+test('router sections: auto-route picks a bit per section, and a section bit can be changed', () => {
+  // a 1.5 mm slit in the bottom edge: 2 mm cannot enter it, 1.5 mm fits
+  const ring = [10, 20, 20, 20, 20, 25, 21.5, 25, 21.5, 20, 60, 20, 60, 50, 10, 50]; ring.closed = true;
+  const B = { copper: [], outline: [ring] };
+  const S = { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none', rout: { bit: 2, tools: [1.5, 2] } };
+  const P = Panel.layout(BB, S, B);
+  assert.ok(P.routes.gaps.length > 0, '2 mm leaves the slit');
+  const R = Panel.autoRoute(BB, S, B);
+  assert.ok(R.report && R.report.sections === 1, 'one route section');
+  assert.equal(R.report.byBit[1.5], 1, 'the 1.5 mm bit fits the slit');
+  const Q = Panel.layout(BB, R.settings, B);
+  assert.deepStrictEqual(Q.routes.usedBits, [1.5]);
+  assert.strictEqual(Q.routes.gaps.length, 0);
+  // a hand-set bit changes the offset and the width of that section's slot
+  const wider = Panel.layout(BB, Panel.editSectionBit(S, 'r0_0', 2), B);
+  const narrow = Panel.layout(BB, Panel.editSectionBit(S, 'r0_0', 1.2), B);
+  const minX = p => Math.min(...p.routes.slots.filter(q => !q.off).flatMap(q => q.pts.filter((_, i) => i % 2 === 0)));
+  assert.ok(minX(narrow) < minX(wider), 'a smaller bit runs closer to the edge');
+  assert.deepStrictEqual(narrow.routes.usedBits, [1.2]);
+  // carry keeps the tool list but never another board's section bits
+  const c = Panel.carry(R.settings);
+  assert.deepStrictEqual([c.rout.bit, c.rout.tools, c.rout.sectBits], [2, [1.5, 2], {}]);
 });
 
 test('router slots: cut-outs in the board', () => {

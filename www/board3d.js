@@ -1480,8 +1480,11 @@ async function build(reason) {
   // a V-cut panel's router slots (model units, panel frame): one capsule per segment, mm about the centre.
   // They are part of the board's shape, cut with the drill layer on or off.
   const rt = snap.panel && snap.panel.routes, routeCaps = [];
-  if (rt && rt.paths) for (const p of rt.paths) for (let i = 2; i < p.length; i += 2)
-    routeCaps.push({ x1: (p[i - 2] - cx) * k, y1: (p[i - 1] - cy) * k, x2: (p[i] - cx) * k, y2: (p[i + 1] - cy) * k, r: rt.r * k, plated: false, route: true });
+  if (rt && rt.paths) rt.paths.forEach((p, pi) => {
+    const rr = (rt.radii && rt.radii[pi] != null ? rt.radii[pi] : rt.r) * k;
+    for (let i = 2; i < p.length; i += 2)
+      routeCaps.push({ x1: (p[i - 2] - cx) * k, y1: (p[i - 1] - cy) * k, x2: (p[i] - cx) * k, y2: (p[i + 1] - cy) * k, r: rr, plated: false, route: true });
+  });
   const Wmm = (bx1 - bx0) * k, Hmm = (by1 - by0) * k;
 
   // texture covering the board's extent, longest side at the chosen detail
@@ -2993,7 +2996,7 @@ window.CAMView3DView = {
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   // a V-cut panel's router slots in the board's shape: capsules, wall pieces, which set of cut textures is live
   routes: () => board && { caps: (board.routeCaps || []).length, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value, layers: board.panelLayers, grooves: U.pcbGrooveN.value,
-    wallVis: board.routeEdgeMesh ? board.routeEdgeMesh.visible : null, grooveVis: (() => { const g = boardGroup.getObjectByName('grooves'); return g ? g.visible : null; })() },
+    wallVis: board.routeEdgeMesh ? board.routeEdgeMesh.visible : null, grooveVis: (() => { const g = boardGroup.getObjectByName('grooves'); return g ? g.visible : null; })(), radii: [...new Set((board.routeCaps || []).map(c => +c.r.toFixed(3)))].sort((a, b) => a - b) },
   // bytes held by the scene's geometry, by mesh name (diagnostics for memory checks)
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
