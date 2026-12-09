@@ -1218,38 +1218,40 @@ The router is now a tool-aware layer, not one bit for the whole panel.
   A private production panel was also checked manually; its data is not in
   the repo.
 
-### 3D: cut-off scrap hidden; slots reach a V-score line (2026-12-09): done
+### 3D: the panel is the PCB material; its scrap is not drawn (2026-12-09): done
 
-The owner's production panel (no rails, 180° with every second row turned: the
-J1005 connectors sit on the panel's top/bottom edges) showed two 3D problems
-and one routing problem:
+Fix for the two reports above. Hiding "disconnected" pieces was the wrong
+model: on a V-cut panel the substrate outside the boards is still *connected* —
+across the V-score webs — so a cut-off piece can never be recognised that way,
+and a raster mask whose edge lies on material shows up as stair-steps and
+leftover slivers. The panel is what the PCB is: the copies and the rails.
 
-- **Floating scrap in the 3D view.** Where a router slot runs so close to the
-  panel edge that it cuts the strip between the slot and the edge clean off,
-  the 3D view still drew that strip. It falls out when the panel is routed, so
-  it is not there any more. `board3d-data.js` gains `removedIslands(regions,
-  capsules, opts)`: it rasterises the panel's regions minus the slots' bites
-  (0.25 mm cells, at most 2048 on the longest side), flood-fills the material
-  and keeps every component that is not the one the panel is still held by
-  (the largest). A piece still joined by an unmilled sliver stays; a component
-  under 0.2 mm² is raster noise. `board3d.js` uploads the mask as a 1-byte
-  texture and the face, wall, edge and barrel shaders discard it
-  (`pcbGone`/`pcbGoneAt`), so the cut-off piece takes no part in the scene —
-  the routed slot beside it stays open and reads as the panel edge. Nothing
-  is hidden when the panel has no routers or in milling mode.
-- **A slot stopping short of a live V-score.** The router gave way to another
-  copy by its radius everywhere, so a notch or corner that sits on a score
-  line (the owner's `Copy 4 · section 2`, a 1 mm semicircular bite on the
-  column score) could not be cleared. `routeSection` now lets the bit run into
-  the other copy by at most the width of the live score's groove at the face
-  (`scoreGive`: `(thickness − web)/2 · tan(angle/2)`, 0.12 mm for JLCPCB at
-  1.6 mm); the scoring saw takes that last sliver away. The unmilled-edge
-  accounting (`sectionGapLen`, `routeGaps`) also ignores the stretch a live
-  score runs along: it is the score's own, not a board that stays joined.
-- **Tests**: 165 Node tests (`test/board3d.test.js` gains the closed ring /
-  gapped ring / cut-out cases for `removedIslands`; `panel.test.js` expects
-  the notch slot to reach the score line's own width). Browser
-  (`probe13` in the session workspace, not the repo): the owner panel hides 4
-  cut-off strips (141 mm²) at the top/bottom edges, the same with the drill
-  layer off and on, none in milling mode; the routed slots at their centres
-  still read as through-cuts.
+- **`www/panel-flat.js`**: `panelSolid(P, opts)` walks the board's outline
+  (as `boardGeom` already does for the cut-outs) and returns, in model units,
+  every copy's **outer** loop transformed into the panel plus the rails as
+  rectangles. The outer loops only: a cut-out is filled, because its own edge
+  is PCB. `flatten` puts it on the panel as `panel.solid`, for V-cut panels
+  only (a milled panel's material is its routed contour).
+- **`www/board3d-data.js`**: `offPanelMask(solid, bb, opts)` fills the solid
+  even-odd (0.1 mm cells, at most 2048 on the longest side), grows it by
+  0.4 mm and marks the complement — the substrate beyond the PCB — as hidden.
+  The growth matters: a router bit is a whole diameter outside a board edge,
+  so the mask's edge always falls **inside the milled void**, never on PCB
+  material, and no raster edge can show in the scene. Returns null when the
+  solid fills the panel (rectangular boards: nothing changes).
+- **`www/board3d.js`**: uploads the mask as a 1-byte texture; the face,
+  sheet, wall, edge and barrel shaders discard fragments on it
+  (`pcbOff`/`pcbOffAt`). The visible edge is therefore the real one: the
+  kept-side wall of the router slot (the stackup bands), i.e. the milled PCB
+  contour itself. The scrap that used to stick out is simply not material.
+- **No routing changes.** The mill still just follows the PCB edge — no
+  contour closing, no extra CNC moves. The score-line slot extension and the
+  gap-accounting change of the previous attempt are reverted with it.
+- **Tests**: 188 Node tests (`offPanelMask` cases: a solid covering the panel
+  hides nothing; an inset board keeps the board and hides the substrate; the
+  rails survive; the mask is grown clear of the board edge). Browser: the
+  owner panel (no rails, 180° with every second row turned) hides 662.8 mm² of
+  off-board substrate — the four scrap strips are background pixels now, the
+  boards and every routed slot still draw, no masked stair-steps at the
+  close-ups; arduino-uno 2 × 2 with rails keeps its rails and 187 slot
+  capsules; a milled panel hides nothing.
