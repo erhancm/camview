@@ -113,7 +113,7 @@
   .lrow.top { background: #2f3f5a; border-radius: 3px; }
   .lrow.top .ln { color: #fff; font-weight: 600; }
   .lrow.top .ln::after { content: ' ▲ top'; color: #8fb4ff; font-weight: normal; font-size: 10px; }
-  #layers.comparing .lrow, .layerHead { display: grid; grid-template-columns: 44px minmax(0, 1fr) 68px; gap: 4px; }
+  #layers.comparing .lrow, .layerHead { display: grid; grid-template-columns: 44px minmax(0, 1fr) 68px 16px; gap: 4px; }
   .layerHead { align-items: center; margin-bottom: 4px; font-size: 10px; color: #aaa; }
   .layerHead .comparison { color: #74e9ff; text-align: right; }
   .layerHead .muted { opacity: .5; }
@@ -121,6 +121,8 @@
   .layerCell.comparison { justify-content: flex-end; }
   .layerCell input[type=checkbox] { margin: 3px; }
   .layerLabel { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+  .layerDel { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: none; color: #888; font: inherit; font-size: 13px; line-height: 14px; text-align: center; cursor: pointer; opacity: .55; }
+  .layerDel:hover, .layerDel:focus-visible { color: #ff7b7b; background: #442222; opacity: 1; outline: none; }
 .toolChips { display: inline-flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; }
 .toolChips label { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; white-space: nowrap; }
 .sectable select { max-width: 7.5em; }

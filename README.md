@@ -42,6 +42,12 @@ Turn layers on and off, change their colors, or bring one to the front. Here
 are the four copper layers of a multilayer board, one at a time: top, the two
 inner planes, bottom.
 
+Added a layer by mistake? The **×** at the right edge of a layer row removes
+that layer (and its file) from the open Gerber design. The file stays on disk,
+so dropping it again brings the layer back. Copper layers are renumbered after
+a delete; PADS and ODB++ designs keep their own layer structure and can be
+hidden, not deleted.
+
 <p align="center"><img src="docs/img/layers.png" alt="Four copper layers of a 4-layer board shown separately" width="100%"></p>
 
 ### Follow a net, measure a gap

@@ -236,6 +236,36 @@ test('builds a two-copper design with masks, outline and drill', () => {
   assert.ok(M.bb.every(Number.isFinite));
 });
 
+test('tracks the source file of every layer and removes exactly those entries', () => {
+  const gerber = (x, y) => [
+    '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',
+    `X${x}Y${y}D03*`, 'M02*',
+  ].join('\n');
+  const entries = [
+    { name: 'top.gtl', text: gerber(0, 0) },
+    { name: 'bottom.gbl', text: gerber(1000000, 0) },
+    { name: 'mask.gts', text: gerber(0, 0) },
+    { name: 'outline.gko', text: ['%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,0.1*%', 'D10*', 'X0Y0D02*', 'X10000000Y0D01*', 'X10000000Y10000000D01*', 'X0Y10000000D01*', 'X0Y0D01*', 'M02*'].join('\n') },
+    { name: 'holes.drl', text: 'M48\nMETRIC,TZ\nT1C1.0\n%\nT1\nX5000Y5000\nM30\n' },
+  ];
+  const M = G.buildDesign(entries);
+  assert.deepEqual(M.layerSources['1'], ['top.gtl']);
+  assert.deepEqual(M.layerSources['2'], ['bottom.gbl']);
+  assert.deepEqual(M.layerSources.BOARD, ['outline.gko']);
+  assert.deepEqual(M.layerSources.DRILL, ['holes.drl']);
+  const mask = Object.values(M.layers).find(l => l.type === 'SOLDER_MASK');
+  assert.deepEqual(G.sourcesForLayers(M, [mask.num]), ['mask.gts']);
+  assert.deepEqual(G.withoutLayers(entries, M, [mask.num]).map(e => e.name), ['top.gtl', 'bottom.gbl', 'outline.gko', 'holes.drl']);
+  assert.deepEqual(G.withoutLayers(entries, M, [1]).map(e => e.name), ['bottom.gbl', 'mask.gts', 'outline.gko', 'holes.drl']);
+  assert.deepEqual(G.withoutLayers(entries, M, ['BOARD']).map(e => e.name), ['top.gtl', 'bottom.gbl', 'mask.gts', 'holes.drl']);
+  assert.deepEqual(G.sourcesForLayers(M, ['missing']), []);
+
+  // The rebuild after a delete no longer has the layer or its geometry.
+  const M2 = G.buildDesign(G.withoutLayers(entries, M, [mask.num]));
+  assert.ok(!Object.values(M2.layers).some(l => l.type === 'SOLDER_MASK'));
+  assert.ok(!M2.items.some(it => it.L === mask.num));
+});
+
 test('uses a .gbrjob to name otherwise anonymous layers', () => {
   const gerber = (x) => [
     '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',
