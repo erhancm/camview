@@ -184,8 +184,8 @@ each value carrying its source URL.
    **Use as template** (§4.3).
 6. **Tooling holes**: diameter, count (2/3/4), corners, edge offsets,
    asymmetric shift, plated/non-plated, mask and copper clearance; the board's
-   exact circular cut-outs detected and drilled with a new tool per diameter
-   (non-plated by default) instead of routed.
+   exact circular cut-outs and semicircular edge half-holes detected and drilled
+   with a new tool per diameter (non-plated by default) instead of routed.
 7. **Text & markings**: free text with variables (`{date}`, `{boards}`,
    `{panel_w}`, `{panel_h}`, `{source}`), layer (silk/copper, top/bottom), size,
    position; orientation arrow.
@@ -1348,3 +1348,53 @@ diameter (unplated by default), and to detect that automatically.
   not recognised (outline circles are normally strokes or regions); a partial
   match in an ODB++ profile is handled conservatively (only the circles
   actually removed are drilled).
+
+
+### Edge half-holes drilled beside rails (2026-12-09): done
+
+The owner's report on a private test board: its outline has semicircular notches on
+its left/right edges; panelizing with side rails still routed them, and some
+were too tight for the 2 mm bit. A half-hole on an edge with a rail beside it
+can be drilled: the rail takes the other half, and the drill (not the router)
+makes the notch.
+
+- **Detection** (`Panel.detectEdgeHoles`): after chaining the viewer's outline
+  strokes into loops, a run of points between two points on one side of the
+  board's box is fitted as a circle. It is a hole when the centre is on that
+  side, the run is a half turn (180° ± 0.12 rad), the polygon bulges into the
+  board, and the fitted radius is 0.3–5 mm. Rounded corners (90°), the bottoms
+  of internal notches (not on a box side) and ovals are rejected. `from`/`to`
+  are the chord endpoints; `x/y/d/side` the drill.
+- **Where it can be drilled** (`edgeOtherHalfSafe`): for every copy, the half
+  outside the board must be free: a rail on that side (the copy on the outer
+  row/column), the panel edge (air), or a neighbouring copy's material must not
+  be there (its own notch, a cut-out, a gap). A neighbouring solid board is not
+  cut. The result is per-copy `P.edgeHits`; `P.holes` holds the unique physical
+  hits (two copies either side of a seam share one drill), and
+  `P.edgeHolesDrilled` is their count.
+- **Routing**: `sectionRuns` drops a section when all its samples fall inside a
+  drilled edge hole for that copy; `P.routes.skipped.edgeHoles` counts them.
+  The no-rail case works too (the other half is air).
+- **Gerber** (`exportGerber`): the outline arcs of the notch are dropped per
+  copy and a straight chord is written along the board edge (deduplicated at a
+  seam); the drill hits go to the NPTH/PTH file with one new tool per diameter.
+  On the private test board the notch arcs are replaced by chords, and the
+  NPTH file gets the edge holes plus the rail tooling holes.
+- **ODB++** (`exportOdb`): a shared board step can only be chorded when the
+  other half is free for **every** copy (`P.edgeHolesGlobal` /
+  `P.edgeHitsGlobal`); then the child profile is rebuilt with the chords and
+  the panel drill layer gets the unique hits and one `TOOLS` entry per
+  diameter. If one copy is not safe, that edge hole stays routed and the
+  README says so.
+- **UI**: the Tooling holes tab lists the new drill tools with their hole
+  counts (the 2 mm and 3.2 mm tools above) and the edge-half-hole note; the
+  panel summary/checks list the unique drilled holes.
+- **Private test board result**: its edge half-holes are found and drilled,
+  fewer router slots are needed, and the unmilled stretches left are notches
+  that are not half-holes.
+- **Also fixed**: `circleOfLoop` took the radius from the normal equations,
+  which loses a small circle to cancellation far from the origin; it now uses the mean distance to the fitted centre.
+- **Tests**: 197 Node tests (+4): the edge half-hole unit case (rail / seam /
+  no rail / off), the shared seam hole, Gerber chord + NPTH tool, ODB++
+  child-profile chord + panel drill tool. The private board data is not in
+  the repo.

@@ -220,6 +220,29 @@
   // ---- exact circular cut-outs ----
   // Diameter of a drill tool, as the settings key it (mm, 3 decimals).
   const circleKey = d => String(Math.round(d * 1000) / 1000);
+  // a drill hit's identity on the panel (two copies can share one edge hole)
+  const hitKey = h => [Math.round(h.x * 100), Math.round(h.y * 100), Math.round(h.d * 1000), h.plated ? 1 : 0].join(',');
+
+  // Least-squares circle through n flat points (Kåsa), radius from the fitted
+  // centre: a small circle far from the origin loses r² to cancellation if it
+  // is taken from the normal equations instead.
+  function fitCircle(flat, n) {
+    if (n < 3) return null;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
+    for (let i = 0; i < n; i++) {
+      const x = flat[2 * i], y = flat[2 * i + 1], z = x * x + y * y;
+      sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; sxz += x * z; syz += y * z; sz += z;
+    }
+    const det = sxx * (syy * n - sy * sy) - sxy * (sxy * n - sy * sx) + sx * (sxy * sy - syy * sx);
+    if (Math.abs(det) < 1e-12) return null;
+    const a = (sxz * (syy * n - sy * sy) - sxy * (syz * n - sy * sz) + sx * (syz * sy - syy * sz)) / det;
+    const b = (sxx * (syz * n - sy * sz) - sxz * (sxy * n - sy * sx) + sx * (sxy * sz - syz * sx)) / det;
+    const cx = a / 2, cy = b / 2;
+    let r = 0;
+    for (let i = 0; i < n; i++) r += Math.hypot(flat[2 * i] - cx, flat[2 * i + 1] - cy);
+    r /= n;
+    return r > 0.05 ? { x: cx, y: cy, r } : null;
+  }
 
   // A closed loop that is an exact circle: every vertex and every chord's
   // midpoint on one circle, and the polygon filling it (a 48-segment sampled
@@ -234,21 +257,9 @@
     // a closing point repeated at the end is not a vertex of its own
     const n = n0 > 2 && Math.hypot(flat[0] - flat[2 * n0 - 2], flat[1] - flat[2 * n0 - 1]) < 1e-9 ? n0 - 1 : n0;
     if (n < 12) return null;
-    // least-squares circle (Kåsa), so an unevenly sampled circle still fits
-    let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
-    for (let i = 0; i < n; i++) {
-      const x = flat[2 * i], y = flat[2 * i + 1], z = x * x + y * y;
-      sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; sxz += x * z; syz += y * z; sz += z;
-    }
-    const det = sxx * (syy * n - sy * sy) - sxy * (sxy * n - sy * sx) + sx * (sxy * sy - syy * sx);
-    if (Math.abs(det) < 1e-12) return null;
-    const a = (sxz * (syy * n - sy * sy) - sxy * (syz * n - sy * sz) + sx * (syz * sy - syy * sz)) / det;
-    const b = (sxx * (syz * n - sy * sz) - sxz * (sxy * n - sy * sx) + sx * (sxy * sz - syz * sx)) / det;
-    const c = (sxx * (syy * sz - sy * syz) - sxy * (sxy * sz - sy * sxz) + sxz * (sxy * sy - syy * sx)) / det;
-    const cx = a / 2, cy = b / 2, r2 = c + a * a / 4 + b * b / 4;
-    if (!(r2 > 0)) return null;
-    const r = Math.sqrt(r2);
-    if (!(r > 0.1)) return null;
+    const c = fitCircle(flat, n);
+    if (!c) return null;
+    const { x: cx, y: cy, r } = c;
     const tol = Math.max(0.01, 0.003 * r), mid = Math.max(0.02, 0.006 * r);
     let area = 0;
     for (let i = 0; i < n; i++) {
@@ -271,23 +282,28 @@
   const sameCircle = (a, b, tol = 0.05) => !!a && !!b
     && Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol
     && Math.abs((a.r ?? a.d / 2) - (b.r ?? b.d / 2)) <= tol;
-  // The exact circular holes in the board outline that no drill file makes yet:
-  // [{ x, y, d }] in the board's own frame (mm). Only inner loops (cut-outs).
-  function detectCircles(board) {
-    const raw = (board && board.outline) || [];
-    if (!raw.length) return [];
-    // the viewer hands the outline over as its objects, one stroke at a time:
-    // chain them into edge loops first (the same geometry the router sees)
-    let loops = raw;
+
+  // The viewer hands the outline over as its objects, one stroke at a time:
+  // chain them into closed edge loops and sample them (mm, board frame).
+  function outlineLoops(raw, bb) {
     try {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const pl of raw) for (let i = 0; i + 1 < pl.length; i += 2) {
         x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]);
       }
-      const bb = board.bb || [x0, y0, x1, y1];
-      const E = PM.edgeLoops(PM.fromPolylines(raw.map(pl => { const p = pl.slice(0); p.closed = !!pl.closed; return p; })), bb);
-      if (E.loops.length) loops = E.loops.map(l => PM.sample(l, Math.PI / 36));
+      const box = bb || [x0, y0, x1, y1];
+      const E = PM.edgeLoops(PM.fromPolylines(raw.map(pl => { const p = pl.slice(0); p.closed = !!pl.closed; return p; })), box);
+      if (E.loops.length) return E.loops.map(l => PM.sample(l, Math.PI / 36));
     } catch (e) { /* keep the raw loops */ }
+    return raw;
+  }
+
+  // The exact circular holes in the board outline that no drill file makes yet:
+  // [{ x, y, d }] in the board's own frame (mm). Only inner loops (cut-outs).
+  function detectCircles(board) {
+    const raw = (board && board.outline) || [];
+    if (!raw.length) return [];
+    const loops = outlineLoops(raw, board.bb);
     const inPoly = (pl, x, y) => {
       let c = false;
       for (let i = 0, n = pl.length / 2, j = n - 1; i < n; j = i++) {
@@ -311,6 +327,109 @@
     }
     return out.sort((a, b) => a.d - b.d || a.x - b.x || a.y - b.y);
   }
+
+  // Exact semicircular notches on a board's outer edges: a 180° arc whose
+  // chord lies on one side of the board's box and which bulges into the board.
+  // [{ x, y, d, side, from: [x, y], to: [x, y] }] in the board's own frame.
+  // A rail beside that edge takes the other half of the drill, so the router
+  // no longer has to cut the notch (see layout).
+  function detectEdgeHoles(board) {
+    const raw = (board && board.outline) || [];
+    if (!raw.length) return [];
+    const loops = outlineLoops(raw, board.bb);
+    // the board's box: the four sides a notch can sit on
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const pl of loops) for (let i = 0; i + 1 < pl.length; i += 2) {
+      x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]);
+    }
+    const sides = [
+      { side: 'l', axis: 'x', at: x0, inward: 1 }, { side: 'r', axis: 'x', at: x1, inward: -1 },
+      { side: 'b', axis: 'y', at: y0, inward: 1 }, { side: 't', axis: 'y', at: y1, inward: -1 },
+    ];
+    const out = [];
+    for (const src of loops) {
+      let pts = src;
+      const n0 = pts.length >> 1;
+      if (n0 > 2 && Math.hypot(pts[0] - pts[2 * n0 - 2], pts[1] - pts[2 * n0 - 1]) < 1e-9) pts = pts.slice(0, 2 * n0 - 2);
+      const n = pts.length >> 1;
+      if (n < 20) continue;
+      for (const sd of sides) {
+        const on = i => Math.abs(pts[2 * (i % n) + (sd.axis === 'x' ? 0 : 1)] - sd.at) < 0.02;
+        for (let i = 0; i < n; i++) {
+          // the last point before the edge leaves the side, and the first back on it
+          if (!on(i) || on(i + 1)) continue;
+          let j = i + 1;
+          while (j < i + n && !on(j)) j++;
+          if (j >= i + n) continue;
+          const J = j % n, run = [];
+          for (let q = i; q <= j; q++) run.push(q % n);
+          if (run.length < 8) continue;
+          const runFlat = [];
+          for (const q of run) runFlat.push(pts[2 * q], pts[2 * q + 1]);
+          const c = fitCircle(runFlat, run.length);
+          if (!c) continue;
+          const tol = Math.max(0.01, 0.003 * c.r);
+          if (run.some(q => Math.abs(Math.hypot(pts[2 * q] - c.x, pts[2 * q + 1] - c.y) - c.r) > tol)) continue;
+          if (Math.abs((sd.axis === 'x' ? c.x : c.y) - sd.at) > 0.02) continue;
+          if (c.r < 0.3 || c.r > 5) continue;
+          // the whole run is one half turn; a rounded corner (90°) is not a hole
+          const a0 = Math.atan2(pts[2 * i + 1] - c.y, pts[2 * i] - c.x);
+          let span = 0, prev = a0;
+          for (const q of run.slice(1)) {
+            const a = Math.atan2(pts[2 * q + 1] - c.y, pts[2 * q] - c.x);
+            let d = a - prev;
+            while (d > Math.PI) d -= 2 * Math.PI;
+            while (d < -Math.PI) d += 2 * Math.PI;
+            span += d; prev = a;
+          }
+          if (Math.abs(Math.abs(span) - Math.PI) > 0.12) continue;
+          // it must cut into the board, not bulge out of it
+          const am = a0 + span / 2, mx = c.x + c.r * Math.cos(am), my = c.y + c.r * Math.sin(am);
+          if (sd.axis === 'x' ? (sd.inward > 0 ? mx <= sd.at + 0.05 : mx >= sd.at - 0.05) : (sd.inward > 0 ? my <= sd.at + 0.05 : my >= sd.at - 0.05)) continue;
+          const from = [pts[2 * i], pts[2 * i + 1]], to = [pts[2 * J], pts[2 * J + 1]];
+          if (out.some(q => q.side === sd.side && Math.abs(q.x - c.x) <= 0.05 && Math.abs(q.y - c.y) <= 0.05 && Math.abs(q.d - 2 * c.r) <= 0.05)) continue;
+          out.push({ x: c.x, y: c.y, d: 2 * c.r, side: sd.side, from, to });
+          i = j; // the next run starts after this notch
+        }
+      }
+    }
+    return out.sort((a, b) => (a.side < b.side ? -1 : a.side > b.side ? 1 : a.y - b.y || a.x - b.x));
+  }
+
+  // The panel side of a copy's edge a board-frame point sits on.
+  function copySide(b, x, y) {
+    const d = [['l', Math.abs(x - b.bb[0])], ['r', Math.abs(x - b.bb[2])], ['b', Math.abs(y - b.bb[1])], ['t', Math.abs(y - b.bb[3])]].sort((a, b) => a[1] - b[1]);
+    return d[0][1] <= 0.02 ? d[0][0] : null;
+  }
+  // Is the half of an edge notch outside its board free of another copy's
+  // material? A rail (scrap), the panel edge (air) and a neighbour's own notch
+  // or cut-out are fine; a neighbour's solid board is not.
+  function edgeOtherHalfSafe(P, G, e, i) {
+    const b = P.boards[i], [hx, hy] = apply(b.m, e.x, e.y), side = copySide(b, hx, hy);
+    if (!side) return false;
+    const rail = P.gaps.rail[side];
+    const outer = side === 'l' ? b.col === 0 : side === 'r' ? b.col === P.settings.cols - 1 : side === 'b' ? b.row === 0 : b.row === P.settings.rows - 1;
+    if (outer && rail > 0) return rail >= e.d / 2 + 0.1;
+    // the neighbour on that side of the cell, if any
+    let j = -1;
+    if (side === 'l' && b.col > 0) j = P.boards.findIndex(q => q.row === b.row && q.col === b.col - 1);
+    if (side === 'r' && b.col < P.settings.cols - 1) j = P.boards.findIndex(q => q.row === b.row && q.col === b.col + 1);
+    if (side === 'b' && b.row > 0) j = P.boards.findIndex(q => q.col === b.col && q.row === b.row - 1);
+    if (side === 't' && b.row < P.settings.rows - 1) j = P.boards.findIndex(q => q.col === b.col && q.row === b.row + 1);
+    if (j < 0) return true; // panel edge / air
+    const inv = invert(P.boards[j].m), r = e.d / 2;
+    // sample the outside half disc; any of the neighbour's material there is cut
+    for (let a = -Math.PI / 2 + 0.08; a <= Math.PI / 2 - 0.08; a += Math.PI / 12) {
+      for (const rho of [0.35, 0.7, 0.92]) {
+        const u = rho * r * Math.cos(a), v = rho * r * Math.sin(a);
+        const px = side === 'l' ? hx - u : side === 'r' ? hx + u : hx + v;
+        const py = side === 'b' ? hy - u : side === 't' ? hy + u : hy + v;
+        if (copyDist(G, inv, px, py, r + 0.5) < 0.05) return false;
+      }
+    }
+    return true;
+  }
+
   // Is this edge loop one of the board's round cut-outs that are drilled instead?
   function loopDrilled(P, loop) {
     if (!P || !P.circles || !P.circles.length) return false;
@@ -361,15 +480,55 @@
     // the operator says so.
     P.circlesFound = detectCircles(board);
     P.circles = s.tool.circles === false ? [] : P.circlesFound;
+    // semicircular notches on a board edge can be drilled too, where the half
+    // outside the board is free: a rail, the panel edge, or a neighbour's own
+    // notch. Milled panels are not covered (their routed contour is per copy).
+    P.edgeHolesFound = s.method === 'vcut' ? detectEdgeHoles(board) : [];
+    P.edgeHoles = s.tool.circles === false ? [] : P.edgeHolesFound;
     const platedTool = d => !!s.tool.tools[circleKey(d)];
-    const tools = new Map();
-    for (const c of P.circles) if (!tools.has(circleKey(c.d))) tools.set(circleKey(c.d), { d: +circleKey(c.d), plated: platedTool(c.d) });
-    P.circleTools = [...tools.values()].sort((a, b) => a.d - b.d);
     P.holes = [];
     for (let i = 0; i < boards.length; i++) for (let j = 0; j < P.circles.length; j++) {
       const c = P.circles[j], [x, y] = apply(boards[i].m, c.x, c.y);
       P.holes.push({ x, y, d: +circleKey(c.d), plated: platedTool(c.d), copy: i, circle: j });
     }
+    P.edgeHits = [];
+    P.edgeHolesGlobal = [];
+    P.edgeHitsGlobal = [];
+    if (P.edgeHoles.length) {
+      const G = boardGeom(P, board);
+      for (let j = 0; j < P.edgeHoles.length; j++) {
+        const e = P.edgeHoles[j];
+        for (let i = 0; i < boards.length; i++) {
+          const b = boards[i], [hx, hy] = apply(b.m, e.x, e.y), side = copySide(b, hx, hy);
+          if (!side || !edgeOtherHalfSafe(P, G, e, i)) continue;
+          P.edgeHits.push({ x: hx, y: hy, d: +circleKey(e.d), plated: platedTool(e.d), copy: i, edge: j, side });
+        }
+      }
+      // For an ODB++ panel the board step is shared by every copy, so an edge
+      // half-hole can only be drilled there when the other half is free for
+      // every copy. Milled panels are not covered.
+      P.edgeHolesGlobal = P.edgeHoles.filter(e => boards.every((b, i) => edgeOtherHalfSafe(P, G, e, i)));
+      const gseen = new Set();
+      for (const e of P.edgeHolesGlobal) for (let i = 0; i < boards.length; i++) {
+        const [x, y] = apply(boards[i].m, e.x, e.y), h = { x, y, d: +circleKey(e.d), plated: platedTool(e.d), copy: i, edge: P.edgeHoles.indexOf(e) };
+        const key = hitKey(h);
+        if (gseen.has(key)) continue;
+        gseen.add(key); P.edgeHitsGlobal.push(h);
+      }
+    }
+    // one physical drill per position: the two copies either side of a seam
+    // share their matching edge half-hole
+    const hseen = new Set();
+    for (const h of P.edgeHits) {
+      const key = hitKey(h);
+      if (hseen.has(key)) continue;
+      hseen.add(key); P.holes.push(h);
+    }
+    P.edgeHolesDrilled = Math.max(0, P.holes.length - P.circles.length * boards.length);
+    // one drill tool per diameter, whatever the hole is
+    const tools = new Map();
+    for (const h of P.holes) if (!tools.has(circleKey(h.d))) tools.set(circleKey(h.d), { d: +circleKey(h.d), plated: platedTool(h.d) });
+    P.circleTools = [...tools.values()].sort((a, b) => a.d - b.d);
     P.vcut = vcutParams(P);
     P.vscores = vscores(P);
     P.marks = marks(P, (board && board.fiducial) || null);
@@ -773,6 +932,17 @@
         sections.push({ id: 'r' + ci + '_' + si, copy: ci, index: si++, pts: run.pts, closed: run.closed, right: run.right, samples, bb });
       }
     });
+    // a semicircular notch that a drill makes beside a rail is not a router section
+    if (P.edgeHits && P.edgeHits.length) {
+      const kept = [];
+      for (const sec of sections) {
+        const hit = P.edgeHits.find(h => h.copy === sec.copy && sec.samples.every(([x, y]) => Math.hypot(x - h.x, y - h.y) <= h.d / 2 + 0.25));
+        if (hit) { if (skipped.edgeHoles === undefined) skipped.edgeHoles = 0; skipped.edgeHoles++; continue; }
+        kept.push(sec);
+      }
+      sections.length = 0;
+      for (const sec of kept) sections.push(sec);
+    }
     return { sections, skipped };
   }
   // Route one section with a cutter of radius rad: the cutter-centre paths
@@ -934,7 +1104,7 @@
   function vcutRoutes(P, board) {
     const s = P.settings, RP = routParams(P), rad = RP.bit / 2, G = boardGeom(P, board);
     const live = P.vscores.filter(v => !v.off), sectBits = s.rout.sectBits || {};
-    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d])]);
+    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d]), (P.edgeHits || []).map(h => [h.x, h.y, h.d])]);
     let A = G._routCache && G._routCache.key === key ? G._routCache.A : null;
     if (!A) {
       A = autoRoutes(P, G, live, rad, board && board.drills, sectBits);
@@ -1331,11 +1501,18 @@
       if (w && w < r.railMin - 1e-9) out.push({ level: 'error', text: `The ${side} rail (${fmt(w)} mm) is narrower than ${name}'s minimum ${r.railMin} mm.` });
     }
     if (s.frame === 'none') out.push({ level: 'info', text: 'No rails: fiducials and tooling holes then have to fit on the boards.' });
-    // exact circular cut-outs are drilled with a tool of their own; say which
-    if (P.circles && P.circles.length) {
-      const n = P.circles.length, holes = P.holes ? P.holes.length : n * P.boards.length;
+    // exact circular cut-outs and edge half-holes are drilled with a tool of
+    // their own; say which
+    const nc = P.circles ? P.circles.length : 0, ne = P.edgeHoles ? P.edgeHoles.length : 0;
+    const foundE = P.edgeHolesFound ? P.edgeHolesFound.length : 0;
+    if (nc || ne) {
+      const holes = P.holes ? P.holes.length : 0, edge = P.edgeHolesDrilled || 0;
       const ts = (P.circleTools || []).map(t => 'Ø' + fmt(t.d) + ' mm' + (t.plated ? ' plated' : ' non-plated')).join(', ');
-      out.push({ level: 'info', text: `${n} exact circular cut-out${n === 1 ? '' : 's'} in the board outline ${n === 1 ? 'is' : 'are'} drilled in every copy, not routed (${holes} hole${holes === 1 ? '' : 's'}); new drill tool${(P.circleTools || []).length === 1 ? '' : 's'} ${ts}.` });
+      const what = [nc ? `${nc} exact circular cut-out${nc === 1 ? '' : 's'}` : '', ne ? `${ne} semicircular edge half-hole${ne === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+      if (holes) out.push({ level: 'info', text: `${what} in the board outline: ${holes} hole${holes === 1 ? '' : 's'} drilled on the panel${ts ? '; new drill tool' + ((P.circleTools || []).length === 1 ? ' ' : 's ') + ts : ''}.` });
+      else out.push({ level: 'info', text: `${what} in the board outline ${nc + ne === 1 ? 'is' : 'are'} found but not drilled: ${edge ? 'the other half is not free' : 'the rail beside it is too narrow'}; the router still cuts ${nc + ne === 1 ? 'it' : 'them'}.` });
+    } else if (foundE) {
+      out.push({ level: 'info', text: `${foundE} semicircular edge half-hole${foundE === 1 ? '' : 's'} in the board outline ${foundE === 1 ? 'is' : 'are'} not drilled (drilling round cut-outs is off); routed as before.` });
     }
     return out;
   }
@@ -1662,5 +1839,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { circleOfLoop, sameCircle, detectCircles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

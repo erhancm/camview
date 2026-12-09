@@ -241,7 +241,7 @@ test('Gerber export: round cut-outs leave the outline and get an NPTH tool per d
   const back = G.buildDesign([{ name: 'c-Edge_Cuts.gbr', text: by['c-Edge_Cuts.gbr'] }]);
   const circles = back.items.filter(it => it.L === 'BOARD' && it.bb && it.bb[0] > 17 && it.bb[2] < 23 && it.bb[1] > 12 && it.bb[3] < 18);
   assert.equal(circles.length, 0, 'the drilled circle is not drawn on the outline');
-  assert.match(by['README.txt'], /Round cut-outs: 1 exact circle in the board outline is drilled, not routed: Ø4 mm non-plated/);
+  assert.match(by['README.txt'], /Round holes: 1 exact circular cut-out and 0 semicircular edge half-holes in the board outline were drilled: Ø4 mm non-plated/);
   // plated: the hit moves to the PTH file and a copper ring + mask opening are added
   const Pp = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none', tool: { tools: { '4': true } } }, { copper: [], outline });
   assert.deepStrictEqual(Pp.circleTools, [{ d: 4, plated: true }]);
@@ -276,7 +276,7 @@ test('ODB++ export: the drilled circle leaves the child profile and gets its own
   assert.match(drill, /;0=1,1=4/, '.drill non_plated, .pad_usage tooling_hole');
   assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /DRILL_SIZE=4000/);
   assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /TYPE=NON_PLATED/);
-  assert.match(f.get('demo-panel/user/README.txt'), /Round cut-outs: 1 exact circle from the board outline is drilled, not routed: Ø4 mm non-plated/);
+  assert.match(f.get('demo-panel/user/README.txt'), /Round holes: 1 exact circular cut-out and 0 semicircular edge half-holes from the board outline were drilled: Ø4 mm non-plated/);
   // plated: a copper ring and mask opening on the panel's outer layers
   const Pp = Panel.layout([0, 0, 40, 30], Object.assign({}, S, { tool: { tools: { '4': true } } }), { copper: [], outline });
   const y = PE.exportOdb(src(), Pp, { name: 'demo', source: 'demo' });
@@ -284,4 +284,47 @@ test('ODB++ export: the drilled circle leaves the child profile and gets its own
   assert.match(g.get('demo-panel/steps/panel/layers/top/features'), /r4600/);
   assert.match(g.get('demo-panel/steps/panel/layers/smt/features'), /r4700/);
   assert.match(g.get('demo-panel/steps/panel/layers/drill/tools'), /TYPE=PLATED/);
+});
+
+test('Gerber export: a semicircular edge half-hole is drilled and the outline gets a chord', () => {
+  const EDGE_H = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Profile,NP*%', '%ADD10C,0.100000*%', 'D10*', 'G75*',
+    XY(0, 0) + 'D02*', 'G01*', XY(0, 13) + 'D01*', 'G03*', XY(0, 17) + 'I0J' + fmt(2) + 'D01*', 'G01*', XY(0, 30) + 'D01*',
+    XY(40, 30) + 'D01*', XY(40, 0) + 'D01*', XY(0, 0) + 'D01*', 'M02*'].join('\n') + '\n';
+  const kitH = () => [{ name: 'h-Edge_Cuts.gbr', text: EDGE_H }, { name: 'h-F_Cu.gbr', text: CU }];
+  const d0 = G.buildDesign(kitH());
+  const outline = d0.items.filter(it => it.L === 'BOARD').map(it => { const p = it.pts.slice(); p.closed = !!it.closed; return p; });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  assert.equal(P.edgeHolesFound.length, 1);
+  assert.equal(P.edgeHits.length, 1);
+  assert.equal(P.edgeHits[0].d, 4);
+  const x = PE.exportGerber(kitH(), P, { name: 'h' });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  assert.ok(by['h-NPTH.drl']);
+  assert.match(by['h-NPTH.drl'], /T2C4\.000/);
+  const npth = G.parseExcellon(by['h-NPTH.drl'], 'h-NPTH.drl', false).items;
+  assert.ok(npth.some(h => Math.abs(h.cx - 5) < 1e-6 && Math.abs(h.cy - 15) < 1e-6 && Math.abs(2 * h.r - 4) < 1e-9));
+  // the notch arc is gone and a chord runs along the board edge (x = 5, the rail is 5 mm)
+  assert.ok(!/I0J2000000D01\*/.test(by['h-Edge_Cuts.gbr']), 'the notch arc is not written');
+  assert.match(by['h-Edge_Cuts.gbr'], /X5000000Y13000000D02\*\nX5000000Y17000000D01\*/);
+  assert.match(by['README.txt'], /semicircular edge half-hole .* were drilled/);
+});
+
+test('ODB++ export: a safe edge half-hole becomes a chord in the child profile and a panel drill tool', () => {
+  const L = (row, type, name, extra = '') => `LAYER {\n    ROW=${row}\n    CONTEXT=BOARD\n    TYPE=${type}\n    NAME=${name}\n${extra}}\n`;
+  const matrix = 'STEP {\n    COL=1\n    NAME=PCB\n}\n\n' + [L(1, 'SOLDER_MASK', 'SMT'), L(2, 'SIGNAL', 'TOP'), L(3, 'SIGNAL', 'BOT'), L(4, 'DRILL', 'DRILL', '    START_NAME=TOP\n    END_NAME=BOT\n')].join('\n');
+  const prof = 'UNITS=MM\nS P 0\nOB 0 0 I\nOS 0 13\nOC 0 17 0 15 N\nOS 0 30\nOS 40 30\nOS 40 0\nOE\nSE\n';
+  const src = () => new Map([['job/matrix/matrix', matrix], ['job/misc/info', 'UNITS=MM\n'], ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\n'], ['job/steps/pcb/profile', prof],
+    ['job/steps/pcb/layers/top/features', 'UNITS=MM\n$0 r500\nP 5 5 0 P 0 0\n']]);
+  const outline = PE.odbLoops(prof, 1).map(l => { const p = PM.sample(l, Math.PI / 36); p.closed = true; return p; });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  assert.equal(P.edgeHolesGlobal.length, 1);
+  const x = PE.exportOdb(src(), P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const child = f.get('demo-panel/steps/pcb/profile');
+  assert.ok(!/^OC /m.test(child), 'the notch arc is replaced by a straight chord');
+  assert.match(child, /OS 0 13\nOS 0 17/);
+  const drill = f.get('demo-panel/steps/panel/layers/drill/features');
+  assert.match(drill, /P 5 15 \d+ P 0 0/);
+  assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /DRILL_SIZE=4000/);
+  assert.match(f.get('demo-panel/user/README.txt'), /semicircular edge half-hole .* were drilled/);
 });

@@ -506,7 +506,7 @@ test('router slots: cut-outs in the board', () => {
   assert.deepStrictEqual(H.circleTools, [{ d: 3.2, plated: false }]);
   const [hx, hy] = Panel.apply(H.boards[0].m, 25, 35);
   assert.deepStrictEqual(H.holes.map(h => [+h.x.toFixed(4), +h.y.toFixed(4), h.d, h.plated]), [[+hx.toFixed(4), +hy.toFixed(4), 3.2, false]]);
-  assert.ok(H.findings.some(f => /1 exact circular cut-out .* drilled .* not routed/.test(f.text)));
+  assert.ok(H.findings.some(f => /1 exact circular cut-out .* hole drilled on the panel/.test(f.text)));
   // the operator can keep routing it, or plate the new tool
   const H2 = run([outer, circle(25, 35, 1.6)], { tool: { circles: false } });
   assert.strictEqual(H2.routes.slots.length, 1);
@@ -534,4 +534,55 @@ test('router slots: cut-outs in the board', () => {
   const T = run([outer, circle(25, 35, 1.6), circle(15, 25, 1.0)]);
   assert.deepStrictEqual(T.circleTools, [{ d: 2, plated: false }, { d: 3.2, plated: false }]);
   assert.equal(T.holes.length, 2);
+});
+
+test('semicircular edge half-holes are drilled beside rails, not routed', () => {
+  const pts = [0, 0];
+  for (let i = 0; i <= 36; i++) { const a = -Math.PI / 2 + i / 36 * Math.PI; pts.push(2 * Math.cos(a), 15 + 2 * Math.sin(a)); }
+  pts.push(0, 30, 40, 30, 40, 21);
+  for (let i = 0; i <= 18; i++) { const a = Math.PI / 2 + i / 18 * Math.PI; pts.push(40 + Math.cos(a), 20 + Math.sin(a)); }
+  pts.push(40, 0, 0, 0);
+  const outer = pts.slice(); outer.closed = true;
+  const B = { copper: [], outline: [outer], drills: [] };
+  const run = s => Panel.layout([0, 0, 40, 30], Object.assign({ profile: 'generic', method: 'vcut' }, s), B);
+  const P = run({ rows: 1, cols: 1, frame: 'lr' });
+  assert.deepStrictEqual(P.edgeHolesFound.map(e => [e.side, +e.d.toFixed(6)]), [['l', 4], ['r', 2]]);
+  assert.deepStrictEqual(P.circleTools, [{ d: 2, plated: false }, { d: 4, plated: false }]);
+  assert.equal(P.edgeHits.length, 2);
+  assert.equal(P.holes.length, 2);
+  assert.equal(P.routes.slots.length, 0, 'the notches are drilled, not routed');
+  assert.equal(P.routes.skipped.edgeHoles, 2);
+  assert.ok(P.findings.some(f => /2 semicircular edge half-holes .* holes drilled on the panel/.test(f.text)));
+  // only the outer edges of a 2-column panel can take the hole; the seam
+  // boards have no matching notch, so those notches stay routed
+  const Q = run({ rows: 1, cols: 2, frame: 'lr' });
+  assert.equal(Q.edgeHits.length, 2);
+  assert.equal(Q.edgeHolesGlobal.length, 0, 'the seam copy is not safe in every copy');
+  assert.ok(Q.routes.slots.length >= 1);
+  // a rail is not required: at the panel edge the other half is air
+  const A = run({ rows: 1, cols: 1, frame: 'tb' });
+  assert.equal(A.edgeHits.length, 2);
+  assert.equal(A.edgeHolesGlobal.length, 2);
+  // switching drilling off routes them again
+  const S = run({ rows: 1, cols: 1, frame: 'lr', tool: { circles: false } });
+  assert.equal(S.edgeHits.length, 0);
+  assert.equal(S.routes.slots.length, 1);
+  assert.ok(S.findings.some(f => /not drilled \(drilling round cut-outs is off\)/.test(f.text)));
+});
+
+test('the two copies either side of a seam share one edge half-hole', () => {
+  const pts = [0, 0];
+  for (let i = 0; i <= 36; i++) { const a = -Math.PI / 2 + i / 36 * Math.PI; pts.push(2 * Math.cos(a), 15 + 2 * Math.sin(a)); }
+  pts.push(0, 30, 40, 30, 40, 17);
+  for (let i = 0; i <= 36; i++) { const a = Math.PI / 2 + i / 36 * Math.PI; pts.push(40 + 2 * Math.cos(a), 15 + 2 * Math.sin(a)); }
+  pts.push(40, 0, 0, 0);
+  const outer = pts.slice(); outer.closed = true;
+  const B = { copper: [], outline: [outer], drills: [] };
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr' }, B);
+  assert.equal(P.edgeHolesFound.length, 2);
+  assert.equal(P.edgeHits.length, 4, 'two copies each side of the seam');
+  assert.equal(P.holes.length, 3, 'left rail, shared seam, right rail');
+  assert.equal(P.edgeHolesDrilled, 3);
+  assert.deepStrictEqual(P.circleTools, [{ d: 4, plated: false }]);
+  assert.deepStrictEqual(P.holes.map(h => +h.x.toFixed(3)).sort((a, b) => a - b), [5, 45, 85]);
 });
