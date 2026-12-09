@@ -110,6 +110,38 @@
     return { loops, holes, fids, texts, grooves, routes };
   }
 
+  // The panel's PCB material for the 3D view, in model units: every copy's outer
+  // outline and the rails/frame, filled solid (a board cut-out is filled: its
+  // own edge is PCB). The substrate beyond this is scrap the router cuts off
+  // along the board edges — the 3D view hides it, so nothing outside the PCB
+  // reads as panel material. Only the outer loops go in: a cut-out's loop is
+  // inside another and must not become a hole in the kept material.
+  function panelSolid(P, opts = {}) {
+    const k = opts.k || 1;
+    const G = Panel.boardGeom(P, opts.board || null);
+    const rings = G.loops.map(l => PM.sample(l, Math.PI / 36));
+    const bbs = rings.map(r => ringsBB([r]));
+    const e = 1e-6;
+    const outer = rings.filter((r, i) => {
+      let depth = 0;
+      for (let j = 0; j < rings.length; j++) {
+        if (j === i) continue;
+        const b = bbs[j];
+        if (b[0] <= bbs[i][0] + e && b[1] <= bbs[i][1] + e && b[2] >= bbs[i][2] - e && b[3] >= bbs[i][3] - e
+          && (b[0] < bbs[i][0] - e || b[1] < bbs[i][1] - e || b[2] > bbs[i][2] + e || b[3] > bbs[i][3] + e)) depth++;
+      }
+      return depth % 2 === 0;
+    });
+    const out = [];
+    for (const bd of P.boards) for (const r of outer) {
+      const p = mapPts(bd.m, r);
+      for (let i = 0; i < p.length; i++) p[i] /= k;
+      out.push(p);
+    }
+    const rects = P.rails.map(r => [r[0] / k, r[1] / k, r[2] / k, r[3] / k]);
+    return { rings: out, rects };
+  }
+
   // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),
   //   instanced (only the drill layer is copied: a viewer draws the board per copy, see board3d.js eachModel), sides: { top: { copper, mask: [] }, bottom: … }
   //   (Board3DData.sideLayers), silk: { top, bottom } (layer numbers or null),
@@ -186,7 +218,8 @@
     const bb = [0, 0, u(P.w), u(P.h)];
     const flat = Object.assign({}, M, {
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
-      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) }, angle: v ? v.angle : 90, web: v ? v.web : 0 },
+      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) }, angle: v ? v.angle : 90, web: v ? v.web : 0,
+        solid: P.settings && P.settings.method === 'vcut' ? panelSolid(P, opts) : null },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;
@@ -212,5 +245,5 @@
     return null;
   }
 
-  return { flatten, panelShapes, selection, locate, netName, partName, mapBB };
+  return { flatten, panelShapes, panelSolid, selection, locate, netName, partName, mapBB };
 });

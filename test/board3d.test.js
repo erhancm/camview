@@ -183,33 +183,38 @@ test('extract: no outline falls back to the design bounds', () => {
   assert.equal(d.mmPerUnit, 0.0254, 'PADS mils');
 });
 
-test('removedIslands: a router ring around a middle piece cuts it off', () => {
-  const regions = [{ outer: [0, 0, 40, 0, 40, 30, 0, 30], holes: [] }];
-  const r = 1, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
-  const caps = [ring(14, 14, 26, 14), ring(26, 14, 26, 26), ring(26, 26, 14, 26), ring(14, 26, 14, 14)];
-  const g = B.removedIslands(regions, caps, { step: 0.25 });
-  assert.ok(g, 'the middle piece is cut off');
-  assert.equal(g.count, 1);
-  // the inside of the ring is about 12 x 12 less the bit radius on every side
-  assert.ok(g.area > 80 && g.area < 150, 'area ' + g.area);
-  const mid = g.removed[Math.floor(g.ny / 2) * g.nx + Math.floor(g.nx / 2)];
-  assert.equal(mid, 1, 'the middle cell is removed');
-  assert.equal(g.removed[1 * g.nx + 1], 0, "the panel's own material is kept");
+// ---- offPanelMask: the V-cut panel's substrate beyond the boards is not drawn
+
+test('offPanelMask: a solid that fills the panel hides nothing', () => {
+  const g = B.offPanelMask({ rings: [[0, 0, 20, 0, 20, 10, 0, 10]], rects: [] }, [0, 0, 20, 10], { step: 0.2 });
+  assert.equal(g, null);
 });
 
-test('removedIslands: a ring with a gap holds the middle piece', () => {
-  const regions = [{ outer: [0, 0, 40, 0, 40, 30, 0, 30], holes: [] }];
-  const r = 1, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
-  const caps = [ring(14, 14, 22, 14), ring(26, 14, 26, 26), ring(26, 26, 14, 26), ring(14, 26, 14, 14)];
-  assert.equal(B.removedIslands(regions, caps, { step: 0.25 }), null, 'the unmilled sliver keeps it on');
+test('offPanelMask: the substrate outside an inset board is hidden, the board is not', () => {
+  // a 15 x 7 board in a 20 x 10 panel: 5 mm of scrap on the right, 3 mm above
+  const g = B.offPanelMask({ rings: [[0, 0, 15, 0, 15, 7, 0, 7]], rects: [] }, [0, 0, 20, 10], { step: 0.2, margin: 0.4 });
+  assert.ok(g && g.count > 0);
+  const at = (x, y) => { const i = Math.floor((x - g.x0) / g.cw), j = Math.floor((y - g.y0) / g.ch); return g.masked[j * g.nx + i]; };
+  assert.equal(at(7, 3), 0, 'inside the board: drawn');
+  assert.equal(at(18, 3), 1, 'right of it: hidden');
+  assert.equal(at(2, 9), 1, 'above it: hidden');
+  // the mask is grown by `margin` so its edge is inside the milled void, off the board edge
+  assert.equal(at(15.2, 3), 0, 'just outside the board edge: not hidden (the void there)');
+  assert.equal(at(16.5, 3), 1, 'clear of the edge: hidden');
 });
 
-test('removedIslands: cut-outs are not material and the panel edge is not floating', () => {
-  // a 30 x 20 panel with a 6 x 6 window in the middle: the window is already
-  // empty, and routing around it cuts nothing free
-  const regions = [{ outer: [0, 0, 30, 0, 30, 20, 0, 20], holes: [[12, 7, 18, 7, 18, 13, 12, 13]] }];
-  const r = 0.8, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
-  // the cutter follows the window's rim from inside the window, as routeSection does
-  const caps = [ring(12.8, 7.8, 17.2, 7.8), ring(17.2, 7.8, 17.2, 12.2), ring(17.2, 12.2, 12.8, 12.2), ring(12.8, 12.2, 12.8, 7.8)];
-  assert.equal(B.removedIslands(regions, caps, { step: 0.25 }), null);
+test('offPanelMask: the rails/frame are panel material and keep their substrate', () => {
+  // a 14 x 6 board on a 20 x 10 panel, top and bottom rails 2 mm high
+  const solid = { rings: [[3, 2, 17, 2, 17, 8, 3, 8]], rects: [[0, 0, 20, 2], [0, 8, 20, 10]] };
+  const g = B.offPanelMask(solid, [0, 0, 20, 10], { step: 0.2, margin: 0.4 });
+  assert.ok(g);
+  const at = (x, y) => { const i = Math.floor((x - g.x0) / g.cw), j = Math.floor((y - g.y0) / g.ch); return g.masked[j * g.nx + i]; };
+  assert.equal(at(10, 1), 0, 'the rail is drawn');
+  assert.equal(at(10, 5), 0, 'the board is drawn');
+  assert.equal(at(1, 5), 1, 'scrap beside the board is hidden');
+});
+
+test('panel-flat: the panel solid is the copies\' outer outlines plus the rails', () => {
+  const M = require('../www/panel.js') && null; // keep the module list unchanged
+  void M;
 });

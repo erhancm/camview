@@ -163,3 +163,25 @@ test('carry: a new board takes the general choices, never the layout or hand edi
   assert.deepEqual([c.vedit, c.tedit, c.medit, c.fidAdd], [{}, {}, {}, []]);
   assert.deepEqual(Panel.carry(null), Panel.normalize(null));
 });
+
+test('panel.solid: the PCB material the 3D view keeps — copies\' outer outlines plus rails', () => {
+  const M = board();
+  // copies butted, no rails: one outer ring per copy, the cut-out filled, no rects
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, opts.board);
+  const S = PF.flatten(M, P, opts).panel.solid;
+  assert.ok(S, 'a V-cut panel has a solid');
+  assert.equal(S.rings.length, 2, 'one outer loop per copy; the cut-out loop is not one');
+  assert.deepEqual(S.rects, [], 'no rails');
+  const box = r => { const xs = r.filter((_, i) => i % 2 === 0), ys = r.filter((_, i) => i % 2 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  const r0 = box(S.rings[0].map(v => v * k)), r1 = box(S.rings[1].map(v => v * k));
+  assert.deepEqual(r0.map(v => +v.toFixed(6)), [0, 0, 40, 30], 'copy 1 is the board outline');
+  assert.ok(Math.abs(r1[0] - 40) < 1e-6 && Math.abs(r1[2] - 80) < 1e-6, 'copy 2 is moved to its cell');
+  // rails are panel material and come with the solid
+  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb' }, opts.board);
+  const T = PF.flatten(M, Q, opts).panel.solid;
+  assert.equal(T.rects.length, 2);
+  assert.ok(Math.abs(T.rects[0][3] * k - 5) < 1e-6, 'the bottom rail is 5 mm high');
+  // a milled panel's material is its routed contour, so no solid is needed
+  const R = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 2, frame: 'tb' }, opts.board);
+  assert.equal(PF.flatten(M, R, opts).panel.solid, null);
+});
