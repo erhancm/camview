@@ -3,9 +3,11 @@
  * flatten(model, P, opts) returns a model in the source's own units with the
  * items the 3D view draws: every object of the design once per copy (turned
  * and moved by the copy's transform), the panel's outline, its drill holes
- * (tooling holes, mouse bites), fiducials and rail texts, and the V-scores as
- * grooves. Layers are shared with the source model, so the layer list drives
- * the panel as it drives the board.
+ * (tooling holes, mouse bites), fiducials and rail texts, the V-scores as
+ * grooves, and a V-cut panel's router slots as cutter centre lines with the
+ * bit's radius (the 3D view cuts them out of the panel). Layers are shared
+ * with the source model, so the layer list drives the panel as it drives the
+ * board.
  *
  * Copies of nets and parts are named as the exports name them (Board_3-GND,
  * Board_3-R12). Each copied object keeps `src` (the source object) and `copy`
@@ -99,7 +101,9 @@
       const len = v.axis === 'x' ? P.h : P.w;
       return { axis: v.axis, at: v.at, from: Math.max(0, v.from), to: Math.min(len, v.to) };
     }).filter(g => g.to > g.from);
-    return { loops, holes, fids, texts, grooves };
+    // V-cut router slots: the cutter's centre lines and its radius; the 3D view cuts them out
+    const routes = P.routes ? { r: P.routes.params.bit / 2, paths: P.routes.slots.filter(q => !q.off && q.pts.length >= 4).map(q => q.pts) } : { r: 0, paths: [] };
+    return { loops, holes, fids, texts, grooves, routes };
   }
 
   // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),
@@ -178,7 +182,7 @@
     const bb = [0, 0, u(P.w), u(P.h)];
     const flat = Object.assign({}, M, {
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
-      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), angle: v ? v.angle : 90, web: v ? v.web : 0 },
+      panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)) }, angle: v ? v.angle : 90, web: v ? v.web : 0 },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;

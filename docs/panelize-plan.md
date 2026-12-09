@@ -1,6 +1,7 @@
 # CAMView panelization: plan
 
-Status: revision 4 (2026-12-08). **P0–P6 built** (P0+P1 PR #26, P2 PR #27, P3 PR #28, P4 PR #29, P5 PR #30 live; P6 on branch `panelize-milling`); see §10.
+Status: revision 5 (2026-12-09). **P0–P8 and the post-review fixes are built**
+(PRs #26–#40 on `main`); see §10.
 Goal: turn the open board into a manufacturing panel (an array) in CAMView, with
 V-score lines or milled tabs with mouse bites, rails, panel fiducials taken from
 the board's own fiducials, tooling holes, and an advanced settings window. Then
@@ -1080,4 +1081,41 @@ needs a router wherever a board edge leaves the score lines.
   - ODB++: a new ROUT layer `MILL` with lines of the bit's diameter.
   - The drawing and the README list the slots.
   - The outline layer still shows the finished board edges.
-- **Not yet:** the 3D panel view doesn't cut the slots.
+
+### P8 extra: router slots cut into the 3D panel view (2026-12-09): done
+
+The panel can be inspected in 3D with the cutter's slots actually open, so the
+scrap, the board edges and the routed openings match what the fab will make.
+
+- **`www/panel-flat.js`**: `panel.routes = { r, paths }` — the bit's radius and
+  the cutter centre lines in the 3D view's units, from `P.routes` (only slots
+  that are not `off`). A milled panel, or a source with no routes, gives
+  `{ r: 0, paths: [] }`. Nothing else in `flatten` changes.
+- **`www/board3d.js`**:
+  - Each path becomes one capsule per segment (`routeCaps`, mm about the panel
+    centre), added to the hole grid and hole textures the face shader already
+    uses. The signed-distance shader therefore opens the panel faces exactly
+    over the bit's width.
+  - The edge and groove-wall shader discards fragments 4 µm inside a capsule,
+    so the panel's edge pieces give way where a slot runs through them (a
+    cut-out's rim, for instance) rather than covering the opening.
+  - `routeWallLines` builds the walls the slots leave: the part of each
+    capsule's outline that faces panel material (inside the panel, outside a
+    cut-out, outside the other capsules), as open pieces or the whole ring.
+    They use the edge material, so they show the stackup bands.
+  - A separate slots-only texture set keeps the slots cut when the **Drill
+    holes** layer is off; with it on, one merged set carries the drills and the
+    slots. `U.pcbHoleCount` switched between the two (measured: 867 = 680 holes
+    + 187 capsules for a 2 × 2 arduino-uno panel, 187 with the drill layer off).
+  - Exploded layers stay whole, as for the V-scores: no slot walls there.
+- **Tests**: `panel-flat.test.js` checks the centre lines and radius against
+  `P.routes`, an `off` slot, the instanced path and the milled empty set (159
+  Node tests pass).
+- **Browser** (`rout3d.mjs arduino-uno [rot]`, headless Chromium, WebGL):
+  arduino-uno 2 × 2 V-cut at 0° and 90° passes: 187 capsules/301 wall pieces;
+  top-down pixels across the widest slot are background at the centre
+  (offset 0 and 0.8 mm) and green at the bit's radius + 0.5 mm on both the
+  board and scrap side; with the drill layer off the slots stay open and the
+  drills close; switching to milling drops the capsules and the grooves.
+  `pan3d.mjs` (arduino-uno, kicad-video) and `rot3d.mjs` (90°/270° copies,
+  ODB++ route B) still pass.
