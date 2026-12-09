@@ -4965,10 +4965,32 @@ function drawPanelMarks(k, minW) {
     disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
     ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
   }
-  // the board's exact round cut-outs, drilled instead of routed
+  // the source board's drill hits: a fine ring, so they read as holes on the 2D view
+  const srcM = variants.primary.model;
+  if (srcM && srcM.layers && (!srcM.layers.DRILL || srcM.layers.DRILL.vis !== false) && bd.drills.length) {
+    ctx.beginPath();
+    for (const b of panelP.boards) for (const d of bd.drills) {
+      const [x, y] = Panel.apply(b.m, d.x, d.y), r = Math.max(d.d / 2, 1.8 * minW * k) / k;
+      ctx.moveTo(x / k + r, y / k);
+      ctx.arc(x / k, y / k, r, 0, 2 * Math.PI);
+    }
+    ctx.strokeStyle = 'rgba(145, 216, 232, 0.55)';
+    ctx.lineWidth = 1.1 * minW;
+    ctx.stroke();
+  }
+  // the panel's own drill holes: dark bore, a bright ring and a cross, at least
+  // a few pixels on screen so a 2 mm hole is visible at fit zoom
   for (const h of panelP.holes || []) {
-    disc(h.x, h.y, h.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
-    ctx.strokeStyle = h.plated ? '#e8b04a' : '#7f8a96'; ctx.lineWidth = 1.2 * minW; ctx.stroke();
+    const r = h.d / 2;
+    disc(h.x, h.y, r); ctx.fillStyle = '#05070a'; ctx.fill();
+    ctx.strokeStyle = h.plated ? '#ffd166' : '#59e0ff';
+    ctx.lineWidth = 1.6 * minW;
+    disc(h.x, h.y, Math.max(r, 3 * minW * k)); ctx.stroke();
+    const c = Math.max(2.5 * minW * k, r * 0.5);
+    ctx.beginPath();
+    ctx.moveTo((h.x - c) / k, h.y / k); ctx.lineTo((h.x + c) / k, h.y / k);
+    ctx.moveTo(h.x / k, (h.y - c) / k); ctx.lineTo(h.x / k, (h.y + c) / k);
+    ctx.stroke();
   }
   // rail texts: the strokes the silkscreen gets (bottom ones mirrored, as on the bottom layer)
   const src = panelSourceName();
@@ -5518,7 +5540,7 @@ function renderPanelDialog() {
         h += `<tr><td>Ø${fmtMM(t.d)} mm</td><td>${n} in all copies</td><td><label><input type="checkbox" data-ctool="${t.d}"${t.plated ? ' checked' : ''}> plated</label></td></tr>`;
       }
       h += '</tbody></table>';
-      h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
+      h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel; a hole on a section that must still be routed is routed with it). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
     } else h += '<p class="note">No exact circular cut-outs found in the board outline. Rounded slots, ovals and other shapes are routed as before; a circle that the drill file already makes is not routed twice.</p>';
   } else if (panelTabShown === 'text') {
     h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
