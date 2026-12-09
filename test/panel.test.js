@@ -207,7 +207,7 @@ test('rectangularity: edges off the scores are routed; what the bit cannot reach
   assert.strictEqual(square.routes.slots.length, 0, 'square board: no slots');
   // 1 mm chamfers on all corners: the outer ones are routed from outside the panel, the two V-notches where the copies meet are too tight
   const ch = run([11, 20, 59, 20, 60, 21, 60, 49, 59, 50, 11, 50, 10, 49, 10, 21]);
-  assert.ok(ch.findings.some(f => f.level === 'info' && /too tight/.test(f.text)));
+  assert.ok(ch.findings.some(f => f.level === 'warn' && /too tight/.test(f.text)));
   assert.ok(ch.routes.slots.length >= 4);
   // a 10 x 5 mm notch in the right edge, on the score between the copies: routed along its three sides, the bit's radius inside
   const notch = run([10, 20, 60, 20, 60, 30, 55, 30, 55, 40, 60, 40, 60, 50, 10, 50]);
@@ -220,10 +220,10 @@ test('rectangularity: edges off the scores are routed; what the bit cannot reach
   assert.ok(!notch.findings.some(f => f.level !== 'info' && /edge|slot/.test(f.text)));
   // a notch narrower than the bit: reported, not routed
   const slit = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50]);
-  assert.ok(slit.findings.some(f => f.level === 'warn' && /cannot reach/.test(f.text)));
+  assert.ok(slit.findings.some(f => f.level === 'warn' && /cannot be reached/.test(f.text)));
   // a 1 mm bit fits it
   const fine = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50], { rout: { bit: 1 } });
-  assert.ok(!fine.findings.some(f => /cannot reach/.test(f.text)), 'a 1 mm bit fits a 1.5 mm slit');
+  assert.ok(!fine.findings.some(f => /cannot be reached/.test(f.text)), 'a 1 mm bit fits a 1.5 mm slit');
   assert.ok(fine.findings.some(f => f.level === 'warn' && /bit 1 mm is below/.test(f.text)), 'JLCPCB routes 1.2 mm and up');
 });
 
@@ -409,6 +409,39 @@ test('tooling holes go to typed panel coordinates', () => {
   assert.ok(Q.findings.some(f => f.level === 'error' && /Tooling hole at \(25, 20\) cuts into copy/.test(f.text)));
 });
 
+test('router slots: hand-edited ends and hand slots clear the unmilled warnings', () => {
+  // a 5 mm wide, 5 mm deep notch in the bottom edge; a 2 mm bit goes round it at r = 1
+  const ring = [10, 20, 20, 20, 20, 25, 25, 25, 25, 20, 60, 20, 60, 50, 10, 50]; ring.closed = true;
+  const B = { copper: [], outline: [ring] };
+  const S = { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none', rout: { bit: 2 } };
+  const P = Panel.layout(BB, S, B), q = P.routes.slots[0];
+  assert.deepStrictEqual(q.pts.map(v => +v.toFixed(6)), [11, 0, 11, 4, 14, 4, 14, 0]);
+  assert.strictEqual(P.routes.gaps.length, 0, 'the automatic slot reaches the whole notch');
+  // drag the first end up 3 mm: the slot is trimmed and the edge it no longer reaches is a warning
+  const trim = Panel.editRoute(S, q.id, { a: [11, 3], b: [14, 0] });
+  assert.deepStrictEqual(trim.routEnds[q.id], [11, 3, 14, 0]);
+  const Q = Panel.layout(BB, trim, B);
+  assert.deepStrictEqual(Q.routes.slots[0].pts.slice(0, 2), [11, 3]);
+  assert.ok(Q.routes.gaps.length > 0);
+  assert.ok(Q.findings.some(f => f.level === 'warn' && /stays joined to the panel/.test(f.text)));
+  assert.ok(Q.findings.some(f => f.level === 'warn' && /Ø2 mm router bit/.test(f.text)));
+  assert.deepStrictEqual(Panel.editRoute(trim, q.id, 'resetEnds').routEnds, {});
+  // bad input is dropped, good input is rounded to the micrometre
+  assert.deepStrictEqual(Panel.editRoute(S, q.id, { a: [NaN, 1], b: [2, 3] }).routEnds, {});
+  assert.deepStrictEqual(Panel.editRoute(S, q.id, { a: [11.00049, 0], b: [14, 0] }).routEnds[q.id], [11, 0, 14, 0]);
+  // remove the automatic slot, then cover the same path with three hand slots: no gap, no warning
+  const manual = Panel.normalize(Object.assign({}, S, {
+    redit: { [q.id]: 'off' },
+    routAdd: [{ x0: 11, y0: 0, x1: 11, y1: 4 }, { x0: 11, y0: 4, x1: 14, y1: 4 }, { x0: 14, y0: 4, x1: 14, y1: 0 }],
+  }));
+  const M = Panel.layout(BB, manual, B);
+  assert.strictEqual(M.routes.gaps.length, 0, 'the hand slots reach the whole notch');
+  assert.ok(!M.findings.some(f => f.level === 'warn' && /removed|stays joined/.test(f.text)));
+  // dragging an end across the board is an error
+  const cut = Panel.editRoute(S, q.id, { a: [16, 0], b: [14, 0] });
+  assert.ok(Panel.layout(BB, cut, B).findings.some(f => f.level === 'error' && /cuts into copy 1/.test(f.text)));
+});
+
 test('router slots: cut-outs in the board', () => {
   const circle = (cx, cy, r, n = 72) => { const p = []; for (let i = 0; i < n; i++) p.push(cx + r * Math.cos(-2 * Math.PI * i / n), cy + r * Math.sin(-2 * Math.PI * i / n)); p.closed = true; return p; };
   const outer = [10, 20, 60, 20, 60, 50, 10, 50]; outer.closed = true;
@@ -426,7 +459,7 @@ test('router slots: cut-outs in the board', () => {
   assert.strictEqual(H.routes.slots.length, 1);
   const hp = H.routes.slots[0].pts;
   for (let i = 0; i < hp.length; i += 2) assert.ok(Math.abs(Math.hypot(hp[i] - 15, hp[i + 1] - 15) - 0.6) < 0.01, 'on the offset circle');
-  assert.ok(!H.findings.some(f => /cannot reach/.test(f.text)));
+  assert.ok(!H.findings.some(f => /cannot be reached/.test(f.text)));
   // the same hole in the drill file: not routed
   const D = run([outer, circle(25, 35, 1.6)], {}, [{ x: 25, y: 35, d: 3.2 }]);
   assert.strictEqual(D.routes.slots.length, 0);
@@ -434,5 +467,5 @@ test('router slots: cut-outs in the board', () => {
   // a 1.5 mm hole with no drill: too small for the bit, an info
   const S = run([outer, circle(25, 35, 0.75)]);
   assert.strictEqual(S.routes.slots.length, 0);
-  assert.ok(S.findings.some(f => f.level === 'info' && /narrower than the 2 mm router bit/.test(f.text)));
+  assert.ok(S.findings.some(f => f.level === 'warn' && /narrower than the Ø2 mm router bit/.test(f.text)));
 });

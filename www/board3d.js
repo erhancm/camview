@@ -1453,7 +1453,7 @@ function disposeBoard() {
   dropDetail();
   clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
   if (!board) return;
-  const t = [board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...Object.values((board.routeTex && board.routeTex.tex) || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)];
+  const t = new Set([board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...Object.values((board.routeTex && board.routeTex.tex) || {}), ...Object.values((board.drillTex && board.drillTex.tex) || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)]);
   for (const x of t) if (x) x.dispose();
 }
 
@@ -1526,8 +1526,11 @@ async function build(reason) {
   const cutAll = holes.concat(routeCaps);
   const grid = D3.holeGrid(cutAll, gbb, { maxPerCell: GRID_MAX });
   const holeTex = holeTextures(cutAll, grid);
-  let routeTex = null;
-  if (routeCaps.length) { const g2 = D3.holeGrid(routeCaps, gbb, { maxPerCell: GRID_MAX }); routeTex = { tex: holeTextures(routeCaps, g2), grid: g2 }; }
+  let routeTex = null, drillTex = null;
+  if (routeCaps.length) {
+    const g2 = D3.holeGrid(routeCaps, gbb, { maxPerCell: GRID_MAX }); routeTex = { tex: holeTextures(routeCaps, g2), grid: g2 };
+    const g0 = D3.holeGrid(holes, gbb, { maxPerCell: GRID_MAX }); drillTex = { tex: holeTextures(holes, g0), grid: g0 };
+  }
   useHoleTex(holeTex, grid, cutAll.length);
   // a panel's V-scores (model units, panel frame) -> board mm about the centre
   const pnl = snap.panel || null;
@@ -1539,7 +1542,7 @@ async function build(reason) {
   U.pcbGrooveN.value = grooves.length;
 
   const copper = designCopper(model);
-  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, routeCaps, routeTex, holeMode: 'all', routeWalls: routeWallLines(routeCaps, regions),
+  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, routeWalls: routeWallLines(routeCaps, regions),
     stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
@@ -1589,8 +1592,12 @@ function buildMeshes() {
       boardGroup.add(f.walls);
     }
   }
-  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]).concat(board.routeWalls || []), -0.5, 0.5), edgeMaterial);
+  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), -0.5, 0.5), edgeMaterial);
   edges.castShadow = true; boardGroup.add(edges);
+  // the router slots' walls in their own mesh: the Milling layer hides them
+  let routeEdge = null;
+  if ((board.routeWalls || []).length) { routeEdge = new THREE.Mesh(wallGeometry(board.routeWalls, -0.5, 0.5), edgeMaterial); routeEdge.castShadow = true; boardGroup.add(routeEdge); }
+  board.routeEdgeMesh = routeEdge;
   // the bare laminate's faces: clicks and the camera's distance are measured on them
   board.faceMeshes = [faces.top.planes[0], faces.bottom.planes[0]]; board.edgeMesh = edges;
   const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
@@ -1657,6 +1664,8 @@ function placeGrooves(e) {
   geo.computeVertexNormals();
   const m = new THREE.Mesh(geo, edgeMaterial);
   m.name = 'grooves'; m.position.z = mid; m.scale.z = T; m.castShadow = true;
+  m.visible = !board.panelLayers || board.panelLayers.vcut !== false;
+  U.pcbGrooveN.value = m.visible ? G.length : 0;
   boardGroup.add(m);
 }
 // Fit the board to the stackup: the levels' heights, each side's copper
@@ -2632,14 +2641,21 @@ function applyLayers(force) {
     const on = sideOn(side), u = faces[side].u;
     u.pcbCuOn.value = on.cu ? 1 : 0; u.pcbMaskOn.value = on.mask ? 1 : 0; u.pcbSilkSide.value = on.silk ? 1 : 0;
   }
-  const drill = layerVis('DRILL');
+  const drill = layerVis('DRILL'), PL = board.panelLayers || { vcut: true, mill: true };
+  // the V-score grooves and the router slots are layers of the panel
+  U.pcbGrooveN.value = PL.vcut ? board.grooves.length : 0;
+  const gm = boardGroup.getObjectByName('grooves');
+  if (gm) gm.visible = PL.vcut;
+  if (board.routeEdgeMesh) board.routeEdgeMesh.visible = PL.mill;
   if (board.routeTex) {
-    // the router slots stay cut with the drill layer off
-    const want = drill ? 'all' : 'routes';
+    // the router slots stay cut with the drill layer off; the Milling layer hides them
+    const want = drill ? (PL.mill ? 'all' : 'drill') : (PL.mill ? 'routes' : 'none');
     if (board.holeMode !== want) {
       board.holeMode = want;
-      if (drill) useHoleTex(board.holeTex, board.grid, board.holes.length + board.routeCaps.length);
-      else useHoleTex(board.routeTex.tex, board.routeTex.grid, board.routeCaps.length);
+      if (want === 'all') useHoleTex(board.holeTex, board.grid, board.holes.length + board.routeCaps.length);
+      else if (want === 'drill') useHoleTex(board.drillTex.tex, board.drillTex.grid, board.holes.length);
+      else if (want === 'routes') useHoleTex(board.routeTex.tex, board.routeTex.grid, board.routeCaps.length);
+      else U.pcbHoleCount.value = 0;
     }
   } else U.pcbHoleCount.value = drill ? board.holes.length : 0;
   barrelGroup.visible = drill;
@@ -2961,6 +2977,12 @@ export function designChanged() {
 export function panelChanged() {
   if (active) rebuild('refresh'); else stale = true;
 }
+// the panel's V-score or Milling layer was shown / hidden in the layer list
+export function panelLayersChanged(show) {
+  if (!board) return;
+  board.panelLayers = Object.assign({ vcut: true, mill: true }, board.panelLayers, show || {});
+  applyLayers(true);
+}
 
 // for tests: the scene state, without exposing internals to app.js
 window.CAMView3DView = {
@@ -2970,7 +2992,8 @@ window.CAMView3DView = {
   flip: () => flipNow, controls, tweening: () => !!tween,
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   // a V-cut panel's router slots in the board's shape: capsules, wall pieces, which set of cut textures is live
-  routes: () => board && { caps: (board.routeCaps || []).length, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value },
+  routes: () => board && { caps: (board.routeCaps || []).length, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value, layers: board.panelLayers, grooves: U.pcbGrooveN.value,
+    wallVis: board.routeEdgeMesh ? board.routeEdgeMesh.visible : null, grooveVis: (() => { const g = boardGroup.getObjectByName('grooves'); return g ? g.visible : null; })() },
   // bytes held by the scene's geometry, by mesh name (diagnostics for memory checks)
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
