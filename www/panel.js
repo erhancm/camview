@@ -525,7 +525,7 @@
       hseen.add(key); P.holes.push(h);
     }
     P.edgeHolesDrilled = Math.max(0, P.holes.length - P.circles.length * boards.length);
-    P.edgeHolesRouted = new Set();
+    P.edgeHolesSkipped = new Set();
     // one drill tool per diameter, whatever the hole is
     const tools = new Map();
     for (const h of P.holes) if (!tools.has(circleKey(h.d))) tools.set(circleKey(h.d), { d: +circleKey(h.d), plated: platedTool(h.d) });
@@ -538,14 +538,14 @@
     // an edge half-hole that sits on a section the router still has to cut is
     // routed with it: drop it from the drill hits, keep its arc, and let the
     // router do the notch. Only holes with no connected route are drilled.
-    if (P.routes && P.routes.edgeRouted && P.routes.edgeRouted.size) {
-      const routed = P.routes.edgeRouted, routedEdge = new Set();
-      for (const h of P.edgeHits) if (routed.has(hitKey(h))) routedEdge.add(h.edge);
-      P.edgeHolesRouted = routedEdge;
-      P.edgeHits = P.edgeHits.filter(h => !routed.has(hitKey(h)));
-      P.holes = P.holes.filter(h => !(h.edge !== undefined && routed.has(hitKey(h))));
-      P.edgeHolesGlobal = P.edgeHolesGlobal.filter(e => !routedEdge.has(P.edgeHoles.indexOf(e)));
-      P.edgeHitsGlobal = P.edgeHitsGlobal.filter(h => !routedEdge.has(h.edge));
+    if (P.routes && P.routes.edgeSkipped && P.routes.edgeSkipped.size) {
+      const skippedHits = P.routes.edgeSkipped, skippedEdge = new Set();
+      for (const h of P.edgeHits) if (skippedHits.has(hitKey(h))) skippedEdge.add(h.edge);
+      P.edgeHolesSkipped = skippedEdge;
+      P.edgeHits = P.edgeHits.filter(h => !skippedHits.has(hitKey(h)));
+      P.holes = P.holes.filter(h => !(h.edge !== undefined && skippedHits.has(hitKey(h))));
+      P.edgeHolesGlobal = P.edgeHolesGlobal.filter(e => !skippedEdge.has(P.edgeHoles.indexOf(e)));
+      P.edgeHitsGlobal = P.edgeHitsGlobal.filter(h => !skippedEdge.has(h.edge));
       P.edgeHolesDrilled = Math.max(0, P.holes.length - P.circles.length * P.boards.length);
       const tools = new Map();
       for (const h of P.holes) if (!tools.has(circleKey(h.d))) tools.set(circleKey(h.d), { d: +circleKey(h.d), plated: !!h.plated });
@@ -949,10 +949,11 @@
         sections.push({ id: 'r' + ci + '_' + si, copy: ci, index: si++, pts: run.pts, closed: run.closed, right: run.right, samples, bb });
       }
     });
-    // A section that still has to be routed keeps its connected automatic
-    // holes routed too (the router is there anyway); a hole whose whole edge
-    // section is inside the hole is drilled, and its section is dropped.
-    const edgeRouted = new Set();
+    // A section that still has to be routed makes its connected automatic
+    // holes pointless as drills: skip them (the router is there anyway). A
+    // hole whose whole edge section is inside it is drilled, and that section
+    // is dropped; a hole on a section that remains routed gets no drill at all.
+    const edgeSkipped = new Set();
     if (P.edgeHits && P.edgeHits.length) {
       const all = sections.slice(), fullOf = new Map();
       for (const sec of all) {
@@ -962,13 +963,13 @@
         for (const h of P.edgeHits) {
           if (h.copy !== sec.copy) continue;
           const r = h.d / 2 + 0.3;
-          if (sec.samples.some(([x, y]) => Math.hypot(x - h.x, y - h.y) <= r)) edgeRouted.add(hitKey(h));
+          if (sec.samples.some(([x, y]) => Math.hypot(x - h.x, y - h.y) <= r)) edgeSkipped.add(hitKey(h));
         }
       }
       const kept = [];
       for (const sec of all) {
         const full = fullOf.get(sec);
-        if (full && !edgeRouted.has(hitKey(full))) {
+        if (full && !edgeSkipped.has(hitKey(full))) {
           if (skipped.edgeHoles === undefined) skipped.edgeHoles = 0;
           skipped.edgeHoles++;
           continue;
@@ -978,7 +979,7 @@
       sections.length = 0;
       for (const sec of kept) sections.push(sec);
     }
-    return { sections, skipped, edgeRouted };
+    return { sections, skipped, edgeSkipped };
   }
   // Route one section with a cutter of radius rad: the cutter-centre paths
   // where the bit fits, as point lists (closed for a cut-out loop).
@@ -1052,7 +1053,7 @@
   function autoRoutes(P, G, live, defaultRad, drills, sectBits) {
     const given = Object.values(sectBits || {}).map(Number).filter(n => Number.isFinite(n) && n > 0.1);
     const minRad = Math.min(defaultRad, ...given.map(b => b / 2));
-    const { sections: base, skipped, edgeRouted } = sectionRuns(P, G, live, drills, minRad);
+    const { sections: base, skipped, edgeSkipped } = sectionRuns(P, G, live, drills, minRad);
     const slots = [], edge = [], sections = [], counters = new Map();
     for (const sec of base) {
       const bit = Number((sectBits || {})[sec.id]) || defaultRad * 2;
@@ -1063,7 +1064,7 @@
       edge.push({ copy: sec.copy, run: sec.id, bit, samples: sec.samples });
       sections.push({ id: sec.id, copy: sec.copy, index: sec.index, bb: sec.bb, len: polyLen(sec.pts), bit, slots: paths.length, closed: sec.closed });
     }
-    return { sections, slots, edge, skipped, minBit: minRad * 2, edgeRouted };
+    return { sections, slots, edge, skipped, minBit: minRad * 2, edgeSkipped };
   }
   // Choose a bit for every section: the largest tool that routes it with at
   // most 1 mm left (a sliver the score covers), else the tool with the least
@@ -1160,7 +1161,7 @@
       const gs = gaps.filter(g => g.section === sec.id);
       return Object.assign({}, sec, { gaps: gs.length, gapLen: +gs.reduce((a, g) => a + g.len, 0).toFixed(3) });
     });
-    const R = { params: RP, slots, sections, gaps, skipped: A.skipped, edgeRouted: A.edgeRouted || new Set(), minBit: A.minBit || RP.bit, usedBits: usedBits.length ? usedBits : [RP.bit], findings: [] };
+    const R = { params: RP, slots, sections, gaps, skipped: A.skipped, edgeSkipped: A.edgeSkipped || new Set(), minBit: A.minBit || RP.bit, usedBits: usedBits.length ? usedBits : [RP.bit], findings: [] };
     R.findings = routDrc(P, R, G);
     return R;
   }
@@ -1546,8 +1547,8 @@
       const what = [nc ? `${nc} exact circular cut-out${nc === 1 ? '' : 's'}` : '', ne ? `${ne} semicircular edge half-hole${ne === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
       if (holes) out.push({ level: 'info', text: `${what} in the board outline: ${holes} hole${holes === 1 ? '' : 's'} drilled on the panel${ts ? '; new drill tool' + ((P.circleTools || []).length === 1 ? ' ' : 's ') + ts : ''}.` });
       else {
-        const re = P.edgeHolesRouted ? P.edgeHolesRouted.size : 0;
-        out.push({ level: 'info', text: `${what} in the board outline ${nc + ne === 1 ? 'is' : 'are'} found but not drilled: ${re ? `${re} routed with the edge section ${re === 1 ? 'it belongs' : 'they belong'} to` : 'the other half is not free or the rail is too narrow'}; the router still cuts ${nc + ne === 1 ? 'it' : 'them'}.` });
+        const re = P.edgeHolesSkipped ? P.edgeHolesSkipped.size : 0;
+        out.push({ level: 'info', text: `${what} in the board outline ${nc + ne === 1 ? 'is' : 'are'} found but not drilled: ${re ? `${re} skipped because the edge section ${re === 1 ? 'it sits' : 'they sit'} on is routed anyway` : 'the other half is not free or the rail is too narrow'}; the router still cuts ${nc + ne === 1 ? 'it' : 'them'}.` });
       }
     } else if (foundE) {
       out.push({ level: 'info', text: `${foundE} semicircular edge half-hole${foundE === 1 ? '' : 's'} in the board outline ${foundE === 1 ? 'is' : 'are'} not drilled (drilling round cut-outs is off); routed as before.` });

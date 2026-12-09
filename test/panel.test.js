@@ -587,7 +587,7 @@ test('the two copies either side of a seam share one edge half-hole', () => {
   assert.deepStrictEqual(P.holes.map(h => +h.x.toFixed(3)).sort((a, b) => a - b), [5, 45, 85]);
 });
 
-test('a half-hole on a section that still has to be routed is routed with it', () => {
+test('a half-hole on a section that still has to be routed is skipped as a drill', () => {
   // left edge: straight, a 4 mm half-hole at y=12, then a step in to x=2:
   // the router must cut the notch + step as one section, so the hole is routed
   const pts = [0, 0, 0, 10];
@@ -596,10 +596,10 @@ test('a half-hole on a section that still has to be routed is routed with it', (
   const outer = pts.slice(); outer.closed = true;
   const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline: [outer], drills: [] });
   assert.equal(P.edgeHolesFound.length, 1);
-  assert.equal(P.edgeHolesRouted.size, 1);
+  assert.equal(P.edgeHolesSkipped.size, 1);
   assert.equal(P.edgeHits.length, 0, 'not a drill hole');
   assert.equal(P.holes.length, 0);
   assert.equal(P.circleTools.length, 0);
   assert.equal(P.routes.slots.length, 1, 'the router cuts the connected section');
-  assert.ok(P.findings.some(f => /routed with the edge section it belongs to/.test(f.text)));
+  assert.ok(P.findings.some(f => /skipped because the edge section it sits on is routed anyway/.test(f.text)));
 });
