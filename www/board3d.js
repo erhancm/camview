@@ -586,6 +586,8 @@ const U = {
   pcbGrooves: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) }, pcbGrooveN: { value: 0 }, pcbGrooveHalf: { value: 0 },
   pcbDim: { value: 1 }, pcbDecalGlow: { value: 0.45 },
   pcbBoardRot: { value: new THREE.Matrix3() }, // the board's turn (Bottom view): board to scene directions
+  // a panel's material that the router cuts free (it falls out): 1 = hide it
+  pcbGone: { value: null }, pcbGoneOn: { value: 0 }, pcbGoneMin: { value: new THREE.Vector2() }, pcbGoneSize: { value: new THREE.Vector2(1, 1) },
 };
 const GRID_MAX = 48;
 const MAX_GROOVES = 64;
@@ -599,7 +601,17 @@ uniform vec2 pcbGridO, pcbGridCell, pcbGridN;
 uniform float pcbHoleCount;
 uniform vec4 pcbGrooves[${MAX_GROOVES}];
 uniform float pcbGrooveN, pcbGrooveHalf;
+uniform highp sampler2D pcbGone;
+uniform vec2 pcbGoneMin, pcbGoneSize;
+uniform float pcbGoneOn;
 float pcbRough, pcbMetal, pcbCoat;
+// a piece the router cuts clean off the panel is not there any more
+bool pcbGoneAt(vec2 p) {
+  if (pcbGoneOn < 0.5) return false;
+  vec2 uv = (p - pcbGoneMin) / pcbGoneSize;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return false;
+  return texture2D(pcbGone, uv).r > 0.5;
+}
 vec4 pcbTexel4(highp sampler2D t, int i) { return texelFetch(t, ivec2(i % ${TEXW}, i / ${TEXW}), 0); }
 // signed distance (mm) from p to the nearest drill hole, negative inside
 // signed distance (mm) from p to the nearest V-score groove's opening on the faces
@@ -635,6 +647,7 @@ float pcbHoleDist(vec2 p) {
 }
 // coverage of this pixel by board material (holes cut, edges anti-aliased)
 float pcbHoleAlpha() {
+  if (pcbGoneAt(vPcbXY)) return 0.0;
   float hd = pcbHoleDist(vPcbXY);
   float px = max(length(fwidth(vPcbXY)) * 0.7, 1e-6);
   return clamp(hd / px + 0.5, 0.0, 1.0);
@@ -891,7 +904,8 @@ const grooveU = { pcbEdgeSpan: { value: new THREE.Vector2(-0.8, 0.8) }, pcbWeb: 
 const edgeMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0, side: THREE.DoubleSide });
 edgeMaterial.onBeforeCompile = sh => {
   Object.assign(sh.uniforms, grooveU, { pcbStack: { value: stackTex }, pcbGrooves: U.pcbGrooves, pcbGrooveN: U.pcbGrooveN,
-    pcbHoles: U.pcbHoles, pcbCells: U.pcbCells, pcbIndex: U.pcbIndex, pcbGridO: U.pcbGridO, pcbGridCell: U.pcbGridCell, pcbGridN: U.pcbGridN, pcbHoleCount: U.pcbHoleCount });
+    pcbHoles: U.pcbHoles, pcbCells: U.pcbCells, pcbIndex: U.pcbIndex, pcbGridO: U.pcbGridO, pcbGridCell: U.pcbGridCell, pcbGridN: U.pcbGridN, pcbHoleCount: U.pcbHoleCount,
+    pcbGone: U.pcbGone, pcbGoneOn: U.pcbGoneOn, pcbGoneMin: U.pcbGoneMin, pcbGoneSize: U.pcbGoneSize });
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nvarying float vPcbZ;\nvarying vec2 vPcbXY;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPcbZ = position.z + 0.5;\nvPcbXY = position.xy;');
@@ -906,7 +920,16 @@ uniform vec2 pcbEdgeSpan;
 uniform highp sampler2D pcbHoles, pcbCells, pcbIndex;
 uniform vec2 pcbGridO, pcbGridCell, pcbGridN;
 uniform float pcbHoleCount;
+uniform highp sampler2D pcbGone;
+uniform vec2 pcbGoneMin, pcbGoneSize;
+uniform float pcbGoneOn;
 vec4 pcbBand;
+bool pcbGoneAt(vec2 p) {
+  if (pcbGoneOn < 0.5) return false;
+  vec2 uv = (p - pcbGoneMin) / pcbGoneSize;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return false;
+  return texture2D(pcbGone, uv).r > 0.5;
+}
 vec4 pcbEdgeT4(highp sampler2D t, int i) { return texelFetch(t, ivec2(i % ${TEXW}, i / ${TEXW}), 0); }
 // signed distance (mm) to the nearest hole or router slot, negative inside
 float pcbCutDist(vec2 p) {
@@ -939,6 +962,8 @@ float pcbCutDist(vec2 p) {
   }
   // the edge and the grooves' walls give way where a router slot (or a hole) cuts through them
   if (pcbHoleCount > 0.5 && pcbCutDist(vPcbXY) < -0.004) discard;
+  // and they are not drawn for a piece the router cuts clean off
+  if (pcbGoneAt(vPcbXY)) discard;
 }`)
     .replace('#include <map_fragment>', 'pcbBand = texture2D(pcbStack, vec2(0.5, clamp(vPcbZ, 0.0, 1.0)));\ndiffuseColor.rgb *= pcbBand.rgb;')
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.35, pcbBand.a);')
@@ -986,6 +1011,7 @@ const barrelRects = { value: Array.from({ length: DETAIL_LEVELS }, () => new THR
 for (const [m, key] of [[platedMaterial, 'pcb-plated'], [barrelMaterial, 'pcb-bare']]) {
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, barrelU, {
+      pcbGone: U.pcbGone, pcbGoneOn: U.pcbGoneOn, pcbGoneMin: U.pcbGoneMin, pcbGoneSize: U.pcbGoneSize,
       pcbMaskT: faces.top.maskUniform, pcbMaskB: faces.bottom.maskUniform,
       ...Object.fromEntries(patchU.map((p, i) => ['pcbMaskP' + i, p.mask])), pcbPRect: barrelRects,
       pcbUvMin: U.pcbUvMin, pcbUvSize: U.pcbUvSize, pcbHasMask: U.pcbHasMask,
@@ -994,6 +1020,7 @@ for (const [m, key] of [[platedMaterial, 'pcb-plated'], [barrelMaterial, 'pcb-ba
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
+varying vec2 vPcbXY;
 uniform sampler2D pcbMaskT, pcbMaskB, ${patchU.map((p, i) => 'pcbMaskP' + i).join(', ')};
 uniform vec2 pcbUvMin, pcbUvSize;
 uniform vec4 pcbPRect[${DETAIL_LEVELS}]; // each close-up level: uv min, 1 / size (size 0: none)
@@ -1015,7 +1042,24 @@ ${patchU.map((p, i) => `  uvP = (xy - pcbPRect[${i}].xy) * pcbPRect[${i}].zw;
   if (!found && pcbPRect[${i}].z > 0.0 && all(greaterThan(uvP, vec2(0.0))) && all(lessThan(uvP, vec2(1.0)))) { m = textureLod(pcbMaskP${i}, uvP, 0.0); found = true; }`).join('\n')}
   float h = s > 0.0 ? pcbRimH(m, pcbCuOnT, pcbMaskOnT, pcbHCuT) : pcbRimH(m, pcbCuOnB, pcbMaskOnB, pcbHCuB);
   transformed.z += s * h / pcbBarrelScale;
-}`);
+}
+vPcbXY = position.xy;
+#ifdef USE_INSTANCING
+vPcbXY = (instanceMatrix * vec4(vPcbXY, 0.0, 1.0)).xy;
+#endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec2 vPcbXY;
+uniform highp sampler2D pcbGone;
+uniform vec2 pcbGoneMin, pcbGoneSize;
+uniform float pcbGoneOn;
+bool pcbGoneAt(vec2 p) {
+  if (pcbGoneOn < 0.5) return false;
+  vec2 uv = (p - pcbGoneMin) / pcbGoneSize;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return false;
+  return texture2D(pcbGone, uv).r > 0.5;
+}`)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (pcbGoneAt(vPcbXY)) discard;');
   };
   m.customProgramCacheKey = () => key;
 }
@@ -1406,6 +1450,21 @@ function dataTexture(arr, rows) {
   t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
   return t;
 }
+// Point the shaders at the mask of material the router cuts clean off the panel
+// (it falls out, so the 3D view hides it), or clear it.
+function useGoneTex(isl) {
+  if (U.pcbGone.value) { U.pcbGone.value.dispose(); U.pcbGone.value = null; }
+  U.pcbGoneOn.value = 0;
+  if (!isl) return null;
+  const data = new Uint8Array(isl.nx * isl.ny);
+  for (let i = 0; i < data.length; i++) data[i] = isl.removed[i] ? 255 : 0;
+  const t = new THREE.DataTexture(data, isl.nx, isl.ny, THREE.RedFormat, THREE.UnsignedByteType);
+  t.unpackAlignment = 1; t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  U.pcbGone.value = t; U.pcbGoneOn.value = 1;
+  U.pcbGoneMin.value.set(isl.x0, isl.y0);
+  U.pcbGoneSize.value.set(isl.nx * isl.cw, isl.ny * isl.ch);
+  return { count: isl.count, area: isl.area, nx: isl.nx, ny: isl.ny, w: +(isl.nx * isl.cw).toFixed(2), h: +(isl.ny * isl.ch).toFixed(2), tex: t };
+}
 // Point the shaders at a set of hole textures (drills and router slots, or the slots alone).
 function useHoleTex(t, grid, n) {
   U.pcbHoles.value = t.holes; U.pcbCells.value = t.cells; U.pcbIndex.value = t.index;
@@ -1453,7 +1512,7 @@ function disposeBoard() {
   dropDetail();
   clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
   if (!board) return;
-  const t = new Set([board.tex.top, board.tex.bottom, ...Object.values(board.holeTex || {}), ...Object.values((board.routeTex && board.routeTex.tex) || {}), ...Object.values((board.drillTex && board.drillTex.tex) || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)]);
+  const t = new Set([board.tex.top, board.tex.bottom, U.pcbGone.value, ...Object.values(board.holeTex || {}), ...Object.values((board.routeTex && board.routeTex.tex) || {}), ...Object.values((board.drillTex && board.drillTex.tex) || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)]);
   for (const x of t) if (x) x.dispose();
 }
 
@@ -1485,6 +1544,9 @@ async function build(reason) {
     for (let i = 2; i < p.length; i += 2)
       routeCaps.push({ x1: (p[i - 2] - cx) * k, y1: (p[i - 1] - cy) * k, x2: (p[i] - cx) * k, y2: (p[i + 1] - cy) * k, r: rr, plated: false, route: true });
   });
+  // a panel's material the router cuts clean off (a scrap strip at the edge, say)
+  // is not drawn in 3D: when the panel is routed it falls out
+  const goneIslands = rt && rt.paths && routeCaps.length ? D3.removedIslands(regions, routeCaps) : null;
   const Wmm = (bx1 - bx0) * k, Hmm = (by1 - by0) * k;
 
   // texture covering the board's extent, longest side at the chosen detail
@@ -1519,6 +1581,7 @@ async function build(reason) {
   await step('Building the board…', 0.8);
   t1 = performance.now();
   disposeBoard();
+  const gone = useGoneTex(goneIslands);
   const texTop = mkTex(top.canvas), texBot = mkTex(bottom.canvas);
   faces.top.maskUniform.value = texTop; faces.bottom.maskUniform.value = texBot;
   U.pcbUvMin.value.set((tbb[0] - cx) * k, (tbb[1] - cy) * k);
@@ -1546,7 +1609,7 @@ async function build(reason) {
 
   const copper = designCopper(model);
   board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, routeWalls: routeWallLines(routeCaps, regions),
-    stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
+    gone, stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
   applyLayers(true);
@@ -1557,7 +1620,9 @@ async function build(reason) {
   renderer.compile(scene, camera);
   renderer.render(scene, camera); // first frame: texture upload and shader compile
   tm.firstFrame = performance.now() - t1;
-  console.log(`3D view: ${snap.name}: ${W}x${H} texture, ${holes.length} holes, ${copper} copper layers, stackup ${board.stack.id}; ` + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)} ms`).join(', '));
+  console.log(`3D view: ${snap.name}: ${W}x${H} texture, ${holes.length} holes, ${copper} copper layers, stackup ${board.stack.id}` +
+    (gone ? `, ${gone.count} routed-off piece${gone.count === 1 ? '' : 's'} (${gone.area} mm²) hidden` : '') +
+    '; ' + Object.entries(tm).map(([k, v]) => `${k} ${v.toFixed(0)} ms`).join(', '));
   showOverlay(null);
   renderStackPanel();
   if (explodeTarget > 0) await ensureExplode();
@@ -2995,7 +3060,7 @@ window.CAMView3DView = {
   flip: () => flipNow, controls, tweening: () => !!tween,
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   // a V-cut panel's router slots in the board's shape: capsules, wall pieces, which set of cut textures is live
-  routes: () => board && { caps: (board.routeCaps || []).length, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value, layers: board.panelLayers, grooves: U.pcbGrooveN.value,
+  routes: () => board && { caps: (board.routeCaps || []).length, gone: board.gone ? board.gone.count : 0, goneArea: board.gone ? board.gone.area : 0, goneBox: board.gone ? [board.gone.nx, board.gone.ny, board.gone.w, board.gone.h] : null, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value, layers: board.panelLayers, grooves: U.pcbGrooveN.value,
     wallVis: board.routeEdgeMesh ? board.routeEdgeMesh.visible : null, grooveVis: (() => { const g = boardGroup.getObjectByName('grooves'); return g ? g.visible : null; })(), radii: [...new Set((board.routeCaps || []).map(c => +c.r.toFixed(3)))].sort((a, b) => a - b) },
   // bytes held by the scene's geometry, by mesh name (diagnostics for memory checks)
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },

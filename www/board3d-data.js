@@ -323,6 +323,101 @@
     return { nx, ny, x0: bb[0], y0: bb[1], cw, ch, start, count, index, overflow, maxPerCell };
   }
 
+  // Material islands cut off from the panel by the router slots: rasterises the
+  // panel's regions minus the capsules' bites, then marks every component that
+  // is not the one the panel is still held by (the largest). A cut-off scrap
+  // falls out when the panel is routed, so the 3D view hides it; a piece still
+  // joined by an unmilled sliver stays. Returns null when nothing is cut off:
+  // { nx, ny, x0, y0, cw, ch, removed: Uint8Array (1 = hide), count, area }.
+  // `removed` rows run bottom-up, the way a DataTexture reads them.
+  function removedIslands(regions, capsules, opts = {}) {
+    if (!regions.length || !capsules.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const r of regions) for (const ring of [r.outer, ...r.holes])
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = ring[i], y = ring[i + 1];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    if (!(x1 > x0 && y1 > y0)) return null;
+    // at most maxSide cells on the longest side: the 3D view samples one texel per cell
+    const maxSide = opts.maxSide || 2048;
+    const step = Math.max(opts.step || 0.25, Math.max(x1 - x0, y1 - y0) / maxSide);
+    const nx = Math.max(1, Math.ceil((x1 - x0) / step)), ny = Math.max(1, Math.ceil((y1 - y0) / step));
+    const solid = new Uint8Array(nx * ny);
+    // even-odd fill of the regions: crossings of every ring edge with each row
+    const rows = Array.from({ length: ny }, () => []);
+    const addEdge = (ax, ay, bx, by) => {
+      const lo = Math.min(ay, by), hi = Math.max(ay, by);
+      if (hi === lo) return;
+      const j0 = Math.max(0, Math.ceil((lo - y0) / step - 0.5)), j1 = Math.min(ny - 1, Math.floor((hi - y0) / step - 0.5));
+      for (let j = j0; j <= j1; j++) rows[j].push(ax, ay, bx, by);
+    };
+    for (const r of regions) for (const ring of [r.outer, ...r.holes]) {
+      const n = ring.length / 2;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; addEdge(ring[2 * i], ring[2 * i + 1], ring[2 * j], ring[2 * j + 1]); }
+    }
+    const xs = [];
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + (j + 0.5) * step, e = rows[j];
+      xs.length = 0;
+      for (let k = 0; k < e.length; k += 4) {
+        const ax = e[k], ay = e[k + 1], bx = e[k + 2], by = e[k + 3];
+        if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
+      }
+      xs.sort((a, b) => a - b);
+      const row = j * nx;
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[k] - x0) / step - 0.5)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / step - 0.5));
+        for (let i = i0; i <= i1; i++) solid[row + i] = 1;
+      }
+    }
+    // the router's bites: every cell whose centre is inside a capsule is gone
+    for (const c of capsules) {
+      const ex = Math.min(c.x1, c.x2) - c.r, ex1 = Math.max(c.x1, c.x2) + c.r;
+      const ey = Math.min(c.y1, c.y2) - c.r, ey1 = Math.max(c.y1, c.y2) + c.r;
+      const i0 = Math.max(0, Math.floor((ex - x0) / step)), i1 = Math.min(nx - 1, Math.ceil((ex1 - x0) / step));
+      const j0 = Math.max(0, Math.floor((ey - y0) / step)), j1 = Math.min(ny - 1, Math.ceil((ey1 - y0) / step));
+      const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy, r2 = c.r * c.r;
+      for (let j = j0; j <= j1; j++) {
+        const y = y0 + (j + 0.5) * step, row = j * nx;
+        for (let i = i0; i <= i1; i++) {
+          if (!solid[row + i]) continue;
+          const x = x0 + (i + 0.5) * step;
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
+          const qx = x - c.x1 - t * dx, qy = y - c.y1 - t * dy;
+          if (qx * qx + qy * qy <= r2) solid[row + i] = 0;
+        }
+      }
+    }
+    // the components of the material that is left
+    const comp = new Int32Array(nx * ny).fill(-1), sizes = [], seeds = [], stack = new Int32Array(nx * ny);
+    let nc = 0;
+    for (let s = 0; s < nx * ny; s++) {
+      if (!solid[s] || comp[s] >= 0) continue;
+      let top = 0, size = 0; stack[top++] = s; comp[s] = nc; seeds.push(s);
+      while (top) {
+        const k = stack[--top]; size++;
+        const i = k % nx, j = (k / nx) | 0;
+        if (i > 0 && solid[k - 1] && comp[k - 1] < 0) { comp[k - 1] = nc; stack[top++] = k - 1; }
+        if (i + 1 < nx && solid[k + 1] && comp[k + 1] < 0) { comp[k + 1] = nc; stack[top++] = k + 1; }
+        if (j > 0 && solid[k - nx] && comp[k - nx] < 0) { comp[k - nx] = nc; stack[top++] = k - nx; }
+        if (j + 1 < ny && solid[k + nx] && comp[k + nx] < 0) { comp[k + nx] = nc; stack[top++] = k + nx; }
+      }
+      sizes.push(size); nc++;
+    }
+    if (nc < 2) return null;
+    const minArea = opts.minArea != null ? opts.minArea : 0.2; // mm², above raster noise
+    const minCells = Math.max(2, Math.ceil(minArea / (step * step)));
+    let main = 0;
+    for (let i = 1; i < nc; i++) if (sizes[i] > sizes[main]) main = i;
+    const removed = new Uint8Array(nx * ny);
+    let count = 0, cells = 0;
+    for (let i = 0; i < nc; i++) if (i !== main && sizes[i] >= minCells) { count++; cells += sizes[i]; }
+    if (!count) return null;
+    for (let k = 0; k < nx * ny; k++) if (solid[k] && comp[k] !== main) removed[k] = 1;
+    return { nx, ny, x0, y0, cw: step, ch: step, removed, count, area: +(cells * step * step).toFixed(2) };
+  }
+
   // Everything the scene needs from a model, in model units. `tol` is the
   // joining tolerance: a micrometre, or 1e-6 of the board size if larger.
   function extract(model) {
@@ -351,5 +446,5 @@
     return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, extract };
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, removedIslands, extract };
 });

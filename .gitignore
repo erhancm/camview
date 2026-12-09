@@ -5,3 +5,4 @@
 
 # local real-project corpus and screenshots (test/fetch-corpus.sh)
 .testdata/
+.tmp-test/
