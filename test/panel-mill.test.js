@@ -115,6 +115,9 @@ const EDGE = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Profile,NP*%', '%ADD
 const CU = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Copper,L1,Top*%', '%ADD10C,1.000000*%', 'D10*', XY(10, 10) + 'D03*', XY(20, 20) + 'D03*', 'M02*'].join('\n') + '\n';
 const PTH = ['M48', 'METRIC', 'T1C0.800', '%', 'T1', 'X10.000Y10.000', 'X20.000Y20.000', 'M30'].join('\n') + '\n';
 const kit = () => [{ name: 'm-Edge_Cuts.gbr', text: EDGE }, { name: 'm-F_Cu.gbr', text: CU }, { name: 'm-PTH.drl', text: PTH }];
+// the same outline plus a true circle routed on the board edge (a 4 mm cut-out at 20,15)
+const EDGE_C = EDGE.replace('M02*\n', XY(20, 13) + 'D02*\nG03*\n' + XY(20, 13) + 'I0J' + fmt(2) + 'D01*\nM02*\n');
+const kitC = () => [{ name: 'c-Edge_Cuts.gbr', text: EDGE_C }, { name: 'c-F_Cu.gbr', text: CU }, { name: 'c-PTH.drl', text: PTH }];
 
 test('Gerber export of a milled panel: routed contour with the source arcs, bites in the NPTH file', () => {
   const d0 = G.buildDesign(kit());
@@ -198,4 +201,87 @@ test('an outline with gaps is closed with straight lines, and said so', () => {
   // a gap wider than a quarter of the short side stays open: no invented edge
   const far = PM.edgeLoops(PM.fromPolylines([pl(0, 0, 40, 0), pl(40, 0, 40, 10), pl(40, 30, 0, 30), pl(0, 30, 0, 0)]), [0, 0, 40, 30]);
   assert.equal(far.loops.length, 0);
+});
+
+test('an exact round cut-out is detected, drilled with its own tool and kept out of the router data', () => {
+  const outer = [0, 0, 40, 0, 40, 30, 0, 30]; outer.closed = true;
+  const hole = []; for (let i = 0; i < 72; i++) { const a = -i / 72 * 2 * Math.PI; hole.push(20 + 2 * Math.cos(a), 15 + 2 * Math.sin(a)); } hole.closed = true;
+  const B = { copper: [], outline: [outer, hole] };
+  const S = { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 1, frame: 'none' };
+  const P = Panel.layout([0, 0, 40, 30], S, B);
+  assert.equal(P.circles.length, 1);
+  assert.deepStrictEqual(P.circleTools, [{ d: 4, plated: false }]);
+  assert.equal(P.holes.length, 1);
+  // the routed contour is the outer edge only: the hole is drilled later, not routed
+  assert.equal(P.mill.contour.loops.length, 1);
+  assert.equal(P.mill.tabs.length, 0);
+  // turning the detection off puts the hole back into the routed contour
+  const Q = Panel.layout([0, 0, 40, 30], Object.assign({}, S, { tool: { circles: false } }), B);
+  assert.equal(Q.circles.length, 0);
+  assert.equal(Q.circlesFound.length, 1);
+  assert.equal(Q.mill.contour.loops.length, 2);
+});
+
+test('Gerber export: round cut-outs leave the outline and get an NPTH tool per diameter; plated works too', () => {
+  const d0 = G.buildDesign(kitC());
+  const outline = d0.items.filter(it => it.L === 'BOARD').map(it => { const p = it.pts.slice(); p.closed = !!it.closed; return p; });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none' }, { copper: [], outline });
+  assert.equal(P.circles.length, 1);
+  assert.equal(P.routes.skipped.newDrilled, 1, 'the circle is not a router section');
+  assert.ok(!P.routes.slots.some(q => q.pts.some((v, i) => i % 2 === 0 && Math.hypot(v - 20, q.pts[i + 1] - 15) < 2.5)), 'no slot around the drilled circle');
+  const x = PE.exportGerber(kitC(), P, { name: 'c' });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  // a new non-plated drill file with the circle as a hit and a tool of its own
+  assert.ok(by['c-NPTH.drl'], 'NPTH file created');
+  assert.match(by['c-NPTH.drl'], /T1C4\.000/);
+  const npth = G.parseExcellon(by['c-NPTH.drl'], 'c-NPTH.drl', false).items;
+  assert.equal(npth.length, 1);
+  assert.ok(Math.abs(npth[0].cx - 20) < 1e-6 && Math.abs(npth[0].cy - 15) < 1e-6 && Math.abs(2 * npth[0].r - 4) < 1e-9);
+  // the outline no longer draws that circle (the panel edge replaces the straight sides)
+  const back = G.buildDesign([{ name: 'c-Edge_Cuts.gbr', text: by['c-Edge_Cuts.gbr'] }]);
+  const circles = back.items.filter(it => it.L === 'BOARD' && it.bb && it.bb[0] > 17 && it.bb[2] < 23 && it.bb[1] > 12 && it.bb[3] < 18);
+  assert.equal(circles.length, 0, 'the drilled circle is not drawn on the outline');
+  assert.match(by['README.txt'], /Round cut-outs: 1 exact circle in the board outline is drilled, not routed: Ø4 mm non-plated/);
+  // plated: the hit moves to the PTH file and a copper ring + mask opening are added
+  const Pp = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none', tool: { tools: { '4': true } } }, { copper: [], outline });
+  assert.deepStrictEqual(Pp.circleTools, [{ d: 4, plated: true }]);
+  const y = PE.exportGerber(kitC(), Pp, { name: 'c' });
+  const byP = Object.fromEntries(y.files.map(f => [f.name.split('/').pop(), f.data]));
+  assert.ok(!byP['c-NPTH.drl'], 'nothing non-plated to add');
+  assert.match(byP['c-PTH.drl'], /T2C4\.000/);
+  const pth = G.parseExcellon(byP['c-PTH.drl'], 'c-PTH.drl', true).items;
+  assert.equal(pth.filter(h => Math.abs(2 * h.r - 4) < 1e-9).length, 1);
+  const cu = G.buildDesign([{ name: 'c-F_Cu.gbr', text: byP['c-F_Cu.gbr'] }]);
+  assert.ok(cu.items.some(it => it.t === 'circ' && Math.abs(it.cx - 20) < 1e-6 && Math.abs(it.cy - 15) < 1e-6 && Math.abs(2 * it.r - 4.6) < 1e-6), 'copper ring at the plated hole');
+});
+
+test('ODB++ export: the drilled circle leaves the child profile and gets its own tool on the panel drill layer', () => {
+  const L = (row, type, name, extra = '') => `LAYER {\n    ROW=${row}\n    CONTEXT=BOARD\n    TYPE=${type}\n    NAME=${name}\n${extra}}\n`;
+  const matrix = 'STEP {\n    COL=1\n    NAME=PCB\n}\n\n' + [L(1, 'SOLDER_MASK', 'SMT'), L(2, 'SIGNAL', 'TOP'), L(3, 'SIGNAL', 'BOT'), L(4, 'DRILL', 'DRILL', '    START_NAME=TOP\n    END_NAME=BOT\n')].join('\n');
+  const prof = 'UNITS=MM\nS P 0\nOB 0 0 I\nOS 40 0\nOS 40 30\nOS 0 30\nOE\nOB 20 17 I\nOC 22 15 20 15 N\nOC 20 13 20 15 N\nOC 18 15 20 15 N\nOC 20 17 20 15 N\nOE\nSE\n';
+  const src = () => new Map([['job/matrix/matrix', matrix], ['job/misc/info', 'UNITS=MM\n'], ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\n'], ['job/steps/pcb/profile', prof],
+    ['job/steps/pcb/layers/top/features', 'UNITS=MM\n$0 r500\nP 5 5 0 P 0 0\n']]);
+  const outline = PE.odbLoops(prof, 1).map(l => { const p = PM.sample(l, Math.PI / 36); p.closed = true; return p; });
+  const S = { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none' };
+  const P = Panel.layout([0, 0, 40, 30], S, { copper: [], outline });
+  assert.equal(P.circles.length, 1);
+  const x = PE.exportOdb(src(), P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const child = f.get('demo-panel/steps/pcb/profile');
+  assert.equal((child.match(/^OB /mg) || []).length, 1, 'only the board outline is left in the child profile');
+  assert.ok(!(child.match(/^OC /mg) || []).length, 'the circle arcs are gone');
+  const drill = f.get('demo-panel/steps/panel/layers/drill/features');
+  assert.equal((drill.match(/^P /mg) || []).length, 1, 'one non-plated hit on the panel');
+  assert.match(drill, /P 20 15 \d+ P 0 0/);
+  assert.match(drill, /;0=1,1=4/, '.drill non_plated, .pad_usage tooling_hole');
+  assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /DRILL_SIZE=4000/);
+  assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /TYPE=NON_PLATED/);
+  assert.match(f.get('demo-panel/user/README.txt'), /Round cut-outs: 1 exact circle from the board outline is drilled, not routed: Ø4 mm non-plated/);
+  // plated: a copper ring and mask opening on the panel's outer layers
+  const Pp = Panel.layout([0, 0, 40, 30], Object.assign({}, S, { tool: { tools: { '4': true } } }), { copper: [], outline });
+  const y = PE.exportOdb(src(), Pp, { name: 'demo', source: 'demo' });
+  const g = new Map(y.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  assert.match(g.get('demo-panel/steps/panel/layers/top/features'), /r4600/);
+  assert.match(g.get('demo-panel/steps/panel/layers/smt/features'), /r4700/);
+  assert.match(g.get('demo-panel/steps/panel/layers/drill/tools'), /TYPE=PLATED/);
 });

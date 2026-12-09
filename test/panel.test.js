@@ -277,6 +277,11 @@ test('router slots: hand slots, removing automatic ones, marks in the way', () =
   assert.deepStrictEqual([n.rout.bit, n.rout.tools, n.rout.sectBits, n.redit, n.routAdd], [1.6, [1.2, 1.5, 2], {}, { s0_0_0: 'off' }, [{ x0: 1, y0: 2, x1: 3, y1: 4 }]]);
   const c = Panel.carry(n);
   assert.deepStrictEqual([c.rout.bit, c.rout.tools, c.rout.sectBits, c.redit, c.routAdd], [1.6, [1.2, 1.5, 2], {}, {}, []]);
+  // the round cut-out drill tools: only true flags survive, and carry keeps them
+  const h = Panel.normalize({ tool: { circles: false, tools: { '3.2': true, '4': false, nope: true, '99': true } } });
+  assert.deepStrictEqual([h.tool.circles, h.tool.tools], [false, { '3.2': true }]);
+  const hc = Panel.carry(h);
+  assert.deepStrictEqual([hc.tool.circles, hc.tool.tools], [false, { '3.2': true }]);
   // milled panels have no router slots of this kind
   assert.strictEqual(Panel.layout(BB, Object.assign({}, S0, { method: 'milling' }), B).routes, null);
 });
@@ -486,25 +491,47 @@ test('router slots: cut-outs in the board', () => {
   const outer = [10, 20, 60, 20, 60, 50, 10, 50]; outer.closed = true;
   const win = [30, 30, 30, 40, 45, 40, 45, 30]; win.closed = true; // a 15 x 10 window, clockwise
   const run = (loops, extra, drills) => Panel.layout(BB, Object.assign({ method: 'vcut', rows: 1, cols: 1, frame: 'none' }, extra), { copper: [], outline: loops, drills });
-  // the window: one closed slot, the bit's radius inside it, corners mitred
+  // the window: one closed slot, the bit's radius inside it, corners mitred; no circle
   const W = run([outer, win]);
   assert.strictEqual(W.routes.slots.length, 1);
+  assert.strictEqual(W.circles.length, 0, 'a rectangle is not a round cut-out');
   const p = W.routes.slots[0].pts, xs = p.filter((_, i) => i % 2 === 0), ys = p.filter((_, i) => i % 2);
   assert.deepStrictEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(v => +v.toFixed(6)), [21, 34, 11, 19]);
   assert.ok(Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) < 1e-9, 'closed');
   assert.ok(!W.findings.some(f => f.level !== 'info' && /rout|bit|slot|edge/.test(f.text)));
-  // a 3.2 mm round hole: routed on a 0.6 mm radius with the 2 mm bit, whole
+  // a 3.2 mm exact circle: detected and drilled with a new tool, not routed
   const H = run([outer, circle(25, 35, 1.6)]);
-  assert.strictEqual(H.routes.slots.length, 1);
-  const hp = H.routes.slots[0].pts;
+  assert.strictEqual(H.routes.slots.length, 0);
+  assert.deepStrictEqual(H.circles.map(c => [+c.x.toFixed(4), +c.y.toFixed(4), +c.d.toFixed(6)]), [[25, 35, 3.2]]);
+  assert.deepStrictEqual(H.circleTools, [{ d: 3.2, plated: false }]);
+  const [hx, hy] = Panel.apply(H.boards[0].m, 25, 35);
+  assert.deepStrictEqual(H.holes.map(h => [+h.x.toFixed(4), +h.y.toFixed(4), h.d, h.plated]), [[+hx.toFixed(4), +hy.toFixed(4), 3.2, false]]);
+  assert.ok(H.findings.some(f => /1 exact circular cut-out .* drilled .* not routed/.test(f.text)));
+  // the operator can keep routing it, or plate the new tool
+  const H2 = run([outer, circle(25, 35, 1.6)], { tool: { circles: false } });
+  assert.strictEqual(H2.routes.slots.length, 1);
+  assert.strictEqual(H2.circles.length, 0);
+  assert.strictEqual(H2.circlesFound.length, 1, 'the detection result is kept for the settings window');
+  const hp = H2.routes.slots[0].pts;
   for (let i = 0; i < hp.length; i += 2) assert.ok(Math.abs(Math.hypot(hp[i] - 15, hp[i + 1] - 15) - 0.6) < 0.01, 'on the offset circle');
-  assert.ok(!H.findings.some(f => /cannot be reached/.test(f.text)));
-  // the same hole in the drill file: not routed
+  const HP = run([outer, circle(25, 35, 1.6)], { tool: { tools: { '3.2': true } } });
+  assert.deepStrictEqual(HP.circleTools, [{ d: 3.2, plated: true }]);
+  assert.strictEqual(HP.holes[0].plated, true);
+  // the same hole in the drill file: not routed and not drilled twice
   const D = run([outer, circle(25, 35, 1.6)], {}, [{ x: 25, y: 35, d: 3.2 }]);
   assert.strictEqual(D.routes.slots.length, 0);
+  assert.strictEqual(D.circles.length, 0);
   assert.ok(D.findings.some(f => f.level === 'info' && /1 round cut-out .* drill file already makes/.test(f.text)));
-  // a 1.5 mm hole with no drill: too small for the bit, an info
+  // a 1.5 mm exact circle with no drill: drilled too (it never needs the router bit)
   const S = run([outer, circle(25, 35, 0.75)]);
   assert.strictEqual(S.routes.slots.length, 0);
-  assert.ok(S.findings.some(f => f.level === 'warn' && /narrower than the Ø2 mm router bit/.test(f.text)));
+  assert.deepStrictEqual(S.circleTools, [{ d: 1.5, plated: false }]);
+  assert.ok(!S.findings.some(f => /narrower than the Ø2 mm router bit/.test(f.text)));
+  // an oval is not a circle either
+  const oval = []; for (let i = 0; i < 72; i++) { const a = -i / 72 * 2 * Math.PI; oval.push(25 + 2.4 * Math.cos(a), 35 + 1.2 * Math.sin(a)); } oval.closed = true;
+  assert.strictEqual(run([outer, oval]).circles.length, 0);
+  // two circles of different diameters: a new tool for each, sorted
+  const T = run([outer, circle(25, 35, 1.6), circle(15, 25, 1.0)]);
+  assert.deepStrictEqual(T.circleTools, [{ d: 2, plated: false }, { d: 3.2, plated: false }]);
+  assert.equal(T.holes.length, 2);
 });

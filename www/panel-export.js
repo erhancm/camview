@@ -197,6 +197,50 @@
     return R;
   }
 
+  // ---------- exact circular cut-outs ----------
+  // True if every point of a drawing op (board frame) lies on one of the
+  // circles [{ x, y, d }] (the drilled round cut-outs): its two ends and the
+  // middle, so a polygon edge on the circle counts but a chord across the hole
+  // does not.
+  function opOnCircle(op, circles) {
+    if (!circles || !circles.length || (op.k !== 'ln' && op.k !== 'arc')) return false;
+    for (const c of circles) {
+      const r = c.r ?? c.d / 2, tol = Math.max(0.02, 0.003 * r);
+      const on = (x, y) => Math.abs(Math.hypot(x - c.x, y - c.y) - r) <= tol;
+      if (!on(op.x0, op.y0)) continue;
+      if (op.k === 'arc') {
+        if (Math.abs(Math.hypot(op.x0 - op.cx, op.y0 - op.cy) - r) > tol) continue;
+        if (!on(op.x, op.y)) continue;
+        const a0 = Math.atan2(op.y0 - op.cy, op.x0 - op.cx), sw = PM.sweepOf(op);
+        const am = a0 + sw / 2;
+        if (!on(op.cx + r * Math.cos(am), op.cy + r * Math.sin(am))) continue;
+      } else {
+        if (!on(op.x, op.y)) continue;
+        if (!on((op.x0 + op.x) / 2, (op.y0 + op.y) / 2)) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+  // The drawing ops of one source that make up a drilled round cut-out.
+  function drilledOps(R, circles) {
+    const out = new Set();
+    for (const o of R.ops) if (opOnCircle(o, circles)) out.add(o);
+    return out;
+  }
+  // A region drawn along a circle (a filled approximation of a cut-out).
+  function regionOnCircle(contour, circles) {
+    if (!contour || !contour.segs || !contour.segs.length || !circles || !circles.length) return false;
+    return circles.some(c => contour.segs.every(s => opOnCircle(s, [c])));
+  }
+  const circleToolText = T => T.map(t => 'Ø' + (Math.round(t.d * 100) / 100) + ' mm' + (t.plated ? ' plated' : ' non-plated')).join(', ');
+  // A README/drawing line for the round cut-outs that became drill hits.
+  function circleSummary(P) {
+    if (!P.circles || !P.circles.length) return [];
+    const T = P.circleTools || [], n = P.holes ? P.holes.length : P.circles.length;
+    return ['Round cut-outs: ' + P.circles.length + ' exact circle' + (P.circles.length === 1 ? '' : 's') + ' in the board outline (' + n + ' hole' + (n === 1 ? '' : 's') + ' on the panel) drilled with new tool' + (T.length === 1 ? '' : 's') + ' ' + circleToolText(T) + ', not routed'];
+  }
+
   // ---------- apertures ----------
   // Per macro primitive code: the argument indices that are lengths, and the
   // rotation's index (code 4: the last argument).
@@ -564,6 +608,7 @@
     for (const s of P.vscores) if (!s.off) o.push(s.axis === 'x' ? `<line x1="${X(s.at)}" y1="${Y(0)}" x2="${X(s.at)}" y2="${Y(P.h)}" stroke="#c0c" stroke-dasharray="6 3"/>` : `<line x1="${X(0)}" y1="${Y(s.at)}" x2="${X(P.w)}" y2="${Y(s.at)}" stroke="#c0c" stroke-dasharray="6 3"/>`);
     const K = P.marks;
     for (const t of K.tools) o.push(`<circle cx="${X(t.x)}" cy="${Y(t.y)}" r="${Math.max(2, K.params.tool.d / 2 * sc)}" fill="#fff" stroke="#000"/>`);
+    for (const h of P.holes || []) o.push(`<circle cx="${X(h.x)}" cy="${Y(h.y)}" r="${Math.max(2, h.d / 2 * sc)}" fill="#fff" stroke="${h.plated ? '#e8b04a' : '#567'}"/>`);
     for (const fd of K.fids) o.push(`<circle cx="${X(fd.x)}" cy="${Y(fd.y)}" r="${Math.max(1.5, K.params.fid.d / 2 * sc)}" fill="#c80"/>`);
     o.push(`<text x="${X(P.w / 2)}" y="${Y(0) + 20}" text-anchor="middle">${f(P.w)} mm</text>`);
     o.push(`<text x="${X(0) - 8}" y="${Y(P.h / 2)}" text-anchor="middle" transform="rotate(-90 ${X(0) - 8} ${Y(P.h / 2)})">${f(P.h)} mm</text>`);
@@ -684,6 +729,11 @@
     const K = P.marks, M = K.params, copies = P.boards.map((b, i) => Object.assign({}, b, { tag: P.boards.length > 1 ? 'Board_' + (i + 1) + '-' : '' }));
     const fidsOn = side => K.fids.filter(f => f.side === side).map(f => [f.x, f.y]);
     const plated = M.tool.plated, tools = K.tools.map(t => ({ x: t.x, y: t.y, d: M.tool.d }));
+    // the board's exact round cut-outs that are drilled instead of routed; each diameter is its own tool
+    const circleTools = P.circleTools || [], circleHoles = P.holes || [];
+    const holesOn = grow => circleTools.filter(t => t.plated).map(t => ({
+      d: t.d + grow, pts: circleHoles.filter(h => h.plated && Math.abs(h.d - t.d) < 1e-9).map(h => [h.x, h.y]),
+    })).filter(e => e.pts.length);
     const ring = 0.3, maskGrow = 0.05;
     const jobFiles = [];
     let profileDone = false;
@@ -699,6 +749,10 @@
         for (const o of os.R.ops) { if (o.k === 'rs') inReg = true; else if (o.k === 're') inReg = false; else if (!inReg && (o.k === 'ln' || o.k === 'arc')) prims.push(Object.assign({}, o, { src: o })); }
         const E = edgeLoops(prims, P.srcBB);
         loops = E.loops; edgeOps = E.used;
+        // round cut-outs that are drilled are no part of the routed contour
+        const before = loops.length;
+        loops = loops.filter(l => !Panel.loopDrilled(P, l));
+        if (loops.length < before) report.notes.push((before - loops.length) + ' round cut-out loop(s) per copy are drilled, not routed, and are left out of the routed contour.');
         const stray = prims.filter(p => !edgeOps.has(p.src) && (p.k === 'arc' || Math.hypot(p.x - p.x0, p.y - p.y0) > 1e-9)).length;
         if (stray && loops.length) report.notes.push(stray + ' outline object(s) per copy are not part of the board edge (open lines, such as a connector overhang) and are kept as drawn: on a milled panel they cross the routed slots; check that the fab does not rout them.');
         if (E.bridges.length) report.notes.push('The board outline has ' + E.bridges.length + ' gap(s), largest ' + (Math.round(Math.max(...E.bridges) * 100) / 100) + ' mm: the routed contour closes them with straight lines.');
@@ -717,28 +771,36 @@
       if (s.kind === 'copper' && (s.side === 'top' || s.side === 'bottom')) {
         extra.push({ flash: { d: M.fid.d, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
         if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring, pts: tools.map(t => [t.x, t.y]), fn: 'ComponentPad' } });
+        for (const e of holesOn(2 * ring)) extra.push({ flash: { d: e.d, pts: e.pts, fn: 'ComponentPad' } });
       } else if (s.kind === 'mask') {
         extra.push({ flash: { d: M.fid.mask, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
         if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring + 2 * maskGrow, pts: tools.map(t => [t.x, t.y]) } });
+        for (const e of holesOn(2 * ring + 2 * maskGrow)) extra.push({ flash: { d: e.d, pts: e.pts } });
       } else if (s.kind === 'silk') {
         const polys = [];
         let w = 0;
         for (const t of K.texts) if (!t.missing && (t.side || 'top') === s.side) { const st = Panel.textStrokes(t, P, opts.source); polys.push(...st.lines); w = Math.max(w, st.w); }
         if (polys.length) extra.push({ lines: { w, polys } });
       } else if (s.kind === 'outline') {
+        // the drilled round cut-outs leave the outline: the drill file makes them
+        const cOps = drilledOps(s.R, P.circles || []);
         if (mill) {
-          keep = o => !(o.k === 'draw' && edgeOps.has(o.op));
+          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && (edgeOps.has(o.op) || cOps.has(o.op)));
           extra.push({ prims: { w: 0.1, list: millOut.list, fn: 'Profile' } });
         } else {
-          keep = (o, c) => !onScore(o, c);
+          keep = (o, c) => !onScore(o, c) && !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && cOps.has(o.op));
           extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
         }
+        if (cOps.size) report.notes.push(cOps.size + ' outline object(s) per copy are the board\'s round cut-outs: drilled with a new tool, not routed.');
+        s._circleOps = cOps.size;
         profileDone = true;
       }
       const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name });
       files.push({ name: dir + nm, data: w.text });
-      // the board-edge strokes a milled outline replaces by the contour are not "left out"
-      const n = w.dropped.draw + w.dropped.flash + w.dropped.region - (mill && s.kind === 'outline' ? edgeOps.size * copies.length : 0);
+      // the board-edge strokes a milled outline replaces by the contour (the
+      // drilled circles are already in edgeOps there) are not "left out"
+      const n = w.dropped.draw + w.dropped.flash + w.dropped.region
+        - (s.kind === 'outline' ? (mill ? edgeOps.size : (s._circleOps || 0)) * copies.length : 0);
       if (n) report.dropped[nm] = n;
       for (const t of s.R.notes) report.notes.push(nm + ': ' + t);
       report.written.push([nm, s.kind + (s.side && s.kind !== 'outline' && s.kind !== 'drill' ? ' ' + s.side : '')]);
@@ -753,8 +815,9 @@
     // drills: tooling holes go into the NPTH file (the PTH file when plated), mouse bites into the NPTH file
     const ex = src.filter(s => s.kind === 'excellon');
     const bites = mill ? P.mill.bites.map(b => ({ x: b.x, y: b.y, d: b.d })) : [];
-    const extraFor = pl => [...(pl === plated ? tools : []), ...(pl ? [] : bites)];
-    const whatFor = pl => [pl === plated && tools.length ? 'tooling holes' : '', !pl && bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ');
+    const cutHoles = pl => circleHoles.filter(h => !!h.plated === pl).map(h => ({ x: h.x, y: h.y, d: h.d }));
+    const extraFor = pl => [...(pl === plated ? tools : []), ...(pl ? [] : bites), ...cutHoles(pl)];
+    const whatFor = pl => [pl === plated && tools.length ? 'tooling holes' : '', !pl && bites.length ? 'mouse bites' : '', cutHoles(pl).length ? `${cutHoles(pl).length} round cut-out${cutHoles(pl).length === 1 ? '' : 's'} drilled (new tool${(P.circleTools || []).length === 1 ? '' : 's'})` : ''].filter(Boolean).join(' + ');
     const target = { true: ex.find(s => s.plated) || null, false: ex.find(s => !s.plated) || null };
     for (const s of ex) {
       const nm = fileName(s.e.name), fn = s.plated ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
@@ -795,13 +858,14 @@
     files.push({ name: dir + fileName(base + '-panel.gbrjob'), data: JSON.stringify(job, null, 2) + '\n' });
     const f2 = v => (Math.round(v * 100) / 100).toString();
     const info = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)])];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)]), ...circleSummary(P)];
     files.push({ name: dir + fileName(base + '-panel-drawing.svg'), data: drawingSvg(P, info) });
     files.push({ name: dir + fileName(base + '-panel.json'), data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel fabrication files written by CAMView (camview.erhancm.com).', '',
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...info, '',
       'Files:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
+    if (circleHoles.length) rd.push('', 'Round cut-outs: ' + P.circles.length + ' exact circle' + (P.circles.length === 1 ? '' : 's') + ' in the board outline ' + (P.circles.length === 1 ? 'is' : 'are') + ' drilled, not routed: ' + circleToolText(P.circleTools) + '. Each diameter is a new tool in the ' + (circleHoles.some(h => h.plated) ? 'plated or non-plated' : 'non-plated') + ' drill file; the outline no longer draws those circles.');
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), not on the outline.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this file in the order remarks.' : ''));
     if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each slot carries the bit of its section and has its own aperture), so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
@@ -938,6 +1002,71 @@
     return edgeLoops(prims, null).loops;
   }
 
+  // A board step's profile without its drilled round cut-outs. The child step
+  // is repeated whole by every copy, so one rewrite covers them all; the holes
+  // are added on the panel step's drill layer instead. Returns { text, removed,
+  // failed } — failed leaves the profile as it was (and the caller keeps the
+  // circles routed) when it cannot be rebuilt safely.
+  function profileWithoutCircles(text, circles, k) {
+    if (!text || !circles || !circles.length) return { text, removed: 0, failed: false, matched: [] };
+    // only rebuild a plain profile (surfaces, lines/arcs, units): anything else
+    // is left as it was rather than losing features
+    const plain = String(text).split(/\r?\n/).every(line => {
+      const s = line.trim(), f = s.split(/\s+/);
+      return !s || s[0] === '#' || /^UNITS=/i.test(s) || ['S', 'OB', 'OS', 'OC', 'OE', 'SE'].includes(f[0]);
+    });
+    if (!plain) return { text, removed: 0, failed: true, matched: [] };
+    const loops = odbLoops(text, k);
+    if (!loops.length) return { text, removed: 0, failed: false, matched: [] };
+    const keep = [], matched = [];
+    let removed = 0;
+    for (const l of loops) {
+      const c = Panel.circleOfLoop(l);
+      const hit = c && circles.find(q => Math.abs(c.x - q.x) <= 0.05 && Math.abs(c.y - q.y) <= 0.05 && Math.abs(c.r - q.d / 2) <= 0.05);
+      if (hit) { removed++; matched.push(hit); continue; }
+      keep.push(l);
+    }
+    if (!removed) return { text, removed: 0, failed: false, matched };
+    if (!keep.length) return { text, removed, failed: true, matched };
+    const polys = keep.map(loop => ({ loop, pts: PM.sample(loop, Math.PI / 36) }));
+    const inPoly = (pts, x, y) => {
+      let c = false;
+      for (let i = 0, n = pts.length / 2, j = n - 1; i < n; j = i++) {
+        const xi = pts[2 * i], yi = pts[2 * i + 1], xj = pts[2 * j], yj = pts[2 * j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    const areaOf = pts => { let a = 0; for (let i = 0; i < pts.length; i += 2) { const j = (i + 2) % pts.length; a += pts[i] * pts[j + 1] - pts[j] * pts[i + 1]; } return Math.abs(a / 2); };
+    const centre = pts => { let x = 0, y = 0; for (let i = 0; i < pts.length; i += 2) { x += pts[i]; y += pts[i + 1]; } return [x / (pts.length / 2), y / (pts.length / 2)]; };
+    const area = polys.map(p => areaOf(p.pts));
+    // a point just outside each loop: its depth says island (even) or hole (odd)
+    const outPt = polys.map(p => {
+      const [cx, cy] = centre(p.pts);
+      let k = 0, best = -1;
+      for (let i = 0; i < p.pts.length; i += 2) { const d = Math.hypot(p.pts[i] - cx, p.pts[i + 1] - cy); if (d > best) { best = d; k = i; } }
+      const dx = p.pts[k] - cx, dy = p.pts[k + 1] - cy, L = Math.hypot(dx, dy) || 1;
+      return [p.pts[k] + dx / L * 0.05, p.pts[k + 1] + dy / L * 0.05];
+    });
+    const depth = polys.map((p, i) => {
+      let n = 0;
+      for (let j = 0; j < polys.length; j++) if (j !== i && inPoly(polys[j].pts, outPt[i][0], outPt[i][1])) n++;
+      return n;
+    });
+    const islands = [], holes = [];
+    polys.forEach((p, i) => (depth[i] % 2 ? holes : islands).push(i));
+    const holesOf = new Map(islands.map(i => [i, []]));
+    for (const h of holes) {
+      let best = -1;
+      for (const i of islands) if (inPoly(polys[i].pts, outPt[h][0], outPt[h][1]) && (best < 0 || area[i] < area[best])) best = i;
+      if (best < 0) return { text, removed, failed: true, matched };
+      holesOf.get(best).push(h);
+    }
+    if (!islands.length) return { text, removed, failed: true, matched };
+    const feats = islands.map(i => ({ rec: 'S', polys: [{ hole: false, loop: polys[i].loop }, ...holesOf.get(i).map(h => ({ hole: true, loop: polys[h].loop }))] }));
+    return { text: odbFeatures(feats), removed, failed: false, matched };
+  }
+
   function exportOdb(src, P, opts = {}) {
     const mill = P.settings.method === 'milling';
     if (mill && !P.mill) throw new Error('The milled panel has no tabs computed.');
@@ -980,9 +1109,25 @@
     // tooling holes: the first drill layer through the whole board, else a new one
     const through = board.filter(l => l.TYPE === 'DRILL' && (!l.START_NAME || !l.END_NAME || (l.START_NAME.toUpperCase() === outer.top.NAME.toUpperCase() && (!outer.bottom || l.END_NAME.toUpperCase() === outer.bottom.NAME.toUpperCase()))));
     const K = P.marks, M = K.params, plated = M.tool.plated, ring = 0.3, maskGrow = 0.05;
+    // the board's exact round cut-outs: drilled with a new tool per diameter.
+    // The child step's profile must stop drawing them, else the fab still routs
+    // them; when that rewrite is not safe, they stay routed and no drill is added.
+    const boardStepName = String(boardStep.NAME).toLowerCase();
+    const boardK = odbUnitsOf(odbStepHeader(get('steps/' + boardStepName + '/stephdr')), info);
+    const profRel = 'steps/' + boardStepName + '/profile';
+    const profText = src.get(root + profRel);
+    const stripped = typeof profText === 'string' ? profileWithoutCircles(profText, P.circles || [], boardK) : { text: profText, removed: 0, failed: false, matched: [] };
+    // only the circles actually taken out of the child profile are drilled:
+    // anything left in it stays routed (failed rewrite included)
+    const drillIdx = new Set();
+    if (!stripped.failed) for (const q of stripped.matched || []) (P.circles || []).forEach((c, i) => {
+      if (Math.abs(c.x - q.x) <= 0.05 && Math.abs(c.y - q.y) <= 0.05 && Math.abs(c.d - q.d) <= 0.05) drillIdx.add(i);
+    });
+    const drillHoles = (P.holes || []).filter(h => drillIdx.has(h.circle));
+    const circleTools = (P.circleTools || []).filter(t => drillHoles.some(h => Math.abs(h.d - t.d) < 1e-9));
     const newLayers = [];
     const bites = mill ? P.mill.bites : [];
-    const needDrill = K.tools.length || bites.length;
+    const needDrill = K.tools.length || bites.length || drillHoles.length;
     let drillLayer = needDrill ? (through[0] ? through[0].NAME.toLowerCase() : null) : null;
     if (needDrill && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
     const scores = P.vscores.filter(s => !s.off);
@@ -999,9 +1144,11 @@
       if (kind === 'copper') {
         for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
         if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+        for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
       } else if (kind === 'mask' && side !== 'inner') {
         for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.mask, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
         if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+        for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
       } else if (kind === 'silk' && side !== 'inner') {
         for (const t of K.texts) if (!t.missing && (t.side || 'top') === side) {
           const st = Panel.textStrokes(t, P, opts.source);
@@ -1015,6 +1162,7 @@
     for (const side of ['top', 'bottom']) if (fids(side).length && !Object.values(role).some(r => r[0] === 'copper' && r[1] === side)) report.notes.push('Fiducials on the ' + side + ' left out: the job has no ' + side + ' copper layer.');
     if (drillLayer) for (const t of K.tools) push(drillLayer, { rec: 'P', x: t.x, y: t.y, d: M.tool.d, attrs: { '.drill': plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
     if (drillLayer) for (const b of bites) push(drillLayer, { rec: 'P', x: b.x, y: b.y, d: b.d, attrs: { '.drill': DRILL_KIND.non_plated } });
+    if (drillLayer) for (const h of drillHoles) push(drillLayer, { rec: 'P', x: h.x, y: h.y, d: h.d, attrs: { '.drill': h.plated ? DRILL_KIND.plated : DRILL_KIND.non_plated, '.pad_usage': PAD_USAGE.tooling_hole } });
     if (rLayer) for (const q of rSlots) for (let j = 2; j < q.pts.length; j += 2) push(rLayer, { rec: 'L', x0: q.pts[j - 2], y0: q.pts[j - 1], x1: q.pts[j], y1: q.pts[j + 1], d: Number(q.bit) || P.routes.params.bit });
     if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
 
@@ -1025,6 +1173,7 @@
       if (!p.startsWith(root)) continue;
       const rel = p.slice(root.length);
       if (rewritten.has(rel) || stale.has(rel) || rel.startsWith('steps/' + stepName + '/')) continue;
+      if (rel === profRel && stripped.removed && !stripped.failed) { files.push({ name: out + rel, data: latin1(stripped.text) }); continue; }
       files.push({ name: out + rel, data: typeof text === 'string' ? latin1(text) : text });
     }
     const copied = files.length;
@@ -1074,6 +1223,7 @@
     const toolList = [];
     if (K.tools.length) toolList.push({ d: M.tool.d, plated });
     if (bites.length && !toolList.some(t => Math.abs(t.d - bites[0].d) < 1e-9 && !t.plated)) toolList.push({ d: bites[0].d, plated: false });
+    for (const t of circleTools) if (!toolList.some(q => Math.abs(q.d - t.d) < 1e-9 && q.plated === t.plated)) toolList.push({ d: t.d, plated: !!t.plated });
     for (const l of [...mx.layers, ...newLayers]) {
       const n = l.NAME.toLowerCase();
       files.push({ name: sp + 'layers/' + n + '/features', data: odbFeatures(feats[n] || []) });
@@ -1082,23 +1232,27 @@
     for (const [n, list] of Object.entries(feats)) report.written.push([n, list.length + ' panel feature' + (list.length === 1 ? '' : 's')]);
     if (vLayer) report.written.push([vLayer, 'new ROUT layer: V-score lines (.vcut)']);
     if (rLayer) report.written.push([rLayer, 'new ROUT layer: router slots (' + rSlots.length + ', bit' + (millBits(P).length > 1 ? 's ' : ' ') + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm)']);
-    if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : ''].filter(Boolean).join(' + ')]);
-    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied unchanged']);
+    if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : '', drillHoles.length ? 'round cut-outs drilled' : ''].filter(Boolean).join(' + ')]);
+    if (drillHoles.length && circleTools.length) report.notes.push(circleTools.length + ' new drill tool(s) for the board\'s exact round cut-outs: ' + circleToolText(circleTools) + ' (' + drillHoles.length + ' hole' + (drillHoles.length === 1 ? '' : 's') + ' on the panel).');
+    if (stripped.removed) report.notes.push(stripped.removed + ' round cut-out(s) removed from the profile of step ' + boardStep.NAME.toUpperCase() + ': they are drilled, not routed.');
+    if (stripped.failed && (P.circles || []).length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt without its round cut-outs: they stay routed there and no drill hits were added for them.');
+    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (stripped.removed && !stripped.failed ? ', step ' + boardStep.NAME.toUpperCase() + ' profile without the drilled round cut-outs' : ' unchanged')]);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
     const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
-      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)])];
+      ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)]), ...circleSummary(P)];
     files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...sum, '',
-      'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged; the panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
+      (stripped.removed && !stripped.failed ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; step ' + boardStep.NAME.toUpperCase() + '\'s profile no longer draws the board\'s exact round cut-outs (they are drilled).' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
+    if (drillHoles.length) rd.push('', 'Round cut-outs: ' + P.circles.length + ' exact circle' + (P.circles.length === 1 ? '' : 's') + ' from the board outline ' + (P.circles.length === 1 ? 'is' : 'are') + ' drilled, not routed: ' + circleToolText(circleTools) + '. Each diameter is a new tool on drill layer ' + String(drillLayer).toUpperCase() + '; the board step\'s profile no longer draws them.');
     if (vLayer) rd.push('', 'V-scores are on the ROUT layer ' + vLayer.toUpperCase() + ' (lines with the .vcut attribute), not on the profile.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention this layer in the order remarks.' : ''));
     if (rLayer) rd.push('', 'Router slots are on the ROUT layer ' + rLayer.toUpperCase() + ': where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line as lines of the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each line carries its section\'s bit), so the drawn area is the material removed.');
-    if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the boards\' cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
+    if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the other cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
     const dk = Object.entries(opts.dropped || {});
     if (opts.dropped) { if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c)); }
     else rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
@@ -1110,5 +1264,5 @@
     return { files, report, base, step: stepName };
   }
 
-  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, profileWithoutCircles, circleSummary, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });
