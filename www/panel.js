@@ -493,6 +493,24 @@
     const s = P.settings, r = P.rules;
     return { bit: s.rout.bit ?? r.millGap, profileBit: r.millGap, min: r.millGapMin || 0, custom: s.rout.bit != null };
   }
+  // Half the width of a live V-score's groove at the face. Material this close
+  // to a score is taken away by the scoring saw, so a router bit may run into
+  // it there and still leave the board whole: that is how a slot reaches a
+  // notch or corner that sits on a score line. Without it a slot whose edge is
+  // meant to touch the score falls foul of the nominal 0.01 mm clearance to the
+  // next copy and is trimmed, leaving a strip of PCB held only by the score.
+  function scoreGive(P) {
+    const v = P.vcut;
+    if (!v) return 0;
+    const deep = Math.max(0, (v.thickness - v.web) / 2);
+    return Math.max(0.02, deep * Math.tan((v.angle || 30) * Math.PI / 360));
+  }
+  // Distance from a point to the nearest live V-score line (mm).
+  function scoreDist(live, x, y) {
+    let d = Infinity;
+    for (const v of live) d = Math.min(d, v.axis === 'x' ? Math.abs(x - v.at) : Math.abs(y - v.at));
+    return d;
+  }
   // The board's edge loops as point lists, each knowing which side is off the
   // board: right = the right-hand normal of its walking direction points away
   // from the board (an outer loop counter-clockwise, a cut-out clockwise).
@@ -636,11 +654,20 @@
     const STEP = 0.2, B = P.boards[sec.copy], bb = B.bb, reach = 2 * rad + 0.5;
     const near = P.boards.map((C, j) => j).filter(j => { const c = P.boards[j].bb; return c[2] >= bb[0] - reach && c[0] <= bb[2] + reach && c[3] >= bb[1] - reach && c[1] <= bb[3] + reach; });
     const invs = P._routInv || Object.defineProperty(P, '_routInv', { value: P.boards.map(b => invert(b.m)), enumerable: false, configurable: true })._routInv;
+    // a live V-score between the boards gives the bit the score's own width:
+    // a slot that runs into a notch or a corner sitting on the score line still
+    // clears it, and the scoring saw takes the last sliver away
+    const live = (P.vscores || []).filter(v => !v.off), give = scoreGive(P);
     const ok = (x, y) => {
       if (x < -rad || y < -rad || x > P.w + rad || y > P.h + rad) return false;
       for (const j of near) {
         const d = copyDist(G, invs[j], x, y, rad + 0.05);
-        if (j === sec.copy ? d < rad - 0.002 : d < rad + 0.01) return false;
+        if (j === sec.copy) { if (d < rad - 0.002) return false; continue; }
+        if (d >= rad + 0.01) continue;
+        // the bit would bite into another copy: only by the score's width and
+        // only right on a live score line
+        if (give > 0 && rad + 0.01 - d <= give + 0.002 && scoreDist(live, x, y) <= rad + give) continue;
+        return false;
       }
       return true;
     };
@@ -677,11 +704,15 @@
     // a slot that cuts less than 1 mm of the edge frees nothing (a sliver beside a corner)
     return joined.filter(pc => polyLen(pc) >= 0.3 && sec.samples.reduce((a, q) => a + (nearPath(pc, q[0], q[1], rad + 0.05) ? q[2] : 0), 0) >= 1).map(pc => simplify(pc, 0.002));
   }
-  // The length of a section's edge no path of that section reaches.
-  function sectionGapLen(sec, paths, rad) {
+  // The length of a section's edge no path of that section reaches. A stretch
+  // inside a live V-score's groove is the score's own: it is not left unmilled.
+  function sectionGapLen(sec, paths, rad, live, give) {
     const reachD = rad * Math.SQRT2 + 0.05;
     let len = 0;
-    for (const [x, y, sl] of sec.samples) if (!paths.some(pc => nearPath(pc, x, y, reachD))) len += sl;
+    for (const [x, y, sl] of sec.samples) {
+      if (give > 0 && scoreDist(live, x, y) <= give) continue;
+      if (!paths.some(pc => nearPath(pc, x, y, reachD))) len += sl;
+    }
     return len;
   }
   // The automatic slots of every copy: each section routed with its own bit
@@ -716,7 +747,7 @@
     for (const sec of sections) {
       let best = null;
       for (const bit of tools) {
-        const paths = routeSection(P, G, sec, bit / 2), gap = sectionGapLen(sec, paths, bit / 2);
+        const paths = routeSection(P, G, sec, bit / 2), gap = sectionGapLen(sec, paths, bit / 2, live, scoreGive(P));
         const ok = gap <= 1 + 1e-9;
         const key = [ok ? 0 : 1, gap, -bit];
         if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && (key[1] < best.key[1] - 1e-9 || (Math.abs(key[1] - best.key[1]) <= 1e-9 && key[2] < best.key[2])))) best = { bit, gap, key };
@@ -791,7 +822,7 @@
       return { id: q.id, copy: q.copy, auto: true, bit: q.bit, section: q.section, off: s.redit[q.id] === 'off', pts, edited: !!(e && !closed) };
     });
     s.routAdd.forEach((q, i) => slots.push({ id: 'h' + i, auto: false, bit: RP.bit, section: null, off: false, pts: [q.x0, q.y0, q.x1, q.y1] }));
-    const gaps = routeGaps(slots, A.edge, rad);
+    const gaps = routeGaps(slots, A.edge, rad, live, scoreGive(P));
     const usedBits = [...new Set(slots.filter(q => !q.off).map(q => q.bit || RP.bit))].sort((a, b) => a - b);
     const sections = A.sections.map(sec => {
       const gs = gaps.filter(g => g.section === sec.id);
@@ -805,7 +836,7 @@
   // point cut by the bit is at most √2 × its radius from the centre line): the
   // board stays joined there. The fillet a round bit leaves in an inside
   // corner is not a stretch. Hand slots and hand-edited slot ends count.
-  function routeGaps(slots, edge, defaultRad) {
+  function routeGaps(slots, edge, defaultRad, live, give) {
     const on = slots.filter(q => !q.off), radOf = q => (Number(q.bit) || defaultRad * 2) / 2;
     // each slot's own reach: a 1.2 mm bit covers less than a 2 mm one
     const boxes = on.map(q => {
@@ -823,6 +854,8 @@
       let gap = null;
       const flush = () => { if (gap && gap.len >= 0.25) out.push(gap); gap = null; };
       for (const [x, y, sl] of run.samples) {
+        // the stretch a live V-score runs along is the score's: not left unmilled
+        if (give > 0 && scoreDist(live, x, y) <= give) { flush(); continue; }
         if (cand.some(({ q, reach }) => nearPath(q.pts, x, y, reach))) { flush(); continue; }
         if (!gap) gap = { copy: run.copy, run: run.run, section: run.run, bit: run.bit, len: 0, bb: [x, y, x, y], pts: [] };
         gap.len += sl;
