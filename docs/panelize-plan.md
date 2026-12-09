@@ -1399,25 +1399,29 @@ makes the notch.
   child-profile chord + panel drill tool. The private board data is not in
   the repo.
 
-### Routed sections keep their connected holes routed; drill holes in 2D (2026-12-09): done
+### Routed sections skip their connected holes as drills; drill holes in 2D (2026-12-09): done
 
 - **The rule** (owner): if a board-edge section still has to be routed, its
-  connected automatic holes are routed with it; a hole is only drilled when no
-  routed section is connected to it. `sectionRuns` now classifies in two
+  connected automatic holes are skipped **as drills** — drilling would only add
+  an operation, tool wear and time; the section's router slot makes the edge
+  shape anyway. A hole is only drilled when no routed section is connected to
+  it. `sectionRuns` now classifies in two
   passes: sections not wholly inside a hole are routed, and every hole they
-  touch goes into `edgeRouted`; a hole whose whole section is inside it is
+  touch goes into `edgeSkipped`; a hole whose whole section is inside it is
   drilled and the section is dropped, but only when no other routed section is
-  connected. `vcutRoutes` carries `edgeRouted`; `layout` removes those hits
+  connected. `vcutRoutes` carries `edgeSkipped`; `layout` removes those hits
   from `P.holes`/`P.edgeHits`, keeps their arcs for the router, and recomputes
-  the tools. An edge hole routed this way is reported as such ("routed with
-  the edge section it belongs to"), not as a safety failure. The shared seam
+  the tools. An edge hole skipped this way is reported as such ("skipped because
+  the edge section it sits on is routed anyway"): no drill hit, no tool, no
+  extra operation; the section's router slot makes the shape. The shared seam
   hit is keyed at 0.01 mm, so both copies either side of a seam agree.
 - **2D view**: panel drill holes are drawn as a dark bore with a bright cyan
   ring (gold when plated) and a centre cross, with a minimum on-screen radius
   so a 2 mm hole is visible at fit zoom. Source-board drill hits get a fine
   cyan ring for each copy, so the board's own holes read as holes too; they
   respect the Drill layer's visibility. The rings are batched into one path.
-- **Tests**: 198 Node tests (+1): a half-hole followed by a step (one section
-  the router must cut) is routed, not drilled, and the router slot remains.
+- **Tests**: 199 Node tests (+2): a half-hole followed by a step (one section
+  the router must cut) is skipped as a drill, in the layout and in the Gerber
+  export, and the router slot remains.
 - **The private test board** is unchanged by the rule: its edge half-holes have no connected
   routed section, so all 14 remain drilled (16 router slots, 69.31 mm unmilled).

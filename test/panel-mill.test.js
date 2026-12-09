@@ -328,3 +328,27 @@ test('ODB++ export: a safe edge half-hole becomes a chord in the child profile a
   assert.match(f.get('demo-panel/steps/panel/layers/drill/tools'), /DRILL_SIZE=4000/);
   assert.match(f.get('demo-panel/user/README.txt'), /semicircular edge half-hole .* were drilled/);
 });
+
+test('Gerber export: a half-hole on a section that is routed anyway gets no drill hit', () => {
+  // left edge: straight, a 4 mm half-hole at y=12, then a step in to x=2;
+  // the router must cut one section, so the hole is skipped as a drill
+  const EDGE_S = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Profile,NP*%', '%ADD10C,0.100000*%', 'D10*', 'G75*',
+    XY(0, 0) + 'D02*', 'G01*', XY(0, 10) + 'D01*', 'G03*', XY(0, 14) + 'I0J' + fmt(2) + 'D01*', 'G01*',
+    XY(2, 16) + 'D01*', XY(2, 30) + 'D01*', XY(40, 30) + 'D01*', XY(40, 0) + 'D01*', XY(0, 0) + 'D01*', 'M02*'].join('\n') + '\n';
+  const kitS = () => [{ name: 's-Edge_Cuts.gbr', text: EDGE_S }, { name: 's-F_Cu.gbr', text: CU }];
+  const d0 = G.buildDesign(kitS());
+  const outline = d0.items.filter(it => it.L === 'BOARD').map(it => { const p = it.pts.slice(); p.closed = !!it.closed; return p; });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  assert.equal(P.edgeHolesFound.length, 1);
+  assert.equal(P.edgeHolesSkipped.size, 1);
+  assert.equal(P.edgeHits.length, 0);
+  assert.equal(P.holes.length, 0);
+  assert.equal(P.circleTools.length, 0);
+  assert.equal(P.routes.slots.length, 1, 'the section is routed');
+  const x = PE.exportGerber(kitS(), P, { name: 's' });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  assert.ok(!/C4\.000/.test(by['s-NPTH.drl'] || ''), 'no 4 mm drill tool for the skipped hole');
+  assert.ok(by['s-Mill.gbr'], 'the router slot is still written');
+  assert.match(by['s-Edge_Cuts.gbr'], /I0J2000000D01\*/, 'the notch arc is kept for the router');
+  assert.ok(P.findings.some(f => /skipped because the edge section it sits on is routed anyway/.test(f.text)));
+});

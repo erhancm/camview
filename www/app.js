@@ -1973,7 +1973,7 @@ function buildGerberDesign(entries) {
     gerberWorker.onmessage = e => {
       const job = gerberJobs.get(e.data.id); if (!job) return;
       gerberJobs.delete(e.data.id);
-      if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data.model);
+      if (e.data.error) job.reject(new Error(e.data.error)); else { if (e.data.model && e.data.model.timing) console.log('TIMING ' + JSON.stringify(e.data.model.timing)); job.resolve(e.data.model); }
     };
     // The worker script failed to load or crashed: parse the waiting sets here instead.
     gerberWorker.onerror = e => {
@@ -5534,13 +5534,15 @@ function renderPanelDialog() {
     if ((nC || nE) && !on) {
       h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline. Drilling is off, so ${nC + nE === 1 ? 'it is' : 'they are'} routed as before. Tick "drill instead of routing" to give ${nC + nE === 1 ? 'it' : 'them'} a tool of ${nC + nE === 1 ? 'its' : 'their'} own.</p>`;
     } else if (nC || nE) {
-      h += '<table class="fidxy"><thead><tr><th>New drill tool</th><th>Holes</th><th>Plated</th></tr></thead><tbody>';
-      for (const t of CT) {
-        const n = (P.holes || []).filter(h => Math.abs(h.d - t.d) < 1e-9).length;
-        h += `<tr><td>Ø${fmtMM(t.d)} mm</td><td>${n} in all copies</td><td><label><input type="checkbox" data-ctool="${t.d}"${t.plated ? ' checked' : ''}> plated</label></td></tr>`;
+      if (CT.length) {
+        h += '<table class="fidxy"><thead><tr><th>New drill tool</th><th>Holes</th><th>Plated</th></tr></thead><tbody>';
+        for (const t of CT) {
+          const n = (P.holes || []).filter(h => Math.abs(h.d - t.d) < 1e-9).length;
+          h += `<tr><td>Ø${fmtMM(t.d)} mm</td><td>${n} in all copies</td><td><label><input type="checkbox" data-ctool="${t.d}"${t.plated ? ' checked' : ''}> plated</label></td></tr>`;
+        }
+        h += '</tbody></table>';
       }
-      h += '</tbody></table>';
-      h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel; a hole on a section that must still be routed is routed with it). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
+      h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel; a hole on a section that is routed anyway is skipped — no drill operation). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
     } else h += '<p class="note">No exact circular cut-outs found in the board outline. Rounded slots, ovals and other shapes are routed as before; a circle that the drill file already makes is not routed twice.</p>';
   } else if (panelTabShown === 'text') {
     h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
