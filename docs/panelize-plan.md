@@ -1119,3 +1119,49 @@ scrap, the board edges and the routed openings match what the fab will make.
   drills close; switching to milling drops the capsules and the grooves.
   `pan3d.mjs` (arduino-uno, kicad-video) and `rot3d.mjs` (90°/270° copies,
   ODB++ route B) still pass.
+
+### Panel layers, unmilled-edge warnings and hand routing (2026-12-09): done
+
+- **The panel's own layers** in the layer list, above the design's, while
+  Panelize is on (`#panelLayers`, styled as `Panel`):
+  - **V-scores** (V-cut): checkbox and colour. Hides / shows the dashed score
+    lines on the canvas and the grooves (cut and walls) in 3D.
+  - **Milling**: on a V-cut panel the router slots (bit's width on the canvas,
+    the through-cuts and their walls in 3D); on a milled panel the routed
+    contour, tabs and mouse bites (canvas; in 3D the contour is the board's
+    shape, so the row is a canvas view there). Hiding it in 3D also switches
+    the face shader and the slot walls off, so the panel reads as uncut.
+  - Visibility and colour are view state, stored in this browser with the
+    panel settings (`camview.panel.v1` → `layers`), not in the design or the
+    exported settings. The rows are refreshed by `syncPanelUI`, so counts and
+    the method's rows follow the layout.
+- **Clear unmilled-edge warnings** (`Panel.routDrc`): every stretch of board
+  edge that no slot reaches is now a **warning**, whatever its length — it
+  says how many mm, on which copy, at which point, that the board stays joined,
+  and to use a smaller bit or extend/add a slot. Short stretches (rounded or
+  chamfered corners, narrow notches) were previously `info`. Cut-outs narrower
+  than the bit are warnings too, with the cut-out's place. The panel summary
+  shows the count, total length and the number of too-narrow cut-outs in red;
+  the canvas marks every unmilled stretch with a red dashed line; the findings
+  are clickable and zoom to the spot. The "automatic slot removed by hand"
+  warning only appears while a gap remains.
+- **Gaps follow the hand edits**: `autoRoutes` now returns its sampled edge
+  runs; `routeGaps` recomputes the unreached stretches against every slot that
+  is on — automatic, hand-edited and hand-drawn. Adding a hand slot to cover a
+  gap clears the warning; trimming a slot creates one.
+- **Hand-routing an automatic slot**: dragging either end of an open slot
+  extends or trims it. An automatic slot's ends are stored as
+  `routEnds[id] = [x0, y0, x1, y1]` in the per-board settings (not carried to
+  another board); `vcutRoutes` applies them, DRC checks the edited slot against
+  the copies and the panel, and the Separation dialog lists each edited slot
+  with a **Reset**. Closed cut-out loops have no ends and keep their shape.
+  Hand slots still drag as a whole, are typed in the table, drawn with
+  Shift+drag, and reset together with `Restore the automatic slots`.
+- **Tests**: 160 Node tests (`panel.test.js` gains hand ends, rounding, a
+  trimmed slot's warning, hand slots clearing a removed slot's gap, and an
+  edited slot cutting a copy). Browser `routlayers.mjs` (headless Chromium,
+  WebGL): the two rows and their counts, colour counts of the canvas overlays
+  before/after hiding each layer, the red unmilled marks, the summary warning,
+  dragging a slot end (and Reset in the dialog), 3D V-score and Milling
+  toggles (`grooves 4 → 0`, `holeMode all → drill`, slot walls hidden), and a
+  milled panel's single Milling row.
