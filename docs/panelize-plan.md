@@ -1244,9 +1244,9 @@ leftover slivers. The panel is what the PCB is: the copies and the rails.
   (`pcbOff`/`pcbOffAt`). The visible edge is therefore the real one: the
   kept-side wall of the router slot (the stackup bands), i.e. the milled PCB
   contour itself. The scrap that used to stick out is simply not material.
-- **No routing changes.** The mill still just follows the PCB edge — no
-  contour closing, no extra CNC moves. The score-line slot extension and the
-  gap-accounting change of the previous attempt are reverted with it.
+- **No contour closing.** The mill still just follows the PCB edge — no
+  closing, no extra CNC moves. The 3D mask needed no routing change. (The
+  score-line reach below is a separate CAM fix and stays.)
 - **Tests**: 188 Node tests (`offPanelMask` cases: a solid covering the panel
   hides nothing; an inset board keeps the board and hides the substrate; the
   rails survive; the mask is grown clear of the board edge). Browser: the
@@ -1255,3 +1255,40 @@ leftover slivers. The panel is what the PCB is: the copies and the rails.
   boards and every routed slot still draw, no masked stair-steps at the
   close-ups; arduino-uno 2 × 2 with rails keeps its rails and 187 slot
   capsules; a milled panel hides nothing.
+
+### Milling reaches the V-score (2026-12-09): done
+
+The owner's report, with the 2D close-up of a long notch along the column
+score: the mill left "a small bit of a PCB c-scored and attached". This had
+been fixed earlier the same day and was undone by the 3D-material commit,
+which treated the score-line slot extension as scrap-visualisation and
+reverted it. It is a CAM requirement: a slot that is meant to reach a score
+must be allowed its own groove width *into* the scored side.
+
+- **Cause.** A long notch whose mouth is a score line (owner panel: 22 mm long,
+  2 mm deep, 2 mm bit) has its slot centre exactly one radius from the next
+  copy. `routeSection` demands 1.01 mm there, so the middle of the slot was
+  trimmed, two short pieces survived at the ends, and the 2 mm × 16–22 mm
+  notch strip stayed held only by the score's web. The same 0.01 mm margin
+  made the auto-route count that stretch as unmilled.
+- **Fix** (`www/panel.js`, restored from the earlier attempt):
+  - `scoreGive(P)`: half the groove's face width,
+    `(thickness - web) / 2 × tan(angle / 2)`, at least 0.02 mm (owner: 25°,
+    0.53 of 1.6 mm → 0.12 mm).
+  - `routeSection`: another copy may come within `rad + 0.01` only where the
+    point is a live score's own groove (`give`), and the slot may pass the
+    score line by at most `give`; the copy itself is still protected exactly.
+  - `sectionGapLen` / `routeGaps`: a stretch inside a live score's groove is
+    the score's, not an unmilled edge.
+- **Effect on the owner panel** (2 × 2, no rails, 180° rows, 2 mm bit): 26
+  slots / 14 unmilled stretches / 142.85 mm → **24 slots / 8 stretches /
+  74.14 mm**; the 22 mm notch is one full-length slot with no gap, its
+  centreline 1 mm off the back wall and its bit reaching 0.11 mm into the
+  score. The 8 left are the 1.9 mm-wide cut-outs and the sub-2 mm slits that
+  the 2 mm bit genuinely cannot enter (a smaller tool or the auto-route
+  handles them) — no strip along a score remains.
+- **Tests**: the notch-on-a-score case asserts the slot reaches > 49 mm (into
+  the score's 0.12 mm) and no further; a new 20 mm × 2 mm long-notch case
+  asserts one slot running the full length, reaching the score, and zero
+  gaps/findings — it fails on the reverted code with 0 slots and a 24 mm
+  "stays joined" warning. 188 Node tests pass.

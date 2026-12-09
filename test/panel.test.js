@@ -216,8 +216,23 @@ test('rectangularity: edges off the scores are routed; what the bit cannot reach
   const xs = nq[0].pts.filter((_, i) => i % 2 === 0), ys = nq[0].pts.filter((_, i) => i % 2 === 1);
   const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-3, m + ': ' + a);
   close(Math.min(...xs), 46, 'slot centre 1 mm off the notch bottom'); close(Math.min(...ys), 11, 'and off its lower wall'); close(Math.max(...ys), 19, 'and its upper wall');
-  assert.ok(Math.max(...xs) <= 49 + 1e-6, 'it stops a radius short of the other copy');
+  // the notch walls end on the score between the copies, so the slot may run
+  // into the score's own groove (25 deg, 0.53 mm web of 1.6 mm: 0.12 mm) but no further
+  assert.ok(Math.max(...xs) > 49, 'it reaches the score line: ' + Math.max(...xs));
+  assert.ok(Math.max(...xs) <= 49 + 0.13, 'but no further than the score takes away: ' + Math.max(...xs));
   assert.ok(!notch.findings.some(f => f.level !== 'info' && /edge|slot/.test(f.text)));
+  // a long, shallow notch whose mouth is the score: the slot must run its whole
+  // length, not be trimmed by the 0.01 mm clearance to the next copy
+  const long = [10, 20, 60, 20, 60, 25, 58, 25, 58, 45, 60, 45, 60, 50, 10, 50]; long.closed = true;
+  const L = Panel.layout(BB, { method: 'vcut', rows: 1, cols: 2, frame: 'none' }, { copper: [], outline: [long] });
+  const lq = L.routes.slots.filter(q => q.copy === 0);
+  assert.strictEqual(lq.length, 1, 'one slot for the long notch');
+  const lx = lq[0].pts.filter((_, i) => i % 2 === 0), ly = lq[0].pts.filter((_, i) => i % 2 === 1);
+  close(Math.min(...lx), 49, 'slot centre 1 mm off the notch back wall');
+  assert.ok(Math.max(...ly) - Math.min(...ly) >= 18, 'the slot runs the notch length, not just its ends');
+  assert.ok(Math.max(...lx) > 49, 'the bit reaches the score');
+  assert.strictEqual(L.routes.gaps.length, 0, 'no c-scored strip left along the score');
+  assert.ok(!L.findings.some(f => f.level !== 'info' && /cannot be reached|stays joined/.test(f.text)));
   // a notch narrower than the bit: reported, not routed
   const slit = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50]);
   assert.ok(slit.findings.some(f => f.level === 'warn' && /cannot be reached/.test(f.text)));
