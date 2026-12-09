@@ -79,6 +79,27 @@ test('V-cut outline: the panel with every copy\'s cut-out; V-scores as grooves',
   assert.equal(F.panel.angle, v.angle); assert.equal(F.panel.web, v.web);
 });
 
+test('V-cut router slots: the cutter lines and bit radius for the 3D cut', () => {
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, opts.board);
+  const on = P.routes.slots.filter(q => !q.off && q.pts.length >= 4);
+  assert.ok(on.length >= 3);
+  const F = PF.flatten(board(), P, opts);
+  // the 3D view gets the slots in its model units: centre lines and radius
+  assert.ok(Math.abs(F.panel.routes.r * k - P.routes.params.bit / 2) < 1e-9);
+  assert.equal(F.panel.routes.paths.length, on.length);
+  for (const [i, p] of F.panel.routes.paths.entries()) {
+    assert.equal(p.length, on[i].pts.length);
+    for (let j = 0; j < p.length; j++) assert.ok(Math.abs(p[j] * k - on[i].pts[j]) < 1e-9);
+  }
+  // a slot removed by hand is not cut; the instanced path carries the same set
+  const off = Object.assign({}, P, { routes: Object.assign({}, P.routes, { slots: P.routes.slots.map((q, i) => i ? q : Object.assign({}, q, { off: true })) }) });
+  assert.equal(PF.flatten(board(), off, opts).panel.routes.paths.length, on.length - 1);
+  assert.equal(PF.flatten(board(), P, Object.assign({}, opts, { instanced: true })).panel.routes.paths.length, on.length);
+  // a milled panel has no V-cut slots; the 3D view cuts nothing
+  const mil = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 3, frame: 'tb' }, opts.board);
+  assert.deepEqual(PF.flatten(board(), mil, opts).panel.routes, { r: 0, paths: [] });
+});
+
 test('milled outline is the routed contour; mouse bites, tooling holes, fiducials and texts are added', () => {
   const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 2, frame: 'tb', fid: { sides: 'both' }, texts: [{ text: 'PANEL', rail: 'b', size: 1.5 }] }, opts.board);
   const F = PF.flatten(board(), P, opts);
