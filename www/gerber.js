@@ -1082,6 +1082,13 @@
 
     const maxLayer = copper.length;
     const layers = {}, items = [], nets = {};
+    // Which source file(s) each layer comes from, so the app can remove a
+    // layer by rebuilding the set without those files.
+    const layerSources = {};
+    function sourceOf(L, name) {
+      const key = String(L), list = layerSources[key] || (layerSources[key] = []);
+      if (name && !list.includes(name)) list.push(name);
+    }
     const pseudo = { BOARD: { num: 'BOARD', name: 'Board outline', pseudo: true }, DRILL: { num: 'DRILL', name: 'Drill holes', pseudo: true } };
     function addLayer(l) { layers[l.num] = Object.assign({ assoc: {} }, l); return layers[l.num]; }
     function emit(it, L) {
@@ -1096,16 +1103,20 @@
       if (f.kind === 'copper') {
         const side = f.info.side;
         addLayer({ num: f.layerNum, name: friendlyName({ kind: 'copper', side }, f.info.innerIndex || ''), type: 'ROUTING', copper: true, side });
+        sourceOf(f.layerNum, f.name);
         for (const it of f.items) emit(it, f.layerNum);
       } else if (f.kind === 'outline') {
+        sourceOf('BOARD', f.name);
         for (const it of f.items) { it.cls = 'board'; emit(it, 'BOARD'); }
       } else if (f.kind === 'drill') {
+        sourceOf('DRILL', f.name);
         for (const it of f.items) { it.cls = 'drill'; emit(it, 'DRILL'); }
       } else if (f.kind === 'mask' || f.kind === 'silk' || f.kind === 'paste' || f.kind === 'assembly' || f.kind === 'component' || f.kind === 'other') {
         const type = f.kind === 'mask' ? 'SOLDER_MASK' : f.kind === 'silk' ? 'SILK_SCREEN' : f.kind === 'paste' ? 'PASTE_MASK' : f.kind === 'assembly' ? 'ASSEMBLY' : f.kind === 'component' ? 'COMPONENT' : 'DOCUMENT';
         const side = f.info.side || (/(^|[\/_.-])b(ot|ottom)?[-_.]/.test(f.name.toLowerCase()) ? 'bottom' : 'top');
         const num = 101 + Object.keys(layers).filter(n => +n >= 101).length;
         addLayer({ num, name: friendlyName(Object.assign({}, f.info, { kind: f.kind, side }), ''), type, side, copper: false, synthetic: true });
+        sourceOf(num, f.name);
         for (const it of f.items) { if (it.cls === 'trace' || it.cls === 'pad' || it.cls === 'via' || it.cls === 'copper') it.cls = 'line'; emit(it, num); }
       }
     }
@@ -1134,7 +1145,7 @@
       gerberDesign: true,
       items, layers, parts, nets, pinNet: {},
       maxLayer, units: 1, unit: 'mm',
-      flipMap, bb, allBB,
+      flipMap, bb, allBB, layerSources,
       warnings,
       files: parsed.map(f => f.name),
       project: job.project || opts.project || '',
@@ -1443,10 +1454,26 @@
     return { nets: names.size, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };
   }
 
+  // The source files behind one or more layers of a built design. A Gerber
+  // layer comes from file content, so removing it is removing its files from
+  // the set and building again. Designs from other formats have no map.
+  function sourcesForLayers(model, layerNums) {
+    const out = [];
+    if (!model || !model.layerSources) return out;
+    for (const num of layerNums) for (const name of model.layerSources[String(num)] || []) if (!out.includes(name)) out.push(name);
+    return out;
+  }
+  // The entries left after removing the files behind these layers.
+  function withoutLayers(entries, model, layerNums) {
+    const drop = new Set(sourcesForLayers(model, layerNums));
+    return entries.filter(e => !drop.has(e.name));
+  }
+
   return {
     parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, tokens,
     fileKind, isGerber, isExcellon, isJob,
     classifyFile, layerFromFilename, layerFromFunction,
     evalExpr, bboxOf, unionBB,
+    sourcesForLayers, withoutLayers,
   };
 });

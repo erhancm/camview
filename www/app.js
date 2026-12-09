@@ -1803,7 +1803,7 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   if (saved) applyColorConfig(saved, model, target === 'primary');
   if (opts.keepStyling && previous) applyStyleConfig(model, modelStyleConfig(previous));
   const v = variants[target];
-  v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = null;
+  v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = opts.gerberSources || null;
   invalidateTestpointReport();
   // build the hit-test grid while idle, so the first click or hover does not pay for it
   (window.requestIdleCallback || (f => setTimeout(f, 200)))(() => { if (variants[target].model === model) hitGrid(model); }, { timeout: 2000 });
@@ -1995,8 +1995,9 @@ async function loadGerberSet(entries, name, target, opts = {}) {
   let model;
   try { model = await buildGerberDesign(entries); }
   finally { if (!--gerberLoads) document.body.classList.remove('loading'); }
-  installModel(model, name, target, t0, opts);
-  variants[target].gerberSources = entries.slice();
+  // The sources must be in place before installModel builds the layer panel:
+  // that is what makes each layer's delete control appear.
+  installModel(model, name, target, t0, Object.assign({}, opts, { gerberSources: entries.slice() }));
   variants[target].source = { kind: 'gerber', name, entries: entries.slice() };
   saveSession();
   console.log(`Loaded Gerber ${name}: ${model.items.length} items on ${Object.keys(model.layers).length} layers in ${(performance.now() - t0).toFixed(0)} ms`);
@@ -2936,6 +2937,7 @@ function buildLayerPanel() {
       }
       head.appendChild(span);
     }
+    head.appendChild(document.createElement('span')); // the per-row delete column
     box.appendChild(head);
   }
   const primary = variants.primary.model, comparison = variants.comparison.model;
@@ -2989,10 +2991,48 @@ function buildLayerPanel() {
     name.ondblclick = () => { if (activeLayer) { D.topLayer = l.num; for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
     row.appendChild(label);
     if (compared) addControls('comparison');
+    const delId = layerDeleteTarget(l);
+    if (delId) {
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'layerDel'; del.textContent = '×';
+      const delLabel = delId === 'primary' ? 'Primary' : 'Comparison';
+      del.title = `Delete the ${delLabel} layer "${l.name}" from the open design; the file stays on disk`;
+      del.setAttribute('aria-label', del.title);
+      del.onclick = e => { e.stopPropagation(); deleteLayer(delId, l.num); };
+      row.appendChild(del);
+    }
     row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === String(l.num));
     box.appendChild(row);
   }
   renderPanelLayers();
+}
+// A layer can be deleted when its files are part of an open Gerber set (the
+// additive import can add them back). A layer in both designs is deleted from
+// the variant picked in Inspect / edit.
+function layerDeleteTarget(l) {
+  const order = activeVariant === 'comparison' ? ['comparison', 'primary'] : ['primary', 'comparison'];
+  for (const id of order) {
+    const v = variants[id], m = v.model;
+    if (m && m.layers[l.num] && m.gerberDesign && Array.isArray(v.gerberSources) && Gerber.sourcesForLayers(m, [l.num]).length) return id;
+  }
+  return null;
+}
+async function deleteLayer(id, num) {
+  const v = variants[id], model = v.model;
+  if (!model || !model.layers[num] || !Array.isArray(v.gerberSources)) return;
+  const layer = model.layers[num], files = Gerber.sourcesForLayers(model, [num]);
+  if (!files.length) return;
+  const entries = Gerber.withoutLayers(v.gerberSources, model, [num]);
+  if (entries.length === v.gerberSources.length) { alert('That layer has no source file to remove.'); return; }
+  if (!entries.length) { alert('A design needs at least one layer. Import another design instead.'); return; }
+  const label = id === 'primary' ? 'Primary' : 'Comparison';
+  if (!confirm(`Delete the ${label} layer "${layer.name}" from the open design?\n\n` +
+    `${files.length === 1 ? 'File' : 'Files'} leaving the design:\n  ${files.join('\n  ')}\n\n` +
+    `${files.length === 1 ? 'It stays' : 'They stay'} on disk; drop ${files.length === 1 ? 'it' : 'them'} again to bring the layer back.` +
+    (layer.copper ? '\n\nThe remaining copper layers are renumbered from the top.' : ''))) return;
+  try {
+    await loadGerberSet(entries, mergeSetLabel(v.files.layout, entries), id, { preserveView: true, keepStyling: true });
+  } catch (e) { console.error(e); alert('Could not delete the layer:\n' + e.message); }
 }
 function syncLayerChecks() {
   if (!D) return;
