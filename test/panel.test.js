@@ -603,3 +603,20 @@ test('a half-hole on a section that still has to be routed is skipped as a drill
   assert.equal(P.routes.slots.length, 1, 'the router cuts the connected section');
   assert.ok(P.findings.some(f => /skipped because the edge section it sits on is routed anyway/.test(f.text)));
 });
+
+test('a half-hole at a seam next to a routed section is skipped, not drilled', () => {
+  // board: half-hole on the left edge, a 2 mm deep rectangular notch on the right
+  // edge. In a 2-column panel the right copy's left half-hole sits in the left
+  // copy's routed notch: skipping the drill avoids a drill/rout clash at the seam.
+  const pts = [0, 0, 0, 14];
+  for (let i = 0; i <= 18; i++) { const a = -Math.PI / 2 + i / 18 * Math.PI; pts.push(Math.cos(a), 15 + Math.sin(a)); }
+  pts.push(0, 16, 0, 30, 40, 30, 40, 20, 38, 20, 38, 10, 40, 10, 40, 0, 0, 0);
+  const outer = pts.slice(); outer.closed = true;
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr' }, { copper: [], outline: [outer], drills: [] });
+  assert.equal(P.edgeHolesFound.length, 1);
+  assert.equal(P.holes.length, 1, 'only the rail-side copy is drilled');
+  assert.deepStrictEqual(P.holes.map(h => +h.x.toFixed(3)), [5]);
+  assert.equal(P.edgeHolesSkippedCount, 1, 'the seam copy is skipped');
+  assert.ok(P.routes.slots.length >= 1, 'the notch section is routed');
+  assert.ok(P.findings.some(f => /1 half-hole skipped because the edge section it sits on is routed anyway/.test(f.text)));
+});

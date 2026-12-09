@@ -1409,19 +1409,27 @@ makes the notch.
   passes: sections not wholly inside a hole are routed, and every hole they
   touch goes into `edgeSkipped`; a hole whose whole section is inside it is
   drilled and the section is dropped, but only when no other routed section is
-  connected. `vcutRoutes` carries `edgeSkipped`; `layout` removes those hits
-  from `P.holes`/`P.edgeHits`, keeps their arcs for the router, and recomputes
-  the tools. An edge hole skipped this way is reported as such ("skipped because
-  the edge section it sits on is routed anyway"): no drill hit, no tool, no
-  extra operation; the section's router slot makes the shape. The shared seam
-  hit is keyed at 0.01 mm, so both copies either side of a seam agree.
+  connected. A section on the other copy at a seam is the same physical edge:
+  the connection test is not limited to the hole's copy, and it allows the
+  router bit's radius, so a half-hole inside the neighbouring board's routed
+  notch is skipped too (this was the private board's clash: the seam half-holes sat on
+  the ends of the routed notch). `vcutRoutes` carries `edgeSkipped`; `layout`
+  removes those hits from `P.holes`/`P.edgeHits`, keeps the sections for the
+  router, and recomputes the tools. An edge hole skipped this way is reported
+  as such ("skipped because the edge section it sits on is routed anyway"): no
+  drill hit, no tool, no extra operation; the router section makes the edge.
+  The shared seam hit is keyed at 0.01 mm, so both copies agree.
 - **2D view**: panel drill holes are drawn as a dark bore with a bright cyan
   ring (gold when plated) and a centre cross, with a minimum on-screen radius
   so a 2 mm hole is visible at fit zoom. Source-board drill hits get a fine
   cyan ring for each copy, so the board's own holes read as holes too; they
   respect the Drill layer's visibility. The rings are batched into one path.
-- **Tests**: 199 Node tests (+2): a half-hole followed by a step (one section
+- **Tests**: 200 Node tests (+3): a half-hole followed by a step (one section
   the router must cut) is skipped as a drill, in the layout and in the Gerber
-  export, and the router slot remains.
-- **The private test board** is unchanged by the rule: its edge half-holes have no connected
-  routed section, so all 14 remain drilled (16 router slots, 69.31 mm unmilled).
+  export; a half-hole at a seam next to the neighbouring board's routed notch
+  is skipped while the rail-side copy is drilled.
+- **the private test board after the seam fix**: the 4 half-holes at the seam ends of the
+  routed rectangular notch are skipped as drills; 10 holes are drilled (6 ×
+  Ø3.2 and 4 × Ø2), 16 router slots, 69.31 mm unmilled. The clash probe (router
+  slot centre line + bit radius against every panel drill and every source
+  drill) finds **no clashes** (before: four, at the notch ends).
