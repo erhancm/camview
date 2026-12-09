@@ -1217,3 +1217,39 @@ The router is now a tool-aware layer, not one bit for the whole panel.
   radii, and the Milling tab's explanation on a milled panel.
   A private production panel was also checked manually; its data is not in
   the repo.
+
+### 3D: cut-off scrap hidden; slots reach a V-score line (2026-12-09): done
+
+The owner's production panel (no rails, 180° with every second row turned: the
+J1005 connectors sit on the panel's top/bottom edges) showed two 3D problems
+and one routing problem:
+
+- **Floating scrap in the 3D view.** Where a router slot runs so close to the
+  panel edge that it cuts the strip between the slot and the edge clean off,
+  the 3D view still drew that strip. It falls out when the panel is routed, so
+  it is not there any more. `board3d-data.js` gains `removedIslands(regions,
+  capsules, opts)`: it rasterises the panel's regions minus the slots' bites
+  (0.25 mm cells, at most 2048 on the longest side), flood-fills the material
+  and keeps every component that is not the one the panel is still held by
+  (the largest). A piece still joined by an unmilled sliver stays; a component
+  under 0.2 mm² is raster noise. `board3d.js` uploads the mask as a 1-byte
+  texture and the face, wall, edge and barrel shaders discard it
+  (`pcbGone`/`pcbGoneAt`), so the cut-off piece takes no part in the scene —
+  the routed slot beside it stays open and reads as the panel edge. Nothing
+  is hidden when the panel has no routers or in milling mode.
+- **A slot stopping short of a live V-score.** The router gave way to another
+  copy by its radius everywhere, so a notch or corner that sits on a score
+  line (the owner's `Copy 4 · section 2`, a 1 mm semicircular bite on the
+  column score) could not be cleared. `routeSection` now lets the bit run into
+  the other copy by at most the width of the live score's groove at the face
+  (`scoreGive`: `(thickness − web)/2 · tan(angle/2)`, 0.12 mm for JLCPCB at
+  1.6 mm); the scoring saw takes that last sliver away. The unmilled-edge
+  accounting (`sectionGapLen`, `routeGaps`) also ignores the stretch a live
+  score runs along: it is the score's own, not a board that stays joined.
+- **Tests**: 165 Node tests (`test/board3d.test.js` gains the closed ring /
+  gapped ring / cut-out cases for `removedIslands`; `panel.test.js` expects
+  the notch slot to reach the score line's own width). Browser
+  (`probe13` in the session workspace, not the repo): the owner panel hides 4
+  cut-off strips (141 mm²) at the top/bottom edges, the same with the drill
+  layer off and on, none in milling mode; the routed slots at their centres
+  still read as through-cuts.

@@ -182,3 +182,34 @@ test('extract: no outline falls back to the design bounds', () => {
   assert.deepEqual(d.regions[0].outer, [0, 0, 1000, 0, 1000, 500, 0, 500]);
   assert.equal(d.mmPerUnit, 0.0254, 'PADS mils');
 });
+
+test('removedIslands: a router ring around a middle piece cuts it off', () => {
+  const regions = [{ outer: [0, 0, 40, 0, 40, 30, 0, 30], holes: [] }];
+  const r = 1, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
+  const caps = [ring(14, 14, 26, 14), ring(26, 14, 26, 26), ring(26, 26, 14, 26), ring(14, 26, 14, 14)];
+  const g = B.removedIslands(regions, caps, { step: 0.25 });
+  assert.ok(g, 'the middle piece is cut off');
+  assert.equal(g.count, 1);
+  // the inside of the ring is about 12 x 12 less the bit radius on every side
+  assert.ok(g.area > 80 && g.area < 150, 'area ' + g.area);
+  const mid = g.removed[Math.floor(g.ny / 2) * g.nx + Math.floor(g.nx / 2)];
+  assert.equal(mid, 1, 'the middle cell is removed');
+  assert.equal(g.removed[1 * g.nx + 1], 0, "the panel's own material is kept");
+});
+
+test('removedIslands: a ring with a gap holds the middle piece', () => {
+  const regions = [{ outer: [0, 0, 40, 0, 40, 30, 0, 30], holes: [] }];
+  const r = 1, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
+  const caps = [ring(14, 14, 22, 14), ring(26, 14, 26, 26), ring(26, 26, 14, 26), ring(14, 26, 14, 14)];
+  assert.equal(B.removedIslands(regions, caps, { step: 0.25 }), null, 'the unmilled sliver keeps it on');
+});
+
+test('removedIslands: cut-outs are not material and the panel edge is not floating', () => {
+  // a 30 x 20 panel with a 6 x 6 window in the middle: the window is already
+  // empty, and routing around it cuts nothing free
+  const regions = [{ outer: [0, 0, 30, 0, 30, 20, 0, 20], holes: [[12, 7, 18, 7, 18, 13, 12, 13]] }];
+  const r = 0.8, ring = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, r });
+  // the cutter follows the window's rim from inside the window, as routeSection does
+  const caps = [ring(12.8, 7.8, 17.2, 7.8), ring(17.2, 7.8, 17.2, 12.2), ring(17.2, 12.2, 12.8, 12.2), ring(12.8, 12.2, 12.8, 7.8)];
+  assert.equal(B.removedIslands(regions, caps, { step: 0.25 }), null);
+});

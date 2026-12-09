@@ -216,7 +216,10 @@ test('rectangularity: edges off the scores are routed; what the bit cannot reach
   const xs = nq[0].pts.filter((_, i) => i % 2 === 0), ys = nq[0].pts.filter((_, i) => i % 2 === 1);
   const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-3, m + ': ' + a);
   close(Math.min(...xs), 46, 'slot centre 1 mm off the notch bottom'); close(Math.min(...ys), 11, 'and off its lower wall'); close(Math.max(...ys), 19, 'and its upper wall');
-  assert.ok(Math.max(...xs) <= 49 + 1e-6, 'it stops a radius short of the other copy');
+  // the notch walls end on the score between the copies, so the slot may run
+  // into the score's own groove (25 deg, 0.53 mm web of 1.6 mm: 0.12 mm) but no further
+  assert.ok(Math.max(...xs) > 49, 'it reaches the score line: ' + Math.max(...xs));
+  assert.ok(Math.max(...xs) <= 49 + 0.13, 'but no further than the score takes away: ' + Math.max(...xs));
   assert.ok(!notch.findings.some(f => f.level !== 'info' && /edge|slot/.test(f.text)));
   // a notch narrower than the bit: reported, not routed
   const slit = run([10, 20, 60, 20, 60, 34, 52, 34, 52, 35.5, 60, 35.5, 60, 50, 10, 50]);
