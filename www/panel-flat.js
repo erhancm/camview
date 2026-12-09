@@ -82,10 +82,13 @@
         const area = r => { let a = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; a += r[i] * r[j + 1] - r[j] * r[i + 1]; } return Math.abs(a / 2); };
         let outer = 0;
         ring.forEach((r, i) => { if (area(r) > area(ring[outer])) outer = i; });
-        for (const b of P.boards) ring.forEach((r, i) => { if (i !== outer) loops.push(mapPts(b.m, r)); });
+        // a round cut-out that is drilled is a hole of its own, not an outline loop
+        const drilled = G.loops.map(l => Panel.loopDrilled(P, l));
+        for (const b of P.boards) ring.forEach((r, i) => { if (i !== outer && !drilled[i]) loops.push(mapPts(b.m, r)); });
       }
     }
     if (P.mill) for (const b of P.mill.bites) holes.push({ x: b.x, y: b.y, d: b.d, plated: false });
+    for (const h of P.holes || []) holes.push({ x: h.x, y: h.y, d: h.d, plated: !!h.plated });
     const K = P.marks;
     if (K) {
       const M = K.params;

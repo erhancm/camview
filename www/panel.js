@@ -39,8 +39,10 @@
       // panel fiducials: sides 'top'|'bottom'|'both'|'none'; size from the board's
       // own fiducial (template) or the values here; null = profile
       fid: { sides: 'auto', source: 'board', pick: 0, d: null, mask: null, clear: null, count: null, edge: null },
-      // tooling holes: count 0/2/3/4 (null = profile), diameter, plated, centre to the panel's side edge
-      tool: { count: null, d: null, plated: null, inset: null },
+      // tooling holes: count 0/2/3/4 (null = profile), diameter, plated, centre to the panel's side edge.
+      // circles: turn the board outline's exact circular cut-outs into drilled holes (not routed);
+      // tools: per diameter found, plated through or not (absent = not plated)
+      tool: { count: null, d: null, plated: null, inset: null, circles: true, tools: {} },
       // hand edits of marks by id (f0…, t0…, x0…): 'off' or { x, y } in panel mm; added fiducials
       medit: {}, fidAdd: [],
       // free texts on the rails: { text, side, size, rail: 'b'|'t'|'l'|'r', align: 'l'|'c'|'r' }
@@ -97,6 +99,14 @@
     o.tool.count = [0, 2, 3, 4].includes(+o.tool.count) && o.tool.count !== null && o.tool.count !== '' ? +o.tool.count : null;
     for (const k of ['d', 'inset']) o.tool[k] = num(o.tool[k]);
     o.tool.plated = typeof o.tool.plated === 'boolean' ? o.tool.plated : null;
+    o.tool.circles = typeof o.tool.circles === 'boolean' ? o.tool.circles : true;
+    // plated flags of the drill tools found for the board's round cut-outs, by diameter (mm, 3 decimals)
+    o.tool.tools = {};
+    const tt = s && s.tool && s.tool.tools;
+    if (tt && typeof tt === 'object') for (const [k, v] of Object.entries(tt)) {
+      const d = Math.round(+k * 1000) / 1000;
+      if (Number.isFinite(d) && d >= 0.1 && d <= 10 && v === true) o.tool.tools[String(d)] = true;
+    }
     const me = (s && s.medit && typeof s.medit === 'object') ? s.medit : {};
     o.medit = {};
     for (const [k, v] of Object.entries(me)) {
@@ -207,6 +217,107 @@
     return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))];
   }
 
+  // ---- exact circular cut-outs ----
+  // Diameter of a drill tool, as the settings key it (mm, 3 decimals).
+  const circleKey = d => String(Math.round(d * 1000) / 1000);
+
+  // A closed loop that is an exact circle: every vertex and every chord's
+  // midpoint on one circle, and the polygon filling it (a 48-segment sampled
+  // circle passes; a hexagon, a rounded rectangle or a slot does not).
+  // loop: a flat point list (the outline the viewer hands over) or true
+  // primitives (the writers). Returns { x, y, r } in the loop's own frame, or null.
+  function circleOfLoop(loop) {
+    if (!loop || loop.length < 3) return null;
+    const flat = typeof loop[0] === 'number' ? loop : PM.sample(loop, Math.PI / 36);
+    const n0 = flat.length >> 1;
+    if (n0 < 12) return null;
+    // a closing point repeated at the end is not a vertex of its own
+    const n = n0 > 2 && Math.hypot(flat[0] - flat[2 * n0 - 2], flat[1] - flat[2 * n0 - 1]) < 1e-9 ? n0 - 1 : n0;
+    if (n < 12) return null;
+    // least-squares circle (Kåsa), so an unevenly sampled circle still fits
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
+    for (let i = 0; i < n; i++) {
+      const x = flat[2 * i], y = flat[2 * i + 1], z = x * x + y * y;
+      sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; sxz += x * z; syz += y * z; sz += z;
+    }
+    const det = sxx * (syy * n - sy * sy) - sxy * (sxy * n - sy * sx) + sx * (sxy * sy - syy * sx);
+    if (Math.abs(det) < 1e-12) return null;
+    const a = (sxz * (syy * n - sy * sy) - sxy * (syz * n - sy * sz) + sx * (syz * sy - syy * sz)) / det;
+    const b = (sxx * (syz * n - sy * sz) - sxz * (sxy * n - sy * sx) + sx * (sxy * sz - syz * sx)) / det;
+    const c = (sxx * (syy * sz - sy * syz) - sxy * (sxy * sz - sy * sxz) + sxz * (sxy * sy - syy * sx)) / det;
+    const cx = a / 2, cy = b / 2, r2 = c + a * a / 4 + b * b / 4;
+    if (!(r2 > 0)) return null;
+    const r = Math.sqrt(r2);
+    if (!(r > 0.1)) return null;
+    const tol = Math.max(0.01, 0.003 * r), mid = Math.max(0.02, 0.006 * r);
+    let area = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, x = flat[2 * i], y = flat[2 * i + 1], x2 = flat[2 * j], y2 = flat[2 * j + 1];
+      if (Math.abs(Math.hypot(x - cx, y - cy) - r) > tol) return null;
+      if (Math.abs(Math.hypot((x + x2) / 2 - cx, (y + y2) / 2 - cy) - r) > mid) return null;
+      area += x * y2 - x2 * y;
+    }
+    // coarse polygons have vertices on a circle too; their area gives them away
+    if (Math.abs(area / 2) / (Math.PI * r * r) < 0.99) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = flat[2 * i], y = flat[2 * i + 1];
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    if (Math.abs((x1 - x0) - (y1 - y0)) > Math.max(0.01, 0.005 * r)) return null;
+    if (Math.abs((x0 + x1) / 2 - cx) > 0.02 || Math.abs((y0 + y1) / 2 - cy) > 0.02) return null;
+    return { x: cx, y: cy, r };
+  }
+  const sameCircle = (a, b, tol = 0.05) => !!a && !!b
+    && Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol
+    && Math.abs((a.r ?? a.d / 2) - (b.r ?? b.d / 2)) <= tol;
+  // The exact circular holes in the board outline that no drill file makes yet:
+  // [{ x, y, d }] in the board's own frame (mm). Only inner loops (cut-outs).
+  function detectCircles(board) {
+    const raw = (board && board.outline) || [];
+    if (!raw.length) return [];
+    // the viewer hands the outline over as its objects, one stroke at a time:
+    // chain them into edge loops first (the same geometry the router sees)
+    let loops = raw;
+    try {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const pl of raw) for (let i = 0; i + 1 < pl.length; i += 2) {
+        x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]);
+      }
+      const bb = board.bb || [x0, y0, x1, y1];
+      const E = PM.edgeLoops(PM.fromPolylines(raw.map(pl => { const p = pl.slice(0); p.closed = !!pl.closed; return p; })), bb);
+      if (E.loops.length) loops = E.loops.map(l => PM.sample(l, Math.PI / 36));
+    } catch (e) { /* keep the raw loops */ }
+    const inPoly = (pl, x, y) => {
+      let c = false;
+      for (let i = 0, n = pl.length / 2, j = n - 1; i < n; j = i++) {
+        const xi = pl[2 * i], yi = pl[2 * i + 1], xj = pl[2 * j], yj = pl[2 * j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    const out = [];
+    for (let i = 0; i < loops.length; i++) {
+      const c = circleOfLoop(loops[i]);
+      if (!c) continue;
+      // a hole: a point of its boundary lies inside another loop
+      let depth = 0;
+      for (let j = 0; j < loops.length; j++) if (j !== i && inPoly(loops[j], loops[i][0], loops[i][1])) depth++;
+      if (depth % 2 === 0) continue;
+      const d = 2 * c.r;
+      if ((board.drills || []).some(h => Math.hypot(h.x - c.x, h.y - c.y) < 0.1 && Math.abs(h.d - d) < 0.15)) continue;
+      if (out.some(q => sameCircle(q, c))) continue;
+      out.push({ x: c.x, y: c.y, d });
+    }
+    return out.sort((a, b) => a.d - b.d || a.x - b.x || a.y - b.y);
+  }
+  // Is this edge loop one of the board's round cut-outs that are drilled instead?
+  function loopDrilled(P, loop) {
+    if (!P || !P.circles || !P.circles.length) return false;
+    const c = circleOfLoop(loop);
+    return !!c && P.circles.some(q => sameCircle(q, c));
+  }
+
   // Lay out the panel. bb: the board's outline bounding box in mm.
   // Returns { settings, rules, w, h, boards: [{ row, col, rot, m, bb }], rails: [[x0,y0,x1,y1]], gaps, findings }.
   // board (optional): the copper and outline the V-cut checks need (see vcutDrc).
@@ -245,6 +356,20 @@
     if (e.rail.l) rails.push([0, e.rail.b, e.rail.l, h - e.rail.t]);
     if (e.rail.r) rails.push([w - e.rail.r, e.rail.b, w, h - e.rail.t]);
     const P = { settings: s, rules, w, h, srcBB: bb.slice(), board: { w: bw, h: bh }, cell: { w: cw, h: ch }, cols, rows: rowsY, uniform: colW.every(v => Math.abs(v - cw) < EPS) && rowH.every(v => Math.abs(v - ch) < EPS), boards, rails, gaps: e, array: [x0, y0, x0 + arrayW, y0 + arrayH] };
+    // exact circular cut-outs in the board outline: drilled with a tool of
+    // their own instead of routed. Per diameter a new tool, not plated unless
+    // the operator says so.
+    P.circlesFound = detectCircles(board);
+    P.circles = s.tool.circles === false ? [] : P.circlesFound;
+    const platedTool = d => !!s.tool.tools[circleKey(d)];
+    const tools = new Map();
+    for (const c of P.circles) if (!tools.has(circleKey(c.d))) tools.set(circleKey(c.d), { d: +circleKey(c.d), plated: platedTool(c.d) });
+    P.circleTools = [...tools.values()].sort((a, b) => a.d - b.d);
+    P.holes = [];
+    for (let i = 0; i < boards.length; i++) for (let j = 0; j < P.circles.length; j++) {
+      const c = P.circles[j], [x, y] = apply(boards[i].m, c.x, c.y);
+      P.holes.push({ x, y, d: +circleKey(c.d), plated: platedTool(c.d), copy: i, circle: j });
+    }
     P.vcut = vcutParams(P);
     P.vscores = vscores(P);
     P.marks = marks(P, (board && board.fiducial) || null);
@@ -597,13 +722,15 @@
   // The section list does not depend on the bit: each section can be routed
   // with a tool of its own.
   function sectionRuns(P, G, live, drills, minRad) {
-    // cut-outs: a round one a drill already makes is the drill file's; one no
-    // selected bit fits in is left to the fab
-    const skipped = { drilled: 0, small: 0, drilledBB: [], smallBB: [] };
+    // cut-outs: a round one a drill makes (the source drill file's or one this
+    // panel adds) is not routed; one no selected bit fits in is left to the fab
+    const skipped = { drilled: 0, newDrilled: 0, small: 0, drilledBB: [], smallBB: [] };
     const L = routLoops(G).filter(lp => {
       if (!lp.hole) return true;
       const w = lp.bb[2] - lp.bb[0], h = lp.bb[3] - lp.bb[1], cx = (lp.bb[0] + lp.bb[2]) / 2, cy = (lp.bb[1] + lp.bb[3]) / 2;
-      if (Math.abs(w - h) < 0.05 && (drills || []).some(d => Math.hypot(d.x - cx, d.y - cy) < 0.1 && Math.abs(d.d - w) < 0.15)) { skipped.drilled++; skipped.drilledBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
+      const round = Math.abs(w - h) < 0.05;
+      if (round && (P.circles || []).some(c => Math.hypot(c.x - cx, c.y - cy) < 0.1 && Math.abs(c.d - w) < 0.15)) { skipped.newDrilled++; skipped.drilledBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
+      if (round && (drills || []).some(d => Math.hypot(d.x - cx, d.y - cy) < 0.1 && Math.abs(d.d - w) < 0.15)) { skipped.drilled++; skipped.drilledBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
       if (Math.min(w, h) < 2 * minRad + 0.01) { skipped.small++; skipped.smallBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
       return true;
     }), tol = 0.02;
@@ -807,7 +934,7 @@
   function vcutRoutes(P, board) {
     const s = P.settings, RP = routParams(P), rad = RP.bit / 2, G = boardGeom(P, board);
     const live = P.vscores.filter(v => !v.off), sectBits = s.rout.sectBits || {};
-    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits]);
+    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d])]);
     let A = G._routCache && G._routCache.key === key ? G._routCache.A : null;
     if (!A) {
       A = autoRoutes(P, G, live, rad, board && board.drills, sectBits);
@@ -1113,7 +1240,9 @@
   // The routed contour: boundary of copies ∪ frame ∪ tabs that are on.
   // loops: the board's edge loops in its own frame (lines and arcs).
   function millContour(P, loops, tabs) {
-    const shapes = P.boards.map(b => ({ ix: PM.index([].concat(...loops).map(p => PM.transform(p, b.m))) }));
+    // a round cut-out that is drilled is not routed: the material stays until the drill takes it
+    const routed = loops.filter(l => !loopDrilled(P, l));
+    const shapes = P.boards.map(b => ({ ix: PM.index([].concat(...routed).map(p => PM.transform(p, b.m))) }));
     for (const ix of frameShapes(P)) shapes.push({ ix });
     const C = PM.contour(shapes, tabs.filter(t => !t.off && t.rect).map(t => t.rect));
     // the largest loop is the panel's outside; the rest are routed slots and cut-outs
@@ -1202,6 +1331,12 @@
       if (w && w < r.railMin - 1e-9) out.push({ level: 'error', text: `The ${side} rail (${fmt(w)} mm) is narrower than ${name}'s minimum ${r.railMin} mm.` });
     }
     if (s.frame === 'none') out.push({ level: 'info', text: 'No rails: fiducials and tooling holes then have to fit on the boards.' });
+    // exact circular cut-outs are drilled with a tool of their own; say which
+    if (P.circles && P.circles.length) {
+      const n = P.circles.length, holes = P.holes ? P.holes.length : n * P.boards.length;
+      const ts = (P.circleTools || []).map(t => 'Ø' + fmt(t.d) + ' mm' + (t.plated ? ' plated' : ' non-plated')).join(', ');
+      out.push({ level: 'info', text: `${n} exact circular cut-out${n === 1 ? '' : 's'} in the board outline ${n === 1 ? 'is' : 'are'} drilled in every copy, not routed (${holes} hole${holes === 1 ? '' : 's'}); new drill tool${(P.circleTools || []).length === 1 ? '' : 's'} ${ts}.` });
+    }
     return out;
   }
 
@@ -1527,5 +1662,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { circleOfLoop, sameCircle, detectCircles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

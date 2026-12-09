@@ -183,7 +183,9 @@ each value carrying its source URL.
    fiducials); the list of fiducials detected on the board with
    **Use as template** (§4.3).
 6. **Tooling holes**: diameter, count (2/3/4), corners, edge offsets,
-   asymmetric shift, plated/non-plated, mask and copper clearance.
+   asymmetric shift, plated/non-plated, mask and copper clearance; the board's
+   exact circular cut-outs detected and drilled with a new tool per diameter
+   (non-plated by default) instead of routed.
 7. **Text & markings**: free text with variables (`{date}`, `{boards}`,
    `{panel_w}`, `{panel_h}`, `{source}`), layer (silk/copper, top/bottom), size,
    position; orientation arrow.
@@ -1292,3 +1294,57 @@ must be allowed its own groove width *into* the scored side.
   asserts one slot running the full length, reaching the score, and zero
   gaps/findings — it fails on the reverted code with 0 slots and a 24 mm
   "stays joined" warning. 188 Node tests pass.
+
+
+### Drill round cut-outs instead of routing (2026-12-09): done
+
+The owner's report: circles in the board outline are routed out. When the
+shape is an exact circle it is better to drill it, with a new tool for its
+diameter (unplated by default), and to detect that automatically.
+
+- **Detection** (`Panel.detectCircles`): the viewer hands the outline over one
+  stroke at a time, so the objects are chained into edge loops with
+  `PM.edgeLoops` (the same geometry the router uses) before looking for
+  circles. A closed inner loop is a circle when a least-squares fit puts every
+  vertex and every chord midpoint on one radius, the polygon fills at least
+  99% of πr², and its box is square and centred: a 48-segment sampled circle
+  passes; a rectangle, oval, slot or coarse polygon does not. Circles a drill
+  hit already makes are skipped. `layout` computes `P.circles` (board frame),
+  `P.circleTools` (one per diameter, non-plated) and `P.holes` (panel frame,
+  one per copy per circle).
+- **Settings**: `tool.circles` (default on) and `tool.tools` (per-diameter
+  plated flag, absent = unplated). The Tooling holes tab gains "Round cut-outs
+  in the board": a checkbox plus a row per new drill tool (diameter, holes in
+  all copies, plated). `carry` keeps them for the next board.
+- **Not routed**: `sectionRuns` skips the circles (so V-cut router slots stop
+  at them) and `millContour` leaves their loops out of the milled routed
+  contour; `P.routes.skipped.newDrilled` counts them. The paths that would
+  have cut the circle are gone from both the preview and the exports. V-cut
+  outline objects are filtered per copy.
+- **Preview / 3D**: the canvas draws the drill hits as dark discs with a grey
+  (or gold, plated) ring; `panelShapes` drops the drilled loop from the V-cut
+  outline and the milled contour and adds the holes, and `flatten` carries
+  them as `DRILL` items so the 3D view shows bare (or plated) barrels.
+- **Gerber** (`exportGerber`): the hits go to the NPTH file (PTH when plated),
+  and the Excellon writer adds one tool per diameter automatically. The
+  outline ops that draw the circle (`opOnCircle`) and a region drawn on it
+  (`regionOnCircle`) are left out; a plated tool gets a 0.3 mm copper ring and
+  a 0.05 mm mask opening. README, drawing and the file report list the tools.
+- **ODB++** (`exportOdb`): `profileWithoutCircles` rebuilds the board step's
+  profile without the loops, once for every `STEP-REPEAT` copy; the panel
+  drill layer gets the hits (`.drill` non_plated/plated,
+  `.pad_usage=tooling_hole`) and one `TOOLS` block per diameter, with copper
+  ring and mask opening for plated tools. If the profile cannot be rebuilt
+  safely, the circles stay routed and no drill hits are added for them, and
+  the README says so.
+- **Tests**: 192 Node tests (+4). New cases: a segmented outline detects a
+  circle while an oval/rectangle is rejected; the V-cut router skips it (and
+  still routes when `tool.circles` is off); the milled contour loses the loop;
+  normalization/carry of the per-tool flags; Gerber NPTH and plated PTH tools
+  with the ring and the circle gone from the outline; ODB++ child profile
+  rewritten, drill/tool entries written, plated symbols added; 3D loops and
+  holes.
+- **For later**: a circle drawn only as an aperture flash on the outline is
+  not recognised (outline circles are normally strokes or regions); a partial
+  match in an ODB++ profile is handled conservatively (only the circles
+  actually removed are drilled).

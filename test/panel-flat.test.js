@@ -185,3 +185,22 @@ test('panel.solid: the PCB material the 3D view keeps — copies\' outer outline
   const R = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 2, frame: 'tb' }, opts.board);
   assert.equal(PF.flatten(M, R, opts).panel.solid, null);
 });
+
+test('an exact round cut-out is a drill hole in the 3D panel, not an outline loop', () => {
+  const circle = []; for (let i = 0; i < 72; i++) { const a = -i / 72 * 2 * Math.PI; circle.push(20 + 2 * Math.cos(a), 15 + 2 * Math.sin(a)); } circle.closed = true;
+  const cut = [18, 13, 22, 13, 22, 17, 18, 17]; cut.closed = true;
+  const bd = Object.assign({}, opts.board, { outline: [opts.board.outline[0], circle], drills: [] });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb' }, bd);
+  assert.equal(P.circles.length, 1);
+  const F = PF.flatten(board(), P, Object.assign({}, opts, { board: bd }));
+  assert.equal(F.byLayer.BOARD.filter(it => it.panel && it.pts.length === 2 * 72 + 2).length, 0, 'no outline loop for the drilled circle');
+  const drilled = F.byLayer.DRILL.filter(it => it.panel && Math.abs(it.r * 2 * k - 4) < 1e-6);
+  assert.equal(drilled.length, P.boards.length);
+  assert.ok(drilled.every(it => it.plated === false));
+  // detection off: the circle is an outline loop again and no such drill hole is added
+  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb', tool: { circles: false } }, bd);
+  const G = PF.flatten(board(), Q, Object.assign({}, opts, { board: bd }));
+  assert.equal(G.byLayer.BOARD.filter(it => it.panel && it.pts.length === 2 * 72 + 2).length, Q.boards.length);
+  assert.equal(G.byLayer.DRILL.filter(it => it.panel && Math.abs(it.r * 2 * k - 4) < 1e-6).length, 0);
+  assert.equal(Q.circlesFound.length, 1);
+});

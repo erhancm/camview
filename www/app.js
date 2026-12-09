@@ -4925,6 +4925,11 @@ function drawPanelMarks(k, minW) {
     disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
     ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
   }
+  // the board's exact round cut-outs, drilled instead of routed
+  for (const h of panelP.holes || []) {
+    disc(h.x, h.y, h.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
+    ctx.strokeStyle = h.plated ? '#e8b04a' : '#7f8a96'; ctx.lineWidth = 1.2 * minW; ctx.stroke();
+  }
   // rail texts: the strokes the silkscreen gets (bottom ones mirrored, as on the bottom layer)
   const src = panelSourceName();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -5210,7 +5215,8 @@ function syncPanelUI() {
     const K = P.marks, nf = new Set(K.fids.map(f => f.id)).size, bf = panelBoardData().fids;
     const sides = (K.params.fid.sides === 'both' ? 'top and bottom' : K.params.fid.sides) + (panelSettings.fid.sides === 'auto' ? ', as on the board' : '');
     $('pnSummary').innerHTML += `<br>${K.params.fid.sides === 'none' ? 'No panel fiducials' : `${nf} fiducial${nf === 1 ? '' : 's'} (${escHtml(sides)}, ${fmtMM(K.params.fid.d)} mm)`} · ${K.tools.length} tooling hole${K.tools.length === 1 ? '' : 's'}` +
-      ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click removes it.</span>' : '');
+      ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (P.holes && P.holes.length ? ` · ${P.holes.length} round cut-out hole${P.holes.length === 1 ? '' : 's'} drilled (${P.circleTools.map(t => 'Ø' + fmtMM(t.d)).join(', ')}${P.circleTools.every(t => !t.plated) ? ', non-plated' : ''})` : '') +
+      (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click removes it.</span>' : '');
   }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
   {
@@ -5458,6 +5464,21 @@ function renderPanelDialog() {
     h += `<p class="note">Holes on the rails at the corners, centred across the rail; drag them on the canvas or type a position below. ${escHtml(prof.name)}: ${fmtMM(P.rules.toolDia)} mm${P.rules.toolPlated ? ', plated' : ', not plated'}, ${P.rules.toolCount} per panel.</p>`;
     h += panelMarkTableHtml(s, P, 't');
     if (Object.keys(s.medit).some(k => k[0] === 't')) h += '<p><button id="dpTReset">Restore the automatic tooling holes</button></p>';
+    // exact circular cut-outs in the board outline: drilled, each diameter a new tool
+    const C = P.circlesFound || P.circles || [], CT = P.circleTools || [], on = T.circles !== false;
+    h += '<h4>Round cut-outs in the board</h4>';
+    h += `<div class="grid"><label for="dpTCirc">Exact circles</label><label><input type="checkbox" id="dpTCirc"${on ? ' checked' : ''}> drill instead of routing</label><span></span></div>`;
+    if (C.length && !on) {
+      h += `<p class="note">${C.length} exact circular cut-out${C.length === 1 ? '' : 's'} found in the board outline. Drilling is off, so ${C.length === 1 ? 'it is' : 'they are'} routed as before. Tick "drill instead of routing" to give ${C.length === 1 ? 'it' : 'them'} a tool of ${C.length === 1 ? 'its' : 'their'} own.</p>`;
+    } else if (C.length) {
+      h += '<table class="fidxy"><thead><tr><th>New drill tool</th><th>Holes</th><th>Plated</th></tr></thead><tbody>';
+      for (const t of CT) {
+        const n = (P.holes || []).filter(h => Math.abs(h.d - t.d) < 1e-9).length;
+        h += `<tr><td>Ø${fmtMM(t.d)} mm</td><td>${n} in all copies</td><td><label><input type="checkbox" data-ctool="${t.d}"${t.plated ? ' checked' : ''}> plated</label></td></tr>`;
+      }
+      h += '</tbody></table>';
+      h += `<p class="note">${C.length} exact circular cut-out${C.length === 1 ? '' : 's'} found in the board outline. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut a circle. Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
+    } else h += '<p class="note">No exact circular cut-outs found in the board outline. Rounded slots, ovals and other shapes are routed as before; a circle that the drill file already makes is not routed twice.</p>';
   } else if (panelTabShown === 'text') {
     h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
     h += '<table class="texts"><thead><tr><th>Text</th><th>Side</th><th>Size</th><th>Rail</th><th>Align</th><th></th></tr></thead><tbody>';
@@ -5597,6 +5618,12 @@ function renderPanelDialog() {
   numIn('dpTD', v => toolSet({ d: v }));
   numIn('dpTInset', v => toolSet({ inset: v }));
   on('dpTPlated', 'change', e => toolSet({ plated: e.target.checked }));
+  on('dpTCirc', 'change', e => toolSet({ circles: e.target.checked }));
+  for (const el of body.querySelectorAll('input[data-ctool]')) el.addEventListener('change', () => {
+    const tools = Object.assign({}, panelSettings.tool.tools || {}), k = el.dataset.ctool;
+    if (el.checked) tools[k] = true; else delete tools[k];
+    toolSet({ tools });
+  });
   const textSet = (i, patch) => { const t = panelSettings.texts.slice(); t[i] = Object.assign({}, t[i], patch); setPanelSetting({ texts: t }); };
   panelSettings.texts.forEach((t, i) => {
     on('dpTx' + i, 'change', e => textSet(i, { text: e.target.value }));
