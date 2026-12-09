@@ -526,6 +526,7 @@
     }
     P.edgeHolesDrilled = Math.max(0, P.holes.length - P.circles.length * boards.length);
     P.edgeHolesSkipped = new Set();
+    P.edgeHolesSkippedCount = 0;
     // one drill tool per diameter, whatever the hole is
     const tools = new Map();
     for (const h of P.holes) if (!tools.has(circleKey(h.d))) tools.set(circleKey(h.d), { d: +circleKey(h.d), plated: platedTool(h.d) });
@@ -542,6 +543,7 @@
       const skippedHits = P.routes.edgeSkipped, skippedEdge = new Set();
       for (const h of P.edgeHits) if (skippedHits.has(hitKey(h))) skippedEdge.add(h.edge);
       P.edgeHolesSkipped = skippedEdge;
+      P.edgeHolesSkippedCount = skippedHits.size;
       P.edgeHits = P.edgeHits.filter(h => !skippedHits.has(hitKey(h)));
       P.holes = P.holes.filter(h => !(h.edge !== undefined && skippedHits.has(hitKey(h))));
       P.edgeHolesGlobal = P.edgeHolesGlobal.filter(e => !skippedEdge.has(P.edgeHoles.indexOf(e)));
@@ -897,7 +899,7 @@
   // with its sampled edge: { id, copy, index, pts, closed, right, samples, bb }.
   // The section list does not depend on the bit: each section can be routed
   // with a tool of its own.
-  function sectionRuns(P, G, live, drills, minRad) {
+  function sectionRuns(P, G, live, drills, minRad, maxRad = minRad) {
     // cut-outs: a round one a drill makes (the source drill file's or one this
     // panel adds) is not routed; one no selected bit fits in is left to the fab
     const skipped = { drilled: 0, newDrilled: 0, small: 0, drilledBB: [], smallBB: [] };
@@ -961,8 +963,8 @@
         fullOf.set(sec, full || null);
         if (full) continue;
         for (const h of P.edgeHits) {
-          if (h.copy !== sec.copy) continue;
-          const r = h.d / 2 + 0.3;
+          // a section on the other side of a seam is the same physical edge
+          const r = h.d / 2 + maxRad + 0.1;
           if (sec.samples.some(([x, y]) => Math.hypot(x - h.x, y - h.y) <= r)) edgeSkipped.add(hitKey(h));
         }
       }
@@ -1053,7 +1055,8 @@
   function autoRoutes(P, G, live, defaultRad, drills, sectBits) {
     const given = Object.values(sectBits || {}).map(Number).filter(n => Number.isFinite(n) && n > 0.1);
     const minRad = Math.min(defaultRad, ...given.map(b => b / 2));
-    const { sections: base, skipped, edgeSkipped } = sectionRuns(P, G, live, drills, minRad);
+    const maxRad = Math.max(defaultRad, ...given.map(b => b / 2));
+    const { sections: base, skipped, edgeSkipped } = sectionRuns(P, G, live, drills, minRad, maxRad);
     const slots = [], edge = [], sections = [], counters = new Map();
     for (const sec of base) {
       const bit = Number((sectBits || {})[sec.id]) || defaultRad * 2;
@@ -1075,7 +1078,7 @@
     const def = s0.rout.bit ?? P.rules.millGap;
     const tools = [...new Set([def, ...(s0.rout.tools || [])])].map(Number).filter(v => Number.isFinite(v) && v >= 0.1).sort((a, b) => b - a);
     if (!tools.length) return { settings: s0, report: null };
-    const { sections } = sectionRuns(P, G, live, board && board.drills, Math.min(...tools) / 2);
+    const { sections } = sectionRuns(P, G, live, board && board.drills, Math.min(...tools) / 2, Math.max(...tools) / 2);
     const sectBits = {}, report = { tools, sections: 0, byBit: {}, totalGap: 0, rows: [] };
     for (const sec of sections) {
       let best = null;
@@ -1545,11 +1548,10 @@
       const holes = P.holes ? P.holes.length : 0, edge = P.edgeHolesDrilled || 0;
       const ts = (P.circleTools || []).map(t => 'Ø' + fmt(t.d) + ' mm' + (t.plated ? ' plated' : ' non-plated')).join(', ');
       const what = [nc ? `${nc} exact circular cut-out${nc === 1 ? '' : 's'}` : '', ne ? `${ne} semicircular edge half-hole${ne === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
-      if (holes) out.push({ level: 'info', text: `${what} in the board outline: ${holes} hole${holes === 1 ? '' : 's'} drilled on the panel${ts ? '; new drill tool' + ((P.circleTools || []).length === 1 ? ' ' : 's ') + ts : ''}.` });
-      else {
-        const re = P.edgeHolesSkipped ? P.edgeHolesSkipped.size : 0;
-        out.push({ level: 'info', text: `${what} in the board outline ${nc + ne === 1 ? 'is' : 'are'} found but not drilled: ${re ? `${re} skipped because the edge section ${re === 1 ? 'it sits' : 'they sit'} on is routed anyway` : 'the other half is not free or the rail is too narrow'}; the router still cuts ${nc + ne === 1 ? 'it' : 'them'}.` });
-      }
+      const sk = P.edgeHolesSkippedCount || 0;
+      const skipText = sk ? `; ${sk} half-hole${sk === 1 ? '' : 's'} skipped because the edge section ${sk === 1 ? 'it sits' : 'they sit'} on is routed anyway` : '';
+      if (holes) out.push({ level: 'info', text: `${what} in the board outline: ${holes} hole${holes === 1 ? '' : 's'} drilled on the panel${ts ? '; new drill tool' + ((P.circleTools || []).length === 1 ? ' ' : 's ') + ts : ''}${skipText}.` });
+      else out.push({ level: 'info', text: `${what} in the board outline ${nc + ne === 1 ? 'is' : 'are'} found but not drilled${sk ? '' : ': the other half is not free or the rail is too narrow'}; the router still cuts ${nc + ne === 1 ? 'it' : 'them'}${skipText}.` });
     } else if (foundE) {
       out.push({ level: 'info', text: `${foundE} semicircular edge half-hole${foundE === 1 ? '' : 's'} in the board outline ${foundE === 1 ? 'is' : 'are'} not drilled (drilling round cut-outs is off); routed as before.` });
     }
