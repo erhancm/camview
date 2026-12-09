@@ -86,3 +86,40 @@ test('thermal primitive 7 has gaps and no exposure parameter', () => {
   assert.deepEqual(bb, [0.02, -0.98, 1.98, 0.98]);
   assert.equal(new Set(q.map(it => it.net)).size, 4, 'the gaps separate the pieces');
 });
+
+test('a build can defer connectivity; deriveNets fills the same model later', () => {
+  const copper = (x1, y1, x2, y2) => [
+    '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,0.5*%', 'D10*',
+    'X0Y0D03*', `X${x1}Y${y1}D03*`, `X${x2}Y${y2}D03*`, 'M02*',
+  ].join('\n') + '\n';
+  const entries = [{ name: 'board-F_Cu.gbr', text: copper(2000000, 0, 4000000, 0) }];
+  const direct = G.buildDesign(entries);
+  assert.equal(direct.connectivityPending, undefined, 'the default build still derives the nets');
+  assert.ok(direct.derivedNets > 0);
+
+  const deferred = G.buildDesign(entries, { connectivity: false });
+  assert.equal(deferred.connectivityPending, true, 'a deferred build marks the model pending');
+  assert.equal(Object.keys(deferred.nets).length, 0, 'and leaves the net list empty');
+  assert.equal(deferred.items.some(it => it.net), false, 'no item has a net yet');
+  G.deriveNets(deferred);
+  assert.equal(deferred.derivedNets, direct.derivedNets);
+  assert.deepEqual(
+    deferred.items.map(it => it.net),
+    direct.items.map(it => it.net),
+    'the deferred model ends up with the same net assignment',
+  );
+});
+
+test('buildDesign reports progress per layer file and a final complete call', () => {
+  const file = (name, body) => ({ name, text: '%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\n' + body + '\nM02*\n' });
+  const entries = [
+    file('board-F_Cu.gbr', 'X0Y0D03*'),
+    file('board-B_Cu.gbr', 'X1000000Y0D03*'),
+    file('board-Edge_Cuts.gbr', 'X0Y0D02*X2000000Y0D02*'),
+  ];
+  const calls = [];
+  G.buildDesign(entries, { onProgress: (done, total, name) => calls.push({ done, total, name }) });
+  assert.deepEqual(calls.map(c => [c.done, c.total]), [[0, 3], [1, 3], [2, 3], [3, 3]]);
+  assert.equal(calls[0].name, 'board-F_Cu.gbr');
+  assert.equal(calls[2].name, 'board-Edge_Cuts.gbr');
+});
