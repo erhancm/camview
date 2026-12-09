@@ -79,6 +79,17 @@ red.
 It works across formats too. Put a PADS Layout ASCII file next to the ODB++
 that was exported from the same design and you see exactly what the fab will build.
 
+### Several designs at once
+
+Every tab is a workspace of its own: its own design and comparison, its layers
+and colors, zoom, selection, measurements, panelized state and 3D view. **＋**
+opens a new empty tab, **Import design…** opens into it, or choose **Open in a
+new tab** in the import dialog to keep the current design as it is. Tabs come
+back after a reload. **Alt+T** opens a tab, **Alt+W** closes one, **Alt+←/→**
+(or **Alt+PageUp/PageDown**) switch between them and **Alt+1–9** jump to a tab;
+middle-click a tab to close it, and on a focused tab **Delete** does the same.
+**Close all** forgets every one of them.
+
 ### See it in 3D
 
 Press **3D view** and the board is shown as a physical board, in place of the

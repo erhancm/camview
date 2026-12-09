@@ -34,7 +34,20 @@
   #links a:hover, #links a:focus-visible { background: #505050; color: #fff; }
   #links svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
   @media (max-width: 1250px) { #links a { font-size: 0; gap: 0; padding: 4px 6px; } }
-  #main { position: absolute; top: 36px; bottom: 22px; left: 0; right: 0; display: flex; }
+  #designTabs { height: 30px; display: flex; align-items: stretch; gap: 2px; padding: 0 6px; background: #2d2d30; border-bottom: 1px solid #444; }
+  #designTabStrip { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #505050 transparent; }
+  .dtab { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-width: 80px; max-width: 200px; padding: 0 8px; background: #3c3c3c; color: #ddd; border: 0; border-radius: 3px 3px 0 0; font: inherit; cursor: pointer; white-space: nowrap; }
+  .dtab:hover:not([aria-selected=true]) { background: #505050; }
+  .dtab[aria-selected=true] { background: #1e1e1e; color: #fff; box-shadow: inset 0 2px 0 #0e639c; }
+  .dtabName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dtabClose { flex: none; margin-left: auto; width: 14px; height: 14px; line-height: 14px; border-radius: 2px; color: #999; font-size: 13px; text-align: center; visibility: hidden; }
+  .dtab:hover .dtabClose, .dtab[aria-selected=true] .dtabClose, .dtab:focus-visible .dtabClose { visibility: visible; }
+  .dtabClose:hover { background: #c42b1c; color: #fff; }
+  .dtab:focus-visible, #btnNewTab:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
+  #btnNewTab { flex: none; display: flex; align-items: center; justify-content: center; align-self: center; width: 24px; height: 22px; padding: 0; background: none; border: 0; border-radius: 3px; color: #999; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+  #btnNewTab:hover { background: #505050; color: #fff; }
+  @media (max-width: 1000px) { .dtab { max-width: 140px; } }
+  #main { position: absolute; top: 66px; bottom: 22px; left: 0; right: 0; display: flex; }
   #left { width: 230px; background: #252526; border-right: 1px solid #444; overflow-y: auto; padding: 6px; }
   #left.comparing { width: 320px; flex-shrink: 0; }
   #right { width: 330px; background: #252526; border-left: 1px solid #444; display: flex; flex-direction: column; }

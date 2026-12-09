@@ -9,6 +9,356 @@ const variants = {
 };
 let activeVariant = 'primary';
 
+// ======================= DESIGN TABS =======================
+// A tab is an independent design workspace. The app keeps the live workspace in
+// the globals above (variants/D/SCH, view, state, meas) plus the 3D and panel
+// viewing modes; a tab record holds that workspace's objects and settings.
+// Switching tabs saves the live globals into the current record and restores the
+// next one. Models travel by reference, so switching never re-parses files.
+const TAB_VIEW_KEY = 'camview.tabsView.v1';
+const tabSet = new TabsCore.TabSet();
+const pendingWork = new Set(); // imports / panel exports a tab switch must not race
+let tabSwitchChain = Promise.resolve(), tabSwitching = false, tabsReady = false, sessionRestore = null, sessionRestored = false, requestedTabId = null;
+let failedTabPayloads = []; // saved tabs that could not be reopened: kept in the session, never silently dropped
+
+const emptyVariant = () => ({ model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null });
+function makeTabRecord(id) {
+  return {
+    id: id || TabsCore.newId(), title: 'New design',
+    primary: emptyVariant(), comparison: emptyVariant(), activeVariant: 'primary',
+    viewCfg: null, st: null, measKept: [], search: '',
+    mode3d: false, panelOn: false
+  };
+}
+function liveVariant(tab, id) { return tabsReady && tab.id === tabSet.activeId ? variants[id] : tab[id]; }
+function tabTitle(tab) {
+  if (!tab) return '';
+  return TabsCore.shortTitle((liveVariant(tab, 'primary').files.layout || '')) || 'New design';
+}
+function tabTooltip(tab) {
+  const primary = liveVariant(tab, 'primary'), comparison = liveVariant(tab, 'comparison');
+  const bits = [];
+  if (primary.files.layout) bits.push((comparison.model ? 'Primary: ' : '') + primary.files.layout);
+  if (comparison.model) bits.push('Comparison: ' + (comparison.files.layout || 'design'));
+  if (tab.id === tabSet.activeId ? mode3d : tab.mode3d) bits.push('3D view');
+  if (tab.id === tabSet.activeId ? panelOn : tab.panelOn) bits.push('Panelized');
+  return (bits.join(' · ') || 'Empty tab') + ' · click to switch, middle-click to close';
+}
+const tabsHaveDesign = () => tabSet.items.some(t => !!(t.primary && t.primary.model));
+
+// Work that changes the live workspace (file imports, panel exports) is tracked;
+// a tab switch waits for it so a late parse can never land in the wrong tab.
+function trackWork(p) {
+  const done = Promise.resolve(p).catch(e => console.warn('Background work failed:', e)).then(() => { pendingWork.delete(done); });
+  pendingWork.add(done);
+  return p;
+}
+async function importsIdle() {
+  if (!pendingWork.size) return true;
+  const idle = await Promise.race([Promise.allSettled([...pendingWork]).then(() => true), new Promise(r => setTimeout(r, 120000))]);
+  if (!idle) console.warn('Still waiting for a long import; not switching the workspace under it.');
+  return idle;
+}
+// A reload starts restoring the kept tabs; anything the user does meanwhile must
+// wait for it, not race it (loads write the live workspace).
+async function restoreSettled() {
+  if (!sessionRestored && sessionRestore) await sessionRestore.catch(() => {});
+}
+
+// ---- per-tab snapshot / restore ----
+function captureTab(tab = tabSet.active) {
+  if (!tab || !tabsReady) return;
+  tab.primary = variants.primary; tab.comparison = variants.comparison;
+  tab.activeVariant = activeVariant;
+  tab.viewCfg = {
+    active: activeVariant, s: view.s, center: s2w(view.W / 2, view.H / 2), side: view.side,
+    mirrorBottom: state.mirrorBottom, opacity: state.comparisonOpacity,
+    odbMode: state.odbMode, dimFar: state.dimFar, visible: {}, layers: {},
+    mode3d: mode3d, panelOn: panelOn
+  };
+  for (const [id, v] of Object.entries(variants)) if (v.model) {
+    tab.viewCfg.visible[id] = v.visible;
+    tab.viewCfg.layers[id] = modelStyleConfig(v.model);
+  }
+  tab.st = {
+    odbMode: state.odbMode, dimFar: state.dimFar, mirrorBottom: state.mirrorBottom, comparisonOpacity: state.comparisonOpacity,
+    selPart: state.selPart, selItem: state.selItem, selNet: state.selNet, selInst: state.selInst || 0, hiNets: [...state.hiNets]
+  };
+  tab.measKept = meas.kept;
+  tab.search = $('search').value;
+  tab.mode3d = mode3d; tab.panelOn = panelOn;
+  tab.title = tabTitle(tab);
+}
+// Make a tab record the live workspace. The models are kept by reference; only
+// the plain state around them is copied.
+function swapWorkspace(tab) {
+  variants.primary = tab.primary; variants.comparison = tab.comparison;
+  activeVariant = variants[tab.activeVariant] && variants[tab.activeVariant].model ? tab.activeVariant : 'primary';
+  D = variants[activeVariant].model; SCH = variants[activeVariant].sch;
+  const st = tab.st || {};
+  state.hiNets = new Set(st.hiNets || []);
+  state.selPart = st.selPart || null; state.selItem = st.selItem || null; state.selNet = st.selNet || null; state.selInst = st.selInst || 0;
+  state.odbMode = st.odbMode || 'odb'; state.dimFar = !!st.dimFar; state.mirrorBottom = st.mirrorBottom !== false;
+  state.comparisonOpacity = typeof st.comparisonOpacity === 'number' ? st.comparisonOpacity : 0.55;
+  meas.kept = tab.measKept || []; meas.cur = meas.hover = meas.snapPt = meas.cursor = null;
+  $('search').value = tab.search || '';
+  $('odbMode').value = state.odbMode;
+  $('chkDim').checked = state.dimFar;
+  $('chkMirror').checked = state.mirrorBottom;
+  view.side = tab.viewCfg && tab.viewCfg.side === 'bottom' ? 'bottom' : 'top';
+  view.flip = view.side === 'bottom' && state.mirrorBottom;
+  invalidateTestpointReport();
+  if (!D) { $('searchList').innerHTML = ''; $('stZoom').textContent = ''; }
+  $('drop').style.display = D ? 'none' : '';
+  $('stPos').textContent = 'x: –  y: –';
+}
+function applyTabView(tab) {
+  const vc = tab.viewCfg;
+  if (vc && vc.s > 0 && Array.isArray(vc.center) && vc.center.every(Number.isFinite) && D) {
+    view.s = vc.s;
+    view.ox = view.W / 2 - (view.flip ? -vc.center[0] : vc.center[0]) * view.s;
+    view.oy = view.H / 2 + vc.center[1] * view.s;
+    $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
+  } else if (D) fit();
+  requestDraw();
+}
+function refreshTabUI() {
+  updateFileNames();
+  updateVariantControls();
+  if (D) { syncLayerChecks(); buildSearchList(); }
+  computeXref();
+  renderList();
+  updatePresetButtons();
+  syncSideControls();
+  syncMeasBar(); updateMeasStatus();
+}
+function restoreTabSelection(tab) {
+  const st = tab.st || {};
+  state.hiNets = new Set(st.hiNets || []);
+  state.selPart = st.selPart || null; state.selItem = st.selItem || null; state.selNet = st.selNet || null;
+  try {
+    if (state.selItem && D) showItem(state.selItem, state.selNet || undefined);
+    else if (state.selPart && D && D.parts[state.selPart]) showPart(state.selPart);
+    else if (state.hiNets.size && D) showNet([...state.hiNets][0]);
+    else setInfo('<i style="color:#777">Click an item to see its properties.</i>');
+  } catch (e) { console.warn('Could not restore the selection:', e); }
+  updateMeasStatus();
+  if (mode3d && view3d) view3d.selectionChanged();
+}
+// Enter a tab's workspace, including its 3D/panel mode, then put its view back.
+async function applyTabWorkspace(tab) {
+  tabSet.activate(tab.id);
+  swapWorkspace(tab);
+  if (tab.viewCfg) for (const [id, v] of Object.entries(variants)) if (v.model) {
+    if (tab.viewCfg.visible && id in tab.viewCfg.visible) v.visible = !!tab.viewCfg.visible[id];
+    if (tab.viewCfg.layers && tab.viewCfg.layers[id]) applyStyleConfig(v.model, tab.viewCfg.layers[id]);
+  }
+  refreshTabUI();
+  if (tab.panelOn && tab.primary.model) await setPanel(true);
+  if (tab.mode3d && tab.primary.model) { await set3D(true); notify3D(); }
+  state.selInst = (tab.st && tab.st.selInst) || 0; // setPanel(true) resets the copy; put the tab's back
+  restoreTabSelection(tab);
+  applyTabView(tab);
+  updateTabBar();
+  requestDraw();
+}
+async function performSwitch(tab, opts = {}) {
+  if (!tab || !tabsReady || tabSet.activeId === tab.id) return;
+  tabSwitching = true;
+  try {
+    await restoreSettled();
+    if (!opts.skipImportsWait && !(await importsIdle())) return;
+    const from = tabSet.active;
+    if (from) captureTab(from);
+    // each tab keeps its own viewing mode: leave the old one before the swap,
+    // because set3D/setPanel read the live workspace
+    if (mode3d) set3D(false);
+    if (panelOn) setPanel(false);
+    if (!tab.primary.model) { tab.mode3d = false; tab.panelOn = false; }
+    await applyTabWorkspace(tab);
+    saveSessionView();
+  } finally { tabSwitching = false; }
+}
+function queueTabTask(fn) {
+  tabSwitchChain = tabSwitchChain.then(fn).catch(e => { console.error('Tab action failed:', e); tabSwitching = false; });
+  return tabSwitchChain;
+}
+function switchToTab(id) {
+  const tab = tabSet.get(id);
+  if (!tab) return tabSwitchChain;
+  // latest wins: a newer click supersedes switches still queued behind it
+  requestedTabId = id;
+  return queueTabTask(() => requestedTabId === tab.id ? performSwitch(tab) : null);
+}
+function newTabWhenReady(opts) {
+  return (sessionRestore && !sessionRestored ? sessionRestore.catch(() => {}) : Promise.resolve()).then(() => newTab(opts));
+}
+function newTab(opts = {}) {
+  if (!tabsReady) return tabSwitchChain;
+  if (!sessionRestored && sessionRestore) return newTabWhenReady(opts);
+  const tab = tabSet.add(makeTabRecord(), { activate: false });
+  saveSession(); // the open-tab list is session state: an empty tab must survive a reload too
+  requestedTabId = tab.id;
+  const done = queueTabTask(() => requestedTabId === tab.id ? performSwitch(tab, { skipImportsWait: !!opts.skipImportsWait }) : null);
+  return done;
+}
+function closeTab(id) {
+  if (!tabSet.get(id)) return tabSwitchChain;
+  return queueTabTask(() => performCloseTab(id));
+}
+async function performCloseTab(id) {
+  const tab = tabSet.get(id);
+  if (!tab) return;
+  if (tabSet.activeId === id) {
+    const i = tabSet.indexOf(id);
+    const neighbour = tabSet.items[i + 1] || tabSet.items[i - 1];
+    if (neighbour) {
+      await performSwitch(neighbour);
+      if (tabSet.activeId === id) return; // a very slow import refused the switch: keep the tab open
+    }
+  }
+  const removed = tabSet.remove(id);
+  if (removed) freeTabModels(removed);
+  if (!tabSet.length) {
+    const fresh = tabSet.add(makeTabRecord(), { activate: false });
+    await performSwitch(fresh);
+  }
+  updateTabBar();
+  saveSession();     // the closed tab's files leave the kept session too
+  saveSessionView();
+}
+// A closed tab's WebGL geometry is no longer drawn; release it (the models
+// themselves are dropped with the record).
+function freeTabModels(tab) {
+  for (const v of [tab.primary, tab.comparison]) {
+    const M = v && v.model;
+    if (!M) continue;
+    glBuilt.delete(M);
+    try { if (M._gl) { glFreeGeo(M._gl); M._gl = null; } if (M._glPanel) { glFreeGeo(M._glPanel); M._glPanel = null; } } catch (e) { /* already released */ }
+  }
+}
+function cycleTab(d) {
+  const items = tabSet.items;
+  if (items.length < 2) return;
+  const i = Math.max(0, tabSet.indexOf(tabSet.activeId));
+  switchToTab(items[(i + (d > 0 ? 1 : -1) + items.length) % items.length].id);
+}
+function initEmptyTab() {
+  if (!tabSet.length) tabSet.add(makeTabRecord(), { activate: false });
+  tabSet.activate(tabSet.items[0].id);
+  swapWorkspace(tabSet.items[0]);
+  refreshTabUI(); updateTabBar();
+}
+
+// ---- the tab bar (the markup lives in index.html) ----
+function updateTabBar() {
+  const strip = $('designTabStrip');
+  if (!strip) return;
+  const hadFocus = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#designTabs'));
+  const existing = new Map([...strip.children].map(el => [el.dataset.tabId, el]));
+  for (const tab of tabSet.items) {
+    let b = existing.get(tab.id);
+    existing.delete(tab.id);
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'dtab'; b.setAttribute('role', 'tab');
+      b.dataset.tabId = tab.id;
+      const name = document.createElement('span'); name.className = 'dtabName';
+      const close = document.createElement('span'); close.className = 'dtabClose'; close.textContent = '×'; close.setAttribute('aria-hidden', 'true');
+      b.append(name, close);
+    }
+    const selected = tab.id === tabSet.activeId;
+    b.id = 'dtab-' + tab.id;
+    b.setAttribute('aria-selected', String(selected));
+    b.setAttribute('aria-controls', 'main');
+    b.tabIndex = selected ? 0 : -1;
+    b.title = tabTooltip(tab);
+    b.firstChild.textContent = tabTitle(tab);
+    strip.appendChild(b); // keeps the DOM order in step with tabSet
+  }
+  for (const el of existing.values()) el.remove();
+  const closeAll = $('btnCloseAll'); if (closeAll) closeAll.disabled = !tabsHaveDesign();
+  const active = strip.querySelector('.dtab[aria-selected="true"]');
+  if (active && $('main')) $('main').setAttribute('aria-labelledby', active.id);
+  if (active && hadFocus) active.focus({ preventScroll: true });
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function tabBarKeydown(e) {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const btn = e.target.closest && e.target.closest('.dtab');
+  if (!btn) return;
+  const items = tabSet.items, i = tabSet.indexOf(btn.dataset.tabId);
+  const handled = () => { e.preventDefault(); e.stopPropagation(); }; // the window handler must not act twice
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    handled();
+    switchToTab(items[(i + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length].id);
+  } else if (e.key === 'Home' || e.key === 'End') {
+    handled();
+    switchToTab(items[e.key === 'Home' ? 0 : items.length - 1].id);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    handled();
+    closeTab(btn.dataset.tabId);
+  }
+}
+function bindTabBar() {
+  const strip = $('designTabStrip');
+  if (strip && !strip.dataset.bound) {
+    strip.dataset.bound = '1';
+    strip.addEventListener('click', e => {
+      const close = e.target.closest && e.target.closest('.dtabClose');
+      const btn = e.target.closest && e.target.closest('.dtab');
+      if (!btn) return;
+      if (close) { e.stopPropagation(); closeTab(btn.dataset.tabId); }
+      else switchToTab(btn.dataset.tabId);
+    });
+    strip.addEventListener('auxclick', e => {
+      if (e.button !== 1) return;
+      const btn = e.target.closest && e.target.closest('.dtab');
+      if (btn) { e.preventDefault(); closeTab(btn.dataset.tabId); }
+    });
+    strip.addEventListener('keydown', tabBarKeydown);
+  }
+  const add = $('btnNewTab');
+  if (add && !add.dataset.bound) { add.dataset.bound = '1'; add.addEventListener('click', () => newTab()); }
+}
+// Keys for the tabs. Browsers reserve Ctrl+T / Ctrl+W / Ctrl+Tab for themselves,
+// so the reliable shortcuts are Alt+... (Ctrl+Tab is best effort).
+function tabKeydown(e) {
+  if (!tabsReady) return false;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (e.key === 'Tab') { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return true; }
+    return false;
+  }
+  if (!e.altKey || e.ctrlKey || e.metaKey) return false;
+  const k = e.key.toLowerCase();
+  if (k === 't') { e.preventDefault(); newTab(); return true; }
+  if (k === 'w') { e.preventDefault(); if (tabSet.activeId) closeTab(tabSet.activeId); return true; }
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); cycleTab(1); return true; }
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); cycleTab(-1); return true; }
+  if (/^[1-9]$/.test(e.key)) { e.preventDefault(); const t = tabSet.items[+e.key - 1]; if (t) switchToTab(t.id); return true; }
+  return false;
+}
+function initTabs() {
+  if (tabsReady) return;
+  bindTabBar();
+  if (!tabSet.length) tabSet.add(makeTabRecord(), { activate: false });
+  tabSet.activate(tabSet.items[0].id);
+  swapWorkspace(tabSet.active);
+  tabsReady = true;
+  updateTabBar();
+  // a small surface for automation and debugging
+  window.CAMViewTabs = {
+    list: () => tabSet.items.map(t => ({ id: t.id, title: tabTitle(t), active: t.id === tabSet.activeId, mode3d: t.mode3d, panelOn: t.panelOn })),
+    active: () => tabSet.activeId,
+    newTab: () => { newTab(); },
+    closeTab: id => { closeTab(id); },
+    switchTo: id => { switchToTab(id); },
+    ready: () => sessionRestore && !sessionRestored ? sessionRestore.catch(() => {}) : Promise.resolve(),
+    restored: () => sessionRestored,
+    switching: () => tabSwitching
+  };
+}
+
 // ======================= ODB++ =======================
 // Reads the copper exactly as the CAD tool exported it (pours flooded, with clearances and thermals).
 // files: Map of lower-case path inside the archive -> text. Coordinates are converted to the model units (mm per unit = unitMM).
@@ -1396,7 +1746,7 @@ function updateVariantControls() {
   }
   const compared = !!variants.comparison.model;
   $('btnCompare').disabled = !variants.primary.model;
-  $('btnCloseAll').disabled = !variants.primary.model;
+  $('btnCloseAll').disabled = !tabsHaveDesign();
   $('btn3d').disabled = !variants.primary.model || panelOn;
   $('btnPanel').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
@@ -1485,6 +1835,7 @@ function updateFileNames() {
   }
   $('fileNames').textContent = names.join('  |  ') || 'No file loaded';
   $('fileNames').title = $('fileNames').textContent;
+  updateTabBar();
   // the copper source choice only applies to a PADS layout with its ODB++ export; an ODB++ design always shows the exported copper
   $('odbMode').hidden = !Object.values(variants).some(v => v.model && v.model.odb && !v.model.odbDesign);
 }
@@ -1695,9 +2046,12 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
 // opts.replace = false adds a Gerber/drill drop to the design already on screen
 // instead of replacing it. opts.ask (the Import button and drops) asks first
 // whether a new design replaces the open one or is compared against it.
-async function openFiles(files, target = 'primary', opts = {}) {
+// All imports are work a tab switch must wait for, whoever calls them.
+function openFiles(files, target = 'primary', opts = {}) { return trackWork(openFilesImpl(files, target, opts)); }
+async function openFilesImpl(files, target = 'primary', opts = {}) {
   if (!files.length) return;
   if (typeof Gerber === 'undefined') { alert('Gerber parser failed to load.'); return; }
+  await restoreSettled();
   if (target === 'comparison' && !variants.primary.model) { alert('Open the primary design before adding a comparison.'); return; }
   const folders = [...files].filter(f => f.files);
   const archives = [...files].filter(f => !f.files && isArchiveName(f.name));
@@ -1746,7 +2100,11 @@ async function openFiles(files, target = 'primary', opts = {}) {
       if (!choice) return;
       if (choice === 'compare') { target = 'comparison'; opts = { ...opts, replace: true }; }
       else if (choice === 'add') opts = { ...opts, replace: false };
-      else {
+      else if (choice === 'newtab') {
+        // a fresh empty tab becomes the target; this import is the work a switch
+        // would normally wait for, so the switch must not wait for it
+        await newTab({ skipImportsWait: true });
+      } else {
         // Open it instead: the new design stands alone, so the old comparison goes,
         // but only once the new design has actually loaded.
         const before = variants.primary.model;
@@ -1814,7 +2172,8 @@ async function openFiles(files, target = 'primary', opts = {}) {
   if (archiveOdb && layouts.length) await loadOdbFile({ name: sourceName, files: map }, target, true);
 }
 // Ask what a newly opened design is for while one is already on screen.
-// Resolves 'replace', 'compare', 'add' (Gerber sets onto a Gerber design) or null (cancelled).
+// Resolves 'replace', 'compare', 'add' (Gerber sets onto a Gerber design),
+// 'newtab' (open in a new tab) or null (cancelled).
 function askLoadMode(newName, canAdd) {
   const dlg = $('loadDialog');
   const compared = !!variants.comparison.model;
@@ -1824,9 +2183,10 @@ function askLoadMode(newName, canAdd) {
   $('loadAdd').hidden = !canAdd;
   return new Promise(resolve => {
     dlg.returnValue = '';
-    dlg.onclose = () => { dlg.onclose = null; resolve(['replace', 'compare', 'add'].includes(dlg.returnValue) ? dlg.returnValue : null); };
+    dlg.onclose = () => { dlg.onclose = null; resolve(['replace', 'compare', 'add', 'newtab'].includes(dlg.returnValue) ? dlg.returnValue : null); };
     dlg.showModal();
-    $('loadCompare').focus();
+    const nb = $('loadNewTab');
+    (nb || $('loadCompare')).focus();
   });
 }
 const isLayout = t => /^\*PARTDECAL\*|^\*ROUTE\*|^\*LINES\*/m.test(t);
@@ -3558,6 +3918,8 @@ cv.addEventListener('wheel', e => {
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
+  if (tabKeydown(e)) return;
+  if (e.altKey || e.metaKey) return; // modified keys belong to the menu/browser, not to fit/flip/...
   const k = e.key.toLowerCase();
   if (mode3d) { // board3d.js has the 3D keys; Esc clears the selection, then leaves 3D
     if (k === 'escape' && !e.target.closest?.('dialog')) { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
@@ -3577,7 +3939,8 @@ window.addEventListener('keydown', e => {
 const dropEl = $('drop');
 window.addEventListener('dragover', e => { e.preventDefault(); dropEl.style.display = 'flex'; dropEl.classList.add('drag'); });
 window.addEventListener('dragleave', e => { if (!e.relatedTarget) { dropEl.classList.remove('drag'); if (D) dropEl.style.display = 'none'; } });
-window.addEventListener('drop', async e => {
+window.addEventListener('drop', e => trackWork(handleDrop(e)));
+async function handleDrop(e) {
   e.preventDefault(); dropEl.classList.remove('drag'); if (D) dropEl.style.display = 'none';
   // entries must be taken synchronously, before the event's DataTransfer expires
   const entries = [...e.dataTransfer.items].map(it => it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null);
@@ -3589,7 +3952,7 @@ window.addEventListener('drop', async e => {
     catch (err) { console.error(err); alert('Failed to read folder ' + d.name + ':\n' + err.message); return; }
   }
   await openFiles([...files, ...jobs], 'primary', { replace: false, ask: true });
-});
+}
 
 window.addEventListener('resize', resize);
 { // draggable side-panel splitters; widths are remembered in this browser
@@ -3620,10 +3983,12 @@ window.addEventListener('resize', resize);
 }
 
 // ---------- session persistence (this browser only) ----------
-// The files behind each open design are kept in the browser's IndexedDB, and
-// the view (zoom, side, layer colors/visibility) in localStorage, so a reload
-// brings the session back. Nothing leaves the browser. "Close all" forgets it.
-const SESSION_DB = 'camview', SESSION_STORE = 'session', SESSION_KEY = 'designs', SESSION_VIEW_KEY = 'camview.sessionView.v1';
+// Every tab's files are kept in the browser's IndexedDB, and each tab's view
+// (zoom, side, layer colours/visibility, 3D/panel mode) in localStorage, so a
+// reload brings the whole tab set back. Nothing leaves the browser. "Close all"
+// forgets it.
+const SESSION_DB = 'camview', SESSION_STORE = 'session', SESSION_KEY = 'designs', SESSION_TABS_KEY = 'tabs', SESSION_VIEW_KEY = 'camview.sessionView.v1';
+const SESSION_TABS_VIEW_KEY = TAB_VIEW_KEY;
 let restoringSession = false, sessionCleared = false, sessionWrite = Promise.resolve();
 function sessionTx(mode, fn) {
   return new Promise((ok, ko) => {
@@ -3637,57 +4002,78 @@ function sessionTx(mode, fn) {
     };
   });
 }
+// The loaded files of one design, in the shape the loaders accept back.
+function tabDesignSource(tab, id) {
+  const v = id === 'primary' ? tab.primary : tab.comparison;
+  if (!v || !v.model || !v.source) return null;
+  return { source: v.source, sch: v.schSource || null };
+}
 // Called after every change to the loaded files; writes are queued in order.
 function saveSession() {
-  if (restoringSession || sessionCleared || typeof indexedDB === 'undefined') return;
-  const snap = {};
-  for (const [id, v] of Object.entries(variants)) if (v.model && v.source) snap[id] = { source: v.source, sch: v.schSource || null };
+  if (restoringSession || sessionCleared || typeof indexedDB === 'undefined' || !tabsReady) return;
+  if (tabSet.active) captureTab(tabSet.active);
+  const tabs = tabSet.items.map(t => ({
+    id: t.id, title: tabTitle(t),
+    primary: tabDesignSource(t, 'primary'),
+    comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || null
+  }));
+  // Saved tabs that failed to reopen stay in the payload: a failed parse must not purge data.
+  for (const f of failedTabPayloads) if (!tabs.some(t => t.id === f.id)) tabs.push(f);
+  const payload = { v: 1, active: tabSet.activeId, tabs };
   sessionWrite = sessionWrite
-    .then(() => sessionTx('readwrite', st => snap.primary ? st.put(snap, SESSION_KEY) : st.delete(SESSION_KEY)))
+    .then(() => sessionTx('readwrite', st => payload.tabs.length ? st.put(payload, SESSION_TABS_KEY) : st.delete(SESSION_TABS_KEY)))
     .catch(e => console.warn('Could not keep the session in this browser:', e));
 }
 function saveSessionView() {
-  if (sessionCleared) return;
+  if (restoringSession || sessionCleared || !tabsReady) return;
   try {
-    if (!D) { localStorage.removeItem(SESSION_VIEW_KEY); return; }
-    const layers = {}, visible = {};
-    for (const [id, v] of Object.entries(variants)) if (v.model) { layers[id] = modelStyleConfig(v.model); visible[id] = v.visible; }
-    localStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({
-      active: activeVariant, s: view.s, center: s2w(view.W / 2, view.H / 2), side: view.side, mirrorBottom: state.mirrorBottom,
-      opacity: state.comparisonOpacity, odbMode: state.odbMode, dimFar: state.dimFar, typeVis: state.typeVis, visible, layers
+    if (tabSet.active) captureTab(tabSet.active);
+    const views = {};
+    for (const t of tabSet.items) if (t.viewCfg) views[t.id] = t.viewCfg;
+    if (!Object.keys(views).length) { localStorage.removeItem(SESSION_TABS_VIEW_KEY); return; }
+    localStorage.setItem(SESSION_TABS_VIEW_KEY, JSON.stringify({
+      v: 1, active: tabSet.activeId,
+      global: { typeVis: state.typeVis, bg: state.bg, selColor: state.selColor },
+      views
     }));
-  } catch (e) { console.warn('Could not keep the view in this browser:', e); }
+  } catch (e) { console.warn('Could not keep the views in this browser:', e); }
 }
-function applySessionView(vs) {
-  for (const [id, v] of Object.entries(variants)) {
-    if (!v.model) continue;
-    if (vs.visible && id in vs.visible) v.visible = !!vs.visible[id];
-    if (vs.layers && vs.layers[id]) applyStyleConfig(v.model, vs.layers[id]);
+// Display preferences shared by every tab (object-type visibility, background).
+function applySavedGlobals(g) {
+  if (!g || typeof g !== 'object') return;
+  if (g.typeVis && typeof g.typeVis === 'object') Object.assign(state.typeVis, g.typeVis);
+  if (/^#[0-9a-f]{6}$/i.test(g.bg || '')) state.bg = g.bg;
+  if (/^#[0-9a-f]{6}$/i.test(g.selColor || '')) state.selColor = g.selColor;
+  $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
+}
+// Load one saved design into the live workspace (restoringSession suppresses writes).
+async function loadTabDesign(saved, id) {
+  if (!saved || !saved.source) return;
+  const src = saved.source;
+  if (src.kind === 'gerber') await loadGerberSet(src.entries, src.name, id);
+  else if (src.kind === 'odb') await loadOdbFile({ name: src.name, files: src.files }, id, false);
+  else if (src.kind === 'pads') {
+    loadLayoutText(src.text, src.name, id);
+    if (src.odb) await loadOdbFile({ name: src.odb.name, files: src.odb.files }, id, true);
   }
-  if (typeof vs.opacity === 'number') state.comparisonOpacity = vs.opacity;
-  if (vs.odbMode) { state.odbMode = vs.odbMode; $('odbMode').value = vs.odbMode; }
-  if (typeof vs.dimFar === 'boolean') { state.dimFar = vs.dimFar; $('chkDim').checked = vs.dimFar; }
-  if (vs.typeVis && typeof vs.typeVis === 'object') Object.assign(state.typeVis, vs.typeVis);
-  if (typeof vs.mirrorBottom === 'boolean') { state.mirrorBottom = vs.mirrorBottom; $('chkMirror').checked = vs.mirrorBottom; }
-  if (vs.active && vs.active !== activeVariant && variants[vs.active] && variants[vs.active].model) setActiveVariant(vs.active);
-  view.side = vs.side === 'bottom' ? 'bottom' : 'top';
-  view.flip = view.side === 'bottom' && state.mirrorBottom;
-  syncSideControls();
-  if (vs.s > 0 && Array.isArray(vs.center) && vs.center.every(Number.isFinite)) {
-    const [cx, cy] = vs.center;
-    view.s = vs.s;
-    view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
-    view.oy = view.H / 2 + cy * view.s;
-    $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
-  } else fit();
-  updateVariantControls(); syncLayerChecks(); requestDraw();
+  if (saved.sch && variants[id].model) loadSchematicText(saved.sch.text, saved.sch.name, id);
 }
 async function restoreSession() {
-  if (typeof indexedDB === 'undefined') return;
-  let saved = null;
-  try { saved = await sessionTx('readonly', st => st.get(SESSION_KEY)); }
+  if (typeof indexedDB === 'undefined' || !tabsReady || variants.primary.model) return; // nothing kept, or the user already opened something
+  let saved = null, legacy = null;
+  try { saved = await sessionTx('readonly', st => st.get(SESSION_TABS_KEY)); }
   catch (e) { console.warn('Could not read the kept session:', e); return; }
-  if (!saved || !saved.primary || variants.primary.model) return; // nothing kept, or the user already opened something
+  if (!saved || !Array.isArray(saved.tabs) || !saved.tabs.length) {
+    // sessions kept by earlier versions had one design: open it as a single tab
+    try { legacy = await sessionTx('readonly', st => st.get(SESSION_KEY)); } catch (e) { legacy = null; }
+    if (!legacy || !legacy.primary) return;
+    saved = { v: 0, active: null, tabs: [{ id: null, primary: legacy.primary, comparison: legacy.comparison || null }] };
+  }
+  if (variants.primary.model) return; // the user opened something while the session was being read
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(SESSION_TABS_VIEW_KEY) || 'null'); } catch (e) { kept = null; }
+  let oldView = null;
+  if (!kept) { try { oldView = JSON.parse(localStorage.getItem(SESSION_VIEW_KEY) || 'null'); } catch (e) { oldView = null; } }
   $('fileNames').textContent = 'Restoring previous session…';
   // Warnings were shown when the files were first opened; log them instead of
   // popping the same dialogs on every reload.
@@ -3695,26 +4081,70 @@ async function restoreSession() {
   window.alert = m => console.warn('[restore]', m);
   restoringSession = true;
   try {
-    for (const id of ['primary', 'comparison']) {
-      const s = saved[id];
-      if (!s || !s.source || (id === 'comparison' && !variants.primary.model)) continue;
-      try {
-        const src = s.source;
-        if (src.kind === 'gerber') await loadGerberSet(src.entries, src.name, id);
-        else if (src.kind === 'odb') await loadOdbFile({ name: src.name, files: src.files }, id, false);
-        else if (src.kind === 'pads') {
-          loadLayoutText(src.text, src.name, id);
-          if (src.odb) await loadOdbFile({ name: src.odb.name, files: src.odb.files }, id, true);
-        }
-        if (s.sch && variants[id].model) loadSchematicText(s.sch.text, s.sch.name, id);
-      } catch (e) { console.error('Could not restore the ' + id + ' design:', e); }
+    for (const t of [...tabSet.items]) tabSet.remove(t.id);
+    const records = [];
+    for (const data of saved.tabs) {
+      if (!data) continue;
+      const rec = makeTabRecord(data.id || undefined);
+      tabSet.add(rec, { activate: false });
+      tabSet.activate(rec.id);
+      swapWorkspace(rec); // an empty workspace for the loaders to fill
+      if (!data.primary) { records.push(rec); continue; } // an empty tab is a tab too
+      try { await loadTabDesign(data.primary, 'primary'); }
+      catch (e) { console.error('Could not restore a kept design:', e); }
+      if (variants.primary.model && data.comparison) {
+        try { await loadTabDesign(data.comparison, 'comparison'); }
+        catch (e) { console.error('Could not restore a kept comparison design:', e); rec.pendingComparison = data.comparison; }
+      }
+      if (!variants.primary.model) {
+        // keep the payload (data must never be dropped because of a parse failure)
+        failedTabPayloads.push({ id: rec.id, title: data.title || 'Saved design', primary: data.primary, comparison: data.comparison || null });
+        tabSet.remove(rec.id);
+        continue;
+      }
+      captureTab(rec);
+      const vp = (kept && kept.views && data.id && kept.views[data.id]) || (saved.v === 0 ? oldView : null);
+      if (vp) {
+        rec.viewCfg = Object.assign({}, rec.viewCfg, vp);
+        if (typeof vp.mirrorBottom === 'boolean') rec.st.mirrorBottom = vp.mirrorBottom;
+        if (typeof vp.opacity === 'number') rec.st.comparisonOpacity = vp.opacity;
+        if (vp.odbMode) rec.st.odbMode = vp.odbMode;
+        if (typeof vp.dimFar === 'boolean') rec.st.dimFar = vp.dimFar;
+        if (vp.active && rec[vp.active] && rec[vp.active].model) rec.activeVariant = vp.active;
+      }
+      rec.mode3d = !!(vp && vp.mode3d) && !!rec.primary.model;
+      rec.panelOn = !!(vp && vp.panelOn) && !!rec.primary.model;
+      records.push(rec);
     }
-  } finally { window.alert = realAlert; restoringSession = false; }
-  updateFileNames();
-  if (!variants.primary.model) return;
-  let vs = null;
-  try { vs = JSON.parse(localStorage.getItem(SESSION_VIEW_KEY) || 'null'); } catch (e) { vs = null; }
-  if (vs) applySessionView(vs);
+    if (!records.length) initEmptyTab();
+    else {
+      applySavedGlobals((kept && kept.global) || (saved.v === 0 && oldView ? { typeVis: oldView.typeVis } : null));
+      const active = (kept && kept.active && tabSet.get(kept.active)) || (saved.active && tabSet.get(saved.active)) || records[0];
+      await applyTabWorkspace(active);
+    }
+    updateFileNames();
+  } catch (e) {
+    console.error('Could not restore the kept session:', e);
+    if (!tabSet.length) initEmptyTab();
+  } finally {
+    window.alert = realAlert;
+    restoringSession = false;
+  }
+  updateTabBar();
+  if (failedTabPayloads.length) {
+    const fn = $('fileNames');
+    fn.textContent += `  |  ${failedTabPayloads.length} saved tab${failedTabPayloads.length === 1 ? '' : 's'} could not be reopened (kept in this browser)`;
+    fn.title = fn.textContent;
+    console.warn('Some saved tabs could not be reopened; their files are kept in the session:', failedTabPayloads.map(t => t.title));
+  }
+  if (saved.v === 0) {
+    // finish the migration to tabs, then drop the old single-design copy
+    saveSession(); saveSessionView();
+    sessionWrite = sessionWrite
+      .then(() => sessionTx('readwrite', st => st.delete(SESSION_KEY)))
+      .catch(e => console.warn('Could not remove the old single-design session:', e));
+    try { localStorage.removeItem(SESSION_VIEW_KEY); } catch (e) { /* storage unavailable */ }
+  }
 }
 // ======================= 3D VIEW =======================
 // The 3D view takes over the canvas area; its settings are the right
@@ -4740,7 +5170,7 @@ async function panelExport() {
     syncPanelUI();
   }
 }
-$('pnExport').onclick = panelExport;
+$('pnExport').onclick = () => trackWork(panelExport());
 $('pnOut').onchange = e => { panelExportMsg = ''; setPanelSetting({ out: e.target.value }); };
 function syncPanelUI() {
   if (!panelP) return;
@@ -5176,7 +5606,7 @@ function renderPanelDialog() {
     on('dpTa' + i, 'change', e => textSet(i, { align: e.target.value }));
     on('dpTdel' + i, 'click', () => { const t = panelSettings.texts.slice(); t.splice(i, 1); setPanelSetting({ texts: t }); });
   });
-  on('dpExport', 'click', panelExport);
+  on('dpExport', 'click', () => trackWork(panelExport()));
   on('dpOut', 'change', e => { panelExportMsg = ''; setPanelSetting({ out: e.target.value }); });
   on('dpTxAdd', 'click', () => setPanelSetting({ texts: panelSettings.texts.concat([{ text: '{source} · {boards} boards · {date}', side: 'top', size: 1.5, rail: P.gaps.rail.b > 0 ? 'b' : P.gaps.rail.l > 0 ? 'l' : 'b', align: 'l' }]) }));
   if (focused && $(focused)) $(focused).focus();
@@ -5185,15 +5615,16 @@ function renderPanelDialog() {
 $('btnCloseAll').onclick = async () => {
   if (!confirm('Close all open designs and forget them in this browser?')) return;
   sessionCleared = true;
-  try { await sessionWrite; await sessionTx('readwrite', st => st.delete(SESSION_KEY)); } catch (e) { console.warn(e); }
-  try { localStorage.removeItem(SESSION_VIEW_KEY); } catch (e) { /* storage unavailable */ }
+  try { await sessionWrite; await sessionTx('readwrite', st => { st.delete(SESSION_TABS_KEY); st.delete(SESSION_KEY); }); } catch (e) { console.warn(e); }
+  try { localStorage.removeItem(SESSION_TABS_VIEW_KEY); localStorage.removeItem(SESSION_VIEW_KEY); } catch (e) { /* storage unavailable */ }
   location.reload();
 };
 window.addEventListener('pagehide', saveSessionView);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSessionView(); });
 
+initTabs();
 updateVariantControls();
 updatePresetButtons();
 resize();
 renderList();
-restoreSession();
+sessionRestore = restoreSession().catch(e => console.error('Could not restore the session:', e)).finally(() => { sessionRestored = true; });
