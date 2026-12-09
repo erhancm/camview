@@ -1010,6 +1010,9 @@
 
   function buildDesign(entries, opts = {}) {
     const warnings = [];
+    // Optional progress report: report(done, total, file) is called with the
+    // number of layer files already parsed, so a worker can show a progress bar.
+    const report = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     const warn = m => { if (warnings.length < 60 && !warnings.includes(m)) warnings.push(m); };
     const files = [];
     let job = { map: {}, warnings: [] };
@@ -1025,7 +1028,9 @@
     }
 
     const parsed = [];
-    for (const f of files) {
+    for (let fi = 0; fi < files.length; fi++) {
+      const f = files[fi];
+      if (report) report(fi, files.length, f.name);
       const kind = fileKind(f.name, f.text);
       if (kind === 'excellon') {
         const info = classifyFile(f.name, null, null);
@@ -1056,6 +1061,7 @@
       }
     }
 
+    if (report) report(files.length, files.length, '');
     if (!parsed.length) throw new Error('No Gerber or Excellon files found in this selection.');
     // A lone, unnamed .gbr is usually the copper image; do not hide it as a
     // documentation layer just because the filename has no layer keywords.
@@ -1150,9 +1156,14 @@
       files: parsed.map(f => f.name),
       project: job.project || opts.project || '',
     };
-    // Without X2 net attributes, work the nets out from the copper itself.
-    if (opts.connectivity !== false && !items.some(it => it.net && layers[it.L] && layers[it.L].copper)) {
-      try { deriveNets(model); } catch (e) { warn('Could not work out the copper connectivity: ' + ((e && e.message) || e)); }
+    // Without X2 net attributes, work the nets out from the copper itself. A
+    // caller that wants a big board on screen first can pass connectivity:false:
+    // the model is marked pending and deriveNets() is run later (by the worker).
+    if (!items.some(it => it.net && layers[it.L] && layers[it.L].copper)) {
+      if (opts.connectivity === false) model.connectivityPending = true;
+      else {
+        try { deriveNets(model); } catch (e) { warn('Could not work out the copper connectivity: ' + ((e && e.message) || e)); }
+      }
     }
     return model;
   }

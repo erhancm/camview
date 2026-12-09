@@ -91,9 +91,12 @@ Every tab is a workspace of its own: its own design and comparison, its layers
 and colors, zoom, selection, measurements, panelized state and 3D view. **＋**
 opens a new empty tab, **Import design…** opens into it, or choose **Open in a
 new tab** in the import dialog to keep the current design as it is. Tabs come
-back after a reload. **Alt+T** opens a tab, **Alt+W** closes one, **Alt+←/→**
-(or **Alt+PageUp/PageDown**) switch between them and **Alt+1–9** jump to a tab;
-middle-click a tab to close it, and on a focused tab **Delete** does the same.
+back after a reload: the tab you were on opens first, the others are parsed in
+the background while a progress bar over the canvas shows what is happening, so
+you can start working straight away. **Alt+T** opens a tab, **Alt+W** closes
+one, **Alt+←/→** (or **Alt+PageUp/PageDown**) switch between them and
+**Alt+1–9** jump to a tab; middle-click a tab to close it, and on a focused tab
+**Delete** does the same.
 **Close all** forgets every one of them.
 
 ### See it in 3D
