@@ -194,6 +194,21 @@ test('stored zip reads back through the archive reader', async () => {
   assert.equal(PE.crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 });
 
+// A PDF's structure: ASCII, xref offsets that point at their objects, the page count.
+function checkPdf(pdf) {
+  assert.match(pdf, /^%PDF-1\.4\n/);
+  assert.match(pdf, /%%EOF\n$/);
+  assert.ok(/^[\x0a\x20-\x7e]*$/.test(pdf), 'plain ASCII');
+  const sx = +pdf.match(/startxref\n(\d+)\n/)[1];
+  assert.equal(pdf.slice(sx, sx + 4), 'xref');
+  const offs = pdf.slice(sx).match(/^\d{10} 00000 n $/mg).map(l => +l.slice(0, 10));
+  offs.forEach((o, i) => assert.equal(pdf.slice(o, o + String(i + 1).length + 6), (i + 1) + ' 0 obj', 'object ' + (i + 1)));
+  for (const m of pdf.matchAll(/<< \/Length (\d+) >>\nstream\n/g)) assert.equal(pdf.slice(m.index + m[0].length + +m[1], m.index + m[0].length + +m[1] + 10), '\nendstream');
+  const pages = (pdf.match(/\/Type \/Page /g) || []).length;
+  assert.equal(+pdf.match(/\/Count (\d+)/)[1], pages);
+  return pages;
+}
+
 // a small two-layer board: outline 30 × 20, copper on top, a hole, a silk layer
 const KIT = {
   'b-F_Cu.gbr': '%TF.FileFunction,Copper,L1,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X5000000Y5000000D03*X25000000Y15000000D03*X15000000Y-30000000D03*M02*',
@@ -217,6 +232,7 @@ test('exported package: files, panel marks, V-score file, job and readme', () =>
   assert.match(byName['b-Vcut.gbr'], /%TF.FileFunction,Vcut\*%/);
   const scores = G.parseGerber(byName['b-Vcut.gbr'], 'v').items;
   assert.equal(scores.length, P.vscores.length);
+  assert.match(byName['b-Vcut.gbr'], /%ADD10C,0\.500000\*%/, 'score lines 0.5 mm wide');
   // the off-board copper flash is dropped from every copy
   assert.equal(x.report.dropped['b-F_Cu.gbr'], 4);
   // fiducials: copper flashes with the Panel aperture function, mask openings
@@ -230,19 +246,34 @@ test('exported package: files, panel marks, V-score file, job and readme', () =>
   // rail text on top silk
   const silk = G.parseGerber(byName['b-F_Silkscreen.gbr'], 's').items;
   assert.ok(silk.length > 4 + 10, 'source lines and text strokes');
-  // outline: the cut corner of every copy stays, straight edges on scores go, the panel edge is added
-  const edge = G.parseGerber(byName['b-Edge_Cuts.gbr'], 'e').items;
+  // outline: every copy's full outline (5 edges, also those on scores), the panel edge, the score lines
+  const edgeText = byName['b-Edge_Cuts.gbr'], edge = G.parseGerber(edgeText, 'e').items;
   const diag = edge.filter(it => Math.abs(it.pts[0] - it.pts[2]) > 0.1 && Math.abs(it.pts[1] - it.pts[3]) > 0.1);
   assert.equal(diag.length, 4, 'one cut corner per copy');
+  assert.equal(edgeText.match(/%ADD10C,0\.1\*%/g).length, 1);
+  assert.match(edgeText, /%TA.AperFunction,Other,V-score\*%%ADD\d+C,0\.5\*%/);
+  const thin = edge.filter(it => Math.abs((it.w || 0) - 0.5) > 1e-6), thick = edge.filter(it => Math.abs((it.w || 0) - 0.5) < 1e-6);
+  assert.equal(thick.length, P.vscores.filter(v => !v.off).length, 'score lines on the outline');
+  assert.ok(thin.length >= 4 * 5 + 4, 'full board outlines and the panel edge: ' + thin.length);
+  // the panel edge is on every fabrication layer
+  for (const n of ['b-F_Cu.gbr', 'b-B_Cu.gbr', 'b-F_Mask.gbr', 'b-F_Silkscreen.gbr']) {
+    const it = G.parseGerber(byName[n], n).items;
+    assert.ok(it.some(q => q.pts && Math.abs(q.pts[0] - P.w) < 1e-6 && Math.abs(q.pts[1]) < 1e-6 && Math.abs(q.pts[2] - P.w) < 1e-6 && Math.abs(q.pts[3] - P.h) < 1e-6), 'panel edge on ' + n);
+  }
   assert.ok(edge.some(it => Math.abs(it.pts[0] - P.w) < 1e-6 && Math.abs(it.pts[1]) < 1e-6 && Math.abs(it.pts[2] - P.w) < 1e-6 && Math.abs(it.pts[3] - P.h) < 1e-6), 'panel edge');
   // job and readme
   const job = JSON.parse(byName['b-panel.gbrjob']);
   assert.equal(job.GeneralSpecs.Size.X, +P.w.toFixed(3));
   assert.ok(job.FilesAttributes.some(f => f.FileFunction === 'Vcut'));
-  assert.match(byName['README.txt'], /JLCPCB: mention this file in the order remarks/);
+  assert.match(byName['README.txt'], /JLCPCB: mention the V-cut file in the order remarks/);
   assert.match(byName['b-panel-drawing.svg'], /^<svg/);
+  // the fabrication drawing: a well-formed PDF, one sheet per operation
+  const pdf = byName['b-panel-fab.pdf'];
+  checkPdf(pdf);
+  for (const t of ['OVERVIEW', 'V-SCORING', 'DRILLING', 'FIDUCIALS', 'INSTRUCTIONS AND FILES']) assert.ok(pdf.includes('(' + t + ')'), t);
+  assert.ok(!pdf.includes('(ROUTING)'), 'no router slots, no routing sheet');
   // everything loads back as a design
-  const d = G.buildDesign(x.files.filter(f => !/\.(svg|json|txt)$/.test(f.name)).map(f => ({ name: f.name, text: f.data })));
+  const d = G.buildDesign(x.files.filter(f => !/\.(svg|json|txt|pdf)$/.test(f.name)).map(f => ({ name: f.name, text: f.data })));
   assert.equal(d.maxLayer, 2);
 });
 
@@ -317,6 +348,7 @@ test('ODB++ export: panel step, STEP-REPEAT per copy, marks, V-score layer, unch
   assert.deepEqual([...bin], Array.from({ length: 256 }, (_, i) => i));
   assert.equal(f.get('demo-panel/steps/pcb/layers/top/features'), src.get('job/steps/pcb/layers/top/features'));
   assert.ok(f.has('demo-panel/user/README.txt'));
+  assert.match(f.get('demo-panel/user/demo-panel-fab.pdf'), /^%PDF-1\.4\n[\s\S]*\(V-SCORING\)[\s\S]*%%EOF\n$/);
   // tar + gzip read back by the viewer's archive reader
   const back = await A.read(await PE.tgz(x.files), 'demo-panel.tgz', {});
   assert.equal(back.size, x.files.length);
@@ -354,6 +386,16 @@ test('V-cut router slots: their own Gerber file and ODB++ ROUT layer', () => {
   assert.ok(job.FilesAttributes.some(f => f.Path === 'b-Mill.gbr' && f.FileFunction === 'NonPlated,1,2,NPTH,Rout'));
   assert.match(byName['README.txt'], /Router slots are in b-Mill\.gbr/);
   assert.match(byName['b-panel-drawing.svg'], /Router slots, bit/);
+  // the outline layer draws each slot's boundary: a closed loop around the cutter path
+  const back = G.parseGerber(byName['b-Edge_Cuts.gbr'], 'e').items;
+  for (const q of on) {
+    const near = back.filter(it => it.pts && Math.abs(it.w - 0.1) < 1e-9 && Math.abs(Math.hypot(it.pts[0] - q.pts[0], it.pts[1] - q.pts[1]) - P.routes.params.bit / 2) < 1e-3);
+    assert.ok(near.length >= 1, 'slot boundary at the bit radius around ' + q.id);
+  }
+  // the drawing has a routing sheet with the slot table
+  const pdf = byName['b-panel-fab.pdf'];
+  checkPdf(pdf);
+  assert.ok(pdf.includes('(ROUTING)') && pdf.includes('(R1)'));
   // a slot removed by hand is not written; none left, no file
   const s = on.reduce((acc, q) => Panel.editRoute(acc, q.id, 'off'), P.settings);
   const Q = Panel.layout([0, 0, 30, 20], s, { copper: [], outline: [ring] });

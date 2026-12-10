@@ -9,11 +9,12 @@
     root.PanelProfiles || req('./panel-profiles.js'),
     root.PanelMill || req('./panel-mill.js'),
     root.PanelExportRead || req('./panel-export-read.js'),
-    root.PanelExportWrite || req('./panel-export-write.js')
+    root.PanelExportWrite || req('./panel-export-write.js'),
+    root.PanelPdf || req('./panel-pdf.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelExportOdb = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PP, PM, PanelExportRead, PanelExportWrite) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PP, PM, PanelExportRead, PanelExportWrite, PanelPdf) {
   'use strict';
   const { MM, circleSummary, circleToolText, num, opOnCircle } = PanelExportRead;
   const {
@@ -376,9 +377,10 @@
     files.push({ name: sp + 'stephdr', data: hdr + '\n' + reps.join('\n') });
     // profile: the panel edge; milled, the routed contour (an island with the slots and cut-outs as holes)
     let prof0 = [{ rec: 'S', polys: [{ hole: false, loop: PM.rectPrims([0, 0, P.w, 0 + P.h]) }] }];
+    const cpText = get('steps/' + child + '/profile'), cpUnits = /^\s*U(NITS)?\s*=?\s*MM\b/im.test(String(cpText || '')) ? 1 : /^\s*U(NITS)?\s*=?\s*INCH\b/im.test(String(cpText || '')) ? MM : ck;
+    const boardLoops = odbLoops(cpText, cpUnits);
     if (mill) {
-      const cpText = get('steps/' + child + '/profile'), cpUnits = /^\s*U(NITS)?\s*=?\s*MM\b/im.test(String(cpText || '')) ? 1 : /^\s*U(NITS)?\s*=?\s*INCH\b/im.test(String(cpText || '')) ? MM : ck;
-      let loops = odbLoops(cpText, cpUnits);
+      let loops = boardLoops.slice();
       if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('Step ' + boardStep.NAME + ' has no closed profile: the routed contour follows the board\'s bounding box.'); }
       const { C } = millContourOf(P, loops);
       if (C.open.length) report.notes.push('The routed contour has ' + C.open.length + ' open piece(s): check the board profile for gaps.');
@@ -429,7 +431,12 @@
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
     addAssembly(files, report, rd, P, opts, out + 'user/' + base + '-panel-xy.csv', 'user/' + base + '-panel-xy.csv');
+    const pdfName = 'user/' + base + '-panel-fab.pdf';
+    rd.push('', 'Fabrication drawing: ' + pdfName + ' (A3): the panel with each operation (V-scoring, routing or milling, drilling, fiducials) on its own sheet, with coordinate tables and the instructions for the manufacturer.');
     files.push({ name: out + 'user/README.txt', data: rd.join('\n') + '\n' });
+    files.push({ name: out + pdfName, data: PanelPdf.fabDrawing(P, { name: base, source: opts.source || base, format: 'ODB++', outline: boardLoops, layers: copper.length,
+      files: [...report.written, ['user/' + base + '-panel-drawing.svg', 'panel drawing (SVG)'], ['user/' + base + '-panel.json', 'panel settings (CAMView)'], ['user/README.txt', 'read-me']],
+      notes: report.notes, vcutFile: vLayer ? 'ROUT layer ' + vLayer.toUpperCase() : null, millFile: rLayer ? 'ROUT layer ' + rLayer.toUpperCase() : null, outlineFile: 'profile of step ' + stepName.toUpperCase(), date: opts.date }) });
     return { files, report, base, step: stepName };
   }
 
