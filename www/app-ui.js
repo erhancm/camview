@@ -482,6 +482,15 @@ function removeComparison() {
 }
 $('btnRemoveComparison').onclick = removeComparison;
 $('btnFit').onclick = () => (mode3d && view3d ? view3d.goTo('angled') : fit());
+// Draw mode (F): filled, outline (shape edges only) or centerline (strokes as their centre line)
+const FILL_MODES = ['Filled', 'Outline', 'Centerline'];
+function cycleFillMode() {
+  state.fillMode = (state.fillMode + 1) % 3;
+  $('btnFill').textContent = FILL_MODES[state.fillMode];
+  $('btnFill').classList.toggle('on', state.fillMode > 0);
+  requestDraw();
+}
+$('btnFill').onclick = () => { if (!mode3d) cycleFillMode(); };
 $('btnTop').onclick = () => setSide('top');
 $('btnBottom').onclick = () => setSide('bottom');
 $('btnMeasure').onclick = () => toggleMeasure();
@@ -629,7 +638,8 @@ window.addEventListener('keydown', e => {
     if (k === 'escape' && !e.target.closest?.('dialog')) { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
     return;
   }
-  if (k === 'f') fit();
+  if (k === 'f' && !e.ctrlKey) cycleFillMode();
+  else if (k === 'h' || k === 'home') fit();
   else if (k === 'b') toggleFlip();
   else if (k === 'm') { if (!panelOn) toggleMeasure(); }
   else if (k === 'l') { $('chkLabels').click(); }

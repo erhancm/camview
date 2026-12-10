@@ -13,7 +13,8 @@ const ocv = document.createElement('canvas'), octx = ocv.getContext('2d');
 const gcv = document.createElement('canvas'), gctx = gcv.getContext('2d');
 // side = which side of the board is in front; flip = mirrored drawing (bottom side seen from below)
 const view = { s: 5, ox: 0, oy: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
-const state = { odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null, measure: false, dimFar: false, mirrorBottom: true, comparisonOpacity: 0.55, typeVis: {}, bg: '#0b0b0f', selColor: '#ffffff' };
+// fillMode (F): 0 filled, 1 outline, 2 centerline
+const state = { fillMode: 0, odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null, measure: false, dimFar: false, mirrorBottom: true, comparisonOpacity: 0.55, typeVis: {}, bg: '#0b0b0f', selColor: '#ffffff' };
 // Measurement points are stored in mm so they survive switching the inspected design.
 // cur = { mode, a, b, pa, pb, res, preview }; kept = finished measurements kept on screen
 const meas = { mode: 'pp', snap: { center: true, vertex: true, mid: true, edge: true }, ortho: false, keep: false, unit: 'layout', cur: null, kept: [], cursor: null, snapPt: null, hover: null };
@@ -209,6 +210,9 @@ function hatchPattern(color, scale) {
 function drawItem(it, color, minW, scale = 1) {
   if (it.t === 'text') return drawText(it, color, scale);
   const p = itemPath(it);
+  // outline modes (F): Canvas2D has no shape outline of a wide stroke, so both draw strokes as
+  // centre lines and fills by their boundary; the WebGL renderer does the real outline
+  if (state.fillMode && it.cls !== 'keepout' && it.cls !== 'pourout') { ctx.strokeStyle = color; ctx.lineWidth = minW; ctx.stroke(p); return; }
   if (it.cls === 'keepout') {
     const ga = ctx.globalAlpha;
     ctx.fillStyle = hatchPattern(color, scale); ctx.globalAlpha = ga * 0.8; ctx.fill(p, 'evenodd');
@@ -270,8 +274,9 @@ function drawOdbLayer(ol, color, scale, insts, minW) {
     for (const op of ol.ops) {
       const b = op.bb;
       if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-      ctx.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
-      if (op.rings) ctx.fill(odbPath(op), 'evenodd');
+      ctx.globalCompositeOperation = op.neg && !state.fillMode ? 'destination-out' : 'source-over';
+      if (state.fillMode) { ctx.lineWidth = minW; ctx.stroke(odbPath(op)); }
+      else if (op.rings) ctx.fill(odbPath(op), 'evenodd');
       else { ctx.lineCap = op.cap; ctx.lineWidth = Math.max(op.w, minW); ctx.stroke(odbPath(op)); }
     }
   }
@@ -324,7 +329,7 @@ function drawModel(model, opacity, insts = [null]) {
           if (lit && !it.neg && !isLit(it)) continue;
           const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
           if (!c0) continue;
-          ctx.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+          ctx.globalCompositeOperation = it.neg && !state.fillMode ? 'destination-out' : 'source-over';
           drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
         }
         if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)

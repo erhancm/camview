@@ -6,7 +6,7 @@
 // on first use and reads the primary design through window.CAMView3D.
 const BOARD3D_VERSION = '20261210c';
 let tabBefore3d = 'parts', model3d = null;
-const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
+const CONTROLS_2D = ['btnMeasure', 'btnFill', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
 // kept aside while 3D is on (vis2d) and the 3D one while it is off (vis3d).
 // The first time, the 3D set is what a finished board shows.

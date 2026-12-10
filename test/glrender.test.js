@@ -45,7 +45,19 @@ test('a filled item also gets its outline when the renderer would stroke one', (
   const t = tess({ 1: [{ t: 'poly', pts: [0, 0, 4, 0, 4, 4], w: 1, closed: true, fill: true, ot: 'pad' }] }, { outline: it => it.w > 0.5 });
   const [r] = t.layers[1].runs;
   assert.equal(r.cn, 3);
-  assert.equal(caps(t, r)[0][6], GLR.NO_MIN);
+  assert.equal(caps(t, r)[0][6], GLR.NO_MIN | GLR.OUTL);
+});
+
+test('edges: filled areas also get their boundaries, holes included, for the outline modes', () => {
+  const item = { t: 'poly', pts: [0, 0, 10, 0, 10, 10, 0, 10], holes: [[2, 2, 8, 2, 8, 8]], w: 0, closed: true, fill: true, ot: 'copper' };
+  assert.equal(tess({ 1: [item] }).layers[1].runs[0].cn, 0);
+  const t = tess({ 1: [item] }, { edges: true });
+  const [r] = t.layers[1].runs;
+  assert.ok(r.tn > 0);
+  assert.equal(r.cn, 7);
+  assert.ok(caps(t, r).every(c => c[4] === 0 && c[6] === GLR.EDGE));
+  const o = tess({}, { odb: { 3: { ops: [{ rings: [[0, 0, 4, 0, 4, 4]], neg: false }] } }, edges: true });
+  assert.equal(o.odb[3].runs[0].cn, 3);
 });
 
 test('clear polarity splits a layer into ordered runs', () => {
