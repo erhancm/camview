@@ -290,13 +290,18 @@ function measLabel(r) {
   return `${pre}d = ${fmtLen(Math.hypot(dx, dy))}   dx = ${fmtNum(dx)}   dy = ${fmtNum(dy)}   ∠ ${fmt(Math.atan2(dy, dx) * 180 / Math.PI, 1)}°`;
 }
 // Item under the cursor in any shown design (inspected first; Alt prefers the other design)
+// Panel mode: picks name a copy (inst); the board's items are found in its own frame.
 function measPick(wx, wy, alt) {
+  if (panelOn && panelInsts) {
+    const at = panelLocate(wx, wy), h = at && hitTest(at.x, at.y, 'primary');
+    return h ? { id: 'primary', M: variants.primary.model, inst: at.i, ...h } : null;
+  }
   const other = otherVariant();
   const order = alt && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
   for (const id of order) { const h = hitTest(wx, wy, id); if (h) return { id, M: variants[id].model, ...h }; }
   return null;
 }
-const samePick = (p, q) => p === q || (!!p && !!q && p.M === q.M && p.item === q.item && p.part === q.part);
+const samePick = (p, q) => p === q || (!!p && !!q && p.M === q.M && p.item === q.item && p.part === q.part && p.inst === q.inst);
 function pickShape(pk, kind) {
   const key = '_' + kind;
   if (pk[key]) return pk[key];
@@ -304,17 +309,31 @@ function pickShape(pk, kind) {
   if (!pk.part) (kind === 'edge' ? itemEdgeShape : itemCenterShape)(pk.item, k, S);
   else if (kind === 'center') addCap(S, pk.part.x * k, pk.part.y * k, pk.part.x * k, pk.part.y * k, 0);
   else for (const it of pk.part.items) if (it.t !== 'text' && itemColor(it, pk.M)) itemEdgeShape(it, k, S);
-  return (pk[key] = S);
+  return (pk[key] = pk.inst != null && panelInsts && panelInsts[pk.inst] ? shapeToInst(S, panelInsts[pk.inst], k) : S);
+}
+// A shape (mm, board frame) placed on a panel copy: I maps design units, so its offset scales by k.
+function shapeToInst(S, I, k) {
+  const f = (x, y) => [I[0] * x + I[2] * y + I[4] * k, I[1] * x + I[3] * y + I[5] * k], T = newShape();
+  for (const c of S.caps) { const [x1, y1] = f(c[0], c[1]), [x2, y2] = f(c[2], c[3]); addCap(T, x1, y1, x2, y2, c[4]); }
+  for (const { pts } of S.polys) { const q = []; for (let i = 0; i < pts.length; i += 2) q.push(...f(pts[i], pts[i + 1])); addPoly(T, q); }
+  return T;
 }
 const measureItems = (mode, pa, pb) => shapeDist(pickShape(pa, mode === 'ee' ? 'edge' : 'center'), pickShape(pb, mode === 'cc' ? 'center' : 'edge'));
 // Snap target near the cursor (all shown designs), in mm: point candidates beat edges
 function measSnap(wx, wy) {
   const kD = unitMM(D.units), X = wx * kD, Y = wy * kD, tol = 10 / view.s * kD, sn = meas.snap;
   let best = null, bd = tol, edge = null, ed = tol;
-  const pt = (x, y, kind) => { const d = Math.hypot(x - X, y - Y); if (d < bd) { bd = d; best = { p: [x, y], kind }; } };
-  const ep = (x, y, e) => { if (e < ed) { ed = e; edge = { p: [x, y], kind: 'edge' }; } };
-  for (const [, v] of shownVariants()) {
-    const M = v.model, k = unitMM(M.units), x = X / k, y = Y / k, t = tol / k;
+  let I = null; // the panel copy being searched: candidates come in its frame (mm) and go out in the panel's
+  const out = (x, y) => (I ? [I[0] * x + I[2] * y + I[4] * kD, I[1] * x + I[3] * y + I[5] * kD] : [x, y]);
+  const pt = (x, y, kind) => { [x, y] = out(x, y); const d = Math.hypot(x - X, y - Y); if (d < bd) { bd = d; best = { p: [x, y], kind }; } };
+  const ep = (x, y, e) => { if (e < ed) { ed = e; edge = { p: out(x, y), kind: 'edge' }; } };
+  if (panelOn && panelP) measSnapPanel(X, Y, pt, ep);
+  const copies = panelOn && panelInsts ? panelInsts.map(m => ['primary', variants.primary, m]) : shownVariants().map(([id, v]) => [id, v, null]);
+  for (const [, v, inst] of copies) {
+    I = inst;
+    const M = v.model, k = unitMM(M.units);
+    if (I && kD !== k) continue; // a copy is the primary design, in the view's units
+    const [x, y] = I ? Panel.apply(Panel.invert(I), X / k, Y / k) : [X / k, Y / k], t = tol / k;
     for (const [it] of nearItems(M, x, y, t, layerOrder(M))) {
       if (!itemColor(it, M)) continue;
       if (it.t === 'circ') {
@@ -347,6 +366,23 @@ function measSnap(wx, wy) {
     }
   }
   return best || edge;
+}
+// Snap targets the panel itself adds (mm): the frame and rails (corners, mids, edges), fiducials, tooling holes.
+function measSnapPanel(X, Y, pt, ep) {
+  const sn = meas.snap, K = panelP.marks;
+  for (const q of [[0, 0, panelP.w, panelP.h], ...panelP.rails]) {
+    const c = [q[0], q[1], q[2], q[1], q[2], q[3], q[0], q[3]];
+    for (let i = 0; i < 8; i += 2) {
+      const x1 = c[i], y1 = c[i + 1], x2 = c[(i + 2) % 8], y2 = c[(i + 3) % 8];
+      if (sn.vertex) pt(x1, y1, 'vertex');
+      if (sn.mid) pt((x1 + x2) / 2, (y1 + y2) / 2, 'mid');
+      if (sn.edge) {
+        const qx = x1 === x2 ? x1 : Math.min(Math.max(X, Math.min(x1, x2)), Math.max(x1, x2)), qy = y1 === y2 ? y1 : Math.min(Math.max(Y, Math.min(y1, y2)), Math.max(y1, y2));
+        ep(qx, qy, Math.hypot(X - qx, Y - qy));
+      }
+    }
+  }
+  if (sn.center && K) for (const m of [...K.fids, ...K.tools]) pt(m.x, m.y, 'center');
 }
 function measPoint(e) {
   const [wx, wy] = s2w(e.offsetX, e.offsetY), kD = unitMM(D.units);
@@ -402,7 +438,7 @@ function updateMeasStatus() {
 function drawPick(pk, color) {
   if (!pk || variants[pk.id].model !== pk.M) return;
   const sc = modelScale(pk.M);
-  baseTransform(sc);
+  baseTransform(sc, pk.inst != null && panelInsts ? panelInsts[pk.inst] : null);
   ctx.strokeStyle = color; ctx.lineWidth = 2 / (view.s * sc); ctx.setLineDash([]);
   for (const it of pk.part ? pk.part.items : [pk.item]) if (it.t !== 'text' && itemColor(it, pk.M)) ctx.stroke(itemPath(it));
 }
@@ -452,6 +488,7 @@ function setMeasMode(m) { meas.mode = m; meas.cur = meas.hover = meas.snapPt = m
 function clearMeasurements() { meas.cur = meas.hover = null; meas.kept = []; updateMeasStatus(); requestDraw(); }
 function toggleMeasure(on = !state.measure) {
   state.measure = on; meas.cur = meas.hover = meas.snapPt = meas.cursor = null;
+  if (on && panelOn) { cv.style.cursor = cv.title = ''; scoreHover = tabHover = routeHover = markHover = null; }
   $('btnMeasure').classList.toggle('on', on);
   syncMeasBar(); updateMeasStatus(); requestDraw();
 }
@@ -502,7 +539,7 @@ $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(
 // ---------- canvas interaction ----------
 let drag = null;
 cv.addEventListener('mousedown', e => {
-  if (e.button === 0 && panelOn && D) {
+  if (e.button === 0 && panelOn && D && !state.measure) {
     const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
     if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
     if (panelP && panelP.routes) {
@@ -581,7 +618,7 @@ cv.addEventListener('mousemove', e => {
     if (markDrag.moved) markDragMove(wx, wy);
     return;
   }
-  if (panelOn && !drag) {
+  if (panelOn && !drag && !state.measure) {
     const m = panelMarkAt(wx, wy), mid = m ? m.id : null;
     if (mid !== markHover) { markHover = mid; requestDraw(); }
     if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it, right-click to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
@@ -641,11 +678,11 @@ window.addEventListener('keydown', e => {
   if (k === 'f' && !e.ctrlKey) cycleFillMode();
   else if (k === 'h' || k === 'home') fit();
   else if (k === 'b') toggleFlip();
-  else if (k === 'm') { if (!panelOn) toggleMeasure(); }
+  else if (k === 'm') toggleMeasure();
   else if (k === 'l') { $('chkLabels').click(); }
   else if (k === 'c' && !e.ctrlKey) { $('btnColors').click(); }
   else if (state.measure && /^[1-4]$/.test(k)) setMeasMode(['pp', 'cc', 'ee', 'ce'][+k - 1]);
-  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (!$('dlgPanel').hidden) $('dlgPanel').hidden = true; else if (panelOn && !(state.selPart || state.selItem || state.hiNets.size)) setPanel(false); else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else clearSel(); }
+  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (!$('dlgPanel').hidden) $('dlgPanel').hidden = true; else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else if (panelOn && !(state.selPart || state.selItem || state.hiNets.size)) setPanel(false); else clearSel(); }
   else if (k === '+' || k === '=' || k === '-') { const f = k === '-' ? 1 / 1.4 : 1.4; view.ox = view.W / 2 - (view.W / 2 - view.ox) * f; view.oy = view.H / 2 - (view.H / 2 - view.oy) * f; view.s *= f; requestDraw(); }
 });
 

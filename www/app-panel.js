@@ -364,6 +364,8 @@ function relayoutPanel(refit) {
   panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
   // the copies moved: a selection would point at the wrong copy
   if (before !== JSON.stringify(panelInsts) && (state.selItem || state.selPart || state.hiNets.size)) clearSel();
+  // measurements are in panel coordinates and their picks name copies: they go with the old layout
+  if (before !== JSON.stringify(panelInsts) && (meas.cur || meas.kept.length)) clearMeasurements();
   if (!(state.selInst < panelInsts.length)) state.selInst = 0;
   savePanelSettings();
   syncPanelUI();
@@ -720,7 +722,7 @@ function markDragMove(wx, wy) {
   relayoutPanel(false);
 }
 cv.addEventListener('contextmenu', e => {
-  if (!panelOn || !D) return;
+  if (!panelOn || !D || state.measure) return;
   const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
   if (!m) {
     const q = panelRouteAt(...s2w(e.offsetX, e.offsetY));
@@ -767,21 +769,15 @@ async function setPanel(on) {
   on = !!on && !!variants.primary.model;
   if (on === panelOn) return;
   if (on) {
-    if (state.measure) toggleMeasure(false);
     if (activeVariant !== 'primary') setActiveVariant('primary');
     panelSettings = loadPanelSettings();
     state.selInst = 0;
   }
   panelOn = on;
+  if (meas.cur || meas.kept.length) clearMeasurements(); // board vs panel coordinates
   document.body.classList.toggle('modePanel', on);
   $('btnPanel').classList.toggle('on', on);
   $('btnPanel').setAttribute('aria-pressed', String(on));
-  // measuring across copies comes later; the 3D view shows the panel
-  for (const id of ['btnMeasure']) {
-    const el = $(id);
-    if (on) { el.dataset.offPanel = el.disabled ? '' : '1'; el.disabled = true; }
-    else { if (el.dataset.offPanel) el.disabled = false; delete el.dataset.offPanel; }
-  }
   $('tabPanel').hidden = !on;
   $('right').classList.toggle('hasPanel', on);
   clearSel();
