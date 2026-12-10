@@ -71,6 +71,8 @@
     const jobMap = {};
     for (const e of entries) if (G.fileKind(e.name, e.text) === 'job') Object.assign(jobMap, G.parseJob(e.text).map);
     const src = [];
+    // e.panel: the panel parts the export window switched off for that file ({ outline, fid, drill, text: false })
+    const has = (s, part) => !(s.e.panel && s.e.panel[part] === false);
     for (const e of entries) {
       const kind = G.fileKind(e.name, e.text);
       if (kind === 'job') { report.skipped.push([e.name, 'job file: a new one is written for the panel']); continue; }
@@ -109,6 +111,7 @@
     const ring = 0.3, maskGrow = 0.05;
     const jobFiles = [];
     let profileDone = false, outlineName = null;
+    const edgeOff = []; // the layers the panel edge was switched off for
     // milled: the routed contour from the outline's true lines and arcs; the
     // outline objects that make up the board's edge are replaced by it
     let millOut = null, edgeOps = new Set(), boardLoops = [];
@@ -154,16 +157,21 @@
       if (!s.attrs.FileFunction) { const fn = FN_DEFAULT(s.kind, s.side, s.layer, copper.length); if (fn) tf.FileFunction = fn; }
       let keep = (o, c) => onBoard(o, c);
       // the panel edge on every layer, so each one shows the panel it belongs to
-      if (['copper', 'mask', 'silk', 'paste'].includes(s.kind)) extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
+      if (['copper', 'mask', 'silk', 'paste'].includes(s.kind) && !has(s, 'outline')) edgeOff.push(nm);
+      if (['copper', 'mask', 'silk', 'paste'].includes(s.kind) && has(s, 'outline')) extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
       if (s.kind === 'copper' && (s.side === 'top' || s.side === 'bottom')) {
-        extra.push({ flash: { d: M.fid.d, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
-        if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring, pts: tools.map(t => [t.x, t.y]), fn: 'ComponentPad' } });
-        for (const e of holesOn(2 * ring)) extra.push({ flash: { d: e.d, pts: e.pts, fn: 'ComponentPad' } });
+        if (has(s, 'fid')) extra.push({ flash: { d: M.fid.d, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
+        if (has(s, 'drill')) {
+          if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring, pts: tools.map(t => [t.x, t.y]), fn: 'ComponentPad' } });
+          for (const e of holesOn(2 * ring)) extra.push({ flash: { d: e.d, pts: e.pts, fn: 'ComponentPad' } });
+        }
       } else if (s.kind === 'mask') {
-        extra.push({ flash: { d: M.fid.mask, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
-        if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring + 2 * maskGrow, pts: tools.map(t => [t.x, t.y]) } });
-        for (const e of holesOn(2 * ring + 2 * maskGrow)) extra.push({ flash: { d: e.d, pts: e.pts } });
-      } else if (s.kind === 'silk') {
+        if (has(s, 'fid')) extra.push({ flash: { d: M.fid.mask, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
+        if (has(s, 'drill')) {
+          if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring + 2 * maskGrow, pts: tools.map(t => [t.x, t.y]) } });
+          for (const e of holesOn(2 * ring + 2 * maskGrow)) extra.push({ flash: { d: e.d, pts: e.pts } });
+        }
+      } else if (s.kind === 'silk' && has(s, 'text')) {
         const polys = [];
         let w = 0;
         for (const t of K.texts) if (!t.missing && (t.side || 'top') === s.side) { const st = Panel.textStrokes(t, P, opts.source); polys.push(...st.lines); w = Math.max(w, st.w); }
@@ -183,7 +191,12 @@
           if (!edgeDropByCopy.has(h.copy)) edgeDropByCopy.set(h.copy, new Set());
           for (const o of edgeArcOps[h.edge]) edgeDropByCopy.get(h.copy).add(o);
         }
-        if (mill) {
+        // the panel outline switched off for this file: it holds the board outlines only, and the
+        // panel edge (or routed contour) goes into a profile file of its own
+        const own = has(s, 'outline');
+        if (mill && !own) {
+          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && cOps.has(o.op));
+        } else if (mill) {
           keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && (edgeOps.has(o.op) || cOps.has(o.op)));
           extra.push({ prims: { w: 0.1, list: millOut.list, fn: 'Profile' } });
         } else {
@@ -191,7 +204,7 @@
           // cuts it) and the panel edge; V-scores and router slots have their own files
           keep = (o, c) => !(o.k === 'region' && regionOnCircle(o.op, P.circles))
             && !(o.k === 'draw' && (cOps.has(o.op) || (edgeDropByCopy.get(c.idx) && edgeDropByCopy.get(c.idx).has(o.op))));
-          extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
+          if (own) extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
         }
         // a straight chord on the board edge replaces each drilled notch; the
         // drill then takes the half-disc out of the board (and the rail)
@@ -211,15 +224,15 @@
         if (edgeDropped) report.notes.push(edgeDropped + ' outline arc(s) for ' + edgeHits.length + ' edge half-hole placement(s): drilled, with a straight chord on the outline.');
         s._circleOps = cOps.size;
         s._edgeOps = edgeDropped;
-        profileDone = true;
-        outlineName = nm;
+        s._contour = mill && own;
+        if (own) { profileDone = true; outlineName = nm; } else report.notes.push(nm + ': the panel outline is switched off for this file, so the ' + (mill ? 'routed contour' : 'panel edge') + ' is in a profile file of its own.');
       }
       const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name });
       files.push({ name: dir + nm, data: w.text });
       // the board-edge strokes a milled outline replaces by the contour (the
       // drilled circles are already in edgeOps there) are not "left out"
       const n = w.dropped.draw + w.dropped.flash + w.dropped.region
-        - (s.kind === 'outline' ? (mill ? edgeOps.size : (s._circleOps || 0)) * copies.length : 0)
+        - (s.kind === 'outline' ? (s._contour ? edgeOps.size : (s._circleOps || 0)) * copies.length : 0)
         - (s.kind === 'outline' ? (s._edgeOps || 0) : 0);
       if (n) report.dropped[nm] = n;
       for (const t of s.R.notes) report.notes.push(nm + ': ' + t);
@@ -239,7 +252,8 @@
     const cutHoles = pl => circleHoles.filter(h => !!h.plated === pl).map(h => ({ x: h.x, y: h.y, d: h.d }));
     const extraFor = pl => [...(pl === plated ? tools : []), ...(pl ? [] : bites), ...cutHoles(pl)];
     const whatFor = pl => [pl === plated && tools.length ? 'tooling holes' : '', !pl && bites.length ? 'mouse bites' : '', cutHoles(pl).length ? `${cutHoles(pl).length} round cut-out${cutHoles(pl).length === 1 ? '' : 's'} drilled (new tool${(P.circleTools || []).length === 1 ? '' : 's'})` : ''].filter(Boolean).join(' + ');
-    const target = { true: ex.find(s => s.plated) || null, false: ex.find(s => !s.plated) || null };
+    // a drill file with the panel drills switched off gets none: they go into a file of their own
+    const target = { true: ex.find(s => s.plated && has(s, 'drill')) || null, false: ex.find(s => !s.plated && has(s, 'drill')) || null };
     for (const s of ex) {
       const nm = fileName(s.e.name), fn = s.plated ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
       const mine = s === target[s.plated];
@@ -291,7 +305,7 @@
     if (circleHoles.length) rd.push('', 'Round holes: ' + P.circles.length + ' exact circular cut-out' + (P.circles.length === 1 ? '' : 's') + ' and ' + (P.edgeHolesDrilled || 0) + ' semicircular edge half-hole' + ((P.edgeHolesDrilled || 0) === 1 ? '' : 's') + ' in the board outline were drilled: ' + circleToolText(P.circleTools) + '. Each diameter is a new tool in the ' + (circleHoles.some(h => h.plated) ? 'plated or non-plated' : 'non-plated') + ' drill file; the outline draws a straight chord where a notch was.');
     if (P.edgeHolesSkipped && P.edgeHolesSkipped.size) rd.push('', P.edgeHolesSkippedCount + ' edge half-hole' + (P.edgeHolesSkippedCount === 1 ? '' : 's') + ' on a section that is routed anyway ' + (P.edgeHolesSkippedCount === 1 ? 'was' : 'were') + ' skipped as a drill: no drill tool, no extra operation.');
     rd.push('', 'Fabrication drawing: ' + pdfName + ' (A3): the panel with each operation (V-scoring, routing or milling, drilling, fiducials) on its own sheet, with coordinate tables and the instructions for the manufacturer.');
-    rd.push('', 'Every copper, soldermask, silkscreen and paste layer also draws the panel edge (' + f2(P.w) + ' × ' + f2(P.h) + ' mm, 0.1 mm line).');
+    rd.push('', 'Every copper, soldermask, silkscreen and paste layer' + (edgeOff.length ? ' except ' + edgeOff.join(', ') : '') + ' also draws the panel edge (' + f2(P.w) + ' × ' + f2(P.h) + ' mm, 0.1 mm line).');
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), drawn ' + VCUT_W + ' mm wide. The outline layer holds only the outlines: every board\'s full outline (also where a score line cuts it) and the panel edge.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention the V-cut file in the order remarks.' : ''));
     if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each slot carries the bit of its section and has its own aperture), so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');

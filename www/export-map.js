@@ -135,6 +135,45 @@
     return true;
   }
 
+  // ---------- panel parts ----------
+  // What a panel export adds to each output file, as parts the export window shows (and lets you
+  // switch off) per file. outline: the panel edge (the routed contour on the outline of a milled
+  // panel); fid: the panel's fiducials (outer copper, and their mask openings); drill: the panel's
+  // own holes (tooling holes, mouse bites, drilled cut-outs; their pads on outer copper and mask);
+  // text: the panel texts on silkscreen. V-scores and router slots are files of their own.
+  const PANEL_PARTS = ['outline', 'fid', 'drill', 'text'];
+  const outer = o => o.side === 'top' || o.side === 'bottom';
+  function panelPartsOf(o) {
+    switch (o.kind) {
+      case 'copper': return outer(o) ? ['outline', 'fid', 'drill'] : ['outline'];
+      case 'mask': return ['outline', 'fid', 'drill'];
+      case 'silk': return ['outline', 'text'];
+      case 'paste': case 'outline': return ['outline'];
+      case 'drill': return ['drill'];
+      default: return [];
+    }
+  }
+  // O: outputs(); off: { outputId: { part: false } } (the parts switched off) ->
+  // { outputId: [{ part, on, follows }] }: a mask's fiducial openings and tooling-pad openings follow
+  // the copper of its side (follows: that copper output's id), as on the boards themselves.
+  function panelParts(O, off) {
+    off = off || {};
+    const isOn = (o, p) => !(off[o.id] && off[o.id][p] === false);
+    const res = {};
+    for (const o of O) {
+      res[o.id] = panelPartsOf(o).map(part => {
+        if (o.kind === 'mask' && (part === 'fid' || part === 'drill')) {
+          const cu = O.filter(q => q.kind === 'copper' && q.ins.length && (q.side || 'top') === (o.side || 'top'));
+          if (cu.length) return { part, on: cu.some(q => isOn(q, part)), follows: cu[0].id };
+        }
+        return { part, on: isOn(o, part) };
+      });
+    }
+    return res;
+  }
+  // The parts switched off for one output, as exportGerber takes them (entry.panel), or undefined.
+  const panelOffOf = list => { const r = {}; for (const p of list || []) if (!p.on) r[p.part] = false; return Object.keys(r).length ? r : undefined; };
+
   // ---------- Gerber ----------
   const SIDE = { top: 'Top', bottom: 'Bot', inner: 'Inr' };
   const TB = s => (s === 'bottom' ? 'Bot' : 'Top');
@@ -201,6 +240,7 @@
   function applyGerber(entries, map, opts = {}) {
     const { rows, jobs } = EF.gerberRows(entries), by = new Map(entries.map(e => [e.name, e]));
     const O = outputs(rows, map).filter(o => o.ins.length);
+    const parts = panelParts(O, opts.panelOff);
     const names = gerberNamesFor(O, opts);
     const B = PC.newBoard('map'), notes = [], out = [];
     for (const o of O) {
@@ -220,7 +260,7 @@
         if (o.ins.length > 1) notes.push(name + ': ' + o.ins.map(r => baseName(r.id)).join(' + ') + ', combined.');
       }
       if (text == null) continue;
-      out.push({ name, text, role: o.kind === 'file' ? undefined : outRole(o), output: o.id });
+      out.push({ name, text, role: o.kind === 'file' ? undefined : outRole(o), output: o.id, panel: panelOffOf(parts[o.id]) });
     }
     for (const n of B.notes) notes.push(n);
     // the job files: one entry per output, from its first input's entry where it had one
@@ -359,5 +399,5 @@
     return { files: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id) };
   }
 
-  return { roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
+  return { PANEL_PARTS, panelPartsOf, panelParts, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
 });

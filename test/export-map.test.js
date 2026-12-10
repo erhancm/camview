@@ -144,3 +144,33 @@ test('panel writer honours the map role of an Excellon file', () => {
   assert.equal(EM.setDrillFn(drl, 'NonPlated,1,2,NPTH').split('\n')[1], '; #@! TF.FileFunction,NonPlated,1,2,NPTH');
   assert.equal(EM.setGerberFn(gbr('Legend,Top'), 'Paste,Bot').match(/FileFunction,([^*]*)/)[1], 'Paste,Bot');
 });
+
+test('panel parts: per output role, a mask follows its copper for fiducials and tooling pads', () => {
+  const o = (id, kind, side, n = 1) => ({ id, kind, side, ins: Array(n).fill({}) });
+  const O = [o('t', 'copper', 'top'), o('i', 'copper', 'inner'), o('b', 'copper', 'bottom'), o('tm', 'mask', 'top'), o('bm', 'mask', 'bottom'), o('s', 'silk', 'top'), o('e', 'outline', ''), o('d', 'drill', ''), o('a', 'assembly', 'top')];
+  const parts = (R, id) => R[id].map(p => p.part + (p.on ? '' : '-off') + (p.follows ? '>' + p.follows : ''));
+  let R = EM.panelParts(O, {});
+  assert.deepEqual(parts(R, 't'), ['outline', 'fid', 'drill']);
+  assert.deepEqual(parts(R, 'i'), ['outline'], 'panel fiducials are outer layers only');
+  assert.deepEqual(parts(R, 'tm'), ['outline', 'fid>t', 'drill>t']);
+  assert.deepEqual(parts(R, 's'), ['outline', 'text']);
+  assert.deepEqual(parts(R, 'e'), ['outline']);
+  assert.deepEqual(parts(R, 'd'), ['drill']);
+  assert.deepEqual(parts(R, 'a'), []);
+  R = EM.panelParts(O, { t: { fid: false }, tm: { fid: true, outline: false }, bm: { fid: false } });
+  assert.deepEqual(parts(R, 'tm'), ['outline-off', 'fid-off>t', 'drill>t'], 'the mask follows the copper, not its own setting');
+  assert.deepEqual(parts(R, 'bm'), ['outline', 'fid>b', 'drill>b']);
+  // no copper output on that side: the mask has its own setting
+  R = EM.panelParts([o('tm', 'mask', 'top'), o('t', 'copper', 'top', 0)], { tm: { fid: false } });
+  assert.deepEqual(parts(R, 'tm'), ['outline', 'fid-off', 'drill']);
+});
+
+test('applyGerber hands the switched-off panel parts on with each entry', () => {
+  const { rows } = EF.gerberRows(SET);
+  const map = EM.defaultMap(rows);
+  const R = EM.applyGerber(SET, map, { base: 'b', panelOff: { 'x/board-F_Cu.gbr': { fid: false } } });
+  const by = n => R.entries.find(e => e.output === n);
+  assert.deepEqual(by('x/board-F_Cu.gbr').panel, { fid: false });
+  assert.deepEqual(by('x/board-F_Mask.gbr').panel, { fid: false });
+  assert.equal(by('x/board-B_Cu.gbr').panel, undefined);
+});
