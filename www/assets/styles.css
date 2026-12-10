@@ -391,7 +391,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expWires .tmp { stroke: #4fc1ff; stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
 #expRows .expIn, #expRows .expOut { display: grid; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; min-height: 28px; box-sizing: border-box; border: 1px solid transparent; }
 #expRows .expIn { grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) 10px; cursor: grab; }
-#expRows .expOut { grid-template-columns: 10px 10px minmax(0, 1fr) minmax(0, max-content) 18px; }
+#expRows .expOut { grid-template-columns: 10px 10px minmax(0, 1fr) auto minmax(0, max-content) 18px; }
 #expRows .expIn:hover, #expRows .expOut:hover { background: #2f3640; }
 #expRows .expIn.un .lbl, #expRows .expIn.un .sw { opacity: .45; }
 #expRows .expIn .lbl i { color: #e5b567; font-style: normal; font-weight: bold; }
@@ -441,3 +441,18 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #stepJob.error { border-color: #a1260d; }
 #stepJob.error #sjMsg { color: #ffb4a8; }
 @media (prefers-reduced-motion: reduce) { #stepJob.busy #sjFill { animation: none; } }
+/* the panel's parts in the layer map (Gerber panel): a group on the left, chips on the outputs */
+#expRows .expGroup { margin-top: 8px; padding: 2px 4px; color: #9aa4ae; font-size: 12px; border-top: 1px solid #3a3a3a; }
+#expRows .expPart { display: grid; grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) 10px; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; min-height: 24px; box-sizing: border-box; border: 1px solid transparent; cursor: default; }
+#expRows .expPart:hover { background: #2f3640; }
+#expRows .expPart.un .lbl, #expRows .expPart.un .sw { opacity: .45; }
+#expRows .expPart .port { border-style: dashed; background: #252526 !important; cursor: default; }
+#expRows .pp { display: inline-flex; gap: 2px; }
+#expRows .chip { width: 18px; height: 18px; padding: 0; line-height: 16px; font-size: 11px; text-align: center; border-radius: 3px; border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 30%, #252526); color: #fff; }
+#expRows .chip:hover { background: color-mix(in srgb, var(--c) 50%, #252526) !important; }
+#expRows .chip.fol { border-style: dashed; }
+#expRows .chip.off { background: transparent; color: #777; border-color: #555; text-decoration: line-through; }
+#expRows .chip.hot { outline: 2px solid var(--c); outline-offset: 1px; }
+#expWires .pw { stroke-width: 1.6; stroke-dasharray: 5 4; fill: none; }
+#exportDialog .expBar label + label { margin-left: 8px; }
+#exportDialog .expBar label[hidden] { display: none; }

@@ -135,3 +135,32 @@ test('both exporters write the assembly XY with the parts, and only then', () =>
   assert.equal(oxy.data, PE.assemblyXY(P, parts).csv);
   assert.match(o.files.find(f => /user\/README\.txt$/.test(f.name)).data, /Assembly XY \(pick and place\) is in user\/b-panel-xy\.csv/);
 });
+
+test('exportGerber leaves out the panel parts switched off per file; outline and drills move to files of their own', () => {
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2 });
+  assert.ok(P.marks.fids.some(f => f.side === 'top') && P.marks.tools.length, 'the panel has fiducials and tooling holes');
+  const cu = '%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX10000000Y5000000D03*\nM02*\n';
+  const mask = '%TF.FileFunction,Soldermask,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.6*%\nD10*\nX10000000Y5000000D03*\nM02*\n';
+  const npth = 'M48\nMETRIC\nT1C1.0\n%\nT1\nX5.0Y5.0\nM30\n';
+  const set = off => [
+    { name: 'b-Edge_Cuts.gbr', text: outline, panel: off.e }, { name: 'b-F_Cu.gbr', text: cu, panel: off.c },
+    { name: 'b-F_Mask.gbr', text: mask, panel: off.m }, { name: 'b-NPTH.drl', text: npth, role: { kind: 'drill', plated: false }, panel: off.d },
+  ];
+  const file = (x, re) => (x.files.find(f => re.test(f.name)) || {}).data || '';
+  const on = PE.exportGerber(set({}), P, { name: 'b', source: 'b' });
+  assert.match(file(on, /F_Cu\.gbr$/), /FiducialPad,Panel/);
+  assert.match(file(on, /F_Cu\.gbr$/), /Profile/);
+  assert.ok(!on.files.some(f => /-Profile\.gbr$|b-NPTH-2\.drl$/.test(f.name)));
+  const off = PE.exportGerber(set({ c: { fid: false, outline: false }, m: { fid: false }, e: { outline: false }, d: { drill: false } }), P, { name: 'b', source: 'b' });
+  assert.doesNotMatch(file(off, /F_Cu\.gbr$/), /FiducialPad|Profile/);
+  assert.doesNotMatch(file(off, /F_Mask\.gbr$/), /FiducialPad/);
+  assert.match(file(off, /F_Mask\.gbr$/), /Profile/, 'the mask keeps its panel edge');
+  // the outline file holds only the board outlines; the panel edge is in a profile file of its own
+  assert.doesNotMatch(file(off, /Edge_Cuts\.gbr$/), /AperFunction,Profile/);
+  assert.match(file(off, /-Profile\.gbr$/), /Panel edge/);
+  // the drill file holds only the board's holes; the tooling holes are in a drill file of their own
+  const own = off.files.filter(f => /\.drl$/.test(f.name));
+  assert.equal(own.length, 2);
+  assert.equal((file(off, /b-NPTH\.drl$/).match(/^X/gm) || []).length, 2, 'two copies of the board hole');
+  assert.match(file(off, /README\.txt$/), /except b-F_Cu\.gbr/);
+});
