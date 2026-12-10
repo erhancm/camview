@@ -81,3 +81,22 @@ test('ODB++ rows and odbFilter: layers out of the matrix and the steps, rows ren
   assert.ok(![...F.keys()].some(p => p.toLowerCase().includes('/layers/' + silk[0].id.toLowerCase() + '/')));
   assert.equal(EF.odbFilter(J.files, {}), J.files);
 });
+
+test('ODB++ odbNames / odbRename: matrix names and layer folders, copper kept, clashes refused', () => {
+  const M = PADS.buildModel(PADS.parseLayout(fixture('synthetic-pads.asc')));
+  const J = PC.toOdb(PC.fromPads(M, { k: PADS.unitMM(M.units), name: 'synth' }), { name: 'synth' });
+  const rows = EF.odbRows(J.files);
+  const cu = rows.find(r => r.kind === 'copper'), [s1, s2] = rows.filter(r => r.kind === 'silk');
+  const { names, clash } = EF.odbNames(rows, { [cu.id]: 'x', [s1.id]: 'Legend Top!', [s2.id]: cu.id });
+  assert.deepEqual(names, { [s1.id]: 'legend_top' });
+  assert.deepEqual(clash, [s2.id]);
+  const F = EF.odbRename(J.files, names), root = EF.odbRoot(F);
+  const mx = PE.odbMatrix(F.get(root + 'matrix/matrix'));
+  assert.ok(mx.layers.some(l => l.NAME === 'LEGEND_TOP'));
+  assert.ok(!mx.layers.some(l => l.NAME.toLowerCase() === s1.id.toLowerCase()));
+  assert.ok([...F.keys()].some(p => p.includes('/layers/legend_top/')));
+  assert.ok(![...F.keys()].some(p => p.toLowerCase().includes('/layers/' + s1.id.toLowerCase() + '/')));
+  assert.equal(F.size, J.files.size);
+  assert.equal(EF.odbRename(J.files, {}), J.files);
+  assert.ok(EF.odbRows(F).find(r => r.name === 'LEGEND_TOP' && r.kind === 'silk'));
+});

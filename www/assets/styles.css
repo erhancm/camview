@@ -430,6 +430,18 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows .lbl, #expRows .src { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #expRows .src { color: #8a929a; font-size: 11px; }
 #expRows .nm[readonly] { color: #aaa; border-color: #3a3a3a; }
+#exportDialog .stepButtons .grow { flex: 1; }
+#expPreview { cursor: grab; touch-action: none; }
+#expPreview.drag { cursor: grabbing; }
+#exportDialog .expBar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
+#exportDialog .expBar > button { min-width: 28px; padding: 2px 8px; }
+#exportDialog .expBar .seg { margin: 0 6px; }
+#exportDialog .expBar label { display: flex; gap: 4px; align-items: center; margin-left: auto; font-size: 12px; color: #bbb; }
+#expRows .lbl { cursor: pointer; }
+#expRows .expRow.solo { background: #264f78; }
+#expExtras { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; padding: 6px 4px 0; border-top: 1px solid #3a3a3a; font-size: 12px; color: #bbb; }
+#expExtras .grp { color: #9aa4ae; flex-basis: 100%; }
+#expExtras label { display: flex; gap: 4px; align-items: center; }
 @media (max-width: 760px) { #exportDialog .expBody { flex-direction: column; } #exportDialog .expLeft { flex: none; width: 100%; } }
 #stepJob { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: min(340px, calc(100% - 20px)); padding: 7px 10px 8px; background: rgba(30, 30, 34, .92); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); font-size: 12px; }
 #stepJob[hidden] { display: none; }
