@@ -246,15 +246,14 @@ test('exported package: files, panel marks, V-score file, job and readme', () =>
   // rail text on top silk
   const silk = G.parseGerber(byName['b-F_Silkscreen.gbr'], 's').items;
   assert.ok(silk.length > 4 + 10, 'source lines and text strokes');
-  // outline: every copy's full outline (5 edges, also those on scores), the panel edge, the score lines
+  // outline: only the outlines, every copy's full outline (5 edges, also those on scores) and the panel edge
   const edgeText = byName['b-Edge_Cuts.gbr'], edge = G.parseGerber(edgeText, 'e').items;
   const diag = edge.filter(it => Math.abs(it.pts[0] - it.pts[2]) > 0.1 && Math.abs(it.pts[1] - it.pts[3]) > 0.1);
   assert.equal(diag.length, 4, 'one cut corner per copy');
   assert.equal(edgeText.match(/%ADD10C,0\.1\*%/g).length, 1);
-  assert.match(edgeText, /%TA.AperFunction,Other,V-score\*%%ADD\d+C,0\.5\*%/);
-  const thin = edge.filter(it => Math.abs((it.w || 0) - 0.5) > 1e-6), thick = edge.filter(it => Math.abs((it.w || 0) - 0.5) < 1e-6);
-  assert.equal(thick.length, P.vscores.filter(v => !v.off).length, 'score lines on the outline');
-  assert.ok(thin.length >= 4 * 5 + 4, 'full board outlines and the panel edge: ' + thin.length);
+  assert.doesNotMatch(edgeText, /V-score/);
+  assert.ok(edge.every(it => Math.abs((it.w || 0.1) - 0.1) < 1e-6), 'no score lines on the outline');
+  assert.equal(edge.length, 4 * 5 + 4, 'full board outlines and the panel edge');
   // the panel edge is on every fabrication layer
   for (const n of ['b-F_Cu.gbr', 'b-B_Cu.gbr', 'b-F_Mask.gbr', 'b-F_Silkscreen.gbr']) {
     const it = G.parseGerber(byName[n], n).items;
@@ -386,12 +385,9 @@ test('V-cut router slots: their own Gerber file and ODB++ ROUT layer', () => {
   assert.ok(job.FilesAttributes.some(f => f.Path === 'b-Mill.gbr' && f.FileFunction === 'NonPlated,1,2,NPTH,Rout'));
   assert.match(byName['README.txt'], /Router slots are in b-Mill\.gbr/);
   assert.match(byName['b-panel-drawing.svg'], /Router slots, bit/);
-  // the outline layer draws each slot's boundary: a closed loop around the cutter path
+  // the outline layer holds only the outlines (5 edges per copy and the panel edge), no slot boundaries
   const back = G.parseGerber(byName['b-Edge_Cuts.gbr'], 'e').items;
-  for (const q of on) {
-    const near = back.filter(it => it.pts && Math.abs(it.w - 0.1) < 1e-9 && Math.abs(Math.hypot(it.pts[0] - q.pts[0], it.pts[1] - q.pts[1]) - P.routes.params.bit / 2) < 1e-3);
-    assert.ok(near.length >= 1, 'slot boundary at the bit radius around ' + q.id);
-  }
+  assert.equal(back.length, P.boards.length * 5 + 4, 'only the outlines on the outline layer');
   // the drawing has a routing sheet with the slot table
   const pdf = byName['b-panel-fab.pdf'];
   checkPdf(pdf);

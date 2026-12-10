@@ -1428,8 +1428,26 @@ makes the notch.
   the router must cut) is skipped as a drill, in the layout and in the Gerber
   export; a half-hole at a seam next to the neighbouring board's routed notch
   is skipped while the rail-side copy is drilled.
-- **the private test board after the seam fix**: the 4 half-holes at the seam ends of the
-  routed rectangular notch are skipped as drills; 10 holes are drilled (6 ×
-  Ø3.2 and 4 × Ø2), 16 router slots, 69.31 mm unmilled. The clash probe (router
-  slot centre line + bit radius against every panel drill and every source
-  drill) finds **no clashes** (before: four, at the notch ends).
+- **Private test board after the seam fix**: the half-holes at the seam ends
+  of the routed notch are skipped as drills, and the clash probe (router slot
+  centre line + bit radius against every drill) finds no clashes.
+
+### Panel drills layer, optional fiducial highlight (2026-12-10, PR #79): done
+
+- Owner: the panel's own drilling needs its own layer; the fiducial rings
+  should not always be on, and when on, every fiducial (panel ones too).
+- Layer list (Panel): **Panel drills** (drilled round cut-outs, edge
+  half-holes, tooling holes; visibility + colour; hidden tooling holes are not
+  draggable) and **Fiducial highlight** (off by default; board fiducials in
+  every copy, template solid, plus the panel fiducials). Export unchanged: the
+  holes join the board's NPTH/PTH Excellon file of the same plating.
+- Harness `camview-panel/drilllayers.mjs`; `routlayers.mjs` row checks relaxed.
+
+### Outline layer: just the outlines (2026-12-10): done
+
+- Owner: the exported outline (Edge_Cuts) layer showed the V-score lines and
+  the router slots' boundaries; it should hold only the outlines.
+- Route A, V-cut: the outline layer now has every board's full outline and
+  the panel edge (plus the chords of drilled edge half-holes). V-scores stay
+  in `-Vcut.gbr`, router slots in `-Mill.gbr`. README and fab-drawing text
+  updated. Milled panels unchanged (the outline is the routed contour).
