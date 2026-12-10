@@ -80,6 +80,8 @@
         case 'paste': return '.G' + t + 'P';
         case 'outline': return '.GKO';
         case 'drill': return r.plated === false ? '-NPTH.DRL' : '-PTH.DRL';
+        case 'assembly': return '-assembly-' + (r.side === 'bottom' ? 'bottom' : 'top') + '.gbr';
+        case 'component': return '-components-' + (r.side === 'bottom' ? 'bottom' : 'top') + '.gbr';
         default: return null;
       }
     } },
@@ -113,12 +115,18 @@
     } },
   };
   const safe = s => String(s || '').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '');
+  // The prefix every automatic name starts with: the base name made safe.
+  const prefix = base => safe(base) || 'board';
+  // A name stored as '*rest' is the prefix + rest, so it follows a new base name.
+  const expandName = (n, base) => (typeof n === 'string' && n[0] === '*' ? prefix(base) + n.slice(1) : n);
   // rows -> { id: name } for every row; files without a role keep their name, prefixed with the base.
   function autoNames(rows, base, scheme) {
-    const S = SCHEMES[scheme] || SCHEMES.protel, b = safe(base) || 'board', out = {}, used = new Set();
+    const S = SCHEMES[scheme] || SCHEMES.protel, b = prefix(base), out = {}, used = new Set();
+    // a source name that already starts with the base (a converted job's layers) is not prefixed twice
+    const own = r => { let s = safe(String(r.name || r.out).replace(/\.[^.]*$/, '')); while (s.toLowerCase().startsWith(b.toLowerCase())) s = s.slice(b.length).replace(/^[-_.]+/, ''); return s || 'layer'; };
     for (const r of rows) {
       const suf = S.of(r);
-      let n = suf ? b + suf : (r.kind === 'file' ? r.out : b + '-' + safe(String(r.name || r.out).replace(/\.[^.]*$/, '')) + (/\.[^.]+$/.exec(r.out) || ['.gbr'])[0]);
+      let n = suf ? b + suf : (r.kind === 'file' ? r.out : b + '-' + own(r) + (/\.[^.]+$/.exec(r.out) || ['.gbr'])[0]);
       let c = n, i = 2;
       while (used.has(c.toLowerCase())) c = n.replace(/(\.[^.]*)?$/, '-' + (i++) + '$1');
       used.add(c.toLowerCase());
@@ -238,5 +246,5 @@
     return out;
   }
 
-  return { odbName, odbNames, odbRename, gerberRows, autoNames, outNames, cleanName, rewriteJob, gerberFiles, odbRows, odbFilter, odbRoot, tfAttrs, label, SCHEMES };
+  return { odbName, odbNames, odbRename, gerberRows, prefix, expandName, autoNames, outNames, cleanName, rewriteJob, gerberFiles, odbRows, odbFilter, odbRoot, tfAttrs, label, SCHEMES };
 });

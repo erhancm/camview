@@ -314,8 +314,10 @@ function expPartWarnings(O) {
       : 'The ' + m.side + ' mask has ' + what + ' openings but the ' + m.side + ' copper has no pads under them.';
   });
 }
+// The name typed for an output, in full ('*rest' stands for the name prefix + rest).
+const expTyped = (d, id) => { const n = exportSettings()[d.format].names[id]; return n && d.format === 'gerber' ? ExportFiles.expandName(n, expBase()) : n; };
 // A name typed for an output that another output already has (it is written with a suffix).
-const expClash = (d, o, sel) => !!(o.ins.length && sel.names[o.id] && o.file && (d.format === 'odb' ? ExportFiles.odbName(sel.names[o.id]) : sel.names[o.id]).toLowerCase() !== String(o.file).toLowerCase());
+const expClash = (d, o, sel) => !!(o.ins.length && sel.names[o.id] && o.file && (d.format === 'odb' ? ExportFiles.odbName(sel.names[o.id]) : expTyped(d, o.id)).toLowerCase() !== String(o.file).toLowerCase());
 // Change the map: fn(map, d) edits it; it is stored from then on (the automatic one is no longer followed).
 function expEditMap(fn) {
   const d = exportData(); if (!d) return;
@@ -417,7 +419,6 @@ function drawExportPreview(moving) {
 function expPanelGroup(d, O) {
   if (!O.some(o => o.panel)) return '';
   const L = panelLayerConfig(), mill = panelP.settings.method === 'milling', odb = d.format === 'odb';
-  const pend = k => expPending && expPending.t === 'part' && expPending.id === k ? ' pend' : '';
   // ODB++: the panel edge (milled: the routed contour) is the panel step's profile, V-scores and router slots layers of their own
   const own = odb
     ? { outline: { name: mill ? 'Routed contour' : 'Panel outline', file: 'profile of the panel step', sub: 'step profile' }, vcut: { name: 'V-scores', file: 'ROUT layer' }, mill: { name: 'Router slots', file: 'ROUT layer' } }
@@ -428,8 +429,9 @@ function expPanelGroup(d, O) {
     const unit = odb ? ' layer' : ' file';
     const sub = own[k] ? own[k].sub || 'own' + unit : n + unit + (n === 1 ? '' : 's');
     const to = !own[k] && EXP_PART[k].to.replace(/files$/, odb ? 'layers' : 'files');
-    const tip = own[k] ? name + ': written to ' + (own[k].sub ? 'the ' + own[k].file : 'a ' + own[k].file + ' of its own') : name + ' (panel): ' + EXP_PART[k].what + '. Goes to ' + to + '; in ' + sub + ' now. Drag it onto one, or click it and then the output, to add it there; click a wire to take it out of that ' + unit.trim() + (k === 'fidpad' ? '. Inner copper takes the pads for lamination or X-ray registration; the assembly machines only see the outer ones' : '');
-    return `<div class="expPart${own[k] ? ' own' : ''}${n || own[k] ? '' : ' un'}${pend(k)}" data-part="${k}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
+    const tip = own[k] ? name + ': written to ' + (own[k].sub ? 'the ' + own[k].file : 'a ' + own[k].file + ' of its own') : name + ' (panel): ' + EXP_PART[k].what + '. Goes to ' + to + '; in ' + sub + ' now. Tick it in the ' + EXP_PART[k].sym + ' column of the output files to add it to one or leave it out' + (k === 'fidpad' ? '. Inner copper takes the pads for lamination or X-ray registration; the assembly machines only see the outer ones' : '');
+    const sym = own[k] ? '' : `<span class="sym" style="color:${escHtml(color)}">${escHtml(EXP_PART[k].sym)}</span>`;
+    return `<div class="expPart${own[k] ? ' own' : ''}${n || own[k] ? '' : ' un'}" data-part="${k}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span>${sym}</div>`;
   });
   return rows.length ? '<div class="expGroup" title="What the panel adds: its own layers, not part of the design">Panel</div>' + rows.join('') : '';
 }
@@ -472,15 +474,32 @@ function renderExportDialog() {
       `<span class="sw" style="background:${escHtml(r.color)}"></span><span class="lbl">${escHtml(name)}${known ? '' : ' <i>?</i>'}</span>` +
       `<span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
   }).join('') + expPanelGroup(d, O);
-  $('expOuts').innerHTML = O.map(o => {
+  // the panel's layers as tick columns: one box per panel layer and output it can go to
+  const cols = Object.keys(EXP_PART).filter(k => O.some(o => o.ins.length && o.panel && o.panel.some(p => p.part === k)));
+  const unit = gerber ? 'file' : 'layer';
+  $('expOuts').style.gridTemplateColumns = '10px 10px minmax(min-content, 1fr)' + (cols.length ? ' repeat(' + cols.length + ', 14px)' : '') + ' minmax(0, max-content) 18px';
+  const ticks = o => cols.map(k => {
+    const p = o.ins.length && o.panel && o.panel.find(q => q.part === k);
+    if (!p) return '<span class="tk0"></span>';
+    const E = EXP_PART[k], c = escHtml(expPartColor(k));
+    if (!expPartHas(k, o)) return `<span class="tk0 none" title="${escHtml(E.name + ': the panel has none for ' + o.label)}">·</span>`;
+    return `<button type="button" class="tk${p.on ? ' ck' : ''}" data-part="${k}" style="--c:${c}" aria-pressed="${p.on}" title="${escHtml(E.name + (p.on ? ' are in ' : ' are not in ') + o.label + ': click to ' + (p.on ? 'leave them out' : 'add them'))}"></button>`;
+  }).join('');
+  const pre = gerber ? ExportFiles.prefix(expBase()) : '';
+  $('expOutHead').textContent = gerber ? 'Output files: ' + pre + '…' : 'Output layers';
+  $('expOutHead').title = (gerber ? 'The files that are written. Their names start with “' + pre + '” (the Name above); each field holds the rest. ' : 'The ODB++ job layers that are written. ') + 'Drag a layer onto an output to include it; several layers onto one output are combined' + (cols.length ? '. The ' + cols.map(k => EXP_PART[k].sym).join(' ') + ' columns: the panel\'s own layers in each ' + unit : '');
+  const head = cols.length ? '<div class="expTickHead"><span></span><span></span><span></span>' + cols.map(k => `<span class="sym" style="color:${escHtml(expPartColor(k))}" title="${escHtml(EXP_PART[k].name + ' (panel): tick the ' + unit + 's they go to')}" data-part="${k}">${escHtml(EXP_PART[k].sym)}</span>`).join('') + '<span></span><span></span></div>' : '';
+  $('expOuts').innerHTML = head + O.map(o => {
     const fixed = d.format === 'odb' && o.ins.length === 1 && o.ins[0].fixed && o.ins[0].id === o.id;
     const ro = d.format === 'odb' && o.ins.length === 1 && o.ins[0].keepName && o.ins[0].id === o.id;
-    const nm = o.ins.length ? (sel.names[o.id] && !ro ? sel.names[o.id] : o.file) : '';
+    const nm = o.ins.length ? (sel.names[o.id] && !ro ? expTyped(d, o.id) : o.file) : '';
+    // a Gerber name that starts with the prefix: only the rest is shown and edited
+    const cut = gerber && nm.length > pre.length && nm.slice(0, pre.length).toLowerCase() === pre.toLowerCase();
     const bad = expClash(d, o, sel);
     return `<div class="expRow expOut${o.ins.length ? '' : ' empty'}${bad ? ' bad' : ''}${o.id === expSolo ? ' solo' : ''}${pend('out', o.id)}" data-id="${escHtml(o.id)}">` +
       `<span class="port"></span><span class="sw" style="background:${escHtml(o.color)}"></span>` +
-      `<span class="lbl" title="${escHtml(o.label)}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` +
-      `<input class="nm" spellcheck="false" value="${escHtml(nm)}"${o.ins.length ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ' title="Output file name"' : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}>` +
+      `<span class="lbl" title="${escHtml(o.label)}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` + ticks(o) +
+      `<span class="nmw">${cut ? `<span class="pre" title="${escHtml(pre)}">…</span>` : ''}<input class="nm" spellcheck="false" value="${escHtml(cut ? nm.slice(pre.length) : nm)}"${cut ? ' data-pre="1"' : ''}${o.ins.length ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ` title="${escHtml((cut ? 'File name after the prefix; written as ' : 'Output file name: ') + o.file)}"` : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}></span>` +
       (fixed ? '<span class="rm"></span>' : '<button type="button" class="rm" title="Remove this output (its layers are no longer exported through it)" aria-label="Remove output">×</button>') + '</div>';
   }).join('') || '<p class="note">No output files. Add one with “Add output…”, then drag layers onto it.</p>';
   // the add-output menu: the usual roles, those missing first
@@ -500,7 +519,7 @@ function renderExportDialog() {
   const unknown = d.rows.filter(r => !linked.has(r.id) && !ExportMap.roleOf(r)).length;
   const partWarn = scope === 'panel' ? expPartWarnings(O) : [];
   $('expNote').textContent = expMsg || (st && !st.ok ? st.why
-    : partWarn.map(w => w + ' ').join('') + (clashes.length ? clashes.map(o => '“' + sel.names[o.id] + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
+    : partWarn.map(w => w + ' ').join('') + (clashes.length ? clashes.map(o => '“' + expTyped(d, o.id) + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
       (unknown ? unknown + ' layer' + (unknown === 1 ? '' : 's') + ' (marked ?) ' + (unknown === 1 ? 'has' : 'have') + ' no known role and ' + (unknown === 1 ? 'is' : 'are') + ' not exported: drag ' + (unknown === 1 ? 'it' : 'them') + ' onto an output to include ' + (unknown === 1 ? 'it' : 'them') + '. ' : '') +
       (d.converted ? 'Converted from ' + SRC_NAME[variants.primary.source.kind] + ': lines, arcs and pad shapes are kept; anything approximated is listed in the read-me. ' : '') +
       (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length ? ', assembly XY' : '') + ').'
@@ -525,15 +544,6 @@ function drawExpWires(tmp) {
     const hot = expHover && ((expHover.t === 'in' && expHover.id === i) || (expHover.t === 'out' && expHover.id === o));
     const p = curve(at(a, true), at(b, false));
     html += `<g class="wire${hot ? ' hot' : ''}" data-in="${escHtml(i)}" data-out="${escHtml(o)}"><path class="hit" d="${p}"/><path class="ln" d="${p}" style="stroke:${escHtml(color.get(i) || '#888')}"/><title>Click to remove this link</title></g>`;
-  }
-  // the panel's layers: dashed wires to the files they go into (click one to unlink)
-  const parts = new Map([...$('expIns').children].filter(e => e.dataset.part != null && !e.classList.contains('own')).map(e => [e.dataset.part, e.querySelector('.port')]));
-  if (parts.size) for (const o of expOutputs(d)) if (o.ins.length && o.panel) for (const p of o.panel) {
-    const a = parts.get(p.part), b = outs.get(o.id);
-    if (!p.on || !a || !b || !expPartHas(p.part, o)) continue;
-    const hot = expHover && ((expHover.t === 'part' && expHover.id === p.part) || (expHover.t === 'out' && expHover.id === o.id));
-    const q = curve(at(a, true), at(b, false));
-    html += `<g class="wire pwire${hot ? ' hot' : ''}" data-part="${escHtml(p.part)}" data-out="${escHtml(o.id)}"><path class="hit" d="${q}"/><path class="ln" d="${q}" style="stroke:${escHtml(expPartColor(p.part))}"/><title>${escHtml(EXP_PART[p.part].name)} → ${escHtml(o.label)}: click to take it out of this ${d.format === 'odb' ? 'layer' : 'file'}</title></g>`;
   }
   if (tmp) html += `<path class="tmp" d="${curve(tmp[0], tmp[1])}"/>`;
   svg.innerHTML = html;
@@ -631,7 +641,9 @@ async function runExport() {
     const d = exportData(); if (!d) return;
     const O = expOutputs(d).filter(o => o.ins.length);
     for (const o of O) o.out = '';
-    sel().names = ExportFiles.autoNames(O, expBase(), exportSettings().scheme);
+    const A = ExportFiles.autoNames(O, expBase(), exportSettings().scheme), pre = ExportFiles.prefix(expBase());
+    for (const k in A) if (A[k].startsWith(pre)) A[k] = '*' + A[k].slice(pre.length);
+    sel().names = A;
     changed();
   };
   $('expOrig').onclick = () => { sel().names = {}; changed(); };
@@ -692,10 +704,9 @@ async function runExport() {
   const box = $('expRows');
   const inOf = e => { const el = e.target.closest && e.target.closest('.expIn'); return el ? el.dataset.in : null; };
   const outOf = e => { const el = e.target.closest && e.target.closest('.expOut'); return el ? el.dataset.id : null; };
-  const partOf = e => { const el = e.target.closest && e.target.closest('.expPart:not(.own)'); return el ? el.dataset.part : null; };
-  // a link between a left-hand row (design layer 'in' or panel layer 'part') and an output
-  const linkTo = (t, id, outId) => t === 'part' ? expSetPart(outId, id, true) : expLink(id, outId);
-  const LEFT = '.expIn, .expPart:not(.own)';
+  const partOf = () => null; // panel layers are ticked per output, not linked
+  const linkTo = (t, id, outId) => expLink(id, outId);
+  const LEFT = '.expIn';
   const pt = e => { const R = box.getBoundingClientRect(); return [e.clientX - R.left + box.scrollLeft, e.clientY - R.top + box.scrollTop]; };
   const portAt = (el, right) => { const R = box.getBoundingClientRect(), q = el.getBoundingClientRect(); return [(right ? q.right : q.left) - R.left + box.scrollLeft, q.top + q.height / 2 - R.top + box.scrollTop]; };
   let wire = null; // a link being dragged: { t: 'in' | 'part' | 'out', id, x, y, moved }
@@ -745,8 +756,12 @@ async function runExport() {
     const id = outOf(e); if (id == null || !e.target.classList.contains('nm')) return;
     const d = exportData(), s = sel(); if (!d) return;
     const o = expOutputs(d).find(q => q.id === id); if (!o || e.target.readOnly) return;
-    const v = d.format === 'odb' ? ExportFiles.odbName(e.target.value) : e.target.value.trim();
-    if (!v || v.toLowerCase() === String(o.file).toLowerCase() && !s.names[id]) delete s.names[id]; else s.names[id] = v;
+    let v = d.format === 'odb' ? ExportFiles.odbName(e.target.value) : e.target.value.trim();
+    // a field after the prefix: stored as '*rest', so it follows the Name (a full name typed in it is taken as it is)
+    const pre = ExportFiles.prefix(expBase());
+    if (v && e.target.dataset.pre && !v.toLowerCase().startsWith(pre.toLowerCase())) v = '*' + v;
+    const full = d.format === 'gerber' ? ExportFiles.expandName(v, expBase()) : v;
+    if (!v || full.toLowerCase() === String(o.file).toLowerCase() && !s.names[id]) delete s.names[id]; else s.names[id] = v;
     expMsg = ''; saveExportSettings();
   });
   box.addEventListener('click', e => {
@@ -756,6 +771,7 @@ async function runExport() {
       delete sel().names[id]; if (sel().panelOff) delete sel().panelOff[id]; if (expSolo === id) expSolo = null; saveExportSettings();
       return;
     }
+    const tk = e.target.closest('.tk'); if (tk) { expSetPart(id, tk.dataset.part); return; }
     if (!e.target.classList.contains('lbl') && !e.target.closest('.lbl')) return;
     if (expPending && expPending.t !== 'out') { const p = expPending; expPending = null; linkTo(p.t, p.id, id); return; }
     expSolo = expSolo === id ? null : id; renderExportDialog();
@@ -763,7 +779,7 @@ async function runExport() {
   box.addEventListener('mouseover', e => {
     if (wire) return;
     const g = e.target.closest && e.target.closest('.wire');
-    const pe = e.target.closest && e.target.closest('.expPart');
+    const pe = e.target.closest && e.target.closest('.expPart, .tk, .expTickHead .sym');
     const i = inOf(e), o = outOf(e), h = pe ? { t: 'part', id: pe.dataset.part } : i != null ? { t: 'in', id: i } : o != null ? { t: 'out', id: o } : g ? (g.dataset.part != null ? { t: 'part', id: g.dataset.part } : { t: 'out', id: g.dataset.out }) : null;
     if (JSON.stringify(h) !== JSON.stringify(expHover)) { expHover = h; drawExportPreview(); drawExpWires(); }
   });
@@ -771,4 +787,6 @@ async function runExport() {
   $('expGo').onclick = e => { e.preventDefault(); trackWork(runExport()); };
   $('expClose').onclick = e => { e.preventDefault(); $('exportDialog').close(); };
   window.addEventListener('resize', () => { if ($('exportDialog').open) { drawExportPreview(); drawExpWires(); } });
+  // the headings follow the map's columns whenever they change size (first open, scope, names)
+  if (window.ResizeObserver) new ResizeObserver(() => { if ($('exportDialog').open) drawExpWires(); }).observe(box);
 }

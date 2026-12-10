@@ -360,7 +360,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #exportDialog .expBody { display: flex; gap: 16px; align-items: stretch; margin-bottom: 12px; flex: 1 1 auto; min-height: 0; }
 #exportDialog .expLeft { flex: 1 1 300px; min-width: 220px; }
 #expPreview { width: 100%; aspect-ratio: 1 / 1; max-height: calc(96vh - 150px); display: block; background: #161616; border: 1px solid #444; border-radius: 3px; }
-#exportDialog .expRight { flex: 0 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#exportDialog .expRight { flex: 0 0 auto; max-width: calc(100% - 236px); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #exportDialog .grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 6px 10px; align-items: center; }
 #exportDialog .grid > label, #exportDialog .lbl3 { color: #bbb; }
 #exportDialog select, #exportDialog input:not([type]), #exportDialog input.nm { background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 5px; font: inherit; min-width: 0; }
@@ -382,6 +382,24 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows { overflow-y: auto; flex: 0 1 auto; min-height: 90px; position: relative; display: grid; grid-template-columns: auto auto; column-gap: 56px; align-items: start; user-select: none; }
 #expRows > .note { grid-column: 1 / -1; }
 #expIns, #expOuts { display: flex; flex-direction: column; gap: 2px; min-width: 0; position: relative; z-index: 1; }
+#expOuts { display: grid; row-gap: 2px; column-gap: 2px; align-content: start; }
+#expRows .expOut > .sw, #expRows .expOut > .lbl { margin-left: 4px; }
+#expRows .expOut > .lbl { max-width: 9em; }
+#expRows .nmw .nm { flex: 0 1 auto; }
+#expRows .expOut > .nmw, #expRows .expOut > .rm { margin-left: 6px; }
+#expOuts > * { grid-column: 1 / -1; }
+#expRows .expOut, #expRows .expTickHead { display: grid; grid-template-columns: subgrid; }
+#expRows .expTickHead { position: sticky; top: 0; z-index: 3; background: #252526; padding: 0 5px; align-items: end; font-size: 13px; line-height: 16px; }
+#expRows .sym { text-align: center; cursor: default; }
+#expRows .tk { width: 13px; height: 13px; padding: 0; margin: 0; border: 1.5px solid var(--c); border-radius: 3px; background: transparent; opacity: .6; position: relative; }
+#expRows .tk:hover { background: #ffffff22; opacity: 1; }
+#expRows .tk.ck, #expRows .tk.ck:hover { background: var(--c); opacity: 1; }
+#expRows .tk.ck::after { content: '✓'; position: absolute; inset: 0; color: #111; font-size: 11px; line-height: 11px; font-weight: bold; text-align: center; }
+#expRows .tk0 { text-align: center; color: #555; }
+#expRows .nmw { display: flex; align-items: center; min-width: 0; }
+#expRows .nmw .pre { color: #8a929a; padding-right: 2px; cursor: help; }
+#expRows .expPart .sym { font-size: 13px; width: 14px; }
+#exportDialog .expHead > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; contain: inline-size; }
 #expWires { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
 #expWires .wire { pointer-events: stroke; cursor: pointer; }
 #expWires .hit { stroke: transparent; stroke-width: 9; fill: none; }
@@ -391,7 +409,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expWires .tmp { stroke: #4fc1ff; stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
 #expRows .expIn, #expRows .expOut { display: grid; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; min-height: 28px; box-sizing: border-box; border: 1px solid transparent; }
 #expRows .expIn { grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) 10px; cursor: grab; }
-#expRows .expOut { grid-template-columns: 10px 10px minmax(0, 1fr) minmax(0, max-content) 18px; }
+
 #expRows .expIn:hover, #expRows .expOut:hover { background: #2f3640; }
 #expRows .expIn.un .lbl, #expRows .expIn.un .sw { opacity: .45; }
 #expRows .expIn .lbl i { color: #e5b567; font-style: normal; font-weight: bold; }
@@ -408,7 +426,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows .expOut.bad .nm { border-color: #c94f4f; }
 #expRows .nm[readonly] { color: #aaa; border-color: #3a3a3a; }
 #expRows .rm { padding: 0 4px; line-height: 16px; }
-#expRows .expOut .nm { padding: 2px 5px; field-sizing: content; min-width: 10em; }
+#expRows .expOut .nm { padding: 2px 5px; field-sizing: content; min-width: 6em; max-width: 20em; text-overflow: ellipsis; }
 #exportDialog .expMapBar { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
 #exportDialog .expMapBar #expCustom { display: inline-flex; gap: 4px; }
 #exportDialog .expMapBar #expCustom[hidden] { display: none; }
@@ -425,7 +443,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expExtras { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; padding: 6px 4px 0; border-top: 1px solid #3a3a3a; font-size: 12px; color: #bbb; }
 #expExtras .grp { color: #9aa4ae; flex-basis: 100%; }
 #expExtras label { display: flex; gap: 4px; align-items: center; }
-@media (max-width: 760px) { #exportDialog .expBody { flex-direction: column; } #exportDialog .expLeft { flex: none; width: 100%; } }
+@media (max-width: 760px) { #exportDialog .expBody { flex-direction: column; } #exportDialog .expLeft { flex: none; width: 100%; } #exportDialog .expRight { max-width: none; } }
 #stepJob { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: min(340px, calc(100% - 20px)); padding: 7px 10px 8px; background: rgba(30, 30, 34, .92); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); font-size: 12px; }
 #stepJob[hidden] { display: none; }
 #stepJob .sjHead { display: flex; gap: 8px; align-items: center; }
@@ -443,12 +461,9 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 @media (prefers-reduced-motion: reduce) { #stepJob.busy #sjFill { animation: none; } }
 /* the panel's own layers in the layer map: a group under the design layers, linked like them (dashed wires) */
 #expRows .expGroup { margin-top: 8px; padding: 2px 4px; color: #9aa4ae; font-size: 12px; border-top: 1px solid #3a3a3a; }
-#expRows .expPart { display: grid; grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) 10px; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; min-height: 24px; box-sizing: border-box; border: 1px solid transparent; cursor: grab; }
+#expRows .expPart { cursor: default; display: grid; grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) 14px; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; min-height: 24px; box-sizing: border-box; border: 1px solid transparent; }
 #expRows .expPart:hover { background: #2f3640; }
 #expRows .expPart.un .lbl, #expRows .expPart.un .sw { opacity: .45; }
-#expRows .expPart:not(.un) .port { background: #8a929a; }
 #expRows .expPart.own { cursor: default; }
-#expRows .expPart.own .port { border-style: dashed; background: #252526; cursor: default; }
-#expWires .pwire .ln { stroke-dasharray: 5 4; opacity: .55; }
 #exportDialog .expBar label + label { margin-left: 8px; }
 #exportDialog .expBar label[hidden] { display: none; }

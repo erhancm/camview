@@ -289,7 +289,8 @@
     O = O.filter(o => o.ins.length);
     const auto = EF.autoNames(O, opts.base || 'board', opts.scheme || 'protel');
     for (const o of O) if (!o.out) o.out = auto[o.id];
-    return EF.outNames(O, { names: opts.names || {} });
+    const names = {}; for (const [k, v] of Object.entries(opts.names || {})) names[k] = EF.expandName(v, opts.base || 'board');
+    return EF.outNames(O, { names });
   }
   // entries [{ name, text }] + map + { names: { outputId: name }, base, scheme } ->
   // { entries: [{ name, text, role }] (the job files rewritten last), names: { outputId: name }, notes, unused: [inputId] }

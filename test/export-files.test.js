@@ -100,3 +100,12 @@ test('ODB++ odbNames / odbRename: matrix names and layer folders, copper kept, c
   assert.equal(EF.odbRename(J.files, {}), J.files);
   assert.ok(EF.odbRows(F).find(r => r.name === 'LEGEND_TOP' && r.kind === 'silk'));
 });
+
+test('names after the prefix: *rest follows the base; a converted layer name is not prefixed twice', () => {
+  assert.equal(EF.prefix('SET 1 POWER'), 'SET_1_POWER');
+  assert.equal(EF.expandName('*.GBS', 'SET 1'), 'SET_1.GBS');
+  assert.equal(EF.expandName('own.gbr', 'SET 1'), 'own.gbr');
+  const n = EF.autoNames([{ id: 'a', kind: 'other', name: 'SET_1-PLOT-INFO', out: 'x.gbr' }, { id: 'b', kind: 'assembly', side: 'bottom', out: 'y.gbr' }], 'SET 1', 'protel');
+  assert.equal(n.a, 'SET_1-PLOT-INFO.gbr');
+  assert.equal(n.b, 'SET_1-assembly-bottom.gbr');
+});
