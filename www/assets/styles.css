@@ -382,3 +382,32 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #dpBody table.texts input:not([type]), #dpBody table.texts input[type=text] { width: 100%; min-width: 14em; box-sizing: border-box; }
 #dlgPanel table.fidxy td { vertical-align: middle; }
 #dlgPanel table.fidxy tr.off td { color: #888; }
+/* STEP export: options dialog, and a small progress panel in the 3D view's corner */
+#stepDialog { width: min(460px, 92vw); background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 16px; }
+#stepDialog::backdrop { background: #0006; }
+#stepDialog h2 { margin: 0 0 6px; font-size: 18px; }
+#stepDialog .note { color: #9aa4ae; font-size: 12px; line-height: 1.45; margin: 0 0 10px; }
+#stepRows { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0 0 10px; align-items: baseline; }
+#stepRows .grp { grid-column: 1 / -1; color: #9cdcfe; font-weight: 600; margin-top: 6px; }
+#stepRows label { display: flex; gap: 6px; align-items: baseline; }
+#stepRows .det { color: #9aa4ae; font-size: 12px; }
+#stepRows label.off, #stepRows label.off + .det { opacity: .45; }
+#stepDialog .stepButtons { display: flex; gap: 8px; justify-content: flex-end; }
+#stepDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 12px; font: inherit; border-radius: 3px; cursor: pointer; }
+#stepDialog button:hover { background: #505050; }
+#stepDialog #stepGo { background: #0e639c; border-color: #1177bb; color: #fff; }
+#stepJob { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: min(340px, calc(100% - 20px)); padding: 7px 10px 8px; background: rgba(30, 30, 34, .92); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); font-size: 12px; }
+#stepJob[hidden] { display: none; }
+#stepJob .sjHead { display: flex; gap: 8px; align-items: center; }
+#sjTitle { flex: 1; color: #fff; font-weight: 600; }
+#sjTime { color: #9cdcfe; font-variant-numeric: tabular-nums; }
+#sjCancel { padding: 1px 7px; }
+#stepJob .sjBar { height: 4px; margin: 6px 0 5px; background: #3c3c3c; border-radius: 2px; overflow: hidden; }
+#sjFill { height: 100%; width: 0; background: linear-gradient(90deg, #0e639c, #3794ff); transition: width .25s ease-out; }
+#stepJob.busy #sjFill { background: linear-gradient(90deg, #0e639c, #3794ff) no-repeat, linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent) no-repeat; background-size: 100% 100%, 30% 100%; animation: sjshine 1.4s linear infinite; }
+@keyframes sjshine { from { background-position: 0 0, -30% 0; } to { background-position: 0 0, 130% 0; } }
+#sjMsg { color: #ccc; line-height: 1.4; overflow-wrap: anywhere; }
+#stepJob.done { border-color: #2f7a3a; }
+#stepJob.error { border-color: #a1260d; }
+#stepJob.error #sjMsg { color: #ffb4a8; }
+@media (prefers-reduced-motion: reduce) { #stepJob.busy #sjFill { animation: none; } }
