@@ -1,9 +1,10 @@
 // Builds a Gerber design off the page's thread, so opening a large set does not
-// freeze panning, zooming or the UI. app.js runs a small pool of these, one job
+// freeze panning, zooming or the UI. app-open.js runs a small pool of these, one job
 // at a time each; the progress messages let the page show which file is being
 // parsed and the nets messages let it finish the copper connectivity after the
-// board is already on screen. The page passes its gerber.js version as the query.
-importScripts('gerber.js' + self.location.search);
+// board is already on screen. The page passes its gerber.js version as the query;
+// gerber.js and its parts (gerber-*.js) share that one ?v= tag in index.html.
+importScripts(...['gerber-util.js', 'gerber-parse.js', 'gerber-nets.js', 'gerber.js'].map(f => f + self.location.search));
 
 // The net assignments deriveNets() made, as compact index arrays: the page's
 // model is a clone of this one with the same items in the same order.

@@ -1,0 +1,472 @@
+'use strict';
+// Layers panel, colour dialog, layer presets.
+// ---------- layers panel ----------
+function changeLayerVisibility(id, action) {
+  const model = variants[id].model;
+  if (!model) return;
+  if (action === 'selected') {
+    if (model.disabledLayerSelection) {
+      for (const [key, layer] of Object.entries(model.layers)) layer.vis = model.disabledLayerSelection.has(key);
+      model.disabledLayerSelection = null;
+    } else {
+      model.disabledLayerSelection = new Set(Object.keys(model.layers).filter(key => model.layers[key].vis));
+      for (const layer of Object.values(model.layers)) layer.vis = false;
+    }
+  } else if (action === 'all' || action === 'none') {
+    for (const layer of Object.values(model.layers)) layer.vis = action === 'all';
+  } else throw new Error('Unknown layer visibility action: ' + action);
+  syncLayerChecks();
+}
+function updateLayerBulkControls() {
+  $('layerBulkControls').hidden = !variants.comparison.model;
+  for (const row of $('layerBulkControls').querySelectorAll('[data-layer-variant]')) {
+    const id = row.dataset.layerVariant, model = variants[id].model;
+    const label = id === 'primary' ? 'Primary' : 'Comparison';
+    row.hidden = id === 'comparison' && !model;
+    for (const button of row.querySelectorAll('button')) {
+      const selected = button.dataset.layerAction === 'selected';
+      const restoring = !!(model && model.disabledLayerSelection);
+      if (selected) button.textContent = restoring ? 'Re-enable selected' : 'Disable selected';
+      button.disabled = !model || (selected && !restoring && !Object.values(model.layers).some(l => model.byLayer[l.num] && l.vis));
+      button.setAttribute('aria-label', label + ': ' + button.textContent);
+      button.title = selected
+        ? (restoring ? 'Restore the exact layer selection saved by Disable selected' : 'Remember the checked layers and disable them temporarily')
+        : (button.dataset.layerAction === 'all' ? 'Enable' : 'Disable') + ' every ' + id + ' layer';
+    }
+  }
+}
+// Layer list order follows the board stackup, top to bottom:
+// documentation, silk, paste, mask, copper 1..n, then the same mirrored for the bottom;
+// layers without a side follow, and outline / keepouts / drills close the list.
+const STACK_TYPE = { COMPONENT: 0, ASSEMBLY: 1, DOCUMENT: 1, SILK_SCREEN: 2, PASTE_MASK: 3, SOLDER_MASK: 4 };
+function stackRank(l) {
+  if (l.pseudo) return 900 + ({ BOARD: 0, KEEPOUT: 1, DRILL: 2 }[l.num] || 0);
+  if (l.copper) return 200 + (+l.num || 0);
+  const t = STACK_TYPE[(l.type || '').toUpperCase()], k = t == null ? 5 : t;
+  if (l.side === 'top') return 100 + k;
+  if (l.side === 'bottom') return 700 - k;
+  return 800;
+}
+function buildLayerPanel() {
+  const box = $('layers'); box.innerHTML = '';
+  const compared = !!variants.comparison.model;
+  const widthChanged = box.classList.contains('comparing') !== compared;
+  box.classList.toggle('comparing', compared);
+  $('left').classList.toggle('comparing', compared);
+  if (widthChanged) resize();
+  updateLayerBulkControls();
+  $('layerHint').hidden = !compared;
+  if (!D) return;
+  if (compared) {
+    const head = document.createElement('div'); head.className = 'layerHead';
+    for (const id of ['primary', 'comparison']) {
+      const v = variants[id], label = id === 'primary' ? 'Primary' : 'Comparison';
+      const span = document.createElement('span');
+      const hidden = !v.visible || (id === 'comparison' && state.comparisonOpacity === 0);
+      span.className = id + (hidden ? ' muted' : '');
+      span.textContent = label;
+      span.title = label + ': ' + v.files.layout + (hidden ? ' (layout hidden; layer settings still editable)' : '');
+      if (id === 'comparison') {
+        const caption = document.createElement('span'); caption.textContent = 'Layer';
+        head.appendChild(caption);
+      }
+      head.appendChild(span);
+    }
+    head.appendChild(document.createElement('span')); // the per-row delete column
+    box.appendChild(head);
+  }
+  const primary = variants.primary.model, comparison = variants.comparison.model;
+  const ls = Object.values({ ...primary.layers, ...(comparison ? comparison.layers : {}) })
+    .map(l => primary.byLayer[l.num] ? primary.layers[l.num] : l)
+    .filter(l => primary.byLayer[l.num] || (comparison && comparison.byLayer[l.num]));
+  ls.sort((a, b) => stackRank(a) - stackRank(b) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
+  for (const l of ls) {
+    const row = document.createElement('div'); row.className = 'lrow';
+    row.dataset.layer = l.num;
+    const addControls = id => {
+      const model = variants[id].model, layer = model && model.byLayer[l.num] && model.layers[l.num];
+      const label = id === 'primary' ? 'Primary' : 'Comparison';
+      const cell = document.createElement('span'); cell.className = 'layerCell ' + id;
+      const cb = document.createElement('input'); cb.type = 'checkbox';
+      cb.checked = !!(layer && layer.vis); cb.disabled = !layer;
+      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${model.byLayer[l.num].length} items` : `${label}: layer ${l.num} not present`;
+      cb.setAttribute('aria-label', cb.title);
+      cb.onchange = () => { layer.vis = cb.checked; syncLayerChecks(); };
+      if (id === 'primary') cell.appendChild(cb);
+      if (layer) {
+        const col = document.createElement('input'); col.type = 'color';
+        col.value = /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : '#888888';
+        col.title = `${label}: ${layer.name} color`; col.setAttribute('aria-label', col.title);
+        col.oninput = () => {
+          layer.color = col.value;
+          if (!layer.pseudo) { const ks = OBJ_TYPES.map(t => t.k), shown = ks.filter(k => layer.oc[k]); for (const k of shown.length ? shown : ks) layer.oc[k] = col.value; }
+          syncLayerChecks();
+        };
+        layer.cb = cb; layer.ci = col;
+        cell.appendChild(col);
+      } else {
+        const missing = document.createElement('span'); missing.textContent = '-'; missing.title = cb.title;
+        cell.appendChild(missing);
+      }
+      if (id === 'comparison') cell.appendChild(cb);
+      row.appendChild(cell);
+    };
+    addControls('primary');
+    const label = document.createElement('span'); label.className = 'layerLabel';
+    label.innerHTML = `<span class="ln">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
+    const activeLayer = D.byLayer[l.num] && D.layers[l.num];
+    const name = label.querySelector('.ln');
+    name.title = `${l.name} (${l.num}) - click: draw on top of all layers (click again for normal order) · double-click: show only this layer · checkbox: show / hide · in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
+    name.onclick = () => {
+      if (!activeLayer) return;
+      if (D.topLayer === l.num && activeLayer.vis) D.topLayer = null;
+      else { D.topLayer = l.num; activeLayer.vis = true; }
+      syncLayerChecks();
+    };
+    name.ondblclick = () => { if (activeLayer) { D.topLayer = l.num; for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
+    row.appendChild(label);
+    if (compared) addControls('comparison');
+    const delId = layerDeleteTarget(l);
+    if (delId) {
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'layerDel'; del.textContent = '×';
+      const delLabel = delId === 'primary' ? 'Primary' : 'Comparison';
+      del.title = `Delete the ${delLabel} layer "${l.name}" from the open design; the file stays on disk`;
+      del.setAttribute('aria-label', del.title);
+      del.onclick = e => { e.stopPropagation(); deleteLayer(delId, l.num); };
+      row.appendChild(del);
+    }
+    row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === String(l.num));
+    box.appendChild(row);
+  }
+  renderPanelLayers();
+}
+// A layer can be deleted when its files are part of an open Gerber set (the
+// additive import can add them back). A layer in both designs is deleted from
+// the variant picked in Inspect / edit.
+function layerDeleteTarget(l) {
+  const order = activeVariant === 'comparison' ? ['comparison', 'primary'] : ['primary', 'comparison'];
+  for (const id of order) {
+    const v = variants[id], m = v.model;
+    if (m && m.layers[l.num] && m.gerberDesign && Array.isArray(v.gerberSources) && Gerber.sourcesForLayers(m, [l.num]).length) return id;
+  }
+  return null;
+}
+async function deleteLayer(id, num) {
+  const v = variants[id], model = v.model;
+  if (!model || !model.layers[num] || !Array.isArray(v.gerberSources)) return;
+  const layer = model.layers[num], files = Gerber.sourcesForLayers(model, [num]);
+  if (!files.length) return;
+  const entries = Gerber.withoutLayers(v.gerberSources, model, [num]);
+  if (entries.length === v.gerberSources.length) { alert('That layer has no source file to remove.'); return; }
+  if (!entries.length) { alert('A design needs at least one layer. Import another design instead.'); return; }
+  const label = id === 'primary' ? 'Primary' : 'Comparison';
+  if (!confirm(`Delete the ${label} layer "${layer.name}" from the open design?\n\n` +
+    `${files.length === 1 ? 'File' : 'Files'} leaving the design:\n  ${files.join('\n  ')}\n\n` +
+    `${files.length === 1 ? 'It stays' : 'They stay'} on disk; drop ${files.length === 1 ? 'it' : 'them'} again to bring the layer back.` +
+    (layer.copper ? '\n\nThe remaining copper layers are renumbered from the top.' : ''))) return;
+  try {
+    await loadGerberSet(entries, mergeSetLabel(v.files.layout, entries), id, { preserveView: true, keepStyling: true, priority: true });
+  } catch (e) { console.error(e); alert('Could not delete the layer:\n' + e.message); }
+}
+function syncLayerChecks() {
+  if (!D) return;
+  updateLayerBulkControls();
+  for (const v of Object.values(variants)) for (const l of Object.values(v.model ? v.model.layers : {})) {
+    if (l.cb) l.cb.checked = !!l.vis;
+    if (l.ci) l.ci.value = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#888888';
+  }
+  for (const row of $('layers').querySelectorAll('.lrow')) row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === row.dataset.layer);
+  $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
+  if (!$('dlgColors').hidden) buildColorGrid();
+  updatePresetButtons();
+  requestDraw();
+  if (mode3d && view3d) view3d.layersChanged();
+}
+
+// ---------- display colors dialog (layer x object type) ----------
+const PAL = ['#000000', '#000080', '#008000', '#008080', '#800000', '#800080', '#808000', '#808080', '#c0c0c0', '#0000ff', '#00ff00', '#00ffff', '#ff0000', '#ff00ff', '#ffff00', '#ffffff',
+  '#e05050', '#4a7cff', '#e0a030', '#40c060', '#c060e0', '#30c0c0', '#f0f0f0', '#d8b0ff', '#b0b0a0', '#7f8fbf', '#ff8c00', '#ff69b4', '#ffd700', '#8fbc8f', '#a0522d', '#6a5acd'];
+let palSel = '#ff0000', dcVisOnly = false;
+const COLOR_KEY = 'padsAsciiViewer.displayColors.v1';
+const COMPARISON_COLOR_KEY = 'padsAsciiViewer.displayColors.comparison.v1';
+const colorStorageKey = (id = activeVariant) => id === 'comparison' ? COMPARISON_COLOR_KEY : COLOR_KEY;
+const layerKey = l => l.pseudo ? l.num : l.name;
+const gridLayers = () => Object.values(D.layers).filter(l => !l.pseudo && D.byLayer[l.num])
+  .sort((a, b) => (!!b.copper - !!a.copper) || (a.num - b.num));
+
+function buildPalette() {
+  const box = $('pal'); box.innerHTML = '';
+  const add = (c, cls, html = '') => {
+    const d = document.createElement('div'); d.className = 'sw ' + cls; d.innerHTML = html;
+    if (c && c !== 'off') d.style.background = c;
+    d.title = c === 'off' ? 'Hidden (×)' : c || 'Custom color…';
+    if (c === palSel) d.classList.add('sel');
+    box.appendChild(d); return d;
+  };
+  add('off', 'off', '×').onclick = () => { palSel = 'off'; buildPalette(); };
+  for (const c of PAL) add(c, '').onclick = () => { palSel = c; buildPalette(); };
+  const cu = add(null, 'custom' + (PAL.includes(palSel) || palSel === 'off' ? '' : ' sel'), `<input type="color" value="${palSel === 'off' ? '#ff0000' : palSel}">`);
+  if (!PAL.includes(palSel) && palSel !== 'off') cu.style.background = palSel;
+  cu.querySelector('input').onchange = e => { palSel = e.target.value; buildPalette(); };
+}
+// paint one grid cell with the selected palette color (or hide it)
+function paintCell(l, k, c = palSel) { l.oc[k] = c === 'off' ? null : c; if (c !== 'off') l.vis = true; }
+function paintRow(l, c = palSel) { for (const t of OBJ_TYPES) paintCell(l, t.k, c); if (c !== 'off') l.color = c; }
+
+function buildColorGrid() {
+  const g = $('dcGrid');
+  const ls = gridLayers().filter(l => !dcVisOnly || l.vis);
+  let h = '<thead><tr><th>#</th><th style="min-width:150px">Layers / object types</th>';
+  for (const t of OBJ_TYPES) h += `<th class="vt" data-k="${t.k}" title="Click: paint the whole column with the selected color"><div>${t.name}</div></th>`;
+  h += `</tr><tr><th><input type="checkbox" id="dcVisOnly" ${dcVisOnly ? 'checked' : ''} title="List only enabled layers"></th><th style="text-align:right;padding-right:6px;font-weight:normal">Visible only / types on</th>`;
+  for (const t of OBJ_TYPES) h += `<th><input type="checkbox" data-tk="${t.k}" ${state.typeVis[t.k] ? 'checked' : ''} title="Show ${esc(t.name)} on all layers"></th>`;
+  h += '</tr></thead><tbody>';
+  for (const l of ls) {
+    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="Layer on/off"></td><td class="nm" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
+    for (const t of OBJ_TYPES) {
+      const c = l.oc[t.k], n = (l.tc || {})[t.k] || 0;
+      h += `<td class="c${n ? '' : ' empty'}" data-k="${t.k}" style="${c ? 'background:' + c : ''}" title="${esc(l.name)} – ${t.name}: ${n} item(s)${c ? '' : ' (hidden)'}">${c ? '' : '×'}</td>`;
+    }
+    h += '</tr>';
+  }
+  g.innerHTML = h + '</tbody>';
+  // pin the checkbox row directly below the (variable-height) column titles
+  const top = g.tHead.rows[0].offsetHeight;
+  for (const th of g.tHead.rows[1].cells) th.style.top = top + 'px';
+  buildOther();
+}
+function buildOther() {
+  const box = $('dcOther'); box.innerHTML = '';
+  const entry = (label, get, set, vis) => {
+    const lb = document.createElement('label');
+    lb.innerHTML = (vis ? `<input type="checkbox" ${vis.get() ? 'checked' : ''}>` : '') + `<span>${label}</span>`;
+    const sw = document.createElement('div'); sw.className = 'sw'; sw.style.background = get(); sw.title = 'Click: apply the selected color';
+    sw.onclick = () => { if (palSel === 'off') { if (vis) vis.set(false); } else { set(palSel); if (vis) vis.set(true); } syncLayerChecks(); };
+    if (vis) lb.querySelector('input').onchange = e => { vis.set(e.target.checked); syncLayerChecks(); };
+    box.append(lb, sw);
+  };
+  entry('Background', () => state.bg, c => state.bg = c);
+  entry('Selection', () => state.selColor, c => state.selColor = c);
+  for (const n of ['BOARD', 'DRILL', 'KEEPOUT']) {
+    const l = D.layers[n];
+    if (l && D.byLayer[n]) entry(l.name, () => l.color, c => l.color = c, { get: () => l.vis, set: v => l.vis = v });
+  }
+}
+$('dcGrid').addEventListener('click', e => {
+  const t = e.target, tr = t.closest('tr'), th = t.closest('th.vt');
+  if (t.id === 'dcVisOnly') { dcVisOnly = t.checked; return buildColorGrid(); }
+  if (t.dataset.tk) { state.typeVis[t.dataset.tk] = t.checked; return syncLayerChecks(); }
+  if (th) { for (const l of gridLayers()) paintCell(l, th.dataset.k); return syncLayerChecks(); }
+  if (!tr || !tr.dataset.l) return;
+  const l = D.layers[tr.dataset.l];
+  if (t.type === 'checkbox') l.vis = t.checked;
+  else if (t.classList.contains('nm')) paintRow(l);
+  else if (t.classList.contains('c')) paintCell(l, t.dataset.k);
+  else return;
+  syncLayerChecks();
+});
+$('dcGrid').addEventListener('contextmenu', e => {
+  const td = e.target.closest('td.c'); if (!td) return;
+  e.preventDefault();
+  paintCell(D.layers[td.closest('tr').dataset.l], td.dataset.k, 'off');
+  syncLayerChecks();
+});
+function colorConfig() {
+  const layers = {};
+  for (const l of Object.values(D.layers)) layers[layerKey(l)] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
+  return { layers, typeVis: Object.assign({}, state.typeVis), bg: state.bg, selColor: state.selColor };
+}
+function applyColorConfig(cfg, model = D, globals = true) {
+  if (globals) {
+    if (cfg.typeVis) Object.assign(state.typeVis, cfg.typeVis);
+    if (cfg.bg) state.bg = cfg.bg;
+    if (cfg.selColor) state.selColor = cfg.selColor;
+  }
+  for (const l of Object.values(model.layers)) {
+    const s = (cfg.layers || {})[layerKey(l)];
+    if (!s) continue;
+    l.vis = !!s.vis; if (s.color) l.color = s.color;
+    if (s.oc && !l.pseudo) for (const t of OBJ_TYPES) if (t.k in s.oc) l.oc[t.k] = s.oc[t.k];
+  }
+}
+function loadSavedColors(id = activeVariant) { try { return JSON.parse(localStorage.getItem(colorStorageKey(id)) || 'null'); } catch (e) { console.warn('Could not load saved ' + id + ' display colors:', e); return null; } }
+const dcMsg = m => { $('dcMsg').textContent = m; clearTimeout(dcMsg.t); dcMsg.t = setTimeout(() => $('dcMsg').textContent = '', 4000); };
+function openColors() {
+  if (!D) return;
+  $('dlgColors').hidden = false;
+  buildPalette(); buildColorGrid();
+}
+$('btnColors').onclick = () => $('dlgColors').hidden ? openColors() : ($('dlgColors').hidden = true);
+$('dcClose').onclick = () => $('dlgColors').hidden = true;
+$('dcAssignAll').onclick = () => { for (const l of gridLayers()) paintRow(l); syncLayerChecks(); };
+$('dcDefaults').onclick = () => {
+  for (const t of OBJ_TYPES) state.typeVis[t.k] = true;
+  state.bg = '#0b0b0f'; state.selColor = '#ffffff';
+  for (const l of Object.values(D.layers)) applyDefaultStyle(l);
+  syncLayerChecks(); dcMsg('Defaults restored (not saved).');
+};
+$('dcSave').onclick = () => { try { localStorage.setItem(colorStorageKey(), JSON.stringify(colorConfig())); dcMsg('Saved - applied to ' + activeVariant + ' layouts you open.'); } catch (e) { dcMsg('Could not save: ' + e.message); } };
+$('dcLoad').onclick = () => { const s = loadSavedColors(); if (!s) return dcMsg('Nothing saved yet.'); applyColorConfig(s); syncLayerChecks(); dcMsg('Saved settings applied.'); };
+$('dcDelete').onclick = () => { localStorage.removeItem(colorStorageKey()); dcMsg('Saved settings deleted.'); };
+{ // drag the dialog by its title bar
+  const dlg = $('dlgColors');
+  $('dcTitle').addEventListener('mousedown', e => {
+    if (e.target.id === 'dcClose') return;
+    const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { dlg.style.left = Math.max(0, ev.clientX - dx) + 'px'; dlg.style.top = Math.max(0, ev.clientY - dy) + 'px'; };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+$('layerBulkControls').onclick = e => {
+  const button = e.target.closest('button[data-layer-action]');
+  if (!button || button.disabled) return;
+  changeLayerVisibility(button.closest('[data-layer-variant]').dataset.layerVariant, button.dataset.layerAction);
+};
+// Layer presets. A preset id answers "should this layer be on?" for every layer:
+//   all | none | top | bottom | copper | drill          (buttons)
+//   top:<kind> | bottom:<kind>, kind = fab|copper|mask|silk   (Top / Bottom menus)
+//   inner | cu:<layer num>                                (Copper menu)
+const T_ = l => (l.type || '').toUpperCase();
+const isMech = l => l.num === 'BOARD' || l.num === 'DRILL';
+function presetVis(p, l) {
+  const t = T_(l);
+  const [a, kind] = p.split(':');
+  if (a === 'cu') return isMech(l) || String(l.num) === kind;
+  if ((a === 'top' || a === 'bottom') && kind) {
+    const on = l.side === a;
+    switch (kind) {
+      case 'fab': return isMech(l) || (on && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK' || t === 'SILK_SCREEN'));
+      case 'copper': return isMech(l) || (on && !!l.copper);
+      case 'mask': return l.num === 'BOARD' || (on && (!!l.copper || t === 'SOLDER_MASK' || t === 'PASTE_MASK'));
+      case 'silk': return l.num === 'BOARD' || (on && (t === 'SILK_SCREEN' || t === 'SOLDER_MASK'));
+    }
+  }
+  const def = defaultLayerStyle(l).vis;
+  switch (p) {
+    case 'all': return true;
+    case 'none': return false;
+    case 'copper': return !!l.copper || !!l.pseudo;
+    case 'top': case 'bottom': return l.pseudo ? def : l.side === p && def;
+    case 'inner': return l.copper ? l.side === 'inner' : isMech(l);
+    case 'drill': return isMech(l) || t === 'DRILL';
+  }
+  return !!l.vis;
+}
+const presentLayers = () => Object.values(D.layers).filter(l => D.byLayer[l.num]);
+function presetAvailable(p) {
+  const has = f => presentLayers().some(f);
+  const [a, kind] = p.split(':');
+  if (a === 'cu') return has(l => String(l.num) === kind);
+  if (kind === 'fab') return has(l => l.side === a && /^(SOLDER_MASK|PASTE_MASK|SILK_SCREEN)$/.test(T_(l)));
+  if (kind === 'copper') return has(l => l.side === a && l.copper);
+  if (kind === 'mask') return has(l => l.side === a && (T_(l) === 'SOLDER_MASK' || T_(l) === 'PASTE_MASK'));
+  if (kind === 'silk') return has(l => l.side === a && T_(l) === 'SILK_SCREEN');
+  if (p === 'inner') return presentLayers().filter(l => l.copper && l.side === 'inner').length > 1;
+  if (p === 'drill') return has(l => l.num === 'DRILL' || T_(l) === 'DRILL');
+  return true;
+}
+// Menu entries for the ▾ next to Top, Bottom and Copper
+function presetMenuItems(group) {
+  if (group === 'top' || group === 'bottom') {
+    const S = group === 'top' ? 'Top' : 'Bottom';
+    return [
+      { p: group, label: S + ' side', sub: 'default view' },
+      { p: group + ':fab', label: 'Fabrication', sub: 'copper, mask, paste, silk' },
+      { p: group + ':copper', label: S + ' copper only' },
+      { p: group + ':mask', label: 'Solder mask + paste', sub: 'over copper' },
+      { p: group + ':silk', label: 'Silkscreen', sub: 'over mask' },
+    ];
+  }
+  const cu = presentLayers().filter(l => l.copper).sort((a, b) => a.num - b.num);
+  const items = [{ p: 'copper', label: 'All copper' }];
+  if (cu.some(l => l.side === 'inner')) items.push({ p: 'inner', label: 'All inner layers' });
+  items.push('-');
+  for (const l of cu) items.push({ p: 'cu:' + l.num, label: l.name, sub: 'L' + l.num });
+  return items;
+}
+const presetGroup = p => p.startsWith('cu:') || p === 'inner' ? 'copper' : p.split(':')[0];
+const allPresetIds = () => ['all', 'none', 'drill', ...['top', 'bottom', 'copper'].flatMap(g => presetMenuItems(g).filter(i => i !== '-').map(i => i.p))];
+let lastPreset = null; // several presets can give the same layers (Top copper only = L1 alone); prefer the one picked
+function activePreset() {
+  if (!D) return null;
+  const layers = Object.values(D.layers);
+  const matches = p => presetAvailable(p) && layers.every(l => !!l.vis === presetVis(p, l));
+  if (lastPreset && matches(lastPreset)) return lastPreset;
+  return allPresetIds().find(matches) || null;
+}
+function updatePresetButtons() {
+  const on = activePreset(), group = on && presetGroup(on), restoring = !!(D && D.disabledLayerSelection);
+  const none = document.querySelector('.headBtns [data-p=none]');
+  none.textContent = restoring ? 'Restore' : 'None';
+  none.title = restoring ? 'Bring back the layers that were checked before None' : 'Hide every layer; the checked layers are remembered so Restore brings them back';
+  for (const b of document.querySelectorAll('#left button[data-p], #left button[data-menu]')) {
+    const p = b.dataset.p || b.dataset.menu;
+    b.disabled = !D || (b.dataset.p ? !presetAvailable(p) : false);
+    const lit = b.dataset.p ? (presetGroup(p) === p ? group === p : on === p) : group === p;
+    b.classList.toggle('on', !!lit);
+    if (b.dataset.p) b.setAttribute('aria-pressed', String(!!lit));
+  }
+  // name the sub-preset in use on its group button's tooltip
+  for (const g of ['top', 'bottom', 'copper']) {
+    const b = $('layerBtns').querySelector(`[data-p=${g}]`);
+    const item = group === g && on !== g && presetMenuItems(g).find(i => i.p === on);
+    b.dataset.base = b.dataset.base || b.title;
+    b.title = item ? `Showing: ${item.label} · click: ${b.dataset.base}` : b.dataset.base;
+  }
+  if (!$('presetMenu').hidden) openPresetMenu(openMenuFor, false);
+}
+function applyPreset(p) {
+  if (p === 'none') { lastPreset = null; return changeLayerVisibility(activeVariant, 'selected'); } // hide and remember, or restore
+  if (D.disabledLayerSelection) D.disabledLayerSelection = null; // a new choice replaces the remembered set
+  lastPreset = p;
+  const [a, kind] = p.split(':');
+  // in 3D the side presets turn the board to that side; Top and Bottom themselves
+  // also bring back the realistic 3D layers (the 3D default view)
+  if (mode3d && (a === 'top' || a === 'bottom')) {
+    if (view3d) view3d.goTo(a);
+    if (!kind && variants.primary.model) { realistic3dVis(variants.primary.model); syncLayerChecks(); return; }
+  } else if (a === 'top' || a === 'bottom') setSide(a);
+  else if (a === 'cu') { const l = D.layers[kind]; if (l && (l.side === 'top' || l.side === 'bottom')) setSide(l.side); }
+  for (const l of Object.values(D.layers)) l.vis = presetVis(p, l);
+  syncLayerChecks();
+}
+let openMenuFor = null;
+function closePresetMenu() {
+  $('presetMenu').hidden = true; openMenuFor = null;
+  for (const c of $('layerBtns').querySelectorAll('[data-menu]')) c.setAttribute('aria-expanded', 'false');
+}
+function openPresetMenu(group, focus = true) {
+  const menu = $('presetMenu'), caret = $('layerBtns').querySelector(`[data-menu=${group}]`), on = activePreset();
+  menu.innerHTML = presetMenuItems(group).map(i => i === '-' ? '<hr>' :
+    `<button role="menuitemradio" aria-checked="${i.p === on}" data-p="${esc(i.p)}"${presetAvailable(i.p) ? '' : ' disabled title="This design has no layers for it"'}><span class="tick">${i.p === on ? '✓' : ''}</span>${esc(i.label)}${i.sub ? `<span class="sub">${esc(i.sub)}</span>` : ''}</button>`).join('');
+  menu.setAttribute('aria-label', { top: 'Top side presets', bottom: 'Bottom side presets', copper: 'Copper layers' }[group]);
+  openMenuFor = group;
+  for (const c of $('layerBtns').querySelectorAll('[data-menu]')) c.setAttribute('aria-expanded', String(c === caret));
+  menu.hidden = false;
+  const r = caret.closest('.split').getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.min(r.bottom + 2, innerHeight - menu.offsetHeight - 4) + 'px';
+  if (focus) (menu.querySelector('[aria-checked=true]:not(:disabled)') || menu.querySelector('button:not(:disabled)'))?.focus();
+}
+$('left').addEventListener('click', e => {
+  const caret = e.target.closest('button[data-menu]');
+  if (caret) { if (!caret.disabled) openMenuFor === caret.dataset.menu ? closePresetMenu() : openPresetMenu(caret.dataset.menu); return; }
+  const b = e.target.closest('#layerBtns button[data-p], .headBtns button[data-p]');
+  if (b && !b.disabled && D) { closePresetMenu(); applyPreset(b.dataset.p); }
+});
+$('presetMenu').addEventListener('click', e => {
+  const b = e.target.closest('button[data-p]'); if (!b || b.disabled || !D) return;
+  const caret = $('layerBtns').querySelector(`[data-menu=${openMenuFor}]`);
+  closePresetMenu(); applyPreset(b.dataset.p); caret && caret.focus();
+});
+$('presetMenu').addEventListener('keydown', e => {
+  e.stopPropagation(); // keep the board shortcuts (B, F, M, C, Esc) out of the menu
+  const items = [...$('presetMenu').querySelectorAll('button:not(:disabled)')], k = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(k + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
+  else if (e.key === 'Escape' || e.key === 'Tab') { const g = openMenuFor; closePresetMenu(); if (e.key === 'Escape') { e.preventDefault(); $('layerBtns').querySelector(`[data-menu=${g}]`)?.focus(); } }
+});
+document.addEventListener('pointerdown', e => { if (openMenuFor && !e.target.closest('#presetMenu, [data-menu]')) closePresetMenu(); }, true);
+window.addEventListener('resize', () => openMenuFor && closePresetMenu());

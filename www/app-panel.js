@@ -1,0 +1,831 @@
+'use strict';
+// Panelize: settings, board data, fiducials, overlay drawing, drag handles.
+// ======================= PANEL =======================
+// Panelization: copies of the primary design laid out in a manufacturing
+// panel (panel.js), with the rules of a fab profile (panel-profiles.js). The
+// design itself is never changed; it is drawn once per copy (instsOf).
+const PANEL_KEY = 'camview.panel.v1';
+let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
+state.selInst = 0;
+function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
+// The panel's own view layers, shown above the design's layers while Panelize
+// is on: the V-scores and the milling (router slots on a V-cut panel, the
+// routed contour and the mouse bites on a milled one). Their visibility and
+// colour are view state, kept in this browser next to the panel settings.
+const PANEL_LAYER_DEF = { vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' } };
+let panelLayerCfg = null;
+function panelLayerConfig() {
+  if (!panelLayerCfg) {
+    let saved = {};
+    try { saved = (panelStore().layers) || {}; } catch (e) { /* storage unavailable */ }
+    panelLayerCfg = {};
+    for (const [k, d] of Object.entries(PANEL_LAYER_DEF)) {
+      const o = saved[k] || {};
+      panelLayerCfg[k] = { vis: o.vis !== false, color: /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : d.color };
+    }
+  }
+  return panelLayerCfg;
+}
+function panelLayerVis() { const L = panelLayerConfig(); return { vcut: L.vcut.vis, mill: L.mill.vis }; }
+function savePanelLayerConfig() {
+  try {
+    const st = panelStore(), out = {};
+    for (const [k, v] of Object.entries(panelLayerConfig())) out[k] = { vis: v.vis, color: v.color };
+    st.layers = out;
+    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+  } catch (e) { /* storage unavailable */ }
+}
+const hexA = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+// The rows in the layer list: only what the current panel actually uses.
+function panelLayerRows(P) {
+  const s = P.settings, rows = [];
+  const scores = P.vscores.filter(v => !v.off).length;
+  if (s.method === 'vcut') rows.push(['vcut', `${scores} score${scores === 1 ? '' : 's'}`, 'V-score lines (dashed on the canvas, grooves in 3D)']);
+  if (s.method === 'vcut' && P.routes && P.routes.slots.length) {
+    const on = P.routes.slots.filter(q => !q.off).length;
+    rows.push(['mill', `${on} router slot${on === 1 ? '' : 's'}`, 'Router slots: the bit’s width on the canvas, cut through the panel in 3D']);
+  } else if (s.method === 'milling' && P.mill) {
+    const on = P.mill.tabs.filter(t => !t.off && !t.missing).length;
+    rows.push(['mill', `${on} tab${on === 1 ? '' : 's'} · ${P.mill.bites.length} bites`, 'The routed contour, the tabs and the mouse bites (in 3D they are the panel\'s shape)']);
+  }
+  return rows;
+}
+function renderPanelLayers() {
+  const box = $('panelLayers');
+  if (!box) return;
+  if (!panelOn || !panelP) { box.hidden = true; box.innerHTML = ''; return; }
+  const L = panelLayerConfig(), rows = panelLayerRows(panelP);
+  box.hidden = false;
+  let head = box.querySelector('.panelLayerHead');
+  if (!head) { head = document.createElement('div'); head.className = 'panelLayerHead'; head.textContent = 'Panel'; box.prepend(head); }
+  const keep = new Set(rows.map(r => r[0]));
+  for (const row of [...box.querySelectorAll('.lrow')]) if (!keep.has(row.dataset.panelLayer)) row.remove();
+  for (const [key, count, note] of rows) {
+    let row = box.querySelector('.lrow[data-panel-layer="' + key + '"]');
+    if (!row) {
+      row = document.createElement('div'); row.className = 'lrow'; row.dataset.panelLayer = key;
+      const cell = document.createElement('span'); cell.className = 'layerCell primary';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.setAttribute('aria-label', PANEL_LAYER_DEF[key].name);
+      const col = document.createElement('input'); col.type = 'color'; col.setAttribute('aria-label', PANEL_LAYER_DEF[key].name + ' colour');
+      cell.append(cb, col);
+      const lab = document.createElement('span'); lab.className = 'layerLabel';
+      const ln = document.createElement('span'); ln.className = 'ln';
+      const lc = document.createElement('span'); lc.className = 'lc';
+      lab.append(ln, lc); row.append(cell, lab);
+      cb.onchange = () => {
+        L[key].vis = cb.checked; savePanelLayerConfig(); requestDraw();
+        if (mode3d && view3d) view3d.panelLayersChanged(panelLayerVis());
+      };
+      col.oninput = () => { L[key].color = col.value; savePanelLayerConfig(); requestDraw(); };
+      ln.onclick = () => { cb.checked = !cb.checked; cb.onchange(); };
+      ln.title = note;
+      box.append(row);
+    }
+    const cb = row.querySelector('input[type=checkbox]'), col = row.querySelector('input[type=color]');
+    cb.checked = L[key].vis; col.value = L[key].color;
+    row.querySelector('.ln').textContent = PANEL_LAYER_DEF[key].name;
+    row.querySelector('.ln').title = note;
+    row.querySelector('.lc').textContent = count;
+  }
+}
+// Settings are kept per board, keyed by what the board is (outline size, object
+// and layer counts), not by its file name: loose Gerber files are all called
+// "Gerber set (n files)". A board seen for the first time takes the general
+// choices of the last one panelized (Panel.carry), never its layout or hand edits.
+function panelDesignKey() {
+  const M = variants.primary.model;
+  if (!M) return 'design';
+  const b = panelBoardData().bb;
+  return 'b:' + (b[2] - b[0]).toFixed(2) + 'x' + (b[3] - b[1]).toFixed(2) + ':' + M.items.length + ':' + Object.keys(M.layers).length;
+}
+let panelSettingsKey = null;
+function loadPanelSettings() {
+  const st = panelStore(), key = panelDesignKey(), own = st.designs && st.designs[key];
+  panelSettingsKey = key;
+  return own ? Panel.normalize(own) : Panel.carry(st.last || null);
+}
+// The primary board was rebuilt from a changed file set (a layer deleted, or a
+// file added to it): its object and layer counts, and so its settings key,
+// changed. While the outline is the same size it is the same board, so its
+// panel (layout, hand edits) moves to the new key instead of being reset.
+function carryPanelSettings(oldKey) {
+  if (!variants.primary.model) return;
+  const newKey = panelDesignKey();
+  if (newKey === oldKey || newKey.split(':')[1] !== oldKey.split(':')[1]) return;
+  if (panelOn && panelSettings && panelSettingsKey === oldKey) {
+    panelSettingsKey = newKey;
+    savePanelSettings();
+    return;
+  }
+  try {
+    const st = panelStore(), own = st.designs && st.designs[oldKey];
+    if (!own) return;
+    st.designs[newKey] = own;
+    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+  } catch (e) { /* storage unavailable */ }
+}
+function savePanelSettings() {
+  try {
+    const st = panelStore();
+    st.last = panelSettings;
+    st.designs = st.designs || {};
+    delete st.designs[panelDesignKey()];
+    st.designs[panelDesignKey()] = panelSettings; // most recent last
+    const keys = Object.keys(st.designs);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete st.designs[k];
+    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+  } catch (e) { /* storage unavailable */ }
+}
+const panelUnit = () => unitMM(variants.primary.model.units);
+// What the panel checks need from the board, in mm in the board's own frame:
+// boxes of its copper (drawn items and ODB++ features, clear polarity left
+// out) and its outline as point lists. Cached on the model.
+// Strokes this thin are drawings (an outline traced on a copper layer), not copper.
+const HAIRLINE_MM = 0.01;
+function panelBoardData() {
+  const M = variants.primary.model, k = panelUnit();
+  if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
+  const copper = [], outline = [], marking = [];
+  const isCu = L => M.layers[L] && M.layers[L].copper;
+  // silkscreen and assembly drawings: what reaches past the board edge (a
+  // connector hanging over it) lands on whatever is beside the copy
+  const isMarking = L => M.layers[L] && /SILK|ASSEMBLY|COMPONENT/.test(M.layers[L].type || '');
+  for (const it of M.items) {
+    if (it.bb && isMarking(it.L)) marking.push(it.bb.map(v => v * k));
+    if (it.L === 'BOARD') {
+      let pl = null;
+      if (it.t === 'circ') { pl = []; for (let i = 0; i < 64; i++) { const a = i / 64 * 2 * Math.PI; pl.push((it.cx + it.r * Math.cos(a)) * k, (it.cy + it.r * Math.sin(a)) * k); } pl.closed = true; }
+      else if (it.pts && it.pts.length >= 4) { pl = it.pts.map(v => v * k); pl.closed = !!it.closed; }
+      if (pl) outline.push(pl);
+    } else if (it.bb && !it.neg && isCu(it.L) && !/^(pourout|void|keepout)$/.test(it.cls || '') && !(!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) copper.push(it.bb.map(v => v * k));
+  }
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isMarking(num)) for (const op of ol.ops) if (op.bb) marking.push(op.bb.map(v => v * k));
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && (op.w || 0) * k <= HAIRLINE_MM)) copper.push(op.bb.map(v => v * k));
+  // the board's edge is the outline's centreline, not the outside of its line width
+  const O = outline.length ? Panel.outlineSides(outline) : null;
+  const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
+  // How far markings that cross the edge reach past each side of the outline's
+  // box. Objects wholly outside it are not panelized (the export leaves them out).
+  D.overhang = { l: 0, b: 0, r: 0, t: 0 };
+  for (const q of marking) {
+    const b = D.bb;
+    if (q[2] < b[0] || q[0] > b[2] || q[3] < b[1] || q[1] > b[3]) continue;
+    const o = D.overhang;
+    o.l = Math.max(o.l, b[0] - q[0]); o.b = Math.max(o.b, b[1] - q[1]);
+    o.r = Math.max(o.r, q[2] - b[2]); o.t = Math.max(o.t, q[3] - b[3]);
+  }
+  // distance (mm, board frame) from a point to the nearest copper item, up to 3 mm (Infinity beyond):
+  // the milling check for copper near mouse-bite holes; real shapes, not boxes, so a plane counts where it is
+  let cuGrid = null;
+  const cuMemo = new Map(); // board-frame points repeat between relayouts (the same bites)
+  D.copperDist = (x, y) => {
+    const mk = Math.round(x * 1000) + ',' + Math.round(y * 1000);
+    if (cuMemo.has(mk)) return cuMemo.get(mk);
+    const v = copperDistAt(x, y);
+    if (cuMemo.size > 20000) cuMemo.clear();
+    cuMemo.set(mk, v);
+    return v;
+  };
+  const copperDistAt = (x, y) => {
+    const cell = 2 / k, R = 3 / k;
+    if (!cuGrid) {
+      cuGrid = new Map();
+      for (const it of M.items) {
+        if (!it.bb || it.neg || it.L === 'BOARD' || !isCu(it.L) || /^(pourout|void|keepout)$/.test(it.cls || '') || (!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) continue;
+        for (let i = Math.floor(it.bb[0] / cell); i <= Math.floor(it.bb[2] / cell); i++) for (let j = Math.floor(it.bb[1] / cell); j <= Math.floor(it.bb[3] / cell); j++) { const kk = i + ',' + j; (cuGrid.get(kk) || cuGrid.set(kk, []).get(kk)).push(it); }
+      }
+    }
+    const xd = x / k, yd = y / k, seen = new Set();
+    let best = Infinity;
+    for (let i = Math.floor((xd - R) / cell); i <= Math.floor((xd + R) / cell); i++) for (let j = Math.floor((yd - R) / cell); j <= Math.floor((yd + R) / cell); j++) for (const it of cuGrid.get(i + ',' + j) || []) {
+      if (seen.has(it)) continue; seen.add(it);
+      if (it.bb[0] - xd > R || xd - it.bb[2] > R || it.bb[1] - yd > R || yd - it.bb[3] > R) continue;
+      best = Math.min(best, pointItemDist(it, xd, yd));
+    }
+    return best * k > 3 ? Infinity : best * k;
+  };
+  D.fids = panelFindFiducials(M, k);
+  // round holes, for the router: a cut-out drawn on the outline that a drill already makes is not routed
+  D.drills = (M.byLayer.DRILL || []).filter(it => it.t === 'circ').map(it => ({ x: it.cx * k, y: it.cy * k, d: 2 * it.r * k }));
+  // fabrication objects wholly outside the outline (a disclaimer, a title block): the export leaves them out
+  const ob = D.bb, t = 1e-3, fab = L => L === 'DRILL' || (M.layers[L] && !M.layers[L].pseudo && !/DOCUMENT|ASSEMBLY|COMPONENT/i.test(M.layers[L].type || ''));
+  D.offBoard = 0;
+  for (const it of M.items) if (it.bb && it.L !== 'BOARD' && fab(it.L) && (it.bb[2] * k < ob[0] - t || it.bb[0] * k > ob[2] + t || it.bb[3] * k < ob[1] - t || it.bb[1] * k > ob[3] + t)) D.offBoard++;
+  return (M._panelBoard = D);
+}
+// Diameter of an item that is a filled disc (a round flash, a round ODB++ pad,
+// a dot stroke, a circle polygon), else 0. Design units.
+function roundDia(it) {
+  if (it.neg) return 0;
+  if (it.t === 'circ') return it.fill ? 2 * it.r : 0;
+  const p = it.pts;
+  if (!p || p.length < 2) return 0;
+  const b = it.bb;
+  if (!it.fill && it.w > 0) { // a stroke that does not move: a dot of width w
+    for (let i = 2; i < p.length; i++) if (Math.abs(p[i] - p[i % 2]) > 1e-6) return 0;
+    return it.w;
+  }
+  if (it.fill && p.length >= 32) { // a polygon close to a circle
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, r = (b[2] - b[0]) / 2;
+    if (!(r > 0) || Math.abs((b[3] - b[1]) / 2 - r) > 0.02 * r) return 0;
+    for (let i = 0; i < p.length; i += 2) if (Math.abs(Math.hypot(p[i] - cx, p[i + 1] - cy) - r) > 0.03 * r) return 0;
+    return 2 * r;
+  }
+  return 0;
+}
+const itemCentre = it => (it.t === 'circ' ? [it.cx, it.cy] : [(it.bb[0] + it.bb[2]) / 2, (it.bb[1] + it.bb[3]) / 2]);
+// Distance from a point to an item's copper (0 inside it). Design units.
+function pointItemDist(it, x, y) {
+  if (it.t === 'circ') { const d = Math.hypot(x - it.cx, y - it.cy); return it.fill ? Math.max(0, d - it.r - (it.w || 0) / 2) : Math.max(0, Math.abs(d - it.r) - (it.w || 0) / 2); }
+  const p = it.pts, n = p ? p.length : 0;
+  if (!n) return Infinity;
+  if (it.fill && it.closed !== false && inPoly(p, x, y) && !(it.holes && it.holes.some(h => inPoly(h, x, y)))) return 0;
+  let m = Infinity;
+  const segs = q => { for (let k = 0; k + 3 < q.length; k += 2) m = Math.min(m, distSeg(x, y, q[k], q[k + 1], q[k + 2], q[k + 3])); if ((it.closed || it.fill) && q.length >= 4) m = Math.min(m, distSeg(x, y, q[q.length - 2], q[q.length - 1], q[0], q[1])); };
+  segs(p);
+  if (it.fill && it.holes) for (const h of it.holes) segs(h);
+  if (n === 2) m = Math.hypot(x - p[0], y - p[1]);
+  return Math.max(0, m - (it.w || 0) / 2);
+}
+// The board's own fiducials (Panel.findFiducials), from the outer copper, the
+// mask and paste openings, the drills and the parts. Board frame, mm.
+function panelFindFiducials(M, k) {
+  const t0 = performance.now();
+  const L = Object.values(M.layers), cu = L.filter(l => l.copper);
+  const outer = { top: cu.find(l => l.side === 'top') || cu.find(l => +l.num === 1), bottom: cu.length > 1 ? (cu.find(l => l.side === 'bottom') || cu[cu.length - 1]) : null };
+  const typed = (t, side) => L.filter(l => !l.copper && !l.pseudo && (l.type || '').toUpperCase() === t && l.side === side);
+  const key = (x, y) => Math.round(x / (0.2 / k)) + ',' + Math.round(y / (0.2 / k));
+  // round openings / holes indexed by position (neighbouring cells too)
+  const index = list => { const m = new Map(); for (const o of list) for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) { const kk = (Math.round(o.x / (0.2 / k)) + dx) + ',' + (Math.round(o.y / (0.2 / k)) + dy); (m.get(kk) || m.set(kk, []).get(kk)).push(o); } return m; };
+  const rounds = (layers, side) => { const out = []; for (const l of layers) for (const it of M.byLayer[l.num] || []) { const d = roundDia(it); if (d > 0) { const [x, y] = itemCentre(it); out.push({ x, y, d, side }); } } return out; };
+  const masks = [], pastes = [];
+  for (const side of ['top', 'bottom']) { masks.push(...rounds(typed('SOLDER_MASK', side), side)); pastes.push(...rounds(typed('PASTE_MASK', side), side)); }
+  const drills = (M.byLayer.DRILL || []).filter(it => it.t === 'circ').map(it => ({ x: it.cx, y: it.cy, d: 2 * it.r }));
+  const mIdx = index(masks), pIdx = index(pastes), dIdx = index(drills);
+  const at = (idx, x, y) => idx.get(key(x, y)) || [];
+  const hasMask = { top: typed('SOLDER_MASK', 'top').length > 0, bottom: typed('SOLDER_MASK', 'bottom').length > 0 };
+  const parts = Object.values(M.parts || {}).filter(p => p.bb).map(p => ({ ref: p.ref, decal: p.decal, x: (p.bb[0] + p.bb[2]) / 2 * k, y: (p.bb[1] + p.bb[3]) / 2 * k, d: Math.min(p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]) * k, side: p.mir ? 'bottom' : 'top' }));
+  const fidParts = parts.filter(p => /^(FID\w*|FD\d+)$/i.test(p.ref) || /fiducial/i.test(p.decal || ''));
+  const pads = [], keepM = new Set(), keepP = new Set(), keepD = new Set();
+  // mask openings per side in a coarse grid (2 mm cells; big items in one list)
+  const maskGrid = side => {
+    const cell = 2 / k, g = new Map(), big = [];
+    for (const l of typed('SOLDER_MASK', side)) for (const o of M.byLayer[l.num] || []) {
+      if (o.neg || !o.bb) continue;
+      const x0 = Math.floor(o.bb[0] / cell), x1 = Math.floor(o.bb[2] / cell), y0 = Math.floor(o.bb[1] / cell), y1 = Math.floor(o.bb[3] / cell);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { big.push(o); continue; }
+      for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) { const kk = i + ',' + j; (g.get(kk) || g.set(kk, []).get(kk)).push(o); }
+    }
+    return { cell, g, big };
+  };
+  const maskIdx = { top: maskGrid('top'), bottom: maskGrid('bottom') };
+  // Largest radius around (x, y), up to rMax, whose circle lies inside the
+  // drawn mask openings: 24 points per ring, in 1/40 steps of rMax. 0 when
+  // the ring at rMin is not open (the common case: an ordinary pad).
+  const openingRadius = (G, x, y, rMax, rMin) => {
+    const set = new Set(G.big);
+    for (let i = Math.floor((x - rMax) / G.cell); i <= Math.floor((x + rMax) / G.cell); i++) for (let j = Math.floor((y - rMax) / G.cell); j <= Math.floor((y + rMax) / G.cell); j++) for (const o of G.g.get(i + ',' + j) || []) set.add(o);
+    const near = [...set];
+    if (!near.length) return 0;
+    const inside = (px, py) => near.some(o => hitItem(o, px, py, 0));
+    const ring = (rr, n) => { for (let a = 0; a < n; a++) if (!inside(x + rr * Math.cos(a * 2 * Math.PI / n), y + rr * Math.sin(a * 2 * Math.PI / n))) return false; return true; };
+    if (!ring(rMin, 8)) return 0;
+    let r = 0;
+    for (let i = 1; i <= 40; i++) { const rr = rMax * i / 40; if (!ring(rr, 24)) return r; r = rr; }
+    return r;
+  };
+  // ODB++ pad attributes that declare a fiducial
+  const odbFid = op => op && op.attrs && Object.entries(op.attrs).some(([a, v]) => (/pad_usage/i.test(a) && /fiducial/i.test(String(v))) || /fiducial_name/i.test(a));
+  for (const side of ['top', 'bottom']) {
+    const l = outer[side];
+    if (!l) continue;
+    const list = M.byLayer[l.num] || [];
+    const odbOps = M.odb && M.odb.layers[l.num] ? M.odb.layers[l.num].ops : null;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (it.cls === 'via') continue;
+      const d = roundDia(it);
+      if (!d) continue;
+      const dm = d * k;
+      const [x, y] = itemCentre(it);
+      const fn = it.fn || (odbOps && odbFid(odbOps[i]) ? 'ODB++ fiducial attribute' : '');
+      const declared = /FiducialPad/i.test(fn) || fn.startsWith('ODB') || fidParts.some(p => p.side === side && Math.hypot(p.x - x * k, p.y - y * k) <= Math.max(0.3, dm / 2));
+      if (!declared && (dm < 0.5 || dm > 3)) continue;
+      const near = (o, t) => Math.hypot(o.x - x, o.y - y) <= t;
+      const ms = at(mIdx, x, y).filter(o => o.side === side && near(o, 0.05 / k));
+      const ds = at(dIdx, x, y).filter(o => near(o, d / 2));
+      const ps = at(pIdx, x, y).filter(o => o.side === side && near(o, d / 2));
+      if (!declared && ds.length) continue;
+      // the mask opening around the pad, whatever it is drawn with (flash, polygon, strokes)
+      let maskD = ms.length ? Math.max(...ms.map(o => o.d)) : 0;
+      if (hasMask[side] && maskD < 1.5 * d) {
+        maskD = Math.max(maskD, 2 * openingRadius(maskIdx[side], x, y, 3 * d, declared ? 0 : 0.75 * d));
+        if (!declared && maskD < 1.5 * d) continue;
+      }
+      // copper-free radius around the centre: other items on this layer, with clears drawn after them
+      const R = Math.max(maskD / 2, 1.5 * d) * 1.2;
+      let clear = R;
+      for (let j = 0; j < list.length; j++) {
+        const o = list[j];
+        if (j === i || o.neg || !o.bb || o.t === 'text' || /^(pourout|void|keepout)$/.test(o.cls || '')) continue;
+        if (o.bb[0] > x + clear || o.bb[2] < x - clear || o.bb[1] > y + clear || o.bb[3] < y - clear) continue;
+        if (!o.fill && (o.w || 0) * k <= HAIRLINE_MM) continue;
+        const rd = roundDia(o);
+        if (rd && Math.hypot(...itemCentre(o).map((v, q) => v - [x, y][q])) < 1e-6) continue; // the same pad again
+        let dist = pointItemDist(o, x, y);
+        if (dist >= clear) continue;
+        // a clear-polarity disc around the pad, drawn after this copper, cuts it back
+        for (let q = j + 1; q < list.length; q++) { const n = list[q]; if (n.neg && n.t === 'circ' && Math.hypot(n.cx - x, n.cy - y) < 0.05 / k) dist = Math.max(dist, n.r); }
+        clear = Math.min(clear, dist);
+      }
+      if (maskD > 0) keepM.add({ x, y, d: maskD, side });
+      for (const o of ps) keepP.add(o); for (const o of ds) keepD.add(o);
+      pads.push({ x: x * k, y: y * k, d: dm, side, fn, gap: Math.max(0, clear - d / 2) * k, layer: l.num });
+    }
+  }
+  const mm = o => ({ x: o.x * k, y: o.y * k, d: o.d * k, side: o.side });
+  const found = Panel.findFiducials({ pads, masks: [...keepM].map(mm), pastes: [...keepP].map(mm), drills: [...keepD].map(mm), parts: fidParts, hasMask });
+  console.log(`Panel: ${found.length} board fiducial${found.length === 1 ? '' : 's'} (${found.filter(f => f.declared).length} declared) from ${pads.length} round pads in ${(performance.now() - t0).toFixed(0)} ms`);
+  return found;
+}
+// The board as the panel sees it: its outline's bounding box, in mm.
+const panelBoardMM = () => panelBoardData().bb;
+function panelWorldBB() { const k = panelUnit(); return [0, 0, panelP.w / k, panelP.h / k]; }
+function relayoutPanel(refit) {
+  if (!panelOn || !variants.primary.model) return;
+  panelExportMsg = ''; // the last saved package no longer matches
+  if (refit) panelExportReport = null;
+  const k = panelUnit();
+  const before = JSON.stringify(panelInsts);
+  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+  panelP = Panel.layout(panelBoardMM(), panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
+  panelSpot = null;
+  // panel.js works in mm; the view works in design units
+  panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
+  // the copies moved: a selection would point at the wrong copy
+  if (before !== JSON.stringify(panelInsts) && (state.selItem || state.selPart || state.hiNets.size)) clearSel();
+  if (!(state.selInst < panelInsts.length)) state.selInst = 0;
+  savePanelSettings();
+  syncPanelUI();
+  if (mode3d && view3d) view3d.panelChanged();
+  if (refit) fit(); else requestDraw();
+}
+function setPanelSetting(patch) {
+  // hand-edited slot ends belong to one layout: a change that moves the
+  // boards or the bit would map them onto other slots, so they start fresh
+  const layoutKeys = ['method', 'profile', 'rows', 'cols', 'rot', 'pattern', 'rowRot', 'colRot', 'cellRot', 'gapX', 'gapY', 'frame', 'rail', 'rout', 'vedit'];
+  if (Object.keys(patch).some(k => layoutKeys.includes(k))) { patch = Object.assign({}, patch, { routEnds: {} }); panelAutoReport = null; }
+  // moving the boards, the scores or the frame reassigns the section ids:
+  // per-section bits no longer belong to the same edge
+  const geomKeys = ['method', 'profile', 'rows', 'cols', 'rot', 'pattern', 'rowRot', 'colRot', 'cellRot', 'gapX', 'gapY', 'frame', 'rail', 'vedit'];
+  if (Object.keys(patch).some(k => geomKeys.includes(k))) patch = Object.assign({}, patch, { rout: Object.assign({}, panelSettings.rout, { sectBits: {} }, patch.rout || {}) });
+  panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch, patch.rail ? { rail: Object.assign({}, panelSettings.rail, patch.rail) } : {}));
+  relayoutPanel(false);
+}
+// The copy under a point of the view (design units), and the point inside that copy.
+function panelLocate(wx, wy) {
+  const b = variants.primary.model.bb, pad = 2 / view.s;
+  for (let i = 0; i < panelInsts.length; i++) {
+    const [x, y] = Panel.apply(Panel.invert(panelInsts[i]), wx, wy);
+    if (x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad) return { i, x, y };
+  }
+  return null;
+}
+// Rails and the panel edge, over the copies (Canvas2D, design units).
+function drawPanelOverlay() {
+  if (!panelP) return;
+  const k = panelUnit(), minW = 1 / view.s;
+  baseTransform();
+  const rect = q => [q[0] / k, q[1] / k, (q[2] - q[0]) / k, (q[3] - q[1]) / k];
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.10)';
+  for (const q of panelP.rails) ctx.fillRect(...rect(q));
+  ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)'; ctx.lineWidth = minW;
+  for (const q of panelP.rails) ctx.strokeRect(...rect(q));
+  ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
+  ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+  // V-scores: dashed, edge to edge; removed ones faint, so a click brings them back
+  const PL = panelLayerConfig();
+  if (PL.vcut.vis) for (const v of panelP.vscores) {
+    const drag = scoreDrag && scoreDrag.anchor === v.anchor && scoreDrag.moved;
+    const hot = scoreHover === v.anchor || drag;
+    ctx.strokeStyle = v.off ? hexA(PL.vcut.color, 0.35) : PL.vcut.color;
+    ctx.lineWidth = (hot ? 3 : v.off ? 1 : 1.5) * minW;
+    ctx.setLineDash(v.off ? [2 * minW, 5 * minW] : [8 * minW, 4 * minW]);
+    ctx.beginPath();
+    if (v.axis === 'x') { ctx.moveTo(v.at / k, v.from / k); ctx.lineTo(v.at / k, v.to / k); }
+    else { ctx.moveTo(v.from / k, v.at / k); ctx.lineTo(v.to / k, v.at / k); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  if (PL.mill.vis) {
+    if (panelP.routes) { drawPanelRoutes(k, minW); drawPanelGaps(k, minW); }
+    if (panelP.mill) drawPanelMill(k, minW);
+  }
+  drawPanelMarks(k, minW);
+  // the spot a finding in the list points at
+  if (panelSpot) {
+    const q = panelSpot.map(n => n / k), pad = 4 * minW;
+    ctx.strokeStyle = '#ff7b72'; ctx.lineWidth = 2 * minW;
+    ctx.strokeRect(q[0] - pad, q[1] - pad, q[2] - q[0] + 2 * pad, q[3] - q[1] + 2 * pad);
+  }
+}
+// Milled panel: the routed contour (orange), the tabs (filled; removed ones as a
+// dashed box so a click brings them back) and the mouse-bite holes.
+function drawPanelMill(k, minW) {
+  const Mi = panelP.mill, col = panelLayerConfig().mill.color;
+  if (Mi.contour) {
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5 * minW; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const l of Mi.contour.loops) { const p = PanelMill.sample(l, Math.PI / 36); ctx.moveTo(p[0] / k, p[1] / k); for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k); ctx.closePath(); }
+    ctx.stroke();
+  }
+  for (const t of Mi.tabs) {
+    if (!t.rect) {
+      if (t.hitRect) { const r = t.hitRect; ctx.strokeStyle = '#ff7b72'; ctx.lineWidth = 1.5 * minW; ctx.setLineDash([3 * minW, 3 * minW]); ctx.strokeRect(r[0] / k, r[1] / k, (r[2] - r[0]) / k, (r[3] - r[1]) / k); ctx.setLineDash([]); }
+      continue;
+    }
+    const hot = tabHover === t.id || (tabDrag && tabDrag.id === t.id && tabDrag.moved);
+    const q = [t.rect[0] / k, t.rect[1] / k, (t.rect[2] - t.rect[0]) / k, (t.rect[3] - t.rect[1]) / k];
+    if (t.off) { ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.strokeRect(...q); ctx.setLineDash([]); continue; }
+    ctx.fillStyle = t.uneven ? 'rgba(255, 123, 114, 0.45)' : hexA(col, 0.35);
+    ctx.fillRect(...q);
+    if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * minW; ctx.strokeRect(...q); }
+  }
+  ctx.fillStyle = '#05070a'; ctx.strokeStyle = '#e6edf3'; ctx.lineWidth = minW;
+  for (const b of Mi.bites) { ctx.beginPath(); ctx.arc(b.x / k, b.y / k, Math.max(b.d / 2 / k, 1.5 * minW), 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+}
+// V-cut router slots: the bit's width along its centre line (what it removes),
+// an outline of the centre line on top; removed automatic slots faint and
+// dashed, so a click brings them back. A slot being drawn (Shift+drag) too.
+function drawPanelRoutes(k, minW) {
+  const R = panelP.routes, bit = R.params.bit, col = panelLayerConfig().mill.color;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const path = pts => { ctx.beginPath(); ctx.moveTo(pts[0] / k, pts[1] / k); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] / k, pts[i + 1] / k); };
+  const slot = (pts, hot, b = bit) => {
+    path(pts);
+    ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = Math.max(b / k, 2 * minW); ctx.stroke();
+    ctx.strokeStyle = hot ? '#fff' : col; ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.stroke();
+  };
+  for (const q of R.slots) {
+    const hot = routeHover === q.id || (routeDrag && routeDrag.id === q.id && routeDrag.moved);
+    if (!q.off) {
+      slot(q.pts, hot, Number(q.bit) || bit);
+      // the ends of an open slot are handles: drag one to extend or trim it
+      const n = q.pts.length, closed = n >= 6 && Math.hypot(q.pts[0] - q.pts[n - 2], q.pts[1] - q.pts[n - 1]) < 1e-6;
+      if (hot && !closed) {
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#05070a'; ctx.lineWidth = minW;
+        for (const [x, y] of [[q.pts[0], q.pts[1]], [q.pts[n - 2], q.pts[n - 1]]]) {
+          ctx.beginPath(); ctx.rect(x / k - 3 * minW, y / k - 3 * minW, 6 * minW, 6 * minW); ctx.fill(); ctx.stroke();
+        }
+      }
+      continue;
+    }
+    path(q.pts);
+    ctx.strokeStyle = hot ? '#fff' : hexA(col, 0.6); ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (routeDraw && routeDraw.moved) slot([routeDraw.x0, routeDraw.y0, routeDraw.x1, routeDraw.y1], true);
+}
+// The stretches of board edge no slot reaches: red, so the unmilled section is
+// visible on the panel and not only in the findings.
+function drawPanelGaps(k, minW) {
+  const gaps = panelP.routes && panelP.routes.gaps || [];
+  if (!gaps.length) return;
+  ctx.strokeStyle = '#ff5f56'; ctx.lineWidth = 3 * minW; ctx.lineCap = 'round'; ctx.setLineDash([2 * minW, 2 * minW]);
+  for (const g of gaps) {
+    const p = g.pts;
+    if (!p || p.length < 4) continue;
+    ctx.beginPath(); ctx.moveTo(p[0] / k, p[1] / k);
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+// ---- editing router slots on the canvas: click removes / restores an automatic
+// slot; Shift+drag draws a slot of your own, drag moves it; right-click removes either ----
+let routeDrag = null, routeHover = null, routeDraw = null;
+function panelRouteAt(wx, wy) {
+  if (!panelOn || !panelP || !panelP.routes) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, tol = Math.max(panelP.routes.params.bit / 2, 5 / view.s * k);
+  let best = null, bd = Infinity;
+  for (const q of panelP.routes.slots) {
+    const p = q.pts;
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], ay = p[i - 1], dx = p[i] - ax, dy = p[i + 1] - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0, d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+      if (d <= tol && d < bd) { bd = d; best = q; }
+    }
+  }
+  return best;
+}
+// An end of the slot under the view point: { q, end: 'a'|'b' }. A closed loop
+// (a routed cut-out) has no ends to drag.
+function routeEndAt(wx, wy) {
+  const q = panelRouteAt(wx, wy);
+  if (!q || q.off) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, n = q.pts.length;
+  if (n < 4) return null;
+  if (n >= 6 && Math.hypot(q.pts[0] - q.pts[n - 2], q.pts[1] - q.pts[n - 1]) < 1e-6) return null;
+  const tol = Math.max(panelP.routes.params.bit / 2, 7 / view.s * k);
+  const da = Math.hypot(x - q.pts[0], y - q.pts[1]), db = Math.hypot(x - q.pts[n - 2], y - q.pts[n - 1]);
+  if (da <= tol || db <= tol) return { q, end: da <= db ? 'a' : 'b' };
+  return null;
+}
+// a point for a hand slot: panel mm, rounded to 0.05 mm
+const routeSnap = v => Math.round(v * panelUnit() * 20) / 20;
+function routeDragMove(wx, wy) {
+  const q = panelP.routes.slots.find(r => r.id === routeDrag.id);
+  if (!q || q.off) return;
+  const x = routeSnap(wx), y = routeSnap(wy), n = q.pts.length;
+  if (routeDrag.end) {
+    // drag one end: a hand slot's own x0…y1, or a hand edit of an automatic slot's first/last point
+    const a = routeDrag.end === 'a' ? [x, y] : [q.pts[0], q.pts[1]];
+    const b = routeDrag.end === 'b' ? [x, y] : [q.pts[n - 2], q.pts[n - 1]];
+    panelSettings = q.auto ? Panel.editRoute(panelSettings, q.id, { a, b })
+      : Panel.editRoute(panelSettings, q.id, { x0: a[0], y0: a[1], x1: b[0], y1: b[1] });
+  } else if (!q.auto) {
+    const dx = x - routeDrag.at[0], dy = y - routeDrag.at[1], o = routeDrag.orig;
+    panelSettings = Panel.editRoute(panelSettings, q.id, { x0: o[0] + dx, y0: o[1] + dy, x1: o[2] + dx, y1: o[3] + dy });
+  } else return;
+  relayoutPanel(false);
+}
+function routeDragEnd() {
+  const d = routeDrag; routeDrag = null;
+  if (!d.moved && d.auto) { panelSettings = Panel.editRoute(panelSettings, d.id, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
+}
+function routeDrawMove(wx, wy) {
+  let x = routeSnap(wx), y = routeSnap(wy);
+  // nearly level or plumb: exactly so
+  const dx = x - routeDraw.x0, dy = y - routeDraw.y0;
+  if (Math.abs(dy) < Math.abs(dx) * 0.1) y = routeDraw.y0; else if (Math.abs(dx) < Math.abs(dy) * 0.1) x = routeDraw.x0;
+  routeDraw.x1 = x; routeDraw.y1 = y;
+  requestDraw();
+}
+function routeDrawEnd() {
+  const d = routeDraw; routeDraw = null;
+  if (d.moved && Math.hypot(d.x1 - d.x0, d.y1 - d.y0) >= 0.2) { panelSettings = Panel.addRoute(panelSettings, d); relayoutPanel(false); }
+  else requestDraw();
+}
+// ---- editing tabs on the canvas: click removes / restores, drag moves along the edge ----
+let tabDrag = null, tabHover = null;
+function panelTabAt(wx, wy) {
+  if (!panelOn || !panelP || !panelP.mill) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, pad = 4 / view.s * k;
+  return panelP.mill.tabs.find(t => { const r = t.rect || t.hitRect; return r && x >= r[0] - pad && x <= r[2] + pad && y >= r[1] - pad && y <= r[3] + pad; }) || null;
+}
+function tabDragMove(wx, wy) {
+  const t = panelP.mill.tabs.find(q => q.id === tabDrag.id);
+  if (!t) return;
+  const along = (t.axis === 'y' ? wy : wx) * panelUnit();
+  const v = Math.min(t.hi, Math.max(t.lo, Math.round(along * 20) / 20));
+  const shift = Math.round((v - t.nominal) * 1000) / 1000;
+  if (!t.moved || Math.abs(shift - t.shift) > 1e-9) { panelSettings = Panel.editTab(panelSettings, t.id, { shift }); relayoutPanel(false); }
+}
+function tabDragEnd() {
+  const d = tabDrag; tabDrag = null;
+  if (!d.moved) { panelSettings = Panel.editTab(panelSettings, d.id, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
+}
+// The source's name for {source} in rail texts and the exported file names.
+// The job file's project, else the label of the set unless it is generic, else the
+// files' common prefix (video-F_Cu.gbr, video-B_Cu.gbr … -> video).
+function panelSourceName() {
+  const V = variants.primary, M = V.model;
+  if (M && M.project) return String(M.project).trim();
+  const label = (V.files.layout || '').replace(/\s*\(\d+ files?\)$/, '').replace(/\.[^./\\]+$/, '').replace(/[\/\\]+$/, '').split(/[\/\\]/).pop();
+  const names = (V.source && V.source.entries || []).map(e => String(e.name).replace(/\\/g, '/').split('/').pop());
+  if (!/^Gerber set$/i.test(label) || names.length < 2) return label;
+  let p = names[0];
+  for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
+  p = p.replace(/[-_. ]+$/, '');
+  return p.length >= 2 ? p : label;
+}
+// Fiducials (copper, mask opening, clear area), tooling holes, rail texts, and
+// the board's own fiducials ringed in every copy.
+function drawPanelMarks(k, minW) {
+  const K = panelP.marks, M = K.params, bottomView = view.side === 'bottom';
+  const disc = (x, y, r) => { ctx.beginPath(); ctx.arc(x / k, y / k, r / k, 0, 2 * Math.PI); };
+  // the board's fiducials: cyan rings, the template one solid
+  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+  if (bd.fids.length) for (const b of panelP.boards) for (const f of bd.fids) {
+    const [x, y] = Panel.apply(b.m, f.x, f.y);
+    ctx.strokeStyle = f === pick && panelSettings.fid.source === 'board' ? '#3fd0ff' : 'rgba(63, 208, 255, 0.55)';
+    ctx.lineWidth = 1.5 * minW; ctx.setLineDash(f === pick ? [] : [3 * minW, 3 * minW]);
+    disc(x, y, Math.max(f.d, 6 * minW * k)); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const seen = new Set();
+  for (const f of K.fids) {
+    const onView = (f.side === 'bottom') === bottomView, both = seen.has(f.id + ':' + f.x + ':' + f.y);
+    seen.add(f.id + ':' + f.x + ':' + f.y);
+    if (both && !onView) continue;
+    const hot = markHover === f.id || (markDrag && markDrag.id === f.id && markDrag.moved);
+    ctx.fillStyle = 'rgba(120, 200, 255, 0.07)'; disc(f.x, f.y, M.fid.clear / 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(120, 200, 255, 0.45)'; ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = '#2e8b57'; ctx.lineWidth = (hot ? 2.5 : 1.2) * minW; disc(f.x, f.y, M.fid.mask / 2); ctx.stroke();
+    disc(f.x, f.y, M.fid.d / 2);
+    if (onView) { ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.strokeStyle = '#e8b04a'; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
+    if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * minW; disc(f.x, f.y, M.fid.clear / 2); ctx.stroke(); }
+  }
+  for (const t of K.tools) {
+    const hot = markHover === t.id || (markDrag && markDrag.id === t.id && markDrag.moved);
+    disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
+    ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
+  }
+  // the source board's drill hits: a fine ring, so they read as holes on the 2D view
+  const srcM = variants.primary.model;
+  if (srcM && srcM.layers && (!srcM.layers.DRILL || srcM.layers.DRILL.vis !== false) && bd.drills.length) {
+    ctx.beginPath();
+    for (const b of panelP.boards) for (const d of bd.drills) {
+      const [x, y] = Panel.apply(b.m, d.x, d.y), r = Math.max(d.d / 2, 1.8 * minW * k) / k;
+      ctx.moveTo(x / k + r, y / k);
+      ctx.arc(x / k, y / k, r, 0, 2 * Math.PI);
+    }
+    ctx.strokeStyle = 'rgba(145, 216, 232, 0.55)';
+    ctx.lineWidth = 1.1 * minW;
+    ctx.stroke();
+  }
+  // the panel's own drill holes: dark bore, a bright ring and a cross, at least
+  // a few pixels on screen so a 2 mm hole is visible at fit zoom
+  for (const h of panelP.holes || []) {
+    const r = h.d / 2;
+    disc(h.x, h.y, r); ctx.fillStyle = '#05070a'; ctx.fill();
+    ctx.strokeStyle = h.plated ? '#ffd166' : '#59e0ff';
+    ctx.lineWidth = 1.6 * minW;
+    disc(h.x, h.y, Math.max(r, 3 * minW * k)); ctx.stroke();
+    const c = Math.max(2.5 * minW * k, r * 0.5);
+    ctx.beginPath();
+    ctx.moveTo((h.x - c) / k, h.y / k); ctx.lineTo((h.x + c) / k, h.y / k);
+    ctx.moveTo(h.x / k, (h.y - c) / k); ctx.lineTo(h.x / k, (h.y + c) / k);
+    ctx.stroke();
+  }
+  // rail texts: the strokes the silkscreen gets (bottom ones mirrored, as on the bottom layer)
+  const src = panelSourceName();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const t of K.texts) {
+    if (t.missing) continue;
+    const st = Panel.textStrokes(t, panelP, src);
+    ctx.strokeStyle = (t.side === 'bottom') === bottomView ? '#f0f0f0' : 'rgba(240, 240, 240, 0.35)';
+    ctx.lineWidth = Math.max(st.w / k, minW);
+    ctx.beginPath();
+    for (const l of st.lines) { ctx.moveTo(l[0] / k, l[1] / k); for (let i = 2; i < l.length; i += 2) ctx.lineTo(l[i] / k, l[i + 1] / k); }
+    ctx.stroke();
+  }
+}
+// ---- dragging fiducials and tooling holes; right-click removes one ----
+let markDrag = null, markHover = null;
+function panelMarkAt(wx, wy) {
+  if (!panelOn || !panelP) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k, M = panelP.marks.params;
+  let best = null, bd = Infinity;
+  for (const m of [...panelP.marks.fids, ...panelP.marks.tools]) {
+    const r = Math.max((m.id[0] === 't' ? M.tool.d : M.fid.mask) / 2, 6 / view.s * k), d = Math.hypot(m.x - x, m.y - y);
+    if (d <= r && d < bd) { bd = d; best = m; }
+  }
+  return best;
+}
+function markDragMove(wx, wy) {
+  const k = panelUnit();
+  // keep the mark inside the panel; round to 0.05 mm
+  const q = v => Math.round(v * 20) / 20;
+  const x = q(Math.min(panelP.w, Math.max(0, wx * k))), y = q(Math.min(panelP.h, Math.max(0, wy * k)));
+  panelSettings = Panel.moveMark(panelSettings, markDrag.id, { x, y });
+  relayoutPanel(false);
+}
+cv.addEventListener('contextmenu', e => {
+  if (!panelOn || !D) return;
+  const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
+  if (!m) {
+    const q = panelRouteAt(...s2w(e.offsetX, e.offsetY));
+    if (!q || q.off) return;
+    e.preventDefault();
+    panelSettings = Panel.editRoute(panelSettings, q.id, 'off');
+    routeHover = null; cv.style.cursor = ''; relayoutPanel(false);
+    return;
+  }
+  panelSettings = Panel.editMark(panelSettings, m.id, 'off');
+  markHover = null; cv.style.cursor = ''; relayoutPanel(false);
+});
+// ---- editing V-scores on the canvas: click removes / restores, drag moves (snapping) ----
+let scoreDrag = null, scoreHover = null, panelSpot = null;
+// The score within a few pixels of a view point (design units), or null.
+function panelScoreAt(wx, wy) {
+  if (!panelOn || !panelP || panelSettings.method !== 'vcut') return null;
+  const k = panelUnit(), tol = 6 / view.s;
+  let best = null, bd = Infinity;
+  for (const v of panelP.vscores) {
+    const along = (v.axis === 'x' ? wy : wx) * k, across = (v.axis === 'x' ? wx : wy) * k;
+    if (along < v.from - 1 || along > v.to + 1) continue;
+    const d = Math.abs(across - v.at) / k;
+    if (d <= tol && d < bd) { bd = d; best = v; }
+  }
+  return best;
+}
+function scoreDragMove(wx, wy) {
+  const v = panelP.vscores.find(q => q.anchor === scoreDrag.anchor);
+  if (!v) return;
+  const at = (v.axis === 'x' ? wx : wy) * panelUnit();
+  const tg = Panel.scoreTargets(panelP, v.axis);
+  // the panel edge-to-board lines count too, so a rail score can sit on them
+  const snap = tg.reduce((a, t) => (Math.abs(t - at) < Math.abs(a - at) ? t : a), tg[0]);
+  const shift = Math.round((snap - v.auto) * 1e6) / 1e6;
+  if (shift !== v.shift) { panelSettings = Panel.editScore(panelSettings, v.anchor, { shift }); relayoutPanel(false); }
+}
+function scoreDragEnd() {
+  const d = scoreDrag; scoreDrag = null;
+  if (!d.moved) { panelSettings = Panel.editScore(panelSettings, d.anchor, 'toggle'); relayoutPanel(false); }
+  else requestDraw();
+}
+async function setPanel(on) {
+  on = !!on && !!variants.primary.model;
+  if (on === panelOn) return;
+  if (on) {
+    if (state.measure) toggleMeasure(false);
+    if (activeVariant !== 'primary') setActiveVariant('primary');
+    panelSettings = loadPanelSettings();
+    state.selInst = 0;
+  }
+  panelOn = on;
+  document.body.classList.toggle('modePanel', on);
+  $('btnPanel').classList.toggle('on', on);
+  $('btnPanel').setAttribute('aria-pressed', String(on));
+  // measuring across copies comes later; the 3D view shows the panel
+  for (const id of ['btnMeasure']) {
+    const el = $(id);
+    if (on) { el.dataset.offPanel = el.disabled ? '' : '1'; el.disabled = true; }
+    else { if (el.dataset.offPanel) el.disabled = false; delete el.dataset.offPanel; }
+  }
+  $('tabPanel').hidden = !on;
+  $('right').classList.toggle('hasPanel', on);
+  clearSel();
+  if (on) {
+    if (curTab !== 'panel') tabBeforePanel = curTab;
+    selectTab('panel');
+    relayoutPanel(true);
+  } else {
+    if (curTab === 'panel') selectTab(tabBeforePanel);
+    $('dlgPanel').hidden = true;
+    panelP = panelInsts = null; panelFlatCache = null;
+    { const M = variants.primary.model; if (M && M._glPanel) { glFreeGeo(M._glPanel); M._glPanel = null; } }
+    scoreDrag = scoreHover = panelSpot = markDrag = markHover = routeDrag = routeHover = routeDraw = null; cv.style.cursor = ''; cv.title = '';
+    fit();
+  }
+  renderPanelLayers();
+  if (mode3d && view3d) view3d.designChanged();
+}
+$('btnPanel').onclick = () => setPanel(!panelOn);
+
+// ---- Panel tab (quick controls) and the settings window ----
+const fmtMM = n => (Math.round(n * 100) / 100).toString();
+const escHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+$('pnProfile').innerHTML = PanelProfiles.PROFILES.map(p => `<option value="${p.id}">${escHtml(p.name)}</option>`).join('');
+$('pnFrame').innerHTML = Object.entries(Panel.FRAMES).map(([k, v]) => `<option value="${k}">${escHtml(v)}</option>`).join('');
+$('pnProfile').onchange = e => setPanelSetting({ profile: e.target.value });
+$('pnFrame').onchange = e => setPanelSetting({ frame: e.target.value });
+$('pnRot').onchange = e => setPanelSetting({ rot: +e.target.value });
+$('pnVcut').onclick = () => setPanelSetting({ method: 'vcut' });
+$('pnMill').onclick = () => setPanelSetting({ method: 'milling' });
+for (const [id, key] of [['pnCols', 'cols'], ['pnRows', 'rows']]) $(id).oninput = e => { if (e.target.value !== '' && +e.target.value >= 1) setPanelSetting({ [key]: +e.target.value }); };
+function panelFill() {
+  const f = Panel.fill(panelBoardMM(), panelSettings);
+  if (f) { setPanelSetting({ rows: f.rows, cols: f.cols, rot: f.rot }); fit(); }
+}
+$('pnFill').onclick = panelFill;
+$('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };
+$('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
+for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
+{ // drag the settings window by its title
+  const dlg = $('dlgPanel');
+  $('dpTitle').addEventListener('mousedown', e => {
+    if (e.target.id === 'dpClose') return;
+    const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { dlg.style.left = Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - dx)) + 'px'; dlg.style.top = Math.max(0, Math.min(window.innerHeight - 30, ev.clientY - dy)) + 'px'; };
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+function findingsHtml(list) {
+  if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
+  return list.map((f, i) => `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('');
+}
+// A click on a finding with a place zooms the panel to it and outlines the spot.
+function panelShowFinding(e) {
+  const li = e.target.closest('li[data-f]');
+  if (!li || !panelP) return;
+  const f = panelP.findings[+li.dataset.f];
+  if (!f || !f.bb) return;
+  const k = panelUnit(), pad = 3;
+  panelSpot = f.bb.slice();
+  fit([f.bb[0] - pad, f.bb[1] - pad, f.bb[2] + pad, f.bb[3] + pad].map(n => n / k));
+}
+function panelShowSection(id) {
+  if (!panelP || !panelP.routes) return;
+  const sec = panelP.routes.sections.find(x => x.id === id);
+  if (!sec) return;
+  const k = panelUnit(), pad = 3;
+  panelSpot = sec.bb.slice();
+  fit([sec.bb[0] - pad, sec.bb[1] - pad, sec.bb[2] + pad, sec.bb[3] + pad].map(n => n / k));
+}
+$('pnFindings').addEventListener('click', panelShowFinding);
+$('dpBody').addEventListener('click', panelShowFinding);

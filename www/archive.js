@@ -1,11 +1,11 @@
-// Archives for imports (app.js): a design often arrives as .zip, .7z, .rar,
+// Archives for imports (app-open.js): a design often arrives as .zip, .7z, .rar,
 // .tar, .tgz and so on. read(u8, name, opts) returns Map(lower-case path ->
 // Uint8Array) of the files inside.
 //
 // Plain zip (stored or deflate), tar and gzip are read here with the browser's
 // DecompressionStream; every other format, and zips this reader cannot do
 // (encrypted, zip64, bzip2/LZMA/... methods), go to opts.external(u8, name),
-// which app.js backs with libarchive (vendor/libarchive, WebAssembly) and
+// which app-open.js backs with libarchive (vendor/libarchive, WebAssembly) and
 // loads only when it is needed.
 //
 // An archive that holds no CAM data but holds archives (an ODB++ .tgz zipped
