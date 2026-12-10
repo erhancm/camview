@@ -21,33 +21,46 @@
   // copper it lies in, named Net 1, Net 2, … by size.
 
   // The x interval [spanLo, spanHi] of a round-capped segment of radius r on
-  // the line y (empty when spanLo > spanHi). Kept in two variables: this runs
-  // millions of times on a large board and must not allocate.
+  // the line y (empty when spanLo > spanHi). segPrep() takes the segment and
+  // works out what does not depend on y; segSpan(y) then gives one row. Kept in
+  // module variables: this runs millions of times on a large board and must
+  // not allocate.
   let spanLo = 0, spanHi = 0;
-  function capsuleSpan(ax, ay, bx, by, r, y) {
-    let lo = Infinity, hi = -Infinity, d = y - ay;
-    if (d * d <= r * r) { const h = Math.sqrt(r * r - d * d); lo = ax - h; hi = ax + h; }
-    d = y - by;
-    if (d * d <= r * r) { const h = Math.sqrt(r * r - d * d); if (bx - h < lo) lo = bx - h; if (bx + h > hi) hi = bx + h; }
+  let sAx = 0, sAy = 0, sBx = 0, sBy = 0, sR = 0, sR2 = 0, sDx = 0, sDy = 0, sLen2 = 0, sNx = 0, sNy = 0;
+  let sMode = 0, sNxOk = false, sDxOk = false, sMin = 0, sMax = 0; // mode 0: caps only, 1: slanted body, 2: horizontal body
+  function segPrep(ax, ay, bx, by, r) {
+    sAx = ax; sAy = ay; sBx = bx; sBy = by; sR = r; sR2 = r * r;
     const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    sDx = dx; sDy = dy; sLen2 = len * len;
     if (len > 1e-12 && Math.abs(dy) > 1e-12) {
+      sMode = 1; sNx = -dy / len; sNy = dx / len; // unit normal
+      sNxOk = Math.abs(sNx) > 1e-15; sDxOk = Math.abs(dx) > 1e-15;
+    } else if (len > 1e-12) { sMode = 2; sMin = Math.min(ax, bx); sMax = Math.max(ax, bx); }
+    else sMode = 0;
+  }
+  function segSpan(y) {
+    let lo = Infinity, hi = -Infinity, d = y - sAy;
+    if (d * d <= sR2) { const h = Math.sqrt(sR2 - d * d); lo = sAx - h; hi = sAx + h; }
+    d = y - sBy;
+    if (d * d <= sR2) { const h = Math.sqrt(sR2 - d * d); if (sBx - h < lo) lo = sBx - h; if (sBx + h > hi) hi = sBx + h; }
+    const e = y - sAy;
+    if (sMode === 1) {
       // The body: points a + t (b - a) + s n with t in [0, 1], |s| <= r. On the
       // line y, the band |s| <= r and the slab 0 <= t <= 1 each give an x range.
-      const nx = -dy / len, ny = dx / len; // unit normal
       // s(x) = (x - ax) nx + (y - ay) ny; t(x) = ((x - ax) dx + (y - ay) dy) / len^2
       let x0 = -Infinity, x1 = Infinity;
-      if (Math.abs(nx) > 1e-15) {
-        const u = ax + (-r - (y - ay) * ny) / nx, v = ax + (r - (y - ay) * ny) / nx;
-        x0 = Math.min(u, v); x1 = Math.max(u, v);
-      } else if (Math.abs((y - ay) * ny) > r) x1 = -Infinity;
-      if (Math.abs(dx) > 1e-15) {
-        const u = ax - (y - ay) * dy / dx, v = ax + (len * len - (y - ay) * dy) / dx;
-        x0 = Math.max(x0, Math.min(u, v)); x1 = Math.min(x1, Math.max(u, v));
-      } else { const t = (y - ay) / dy; if (t < 0 || t > 1) x1 = -Infinity; }
+      if (sNxOk) {
+        const u = sAx + (-sR - e * sNy) / sNx, v = sAx + (sR - e * sNy) / sNx;
+        if (u < v) { x0 = u; x1 = v; } else { x0 = v; x1 = u; }
+      } else if (Math.abs(e * sNy) > sR) x1 = -Infinity;
+      if (sDxOk) {
+        const u = sAx - e * sDy / sDx, v = sAx + (sLen2 - e * sDy) / sDx;
+        if (u < v) { if (u > x0) x0 = u; if (v < x1) x1 = v; } else { if (v > x0) x0 = v; if (u < x1) x1 = u; }
+      } else { const t = e / sDy; if (t < 0 || t > 1) x1 = -Infinity; }
       if (x0 <= x1) { if (x0 < lo) lo = x0; if (x1 > hi) hi = x1; }
-    } else if (len > 1e-12 && Math.abs(y - ay) <= r) { // horizontal
-      const h = Math.sqrt(r * r - (y - ay) * (y - ay));
-      if (Math.min(ax, bx) - h < lo) lo = Math.min(ax, bx) - h; if (Math.max(ax, bx) + h > hi) hi = Math.max(ax, bx) + h;
+    } else if (sMode === 2 && Math.abs(e) <= sR) { // horizontal
+      const h = Math.sqrt(sR2 - e * e);
+      if (sMin - h < lo) lo = sMin - h; if (sMax + h > hi) hi = sMax + h;
     }
     spanLo = lo; spanHi = hi;
   }
@@ -55,10 +68,10 @@
   // (row j lies at y0 + (j + 0.5) * px). grow widens the shape by that much.
   function scanItem(it, y0, px, r0, r1, put, grow = 0) {
     const rowOf = y => y0 + (y + 0.5) * px;
-    const rows = (lo, hi) => [Math.max(r0, Math.ceil((lo - y0) / px - 0.5)), Math.min(r1, Math.floor((hi - y0) / px - 0.5))];
+    const rowA = lo => Math.max(r0, Math.ceil((lo - y0) / px - 0.5)), rowZ = hi => Math.min(r1, Math.floor((hi - y0) / px - 0.5));
     if (it.t === 'circ') {
       const ro = it.r + (it.fill ? 0 : (it.w || 0) / 2) + grow, ri = it.fill ? -1 : it.r - (it.w || 0) / 2 - grow;
-      const [a, b] = rows(it.cy - ro, it.cy + ro);
+      const a = rowA(it.cy - ro), b = rowZ(it.cy + ro);
       for (let j = a; j <= b; j++) {
         const d = rowOf(j) - it.cy, ho = Math.sqrt(Math.max(0, ro * ro - d * d));
         if (ri > 0 && d * d < ri * ri) { const hi = Math.sqrt(ri * ri - d * d); put(j, it.cx - ho, it.cx - hi); put(j, it.cx + hi, it.cx + ho); }
@@ -71,47 +84,68 @@
     const r = (it.w || 0) / 2 + grow;
     if (it.fill && it.closed !== false && n >= 6) {
       // even-odd fill, as the renderers draw it, holes included
-      const edges = [];
-      for (const ring of [p].concat(it.holes || [])) for (let i = 0, m = ring.length; i + 1 < m; i += 2) {
-        const j = (i + 2) % m, ya = ring[i + 1], yb = ring[j + 1];
-        if (ya !== yb) edges.push(ya < yb ? [ya, yb, ring[i], (ring[j] - ring[i]) / (yb - ya)] : [yb, ya, ring[j], (ring[i] - ring[j]) / (ya - yb)]);
-      }
-      edges.sort((e, f) => e[0] - f[0]);
-      const [a, b] = rows(it.bb[1], it.bb[3]);
-      let next = 0, na = 0;
-      const active = [], xs = [];
-      for (let j = a; j <= b; j++) {
-        const y = rowOf(j);
-        while (next < edges.length && edges[next][0] <= y) active[na++] = edges[next++];
-        let m = 0;
-        for (let k = 0; k < na; k++) if (active[k][1] > y) active[m++] = active[k];
-        na = m; xs.length = 0;
-        for (let k = 0; k < na; k++) { const e = active[k]; xs.push(e[2] + (y - e[0]) * e[3]); }
-        if (xs.length > 2) xs.sort((u, v) => u - v); else if (xs.length === 2 && xs[0] > xs[1]) xs.reverse();
-        for (let k = 0; k + 1 < xs.length; k += 2) put(j, xs[k] - grow, xs[k + 1] + grow);
+      const a = rowA(it.bb[1]), b = rowZ(it.bb[3]);
+      if (a <= b) {
+        const edges = [], y1 = rowOf(b);
+        for (const ring of [p].concat(it.holes || [])) for (let i = 0, m = ring.length; i + 1 < m; i += 2) {
+          const j = (i + 2) % m, ya = ring[i + 1], yb = ring[j + 1];
+          // an edge wholly above the last row or below the first one crosses none
+          if (ya !== yb && Math.min(ya, yb) <= y1 && Math.max(ya, yb) > rowOf(a)) edges.push(ya < yb ? [ya, yb, ring[i], (ring[j] - ring[i]) / (yb - ya)] : [yb, ya, ring[j], (ring[i] - ring[j]) / (ya - yb)]);
+        }
+        edges.sort((e, f) => e[0] - f[0]);
+        let next = 0, na = 0;
+        const active = [], xs = [];
+        for (let j = a; j <= b; j++) {
+          const y = rowOf(j);
+          while (next < edges.length && edges[next][0] <= y) active[na++] = edges[next++];
+          let m = 0;
+          for (let k = 0; k < na; k++) if (active[k][1] > y) active[m++] = active[k];
+          na = m; xs.length = na;
+          // insertion sort: few crossings a row, and nearly in last row's order
+          for (let k = 0; k < na; k++) {
+            const e = active[k], x = e[2] + (y - e[0]) * e[3];
+            let i = k;
+            while (i > 0 && xs[i - 1] > x) { xs[i] = xs[i - 1]; i--; }
+            xs[i] = x;
+          }
+          for (let k = 0; k + 1 < na; k += 2) put(j, xs[k] - grow, xs[k + 1] + grow);
+        }
       }
       if (r <= 0) return;
     }
     if (r <= 0 && !(it.fill && it.closed !== false)) return; // a zero-width draw is no copper
     const seg = (ax, ay, bx, by) => {
-      const [a, b] = rows(Math.min(ay, by) - r, Math.max(ay, by) + r);
-      for (let j = a; j <= b; j++) { capsuleSpan(ax, ay, bx, by, r, rowOf(j)); if (spanLo < spanHi) put(j, spanLo, spanHi); }
+      const a = rowA(Math.min(ay, by) - r), b = rowZ(Math.max(ay, by) + r);
+      if (a > b) return;
+      segPrep(ax, ay, bx, by, r);
+      // a vertical body row is [ax - r, ax + r] (what segSpan gives, without the work)
+      const vert = sMode === 1 && !sDxOk && sNy === 0;
+      for (let j = a; j <= b; j++) {
+        const y = rowOf(j);
+        if (vert) { const t = (y - ay) / sDy; if (t >= 0 && t <= 1) { put(j, ax - r, ax + r); continue; } }
+        segSpan(y); if (spanLo < spanHi) put(j, spanLo, spanHi);
+      }
     };
     if (n === 2) seg(p[0], p[1], p[0], p[1]);
     for (let k = 0; k + 3 < n; k += 2) seg(p[k], p[k + 1], p[k + 2], p[k + 3]);
     if ((it.closed || it.fill) && n >= 6) seg(p[n - 2], p[n - 1], p[0], p[1]);
   }
   // Sorts and merges loose [lo, hi, lo, hi, ...] pieces into disjoint runs.
+  // The union of intervals depends only on the sorted starts and the sorted
+  // ends, so both are sorted as plain numbers (native, no comparator) and swept.
+  let sortLo = new Float64Array(1024), sortHi = new Float64Array(1024);
   function mergeRuns(a) {
-    if (a.length <= 2) return a;
-    const idx = [];
-    for (let k = 0; k < a.length; k += 2) idx.push(k);
-    idx.sort((u, v) => a[u] - a[v]);
-    const out = [];
-    for (const k of idx) {
-      const lo = a[k], hi = a[k + 1], m = out.length;
-      if (m && lo <= out[m - 1]) { if (hi > out[m - 1]) out[m - 1] = hi; } else out.push(lo, hi);
+    const n = a.length >> 1;
+    if (n <= 1) return a;
+    if (n > sortLo.length) { sortLo = new Float64Array(2 * n); sortHi = new Float64Array(2 * n); }
+    for (let k = 0; k < n; k++) { sortLo[k] = a[2 * k]; sortHi[k] = a[2 * k + 1]; }
+    const L = sortLo.subarray(0, n).sort(), H = sortHi.subarray(0, n).sort(), out = [];
+    let start = L[0], depth = 0, i = 0, j = 0;
+    while (i < n) {
+      if (L[i] <= H[j]) { if (depth++ === 0) start = L[i]; i++; }
+      else { if (--depth === 0) out.push(start, H[j]); j++; }
     }
+    out.push(start, H[n - 1]);
     return out;
   }
   // First run index (k, even) in sorted runs R whose end is >= x.
@@ -120,24 +154,38 @@
     while (lo < hi) { const m = (lo + hi) >> 1; if (R[2 * m + 1] < x) lo = m + 1; else hi = m; }
     return 2 * lo;
   }
-  // Paints (dark) or erases (clear) the disjoint runs S into the row R; returns the new row.
-  function paintRow(R, S, clear) {
-    for (let s = 0; s < S.length; s += 2) {
-      const lo = S[s], hi = S[s + 1];
-      const i = runAt(R, lo);
-      let j = i;
-      while (j < R.length && R[j] <= hi) j += 2;
-      if (clear) {
-        if (i === j) continue;
-        const left = R[i] < lo, right = R[j - 1] > hi;
-        if (left && right) R.splice(i + 1, j - i - 2, lo, hi);
-        else if (left) R.splice(i + 1, j - i - 1, lo);
-        else if (right) R.splice(i, j - i - 1, hi);
-        else R.splice(i, j - i);
-      } else if (i === j) R.splice(i, 0, lo, hi);
-      else R.splice(i, j - i, Math.min(lo, R[i]), Math.max(hi, R[j - 1]));
+  // The union of two sorted lists of disjoint runs (runs that touch join).
+  function unionRuns(R, S) {
+    if (!R.length) return S;
+    if (!S.length) return R;
+    const out = [];
+    let i = 0, j = 0;
+    while (i < R.length || j < S.length) {
+      let lo, hi;
+      if (j >= S.length || (i < R.length && R[i] <= S[j])) { lo = R[i]; hi = R[i + 1]; i += 2; }
+      else { lo = S[j]; hi = S[j + 1]; j += 2; }
+      const m = out.length;
+      if (m && lo <= out[m - 1]) { if (hi > out[m - 1]) out[m - 1] = hi; } else out.push(lo, hi);
     }
-    return R;
+    return out;
+  }
+  // The runs R less the runs S (both sorted and disjoint), as a clear object
+  // erases copper; nothing of zero length is left.
+  function subtractRuns(R, S) {
+    if (!R.length || !S.length) return R;
+    const out = [];
+    let s = 0;
+    for (let k = 0; k < R.length; k += 2) {
+      let lo = R[k];
+      const hi = R[k + 1];
+      while (s < S.length && S[s + 1] < lo) s += 2;
+      for (let t = s; t < S.length && S[t] <= hi && lo < hi; t += 2) {
+        if (S[t] > lo) out.push(lo, S[t]);
+        if (S[t + 1] > lo) lo = S[t + 1];
+      }
+      if (lo < hi) out.push(lo, hi);
+    }
+    return out;
   }
 
   function deriveNets(model, opts = {}) {
@@ -158,25 +206,46 @@
     for (const L of copper) {
       const rows = new Array(nRows);
       for (let j = 0; j < nRows; j++) rows[j] = [];
+      // Dark objects in a row of them add up in any order, and so do clear
+      // ones: each such batch is gathered per scanline and painted in one go,
+      // only a change of polarity (or a very large batch) paints what is held.
       const piece = new Array(nRows), touched = [];
-      const put = (j, lo, hi) => { if (hi <= lo) return; const a = piece[j]; if (a) a.push(lo, hi); else { piece[j] = [lo, hi]; touched.push(j); } };
+      let held = 0, neg = false, negBB = null;
+      // A piece that overlaps the last one held on its row joins it: hatched
+      // pours (thousands of side-by-side strokes) then hold one piece a row.
+      const put = (j, lo, hi) => {
+        if (hi <= lo) return;
+        const a = piece[j];
+        if (!a) { piece[j] = [lo, hi]; touched.push(j); held += 2; return; }
+        const m = a.length;
+        if (lo <= a[m - 1] && hi >= a[m - 2]) { if (lo < a[m - 2]) a[m - 2] = lo; if (hi > a[m - 1]) a[m - 1] = hi; }
+        else { a.push(lo, hi); held += 2; }
+      };
       // Large pours also keep their own copper (less the clears after them), to
       // tell which islands are theirs: not copper drawn back into a clearance.
-      const pours = [], clears = (byL[L] || []).some(it => it.neg);
-      for (const it of byL[L] || []) {
-        scanItem(it, y0, px, 0, nRows - 1, put);
-        const own = clears && !it.neg && it.fill && it.closed !== false && (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]) > 4 ? { it, rows: new Map() } : null;
-        const hit = it.neg ? pours.filter(q => q.it.bb[0] < it.bb[2] && q.it.bb[2] > it.bb[0] && q.it.bb[1] < it.bb[3] && q.it.bb[3] > it.bb[1]) : [];
+      const items = byL[L] || [], pours = [], clears = items.some(it => it.neg);
+      const paint = () => {
+        const hit = neg && negBB ? pours.filter(q => q.it.bb[0] < negBB[2] && q.it.bb[2] > negBB[0] && q.it.bb[1] < negBB[3] && q.it.bb[3] > negBB[1]) : [];
         for (const j of touched) {
           const S = mergeRuns(piece[j]);
-          paintRow(rows[j], S, !!it.neg);
-          if (own) own.rows.set(j, S.slice());
-          for (const q of hit) { const R = q.rows.get(j); if (R) paintRow(R, S, true); }
           piece[j] = undefined;
+          if (!neg) { rows[j] = unionRuns(rows[j], S); continue; }
+          rows[j] = subtractRuns(rows[j], S);
+          for (const q of hit) { const R = q.rows.get(j); if (R) q.rows.set(j, subtractRuns(R, S)); }
         }
-        touched.length = 0;
-        if (own) { pours.push(own); pourOwn.set(it, own.rows); }
+        touched.length = 0; held = 0; negBB = null;
+      };
+      for (const it of items) {
+        if (!!it.neg !== neg || held > 4e6) { paint(); neg = !!it.neg; }
+        if (neg) negBB = unionBB([negBB, it.bb]);
+        if (clears && !neg && it.fill && it.closed !== false && (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]) > 4) {
+          const own = new Map();
+          scanItem(it, y0, px, 0, nRows - 1, (j, lo, hi) => { if (hi <= lo) return; const a = own.get(j); if (a) a.push(lo, hi); else own.set(j, [lo, hi]); });
+          for (const [j, a] of own) { const S = mergeRuns(a); own.set(j, S); for (let k = 0; k < S.length; k += 2) put(j, S[k], S[k + 1]); }
+          pours.push({ it, rows: own }); pourOwn.set(it, own);
+        } else scanItem(it, y0, px, 0, nRows - 1, put);
       }
+      paint();
       // Slivers under half a scanline (where clears meet at a point) are no
       // copper: dropped, so they do not become nets of their own.
       for (let j = 0; j < nRows; j++) {
@@ -220,12 +289,11 @@
       const bb = it.bb, a = Math.max(0, Math.ceil((bb[1] - grow - y0) / px - 0.5)), z = Math.min(nRows - 1, Math.floor((bb[3] + grow - y0) / px - 0.5));
       if (a > z) return out;
       // middle row first: an object is nearly always found there
-      const order = [(a + z) >> 1];
-      for (let j = a; j <= z; j++) if (j !== order[0]) order.push(j);
-      const piece = [];
-      for (const j of order) {
+      const mid = (a + z) >> 1, piece = [], keep = (_, lo, hi) => piece.push(lo, hi);
+      for (let k = 0; k <= z - a; k++) {
+        const j = k === 0 ? mid : a + k - 1 < mid ? a + k - 1 : a + k;
         piece.length = 0;
-        scanItem(it, y0, px, j, j, (_, lo, hi) => piece.push(lo, hi), grow);
+        scanItem(it, y0, px, j, j, keep, grow);
         const R = rows[j];
         for (let s = 0; s < piece.length; s += 2) {
           for (let k = runAt(R, piece[s]); k < R.length && R[k] < piece[s + 1]; k += 2) {

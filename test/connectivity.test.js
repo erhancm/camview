@@ -145,3 +145,27 @@ test('a kept nets delta, applied to a fresh build of the same items, gives the s
   assert.ok(solved.items[0].islands && solved.items[0].islands.length === 2, 'the pour is split');
   assert.deepEqual(isl(fresh), isl(solved));
 });
+
+test('paint order across polarity batches: dark after a clear fills it back; hatched strokes join as one plane', () => {
+  // a pour cut in two by a clear strip, then a dark bridge drawn over the strip
+  const pour = rect(1, 0, 0, 10, 10), cut = rect(1, 4.9, -1, 5.1, 11, true), bridge = trace(1, 4, 5, 6, 5);
+  const left = pad(1, 2, 2), right = pad(1, 8, 2);
+  // the same, with no bridge: stays two
+  const pour2 = rect(1, 20, 0, 30, 10), cut2 = rect(1, 24.9, -1, 25.1, 11, true);
+  const left2 = pad(1, 22, 2), right2 = pad(1, 28, 2);
+  // a plane hatched from side-by-side 10 µm vertical strokes at 9 µm pitch,
+  // pads at either end; a second hatch with a gap in the middle stays two
+  const hatch = (x0, x1, y0, y1, skip) => {
+    const out = [];
+    for (let x = x0; x <= x1 + 1e-9; x += 0.009) if (!skip || Math.abs(x - (x0 + x1) / 2) > 0.1) out.push({ t: 'poly', L: 2, pts: [x, y0, x, y1], w: 0.01, closed: false, fill: false, cls: 'copper' });
+    return out;
+  };
+  const h1 = hatch(0, 3, 0, 2), ha = pad(2, 0.2, 1), hb = pad(2, 2.8, 1);
+  const h2 = hatch(10, 13, 0, 2, true), hc = pad(2, 10.2, 1), hd = pad(2, 12.8, 1);
+  const M = model([pour, cut, bridge, left, right, pour2, cut2, left2, right2, ...h1, ha, hb, ...h2, hc, hd]);
+  G.deriveNets(M);
+  assert.equal(left.net, right.net, 'the bridge drawn after the clear joins the halves');
+  assert.notEqual(left2.net, right2.net);
+  assert.equal(ha.net, hb.net, 'hatched strokes make one plane');
+  assert.notEqual(hc.net, hd.net, 'a gap in the hatch separates');
+});
