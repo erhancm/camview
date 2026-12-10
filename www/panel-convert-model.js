@@ -18,7 +18,8 @@
   const norm360 = a => { a = a % 360; if (a < 0) a += 360; return Math.abs(a - 360) < 1e-9 ? 0 : a; };
 
   // ---------- the model ----------
-  // B = { name, layers: [L], drills: [Dr], profile: [{ outer, holes }] | null, notes: [], skipped: [[name, why]] }
+  // B = { name, layers: [L], drills: [Dr], profile: [{ outer, holes }] | null, notes: [], skipped: [[name, why]], docs: [{ name, objs }] }
+  // docs: the manufacturer's notes for one board (PanelExport.isMfrInfo), carried beside the panel, never panelized
   // L = { name, kind: copper|mask|paste|silk, side: top|bottom|inner, order (copper: 1..n), objs }
   // Dr = { plated, holes: [{ x, y, d, net }], slots: [{ x0, y0, x, y, d }], routs: [{ d, pts: [x0, y0, …] }] }
   // objs: { t: 'pad', x, y, ap, rot (deg, counter-clockwise), neg, net, fn }
@@ -26,7 +27,7 @@
   //       { t: 'surf', islands: [{ outer: loop, holes: [loop] }], neg, net }   loop: [{ k: 'ln'|'arc', x0, y0, x, y, cx, cy, cw }]
   // ap: { s: 'c', d, hole } | { s: 'r', w, h, hole } | { s: 'o', w, h, hole } | { s: 'rr', w, h, r } | { s: 'ch', w, h, c }
   //     | { s: 'di', w, h } | { s: 'p', d, n, a, hole } (regular polygon, a: first vertex angle) | { s: 'g', objs, name } (a group, local mm)
-  const newBoard = name => ({ name: name || 'board', layers: [], drills: [], profile: null, notes: [], skipped: [] });
+  const newBoard = name => ({ name: name || 'board', layers: [], drills: [], profile: null, notes: [], skipped: [], docs: [] });
   const noteOnce = (B, m) => { if (!B.notes.includes(m)) B.notes.push(m); };
 
   // An object moved by a matrix [a, b, c, d, e, f] (Canvas2D order) that is a rotation, optionally mirrored, plus a move.

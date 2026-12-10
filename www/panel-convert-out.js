@@ -177,6 +177,15 @@
       while (out.some(f => f.name === name)) name = base + '-' + nm + '-' + (i++) + '.gbr';
       out.push({ name, text: img.text(fn, 'Layer ' + L.name), layer: L });
     }
+    // the manufacturer's notes, one board (route A copies them unchanged into board-docs/)
+    for (const D of B.docs || []) {
+      const img = gerberImage();
+      for (const o of D.objs) img.add(o);
+      const nm = String(D.name).replace(/\.doc$/i, '').replace(/[^\w.-]+/g, '_');
+      let name = base + '-' + nm + '.gbr', i = 2;
+      while (out.some(f => f.name === name)) name = base + '-' + nm + '-' + (i++) + '.gbr';
+      out.push({ name, text: img.text('Other,Manufacturer information', 'Layer ' + D.name) });
+    }
     // the profile
     if (B.profile && B.profile.length) {
       const img = gerberImage();
@@ -298,7 +307,9 @@
     let row = 0;
     const matrix = [block('STEP', { COL: 1, NAME: 'PCB' })];
     for (const x of layerOut) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: x.type, NAME: x.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', COLOR: 0 }));
+    const docs = (B.docs || []).map(D => ({ D, name: uniq(String(D.name).toLowerCase().replace(/[^a-z0-9_.+-]+/g, '_')) }));
     for (const d of drills) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: 'DRILL', NAME: d.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', START_NAME: topCu ? topCu.name.toUpperCase() : '', END_NAME: botCu ? botCu.name.toUpperCase() : '', COLOR: 0 }));
+    for (const x of docs) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'MISC', TYPE: 'DOCUMENT', NAME: x.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', COLOR: 0 }));
     put('matrix/matrix', matrix.join('\n'));
     const sp = 'steps/pcb/';
     put(sp + 'stephdr', ['UNITS=MM', 'X_DATUM=0', 'Y_DATUM=0', 'X_ORIGIN=0', 'Y_ORIGIN=0', 'TOP_ACTIVE=0', 'BOTTOM_ACTIVE=0', 'RIGHT_ACTIVE=0', 'LEFT_ACTIVE=0', 'AFFECTING_BOM=', 'AFFECTING_BOM_CHANGED=0'].join('\n') + '\n');
@@ -310,6 +321,7 @@
       put(sp + 'layers/' + x.name + '/features', odbFeaturesOf(x.l.objs, user, { index }));
       if (x.l.kind === 'copper') index.forEach((o, i) => { if (o.net) netFeats.push([x.name, i, o.net]); });
     }
+    for (const x of docs) put(sp + 'layers/' + x.name + '/features', odbFeaturesOf(x.D.objs, user));
     for (const d of drills) {
       const objs = [], tools = new Map();
       const tool = dia => { const k = Math.round(dia * 1000) / 1000; if (!tools.has(k)) tools.set(k, tools.size + 1); };

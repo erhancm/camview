@@ -437,3 +437,19 @@ test('ODB++ export: router slots on a new ROUT layer', () => {
   assert.ok(f.has('demo-panel/steps/pcb/layers/mill/features'), 'blank layer in the board step');
   assert.match(f.get('demo-panel/user/README.txt'), /Router slots are on the ROUT layer MILL/);
 });
+
+test('manufacturer information: copied unchanged into board-docs/, not panelized, not in the job file', () => {
+  const MFR = '%TF.FileFunction,Other,Comment*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.2*%D10*X0Y0D02*X30000000Y20000000D01*M02*';
+  const ents = entries.concat([{ name: 'b-Manufacturer_Notes.gbr', text: MFR }]);
+  assert.ok(PE.isMfrInfo('MANUFACTURER-NOTES.DOC') && PE.isMfrInfo('fab_notes.gbr') && PE.isMfrInfo('Fabrication.pho'));
+  assert.ok(!PE.isMfrInfo('b-F_Fab.gbr') && !PE.isMfrInfo('b-Fab.gbr') && !PE.isMfrInfo('AssyTop.pho'), 'assembly layers are not fab notes');
+  const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2 });
+  const x = PE.exportGerber(ents, P, { name: 'b', source: 'b' });
+  const doc = x.files.find(f => f.name === 'b-panel/board-docs/b-Manufacturer_Notes.gbr');
+  assert.ok(doc && doc.data === MFR, 'the source file, unchanged');
+  assert.ok(!x.report.skipped.some(s => /Manufacturer/.test(s[0])));
+  assert.ok(x.report.skipped.some(s => s[0] === 'b-Fab.gbr'), 'assembly drawing still left out');
+  const job = JSON.parse(x.files.find(f => /\.gbrjob$/.test(f.name)).data);
+  assert.ok(!job.FilesAttributes.some(f => /Manufacturer/.test(f.Path)), 'not a panel layer in the job');
+  assert.match(x.files.find(f => /README/.test(f.name)).data, /board-docs\/b-Manufacturer_Notes\.gbr/);
+});

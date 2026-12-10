@@ -49,6 +49,10 @@
 
   // entries: the source files [{ name, text }]; P: Panel.layout(...) of the open board.
   // opts: { name (base name), source (for {source} texts), thickness }
+  // A documentation file or layer for the board's manufacturer (fab notes,
+  // manufacturer info), by its name. KiCad's F.Fab/B.Fab are assembly layers.
+  const isMfrInfo = name => /manufactur|fabricat|fab[-_ .]?notes?(?![a-z])/i.test(String(name || '').split('/').pop());
+
   // Returns { files: [{ name, data }], report: { written: [...], skipped: [...], notes: [...], dropped } }.
   function exportGerber(entries, P, opts = {}) {
     const mill = P.settings.method === 'milling';
@@ -135,6 +139,13 @@
     for (const s of src) {
       if (s.kind === 'excellon') continue;
       const nm = fileName(s.e.name);
+      if (s.kind === 'other' && isMfrInfo(s.e.name)) {
+        // the manufacturer's notes for one board: the source file, unchanged, beside the panel layers
+        const dn = 'board-docs/' + nm;
+        files.push({ name: dir + dn, data: s.e.text });
+        report.written.push([dn, 'manufacturer information for one board, in its own coordinates (not a panel layer)']);
+        used.delete(nm.toLowerCase()); continue;
+      }
       if (!['copper', 'mask', 'silk', 'paste', 'outline', 'drill'].includes(s.kind)) { report.skipped.push([s.e.name, (s.kind === 'other' ? 'documentation' : s.kind) + ' layer: not part of a fabrication panel']); used.delete(nm.toLowerCase()); continue; }
       const extra = [], tf = {};
       if (!s.attrs.FileFunction) { const fn = FN_DEFAULT(s.kind, s.side, s.layer, copper.length); if (fn) tf.FileFunction = fn; }
@@ -281,6 +292,7 @@
     if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), drawn ' + VCUT_W + ' mm wide. The outline layer holds only the outlines: every board\'s full outline (also where a score line cuts it) and the panel edge.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention the V-cut file in the order remarks.' : ''));
     if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each slot carries the bit of its section and has its own aperture), so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
+    if (report.written.some(([n]) => n.startsWith('board-docs/'))) rd.push('', 'board-docs/ holds the manufacturer information of the source board, in the board\'s own coordinates: it applies to every board in the panel and is not part of the panel image.');
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     const dk = Object.entries(report.dropped);
     if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c));
@@ -293,5 +305,5 @@
     return { files, report, base };
   }
 
-  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, profileWithoutCircles, circleSummary, odbDocRole, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, isMfrInfo, profileWithoutCircles, circleSummary, odbDocRole, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

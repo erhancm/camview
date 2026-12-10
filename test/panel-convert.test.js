@@ -427,3 +427,20 @@ test('ODB++ in: silkscreen and mask plots filed as DOCUMENT layers are read by t
   assert.ok(!B1.skipped.some(s => /SILKSCREEN/.test(s[0])));
   assert.ok(PC.toGerber(B1, { name: 'docsilk' }).some(f => /F_Silkscreen/.test(f.name)));
 });
+
+test('manufacturer information: carried through ODB++ and Gerber conversion as a document, not a panel layer', () => {
+  const B = PC.newBoard('mfr');
+  B.layers.push({ name: 'top', kind: 'copper', side: 'top', order: 1, objs: [{ t: 'pad', x: 5, y: 5, ap: { s: 'c', d: 1 }, rot: 0 }] });
+  B.docs.push({ name: 'FABRICATION-NOTES.DOC', objs: [{ t: 'ln', x0: 0, y0: 0, x: 10, y: 10, w: 0.2 }, { t: 'pad', x: 20, y: 20, ap: { s: 'c', d: 1 }, rot: 0 }] });
+  B.profile = [{ outer: PM.rectPrims([0, 0, 10, 10]), holes: [] }];
+  const J = PC.toOdb(B, { name: 'mfr' });
+  assert.match(J.files.get('mfr/matrix/matrix'), /CONTEXT=MISC\s+TYPE=DOCUMENT\s+NAME=FABRICATION-NOTES\.DOC/);
+  const B1 = PC.fromOdb(J.files);
+  assert.equal(B1.docs.length, 1);
+  assert.equal(B1.docs[0].objs.length, 2, 'off-board objects kept: the notes may sit beside the board');
+  const ents = PC.toGerber(B1, { name: 'mfr' });
+  const f = ents.find(e => /FABRICATION-NOTES\.gbr$/.test(e.name));
+  assert.ok(f && /%TF\.FileFunction,Other,Manufacturer information\*%/.test(f.text));
+  const x = PE.exportGerber(ents, Panel.layout([0, 0, 10, 10], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2 }), { name: 'mfr', source: 'mfr' });
+  assert.ok(x.files.some(g => g.name === 'mfr-panel/board-docs/' + f.name));
+});
