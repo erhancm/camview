@@ -304,19 +304,40 @@
     const pr = () => new oc.Message_ProgressRange();
 
     progress(0.05, 'Building the board outline…');
-    const solids = [];
-    for (const B of plan.bodies) {
-      const outer = isCcw(B.outer) ? B.outer : reversed(B.outer);
-      const mf = new oc.BRepBuilderAPI_MakeFace(segWire(outer), true);
+    // the outlines with their cutouts; the holes clear of everything are added
+    // after the cut (a boolean over thousands of drill holes is what is slow)
+    const outline = B => {
+      const mf = new oc.BRepBuilderAPI_MakeFace(segWire(isCcw(B.outer) ? B.outer : reversed(B.outer)), true);
       for (const h of B.inner) mf.Add(segWire(isCcw(h) ? reversed(h) : h));
-      for (const c of B.holes) mf.Add(capWire(c, false));
       if (!mf.IsDone()) throw new Error('the board outline makes no face');
-      solids.push(prism(mf.Face(), T));
-    }
-    let body = solids.length === 1 ? solids[0] : compound(solids);
+      return mf.Face();
+    };
+    const withHoles = (face, holes) => {
+      if (!holes.length) return face;
+      const mf = new oc.BRepBuilderAPI_MakeFace(face);
+      for (const c of holes) mf.Add(capWire(c, false));
+      if (!mf.IsDone()) throw new Error('the board outline makes no face');
+      return mf.Face();
+    };
+    const faces = plan.bodies.map(outline);
+    // the tools as a list, not one compound: they overlap each other (a router
+    // path's pieces, a row of touching holes), which a compound argument may not
+    const list = l => { const L = new oc.NCollection_List_TopoDS_Shape(); for (const s of l) L.Append(s); return L; };
+    const cutAll = (args, tools, what) => {
+      const cut = new oc.BRepAlgoAPI_Cut();
+      cut.SetArguments(list(args));
+      cut.SetTools(list(tools));
+      cut.SetUseOBB(true);
+      cut.Build(pr());
+      if (!cut.IsDone()) throw new Error('cutting the ' + what + ' failed');
+      cut.SimplifyResult(true, true, 1e-3);
+      return cut.Shape();
+    };
 
-    // what crosses the edge or other holes, slots and V-scores: one boolean cut with all of them as tools
-    const tools = plan.cuts.map(c => prism(new oc.BRepBuilderAPI_MakeFace(capWire(c, true), true).Face(), T + 2, -1));
+    // what crosses the edge or other holes, and the router slots: all go
+    // straight through, so they are cut from the flat outline (a 2D boolean,
+    // far cheaper than the solid's) before it is extruded
+    const tools = plan.cuts.map(c => new oc.BRepBuilderAPI_MakeFace(capWire(c, true), true).Face());
     for (const p of plan.paths || []) {
       // the outline swept by the cutter round the path: the path's offset by the radius
       let f = null;
@@ -329,12 +350,47 @@
           if (mf.IsDone()) f = mf.Face();
         }
       } catch (e) { f = null; }
-      if (f) { tools.push(prism(f, T + 2, -1)); continue; }
+      if (f) { tools.push(f); continue; }
       // the offset failed: the capsules it was made of
-      for (const c of p.caps) tools.push(prism(new oc.BRepBuilderAPI_MakeFace(capWire(c, true), true).Face(), T + 2, -1));
+      for (const c of p.caps) tools.push(new oc.BRepBuilderAPI_MakeFace(capWire(c, true), true).Face());
     }
+    const n = tools.length + plan.grooves.length;
+    if (n) progress(0.25, `Cutting ${n} holes, slots and scores…`);
+    const box = s => { const b = new oc.Bnd_Box(); oc.BRepBndLib.Add(s, b, false); const lo = b.CornerMin(), hi = b.CornerMax(); return [lo.X(), lo.Y(), hi.X(), hi.Y()]; };
+    const meets = (a, b) => a[0] <= b[2] + 1e-3 && b[0] <= a[2] + 1e-3 && a[1] <= b[3] + 1e-3 && b[1] <= a[3] + 1e-3;
+    let flat;
+    if (!tools.length) flat = plan.bodies.map((B, i) => withHoles(faces[i], B.holes));
+    else {
+      // one region at a time, with the tools that reach it: one cut over all of
+      // them would merge the faces of boards that touch (a V-cut panel's);
+      // then each clear hole goes into the piece it lies in
+      const toolBoxes = tools.map(box);
+      const cutFaces = compound(faces.map(f => {
+        const bb = box(f), mine = tools.filter((t, k) => meets(bb, toolBoxes[k]));
+        return mine.length ? cutAll([f], mine, 'holes') : f;
+      }));
+      const pieces = [];
+      for (const ex = new oc.TopExp_Explorer(cutFaces, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE); ex.More(); ex.Next()) {
+        const f = oc.TopoDS.Face(ex.Current());
+        pieces.push({ f, bb: box(f), holes: [] });
+      }
+      const inside = (f, x, y) => {
+        const d = new oc.BRepExtrema_DistShapeShape();
+        d.LoadS1(f); d.LoadS2(new oc.BRepBuilderAPI_MakeVertex(P(x, y)).Vertex());
+        d.Perform(pr());
+        return d.IsDone() && d.Value() < 1e-6;
+      };
+      for (const B of plan.bodies) for (const c of B.holes) {
+        const near = pieces.filter(q => c.x1 >= q.bb[0] && c.x1 <= q.bb[2] && c.y1 >= q.bb[1] && c.y1 <= q.bb[3]);
+        const q = near.length === 1 ? near[0] : near.find(q => inside(q.f, c.x1, c.y1));
+        if (q) q.holes.push(c); // none: the cut took the hole's material with it
+      }
+      flat = pieces.map(q => withHoles(q.f, q.holes));
+    }
+
+    // V-scores: a triangle across the score, from beyond the face down to the web, swept along the score
+    const grooves = [];
     for (const g of plan.grooves) {
-      // a triangle across the score, from beyond the face down to the web, swept along the score
       const e = 0.5, h = (g.depth + e) * g.tan;
       for (const [zs, zt] of [[T + e, T - g.depth], [-e, g.depth]]) {
         const pt = (across, z) => g.axis === 'x' ? P(g.at + across, g.from - e, z) : P(g.from - e, g.at + across, z);
@@ -342,22 +398,17 @@
         const tri = wire([E(a, b), E(b, c), E(c, a)]);
         const f = new oc.BRepBuilderAPI_MakeFace(tri, true).Face();
         const len = g.to - g.from + 2 * e;
-        tools.push(new oc.BRepPrimAPI_MakePrism(f, g.axis === 'x' ? new oc.gp_Vec(0, len, 0) : new oc.gp_Vec(len, 0, 0), false, true).Shape());
+        grooves.push(new oc.BRepPrimAPI_MakePrism(f, g.axis === 'x' ? new oc.gp_Vec(0, len, 0) : new oc.gp_Vec(len, 0, 0), false, true).Shape());
       }
     }
-    if (tools.length) {
-      progress(0.25, `Cutting ${tools.length} holes, slots and scores…`);
-      // the tools as a list, not one compound: they overlap each other (a router
-      // path's pieces, a row of touching holes), which a compound argument may not
-      const list = l => { const L = new oc.NCollection_List_TopoDS_Shape(); for (const s of l) L.Append(s); return L; };
-      const cut = new oc.BRepAlgoAPI_Cut();
-      cut.SetArguments(list([body]));
-      cut.SetTools(list(tools));
-      cut.Build(pr());
-      if (!cut.IsDone()) throw new Error('cutting the holes failed');
-      cut.SimplifyResult(true, true, 1e-3);
-      body = cut.Shape();
-    }
+    // each piece is extruded and scored on its own: one cut over the whole
+    // panel's solids leaves material in some of them
+    const grooveBoxes = grooves.map(box);
+    const solids = flat.map(f => {
+      const s = prism(f, T), bb = box(f), mine = grooves.filter((g, k) => meets(bb, grooveBoxes[k]));
+      return mine.length ? cutAll([s], mine, 'V-scores') : s;
+    });
+    const body = solids.length === 1 ? solids[0] : compound(solids);
 
     let plating = null;
     if (plan.barrels.length) {
