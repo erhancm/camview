@@ -8,22 +8,10 @@ const SRC_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
 function panelExportState() {
   const src = variants.primary.source;
   if (!src || !SRC_NAME[src.kind]) return { ok: false, why: 'Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.' };
-  const out = (panelSettings && panelSettings.out) || (src.kind === 'odb' ? 'odb' : 'gerber');
+  const out = exportSettings().format; // chosen in the export window (app-export.js), kept per board
   const route = src.kind === out ? (out === 'gerber' ? 'A' : 'B') : 'C';
   if (src.kind === 'odb' && variants.primary.model && variants.primary.model.copies) return { ok: false, kind: src.kind, out, route, why: 'This ODB++ job is already a panel (step ' + variants.primary.model.step + ' repeats other steps); it cannot be panelized again.' };
   return { ok: true, kind: src.kind, out, route };
-}
-// The open board in the output format (route C): Gerber entries or an ODB++ job, and the conversion's report.
-function panelConvertSource(out, name) {
-  const src = variants.primary.source, M = variants.primary.model;
-  const B = src.kind === 'gerber' ? PanelConvert.fromGerber(src.entries, { name })
-    : src.kind === 'odb' ? PanelConvert.fromOdb(src.files, { name, step: M.step })
-    : PanelConvert.fromPads(M, { name, k: unitMM(M.units), odb: src.odb && M.odb ? PanelConvert.fromOdb(src.odb.files, { name, step: M.odb.step }) : null });
-  const notes = B.notes.map(n => 'Converted from ' + SRC_NAME[src.kind] + ': ' + n);
-  if (out === 'gerber') return { entries: PanelConvert.toGerber(B, { name }), notes, skipped: B.skipped }; // the Gerber panel writer leaves off-board objects out itself
-  // an ODB++ panel repeats the board step whole: leave off-board objects out of it, as the Gerber writer does
-  const dropped = PanelConvert.dropOffBoard(B, panelP.srcBB);
-  return { job: PanelConvert.toOdb(B, { name }), notes, skipped: B.skipped, dropped };
 }
 // Parts for the assembly XY, in board mm: those with a placement (PADS, ODB++, Gerber X3 component layers).
 function panelParts() {
@@ -35,48 +23,6 @@ function panelParts() {
     return { ref: p.label || p.ref, value: (v && v[1]) || p.ptype || '', pkg: p.decal || '', x: p.x * k, y: p.y * k, rot: p.rot, side: p.mir ? 'bottom' : 'top' };
   });
 }
-async function panelExport() {
-  const st = panelExportState();
-  if (!panelP || panelExporting || !st.ok) return;
-  panelExporting = true;
-  $('pnExport').disabled = true;
-  $('pnExportNote').textContent = 'Writing the panel files…';
-  await new Promise(r => setTimeout(r, 30)); // let the note paint before the work
-  try {
-    const name = panelSourceName() || 'board';
-    const t0 = performance.now();
-    const src = variants.primary.source, odb = st.out === 'odb', guid = crypto.randomUUID ? crypto.randomUUID() : undefined;
-    let x;
-    const parts = panelParts();
-    if (st.route === 'A') x = PanelExport.exportGerber(src.entries, panelP, { name, source: name, guid, parts });
-    else if (st.route === 'B') x = PanelExport.exportOdb(src.files, panelP, { name, source: name, step: variants.primary.model.step, parts });
-    else {
-      const c = panelConvertSource(st.out, name), from = 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).';
-      x = odb ? PanelExport.exportOdb(c.job.files, panelP, { name, source: name, step: c.job.step, notes: c.notes, skipped: c.skipped, preface: from, dropped: c.dropped, parts })
-        : PanelExport.exportGerber(c.entries, panelP, { name, source: name, guid, notes: c.notes, skipped: c.skipped, preface: from, parts });
-    }
-    const u8 = odb ? await PanelExport.tgz(x.files) : PanelExport.zip(x.files), zipName = x.base + (odb ? '-panel.tgz' : '-panel.zip');
-    const url = URL.createObjectURL(new Blob([u8], { type: odb ? 'application/gzip' : 'application/zip' }));
-    const link = document.createElement('a');
-    link.href = url; link.download = zipName;
-    document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    panelExportReport = Object.assign({ zipName, copies: panelP.boards.length }, x.report);
-    const errs = panelP.findings.filter(f => f.level === 'error').length;
-    const mb = u8.length / 1048576;
-    panelExportMsg = `Saved ${zipName}: ${x.files.length} files, ${mb >= 1 ? mb.toFixed(1) + ' MB' : Math.ceil(u8.length / 1024) + ' kB'} (${Math.round(performance.now() - t0)} ms).` +
-      (x.report.skipped.length ? ` Left out: ${x.report.skipped.length} file${x.report.skipped.length === 1 ? '' : 's'} (see the Output tab).` : '') +
-      (errs ? ` The panel has ${errs} open error${errs === 1 ? '' : 's'}; the README lists ${errs === 1 ? 'it' : 'them'}.` : '');
-  } catch (e) {
-    console.error(e);
-    panelExportMsg = 'Export failed: ' + ((e && e.message) || e);
-  } finally {
-    panelExporting = false;
-    syncPanelUI();
-  }
-}
-$('pnExport').onclick = () => trackWork(panelExport());
-$('pnOut').onchange = e => { panelExportMsg = ''; setPanelSetting({ out: e.target.value }); };
 function syncPanelUI() {
   if (!panelP) return;
   renderPanelLayers();
@@ -123,9 +69,7 @@ function syncPanelUI() {
     const st = panelExportState();
     $('pnExport').disabled = !st.ok || panelExporting;
     const off = panelBoardData().offBoard;
-    $('pnExport').textContent = st.out === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)';
-    setIf('pnOut', st.out || 'gerber');
-    $('pnOut').disabled = !st.kind;
+    $('pnExport').textContent = 'Export panel (' + (st.out === 'odb' ? 'ODB++' : 'Gerber') + ')…';
     const conv = st.route === 'C' ? ` Converted from ${SRC_NAME[st.kind]}: lines, arcs and pad shapes are kept; anything approximated is listed in the README.` : '';
     if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || conv.trim() && (st.out === 'odb'
       ? `An ODB++ job of the board (step PCB) with a panel step that repeats it, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts.` + conv
@@ -448,7 +392,7 @@ function renderPanelDialog() {
       h += np ? `<p class="note">Assembly XY (pick and place, CSV${st.out === 'odb' ? ', in the user folder' : ''}): ${np} part${np === 1 ? '' : 's'} × ${P.boards.length} cop${P.boards.length === 1 ? 'y' : 'ies'}, named R12_3 for R12 on board 3, plus the panel fiducials; positions in panel mm, rotation counter-clockwise seen from the top as in KiCad's position file.</p>`
         : `<p class="note">No assembly XY: this design has no part placements${st.kind === 'gerber' ? ' (Gerber needs the X3 component layers, the pick-and-place .gbr files KiCad and others write)' : ''}.</p>`;
     }
-    h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>${st.out === 'odb' ? 'Download ODB++ panel (.tgz)' : 'Download Gerber panel (.zip)'}</button></p>`;
+    h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>Export panel…</button> <span class="hint">choose layers and file names in the export window</span></p>`;
     if (!st.ok) h += `<p class="note">${escHtml(st.why)}</p>`;
     if (panelExportReport) {
       const R = panelExportReport;
@@ -570,8 +514,8 @@ function renderPanelDialog() {
     on('dpTa' + i, 'change', e => textSet(i, { align: e.target.value }));
     on('dpTdel' + i, 'click', () => { const t = panelSettings.texts.slice(); t.splice(i, 1); setPanelSetting({ texts: t }); });
   });
-  on('dpExport', 'click', () => trackWork(panelExport()));
-  on('dpOut', 'change', e => { panelExportMsg = ''; setPanelSetting({ out: e.target.value }); });
+  on('dpExport', 'click', () => openExportDialog('panel'));
+  on('dpOut', 'change', e => setExportSetting({ format: e.target.value }));
   on('dpTxAdd', 'click', () => setPanelSetting({ texts: panelSettings.texts.concat([{ text: '{source} · {boards} boards · {date}', side: 'top', size: 1.5, rail: P.gaps.rail.b > 0 ? 'b' : P.gaps.rail.l > 0 ? 'l' : 'b', align: 'l' }]) }));
   if (focused && $(focused)) $(focused).focus();
 }

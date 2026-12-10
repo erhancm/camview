@@ -30,6 +30,7 @@ function updateVariantControls() {
   $('btnCloseAll').disabled = !tabsHaveDesign();
   $('btn3d').disabled = !variants.primary.model || panelOn;
   $('btnPanel').disabled = !variants.primary.model;
+  $('btnExport').disabled = !variants.primary.model;
   $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   if (compared) $('compareSection').open = true; // keep the opacity / remove controls in reach

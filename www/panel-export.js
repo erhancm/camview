@@ -48,7 +48,7 @@
   const sideOf = (info, name) => info.side || (/(^|[\/_.-])b(ot|ottom)?[-_.]/.test(String(name).toLowerCase()) ? 'bottom' : 'top');
 
   // entries: the source files [{ name, text }]; P: Panel.layout(...) of the open board.
-  // opts: { name (base name), source (for {source} texts), thickness }
+  // opts: { name (base name), source (for {source} texts), thickness, outName }
   // A documentation file or layer for the board's manufacturer (fab notes,
   // manufacturer info), by its name. KiCad's F.Fab/B.Fab are assembly layers.
   const isMfrInfo = name => /manufactur|fabricat|fab[-_ .]?notes?(?![a-z])/i.test(String(name || '').split('/').pop());
@@ -61,7 +61,8 @@
     const dir = base + '-panel/';
     const report = { written: [], skipped: (opts.skipped || []).slice(), notes: (opts.notes || []).slice(), dropped: {} };
     const files = [], used = new Set();
-    const fileName = n => { let b = String(n).replace(/\\/g, '/').split('/').pop() || 'file'; let c = b, i = 2; while (used.has(c.toLowerCase())) c = b.replace(/(\.[^.]*)?$/, '-' + (i++) + '$1'); used.add(c.toLowerCase()); return c; };
+    // opts.outName(source name): the name the user chose for that file in the export window
+    const fileName = n => { let b = (opts.outName && opts.outName(n)) || String(n).replace(/\\/g, '/').split('/').pop() || 'file'; let c = b, i = 2; while (used.has(c.toLowerCase())) c = b.replace(/(\.[^.]*)?$/, '-' + (i++) + '$1'); used.add(c.toLowerCase()); return c; };
     const sb = P.srcBB, tol = 1e-3;
     // off-board objects (a disclaimer below the board, a title block) stay out of the panel
     const onBoard = o => o.bb[2] >= sb[0] - tol && o.bb[0] <= sb[2] + tol && o.bb[3] >= sb[1] - tol && o.bb[1] <= sb[3] + tol;
