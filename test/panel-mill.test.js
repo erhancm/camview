@@ -148,6 +148,9 @@ test('Gerber export of a milled panel: routed contour with the source arcs, bite
   assert.ok(!x.report.dropped['m-Edge_Cuts.gbr'], 'replaced edge strokes are not reported as left out');
   assert.match(by['README.txt'], /Milled: 2 mm routed slots, \d+ tabs of 4\.4 mm\nMouse bites: 5 holes Ø0\.6 mm/);
   assert.match(by['m-panel-drawing.svg'], /Tabs \(centre/);
+  const pdf = by['m-panel-fab.pdf'];
+  assert.match(pdf, /^%PDF-1\.4\n[\s\S]*%%EOF\n$/);
+  assert.ok(pdf.includes('(MILLING)') && pdf.includes('(T1)') && !pdf.includes('(V-SCORING)'));
   // copper and drills: four copies each, nothing dropped
   const d = G.buildDesign(x.files.filter(f => /\.(gbr|drl)$/.test(f.name)).map(f => ({ name: f.name, text: f.data })));
   assert.equal(d.items.filter(it => it.L === 1 && it.t === 'circ' && Math.abs(it.r - 0.5) < 1e-9 && !/Fiducial/.test(it.fn || '')).length, 2 * P.boards.length);
