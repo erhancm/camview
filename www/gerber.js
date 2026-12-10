@@ -1015,10 +1015,16 @@
     const report = typeof opts.onProgress === 'function' ? opts.onProgress : null;
     const warn = m => { if (warnings.length < 60 && !warnings.includes(m)) warnings.push(m); };
     const files = [];
+    // Position of each file in `entries`: two loose files can share a name
+    // (a folder drop of a/top.gbr and b/top.gbr), so a layer's sources are
+    // also kept by position, which is what a layer delete removes.
+    const srcIdx = new Map();
     let job = { map: {}, warnings: [] };
 
-    for (const e of entries) {
+    for (let ei = 0; ei < entries.length; ei++) {
+      const e = entries[ei];
       if (!e || typeof e.text !== 'string') continue;
+      srcIdx.set(e, ei);
       if (isJob(e.name, e.text)) {
         const j = parseJob(e.text);
         Object.assign(job.map, j.map);
@@ -1035,7 +1041,7 @@
       if (kind === 'excellon') {
         const info = classifyFile(f.name, null, null);
         const drill = parseExcellon(f.text, f.name, info.plated !== false);
-        if (drill.items.length) parsed.push({ name: f.name, kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings });
+        if (drill.items.length) parsed.push({ name: f.name, src: srcIdx.get(f), kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings });
         else warn(f.name + ': no drill hits found.');
       } else if (kind === 'gerber') {
         const g = parseGerber(f.text, f.name);
@@ -1054,7 +1060,7 @@
             if (it.fill === undefined) it.fill = false;
           }
         }
-        parsed.push({ name: f.name, kind: info.kind, info, items: g.items, attrs: g.attrs, warnings: g.warnings });
+        parsed.push({ name: f.name, src: srcIdx.get(f), kind: info.kind, info, items: g.items, attrs: g.attrs, warnings: g.warnings });
       } else if (kind === 'other') {
         // Non-image files in a fab package (IPC-2581, readme, PDF) are ignored.
         if (/\.(gbr|ger|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d|pho|art|gdo|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(f.name || '')) warn(f.name + ': not recognised as Gerber or Excellon.');
@@ -1090,10 +1096,12 @@
     const layers = {}, items = [], nets = {};
     // Which source file(s) each layer comes from, so the app can remove a
     // layer by rebuilding the set without those files.
-    const layerSources = {};
-    function sourceOf(L, name) {
+    const layerSources = {}, layerSourceIdx = {};
+    function sourceOf(L, f) {
       const key = String(L), list = layerSources[key] || (layerSources[key] = []);
-      if (name && !list.includes(name)) list.push(name);
+      if (f.name && !list.includes(f.name)) list.push(f.name);
+      const at = layerSourceIdx[key] || (layerSourceIdx[key] = []);
+      if (Number.isInteger(f.src) && !at.includes(f.src)) at.push(f.src);
     }
     const pseudo = { BOARD: { num: 'BOARD', name: 'Board outline', pseudo: true }, DRILL: { num: 'DRILL', name: 'Drill holes', pseudo: true } };
     function addLayer(l) { layers[l.num] = Object.assign({ assoc: {} }, l); return layers[l.num]; }
@@ -1109,20 +1117,20 @@
       if (f.kind === 'copper') {
         const side = f.info.side;
         addLayer({ num: f.layerNum, name: friendlyName({ kind: 'copper', side }, f.info.innerIndex || ''), type: 'ROUTING', copper: true, side });
-        sourceOf(f.layerNum, f.name);
+        sourceOf(f.layerNum, f);
         for (const it of f.items) emit(it, f.layerNum);
       } else if (f.kind === 'outline') {
-        sourceOf('BOARD', f.name);
+        sourceOf('BOARD', f);
         for (const it of f.items) { it.cls = 'board'; emit(it, 'BOARD'); }
       } else if (f.kind === 'drill') {
-        sourceOf('DRILL', f.name);
+        sourceOf('DRILL', f);
         for (const it of f.items) { it.cls = 'drill'; emit(it, 'DRILL'); }
       } else if (f.kind === 'mask' || f.kind === 'silk' || f.kind === 'paste' || f.kind === 'assembly' || f.kind === 'component' || f.kind === 'other') {
         const type = f.kind === 'mask' ? 'SOLDER_MASK' : f.kind === 'silk' ? 'SILK_SCREEN' : f.kind === 'paste' ? 'PASTE_MASK' : f.kind === 'assembly' ? 'ASSEMBLY' : f.kind === 'component' ? 'COMPONENT' : 'DOCUMENT';
         const side = f.info.side || (/(^|[\/_.-])b(ot|ottom)?[-_.]/.test(f.name.toLowerCase()) ? 'bottom' : 'top');
         const num = 101 + Object.keys(layers).filter(n => +n >= 101).length;
         addLayer({ num, name: friendlyName(Object.assign({}, f.info, { kind: f.kind, side }), ''), type, side, copper: false, synthetic: true });
-        sourceOf(num, f.name);
+        sourceOf(num, f);
         for (const it of f.items) { if (it.cls === 'trace' || it.cls === 'pad' || it.cls === 'via' || it.cls === 'copper') it.cls = 'line'; emit(it, num); }
       }
     }
@@ -1151,7 +1159,7 @@
       gerberDesign: true,
       items, layers, parts, nets, pinNet: {},
       maxLayer, units: 1, unit: 'mm',
-      flipMap, bb, allBB, layerSources,
+      flipMap, bb, allBB, layerSources, layerSourceIdx, sourceCount: entries.length,
       warnings,
       files: parsed.map(f => f.name),
       project: job.project || opts.project || '',
@@ -1476,6 +1484,13 @@
   }
   // The entries left after removing the files behind these layers.
   function withoutLayers(entries, model, layerNums) {
+    // By position when the entries are the ones the model was built from, so a
+    // file that shares its name with one in another folder stays.
+    if (model && model.layerSourceIdx && model.sourceCount === entries.length) {
+      const at = new Set();
+      for (const num of layerNums) for (const i of model.layerSourceIdx[String(num)] || []) at.add(i);
+      return entries.filter((e, i) => !at.has(i));
+    }
     const drop = new Set(sourcesForLayers(model, layerNums));
     return entries.filter(e => !drop.has(e.name));
   }

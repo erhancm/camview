@@ -196,8 +196,8 @@ async function performSwitch(tab, opts = {}) {
     if (from) captureTab(from);
     // each tab keeps its own viewing mode: leave the old one before the swap,
     // because set3D/setPanel read the live workspace
-    if (mode3d) set3D(false);
-    if (panelOn) setPanel(false);
+    if (mode3d) await set3D(false);
+    if (panelOn) await setPanel(false);
     if (!tab.primary.model) { tab.mode3d = false; tab.panelOn = false; }
     await applyTabWorkspace(tab);
     saveSessionView();
@@ -5086,9 +5086,13 @@ const HAIRLINE_MM = 0.01;
 function panelBoardData() {
   const M = variants.primary.model, k = panelUnit();
   if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
-  const copper = [], outline = [];
+  const copper = [], outline = [], marking = [];
   const isCu = L => M.layers[L] && M.layers[L].copper;
+  // silkscreen and assembly drawings: what reaches past the board edge (a
+  // connector hanging over it) lands on whatever is beside the copy
+  const isMarking = L => M.layers[L] && /SILK|ASSEMBLY|COMPONENT/.test(M.layers[L].type || '');
   for (const it of M.items) {
+    if (it.bb && isMarking(it.L)) marking.push(it.bb.map(v => v * k));
     if (it.L === 'BOARD') {
       let pl = null;
       if (it.t === 'circ') { pl = []; for (let i = 0; i < 64; i++) { const a = i / 64 * 2 * Math.PI; pl.push((it.cx + it.r * Math.cos(a)) * k, (it.cy + it.r * Math.sin(a)) * k); } pl.closed = true; }
@@ -5096,10 +5100,21 @@ function panelBoardData() {
       if (pl) outline.push(pl);
     } else if (it.bb && !it.neg && isCu(it.L) && !/^(pourout|void|keepout)$/.test(it.cls || '') && !(!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) copper.push(it.bb.map(v => v * k));
   }
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isMarking(num)) for (const op of ol.ops) if (op.bb) marking.push(op.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && (op.w || 0) * k <= HAIRLINE_MM)) copper.push(op.bb.map(v => v * k));
   // the board's edge is the outline's centreline, not the outside of its line width
   const O = outline.length ? Panel.outlineSides(outline) : null;
   const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
+  // How far markings that cross the edge reach past each side of the outline's
+  // box. Objects wholly outside it are not panelized (the export leaves them out).
+  D.overhang = { l: 0, b: 0, r: 0, t: 0 };
+  for (const q of marking) {
+    const b = D.bb;
+    if (q[2] < b[0] || q[0] > b[2] || q[3] < b[1] || q[1] > b[3]) continue;
+    const o = D.overhang;
+    o.l = Math.max(o.l, b[0] - q[0]); o.b = Math.max(o.b, b[1] - q[1]);
+    o.r = Math.max(o.r, q[2] - b[2]); o.t = Math.max(o.t, q[3] - b[3]);
+  }
   // distance (mm, board frame) from a point to the nearest copper item, up to 3 mm (Infinity beyond):
   // the milling check for copper near mouse-bite holes; real shapes, not boxes, so a plane counts where it is
   let cuGrid = null;

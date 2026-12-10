@@ -266,6 +266,24 @@ test('tracks the source file of every layer and removes exactly those entries', 
   assert.ok(!M2.items.some(it => it.L === mask.num));
 });
 
+test('a layer delete removes only its own file when two files share a name', () => {
+  // a folder drop of a/mask.gts and b/mask.gts: both entries are "mask.gts"
+  const gerber = (x) => ['%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*', `X${x}Y0D03*`, 'M02*'].join('\n');
+  const entries = [
+    { name: 'top.gtl', text: gerber(0) },
+    { name: 'mask.gts', text: gerber(1000000) },
+    { name: 'mask.gts', text: gerber(2000000) },
+  ];
+  const M = G.buildDesign(entries);
+  const masks = Object.values(M.layers).filter(l => l.type === 'SOLDER_MASK');
+  assert.equal(masks.length, 2);
+  const left = G.withoutLayers(entries, M, [masks[0].num]);
+  assert.equal(left.length, 2);
+  assert.ok(left.includes(entries[0]));
+  // a different entry list (not the one the model came from) falls back to names
+  assert.equal(G.withoutLayers(entries.slice(0, 2), M, [masks[0].num]).length, 1);
+});
+
 test('uses a .gbrjob to name otherwise anonymous layers', () => {
   const gerber = (x) => [
     '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',
