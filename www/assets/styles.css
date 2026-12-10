@@ -397,6 +397,40 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #stepDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 12px; font: inherit; border-radius: 3px; cursor: pointer; }
 #stepDialog button:hover { background: #505050; }
 #stepDialog #stepGo { background: #0e639c; border-color: #1177bb; color: #fff; }
+#exportDialog { width: min(1040px, 96vw); max-height: 94vh; background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 16px; }
+#exportDialog::backdrop { background: #0006; }
+#exportDialog h2 { margin: 0 0 10px; font-size: 18px; }
+#exportDialog .note { color: #9aa4ae; font-size: 12px; line-height: 1.45; margin: 6px 0 0; }
+#exportDialog .expBody { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 12px; }
+#exportDialog .expLeft { flex: 0 0 46%; min-width: 0; }
+#expPreview { width: 100%; aspect-ratio: 1 / 1; max-height: 70vh; display: block; background: #161616; border: 1px solid #444; border-radius: 3px; }
+#exportDialog .expRight { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#exportDialog .grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+#exportDialog .grid > label, #exportDialog .lbl3 { color: #bbb; }
+#exportDialog select, #exportDialog input:not([type]), #exportDialog input.nm { background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 5px; font: inherit; min-width: 0; }
+#exportDialog .expNaming { display: flex; gap: 6px; min-width: 0; }
+#exportDialog .expNaming select { flex: 1; }
+#exportDialog .seg { display: inline-flex; }
+#exportDialog .seg button { border-radius: 0; margin-left: -1px; padding: 3px 10px; }
+#exportDialog .seg button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+#exportDialog .seg button:last-child { border-radius: 0 3px 3px 0; }
+#exportDialog .seg button.on { background: #0e639c; border-color: #1177bb; color: #fff; }
+#exportDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 3px 10px; font: inherit; border-radius: 3px; cursor: pointer; }
+#exportDialog button:hover:not(:disabled) { background: #505050; }
+#exportDialog button:disabled { opacity: .5; cursor: default; }
+#exportDialog #expGo { background: #0e639c; border-color: #1177bb; color: #fff; padding: 5px 14px; }
+#exportDialog .stepButtons { display: flex; gap: 8px; justify-content: flex-end; }
+#exportDialog .stepButtons #expClose { padding: 5px 14px; }
+#exportDialog .expHead { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px; margin: 12px 0 4px; padding: 0 4px 4px; color: #9aa4ae; font-size: 12px; border-bottom: 1px solid #3a3a3a; }
+#exportDialog .expHead label { display: flex; gap: 6px; align-items: center; }
+#expRows { overflow-y: auto; max-height: 52vh; }
+#expRows .expRow { display: grid; grid-template-columns: 18px 148px minmax(0, 1fr) minmax(0, 0.6fr); gap: 4px 8px; align-items: center; padding: 2px 4px; border-radius: 3px; }
+#expRows .expRow:hover { background: #2f3640; }
+#expRows .expRow.off .lbl, #expRows .expRow.off .nm { opacity: .45; }
+#expRows .lbl, #expRows .src { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#expRows .src { color: #8a929a; font-size: 11px; }
+#expRows .nm[readonly] { color: #aaa; border-color: #3a3a3a; }
+@media (max-width: 760px) { #exportDialog .expBody { flex-direction: column; } #exportDialog .expLeft { flex: none; width: 100%; } }
 #stepJob { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: min(340px, calc(100% - 20px)); padding: 7px 10px 8px; background: rgba(30, 30, 34, .92); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); font-size: 12px; }
 #stepJob[hidden] { display: none; }
 #stepJob .sjHead { display: flex; gap: 8px; align-items: center; }
