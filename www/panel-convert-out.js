@@ -193,7 +193,7 @@
       const nm = String(D.name).replace(/\.doc$/i, '').replace(/[^\w.-]+/g, '_');
       let name = base + '-' + nm + '.gbr', i = 2;
       while (out.some(f => f.name === name)) name = base + '-' + nm + '-' + (i++) + '.gbr';
-      out.push({ name, text: img.text('Other,Manufacturer information', 'Layer ' + D.name) });
+      out.push({ name, text: img.text('Other,Manufacturer information', 'Layer ' + D.name), layer: D });
     }
     // the profile
     if (B.profile && B.profile.length) {
