@@ -130,6 +130,42 @@
     for (let k = 0; k + 3 < n; k += 2) seg(p[k], p[k + 1], p[k + 2], p[k + 3]);
     if ((it.closed || it.fill) && n >= 6) seg(p[n - 2], p[n - 1], p[0], p[1]);
   }
+  // A vertical round-capped stroke that can join a sweep of its neighbours:
+  // its x when it is one, else NaN.
+  function vStrokeX(it) {
+    const p = it.pts;
+    return it.t !== 'circ' && !it.fill && p && p.length === 4 && p[0] === p[2] && p[1] !== p[3] && it.w > 0 ? p[0] : NaN;
+  }
+  // Paints a sweep of side-by-side vertical strokes of one width, each touching
+  // the last and stepping the same way in x (a hatched pour), as scanItem would
+  // paint them one by one, but without visiting every (stroke, row) pair: a row
+  // covered by consecutive bodies is one run, opened at the first stroke's
+  // outer edge and closed at the last one's, so only rows where the strokes'
+  // ends move cost work. Round caps past the body ends are painted per stroke.
+  let sweepEdge = new Float64Array(1024);
+  function scanStrokes(list, y0, px, r0, r1, put) {
+    const r = list[0].w / 2, dir = Math.sign(list[1].pts[0] - list[0].pts[0]);
+    const rowOf = j => y0 + (j + 0.5) * px;
+    const rowA = lo => Math.max(r0, Math.ceil((lo - y0) / px - 0.5)), rowZ = hi => Math.min(r1, Math.floor((hi - y0) / px - 0.5));
+    if (sweepEdge.length < r1 + 1) sweepEdge = new Float64Array(2 * (r1 + 1));
+    const edge = sweepEdge;
+    let pa = 0, pb = -1, px0 = 0;
+    const close = (a, b, x) => { for (let j = a; j <= b; j++) put(j, Math.min(edge[j], x), Math.max(edge[j], x)); };
+    for (const it of list) {
+      const p = it.pts, x = p[0], ylo = Math.min(p[1], p[3]), yhi = Math.max(p[1], p[3]);
+      const a = rowA(ylo), b = rowZ(yhi), open = x - dir * r;
+      // rows the last body covered and this one does not end there
+      if (pb >= pa) { close(pa, Math.min(pb, a - 1), px0 + dir * r); close(Math.max(pa, b + 1), pb, px0 + dir * r); }
+      // rows this body covers and the last did not start here
+      for (let j = a; j <= b; j++) if (j < pa || j > pb) edge[j] = open;
+      // the caps: rows within r past the body ends
+      segPrep(x, p[1], x, p[3], r);
+      for (let j = rowA(ylo - r), z = Math.min(a - 1, rowZ(yhi + r)); j <= z; j++) { segSpan(rowOf(j)); if (spanLo < spanHi) put(j, spanLo, spanHi); }
+      for (let j = Math.max(b + 1, rowA(ylo - r)), z = rowZ(yhi + r); j <= z; j++) { segSpan(rowOf(j)); if (spanLo < spanHi) put(j, spanLo, spanHi); }
+      pa = a; pb = b; px0 = x;
+    }
+    close(pa, pb, px0 + dir * r);
+  }
   // Sorts and merges loose [lo, hi, lo, hi, ...] pieces into disjoint runs.
   // The union of intervals depends only on the sorted starts and the sorted
   // ends, so both are sorted as plain numbers (native, no comparator) and swept.
@@ -235,7 +271,27 @@
         }
         touched.length = 0; held = 0; negBB = null;
       };
+      // Side-by-side vertical strokes (hatched pours) are swept as one.
+      const sweep = [];
+      let sweepX = 0;
+      const flush = () => {
+        if (sweep.length > 1) scanStrokes(sweep, y0, px, 0, nRows - 1, put);
+        else if (sweep.length) scanItem(sweep[0], y0, px, 0, nRows - 1, put);
+        sweep.length = 0;
+      };
       for (const it of items) {
+        const x = vStrokeX(it);
+        if (sweep.length) {
+          const f = sweep[0], d = x - sweepX, dir = sweep.length > 1 ? sweepX - sweep[sweep.length - 2].pts[0] : d;
+          // a stroke joins when it is like the first, touches the last (centres
+          // at most one width apart) and steps the same way
+          if (it.w === f.w && !!it.neg === !!f.neg && d !== 0 && Math.abs(d) <= f.w * (1 + 1e-9) && d * dir > 0) {
+            sweep.push(it); sweepX = x;
+            if (neg) negBB = unionBB([negBB, it.bb]);
+            continue;
+          }
+          flush();
+        }
         if (!!it.neg !== neg || held > 4e6) { paint(); neg = !!it.neg; }
         if (neg) negBB = unionBB([negBB, it.bb]);
         if (clears && !neg && it.fill && it.closed !== false && (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]) > 4) {
@@ -243,8 +299,10 @@
           scanItem(it, y0, px, 0, nRows - 1, (j, lo, hi) => { if (hi <= lo) return; const a = own.get(j); if (a) a.push(lo, hi); else own.set(j, [lo, hi]); });
           for (const [j, a] of own) { const S = mergeRuns(a); own.set(j, S); for (let k = 0; k < S.length; k += 2) put(j, S[k], S[k + 1]); }
           pours.push({ it, rows: own }); pourOwn.set(it, own);
-        } else scanItem(it, y0, px, 0, nRows - 1, put);
+        } else if (x === x) { sweep.push(it); sweepX = x; }
+        else scanItem(it, y0, px, 0, nRows - 1, put);
       }
+      flush();
       paint();
       // Slivers under half a scanline (where clears meet at a point) are no
       // copper: dropped, so they do not become nets of their own.

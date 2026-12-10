@@ -169,3 +169,34 @@ test('paint order across polarity batches: dark after a clear fills it back; hat
   assert.equal(ha.net, hb.net, 'hatched strokes make one plane');
   assert.notEqual(hc.net, hd.net, 'a gap in the hatch separates');
 });
+
+test('hatch strokes swept together paint what they paint one by one, either way and either polarity', () => {
+  // a V of 10 µm vertical strokes at a 9 µm step, ends moving every stroke, a
+  // notch splitting the top into two prongs; a clear hatch cuts the pour on layer 1
+  const stroke = (L, x, y0, y1, neg) => ({ t: 'poly', L, pts: [x, y0, x, y1], w: 0.01, closed: false, fill: false, cls: 'copper', neg });
+  const build = order => {
+    const v = [], cut = [];
+    for (let k = 0; k <= 300; k++) {
+      const x = k * 0.009, top = 3 - Math.abs(k - 150) * 0.013;
+      v.push(stroke(2, x, 0.2 + Math.abs(k - 150) * 0.004, Math.abs(k - 150) < 20 ? 1.5 : top));
+      cut.push(stroke(1, 20 + x * 0.5, -1 + (k % 7) * 0.003, 11, true));
+    }
+    const ord = a => order === 'rev' ? a.reverse() : order === 'split' ? a.filter((_, i) => i % 2 === 0).concat(a.filter((_, i) => i % 2)) : a;
+    const pads = [pad(2, 0.4, 1.2, 0.1), pad(2, 2.3, 1.2, 0.1), pad(2, 1.1, 2.3, 0.1), pad(2, 1.6, 2.3, 0.1), pad(1, 18, 5), pad(1, 23, 5)];
+    const M = model([rect(1, 15, 0, 25, 10), ...ord(cut), ...ord(v), ...pads]);
+    const res = G.deriveNets(M);
+    return { runs: res.runs, nets: pads.map(p => p.net) };
+  };
+  const fwd = build('fwd');
+  assert.equal(fwd.nets[0], fwd.nets[2], 'the prongs join through the base');
+  assert.equal(fwd.nets[0], fwd.nets[3]);
+  assert.notEqual(fwd.nets[4], fwd.nets[5], 'the clear hatch cuts the pour');
+  assert.deepEqual(build('rev'), fwd);
+  assert.deepEqual(build('split'), fwd, 'painted one by one (no stroke touches the last)');
+  // strokes that only just touch (step = width, as P-CAD hatches) sweep into one plane
+  const touch = [];
+  for (let k = 0; k <= 300; k++) touch.push(stroke(2, k * 0.01, 0, 1 + (k % 5) * 0.002));
+  const ends = [pad(2, 0.2, 0.5, 0.1), pad(2, 2.8, 0.5, 0.1)];
+  G.deriveNets(model([...touch, ...ends]));
+  assert.ok(ends[0].net && ends[0].net === ends[1].net);
+});
