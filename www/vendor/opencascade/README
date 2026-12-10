@@ -1,0 +1,20 @@
+OpenCascade Technology 7.x compiled to WebAssembly, as built for replicad
+(npm replicad-opencascadejs@1.2.1, LGPL-2.1-only with the OCCT exception, see
+LICENSE). Source: https://github.com/sgenoud/replicad (packages/replicad-opencascadejs)
+and https://github.com/Open-Cascade-SAS/OCCT.
+
+Copied unchanged from the package's dist/ folder; you may replace them with
+your own build of the same package:
+
+  replicad_single.js    ES module loader, imported by step-worker.js only when
+                        a STEP file is exported
+  replicad_single.wasm  fetched by the loader
+
+The loader's embind glue builds functions with `new Function`, which the
+page's CSP forbids. step-worker.js is therefore the only script served with
+'unsafe-eval' (its own CSP header, see deploy/nginx.conf); it runs in a
+worker with no DOM and receives only numbers from the page.
+
+sha256
+  465b68c209b416396857fad30a6e33e7f5407907373cfe240c194af6d80c4a1d  replicad_single.js
+  a9335919fa64bfeaee3e241d3139ad134022682429c6688e20d8ca12093d33d9  replicad_single.wasm

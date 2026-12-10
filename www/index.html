@@ -202,6 +202,10 @@
           <label title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin">Spin</label>
           <button id="btnShot" class="mini" title="Save the current 3D view as a PNG">Screenshot</button>
         </div>
+        <div class="checks">
+          <button id="btnStep" class="mini" title="Save the bare board as a solid for mechanical CAD (STEP AP214, mm): the outline with true arcs, cutouts, drill holes and slots, router slots and V-scores, at the stackup's thickness, coloured as the soldermask. No copper, parts or silkscreen. Built in the browser; nothing is uploaded">Export STEP</button>
+          <label title="Add the holes' copper plating as thin barrels (25 µm), a second solid in the finish colour; the plated holes are cut that much larger"><input type="checkbox" id="chkStepPlating">With hole plating</label>
+        </div>
         <p class="note">The layer list on the left chooses what is on the board; click the board to select as in 2D (exploded: click copper on any layer to highlight its net), double-click to zoom to the selection.</p>
         <button id="btnRealistic" class="mini" title="Check the layers a finished board shows: outer copper, soldermask, silkscreen, drills; hide documentation, assembly and paste">Realistic layers</button>
       </details>
@@ -329,6 +333,7 @@
 <script src="board3d-data.js?v=20261210a"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
 <script src="board3d-trace.js?v=20261207h"></script>
+<script src="board3d-step.js?v=20261210a"></script>
 <script src="archive.js?v=20261210c"></script>
 <script src="panel-profiles.js?v=20261208m"></script>
 <script src="panel-mill.js?v=20261208m"></script>
@@ -359,7 +364,7 @@
 <script src="app-layers.js?v=20261210c"></script>
 <script src="app-ui.js?v=20261210f"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261210g"></script>
+<script src="app-3d.js?v=20261210h"></script>
 <script src="app-panel.js?v=20261210g"></script>
 <script src="app-panel-ui.js?v=20261210d"></script>
 <script src="app-boot.js?v=20261210c"></script>

@@ -2240,6 +2240,7 @@ $('rngExplode').addEventListener('input', e => {
   setExplode(v, true);
 });
 $('btnShot').addEventListener('click', screenshot);
+$('btnStep').addEventListener('click', exportStep);
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -2395,6 +2396,57 @@ function screenshot() {
   }, 'image/png');
 }
 
+// STEP export: the bare board as a solid for mechanical CAD. board3d-step.js
+// plans it here (lines, arcs, holes, slots, V-scores, in the design's own mm
+// frame, bottom face at z = 0) and step-worker.js builds it with OpenCascade.
+let stepBusy = false;
+function exportStep() {
+  if (!board || stepBusy) return;
+  const ST = window.Board3DStep;
+  const ox = board.cx * board.k, oy = board.cy * board.k;
+  const sh = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = r[i] + ox; o[i + 1] = r[i + 1] + oy; } return o; };
+  const cap = h => ({ x1: h.x1 + ox, y1: h.y1 + oy, x2: h.x2 + ox, y2: h.y2 + oy, r: h.r, plated: h.plated });
+  const grooves = (board.grooves || []).map(g => g.axis === 'x' ? { axis: 'x', at: g.at + ox, from: g.from + oy, to: g.to + oy } : { axis: 'y', at: g.at + oy, from: g.from + ox, to: g.to + ox });
+  const base = (board.snap.name || 'board').replace(/\.[^.]+$/, '');
+  const mk = MASKS[settings.mask] || MASKS.green, fin = FINISHES[settings.finish] || FINISHES.enig;
+  const plan = ST.stepPlan({
+    name: base, thickness: stackTotal(), plating: $('chkStepPlating').checked ? 0.025 : 0,
+    regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
+    holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
+    colors: { board: mk.c || FR4.face, plating: fin.c },
+  });
+  const tag = document.querySelector('script[src^="board3d-step.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
+  let w;
+  try { w = new Worker('step-worker.js' + (q ? '?' + q : ''), { type: 'module' }); }
+  catch (e) { showOverlay('STEP export is not available in this browser: ' + e.message, true); return; }
+  stepBusy = true; $('btnStep').disabled = true;
+  const t0 = performance.now();
+  const end = msg => {
+    w.terminate(); stepBusy = false; $('btnStep').disabled = false;
+    if (msg) { showOverlay(msg, true); setTimeout(() => { if ($('overlayMsg').textContent === msg) showOverlay(null); }, 8000); }
+    else showOverlay(null);
+  };
+  w.onmessage = e => {
+    const d = e.data;
+    if (d.error) { console.error('STEP export:', d.error); end('STEP export failed: ' + d.error); return; }
+    if (d.msg) { showOverlay(d.msg, false, d.progress); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([d.bytes], { type: 'model/step' }));
+    a.download = base.replace(/[^\w.-]+/g, '_') + '.step';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    console.log(`STEP export: ${base}: ${plan.bodies.length} bodies, ${plan.bodies.reduce((n, b) => n + b.holes.length, 0)} holes in the faces, ${plan.cuts.length} cut, ${plan.paths.length} router paths, ` +
+      `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels; ${(d.bytes.length / 1e6).toFixed(1)} MB in ${((performance.now() - t0) / 1000).toFixed(1)} s (modeller ${(d.ms / 1000).toFixed(1)} s)`);
+    const curves = segs => segs.filter(x => x[0] !== 'L').length;
+    lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((m, h) => m + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: d.bytes.length, ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, head: new TextDecoder().decode(d.bytes.subarray(0, 4000)) };
+    end(null);
+  };
+  w.onerror = e => { e.preventDefault(); console.error('STEP export worker:', e.message); end('STEP export failed: ' + (e.message || 'the worker could not start')); };
+  showOverlay('Starting the solid modeller…', false, 0);
+  w.postMessage({ plan });
+}
+let lastStep = null;
+
 function rebuild(reason) {
   if (building) { building.again = reason; return building; }
   const run = async r => {
@@ -2452,6 +2504,7 @@ window.CAMView3DView = {
   // bytes held by the scene's geometry, by mesh name (diagnostics for memory checks)
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
+  exportStep, lastStep: () => lastStep, stepBusy: () => stepBusy,
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack
