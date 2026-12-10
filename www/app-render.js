@@ -11,6 +11,31 @@ const ocv = document.createElement('canvas'), octx = ocv.getContext('2d');
 // scratch buffer for layers that contain LPC (clear-polarity) objects: they
 // must be composited with destination-out in Gerber paint order
 const gcv = document.createElement('canvas'), gctx = gcv.getContext('2d');
+// Draw mode F = outline: plain strokes show only the edge of their union, so a
+// polyline's joints merge. While outlinePass runs, drawItem collects them here
+// (with their transform); they are then painted widened by half a line and
+// erased shrunk by half a line on ucv, which is composited onto ctx (so
+// nothing already drawn is erased).
+const ucv = document.createElement('canvas'), uctx = ucv.getContext('2d');
+let outlineBatch = null;
+const plainStroke = it => it.t === 'poly' && !it.fill && it.cls !== 'keepout' && it.cls !== 'pourout';
+function outlinePass(minW, f) {
+  if (state.fillMode !== 1) return f();
+  outlineBatch = [];
+  f();
+  const B = outlineBatch;
+  outlineBatch = null;
+  if (!B.length) return;
+  if (ucv.width !== cv.width || ucv.height !== cv.height) { ucv.width = cv.width; ucv.height = cv.height; }
+  const g = uctx;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, ucv.width, ucv.height);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const [it, color, T, m] of B) { g.setTransform(T); g.strokeStyle = color; g.lineWidth = Math.max(it.w || 0, m) + m; g.stroke(itemPath(it)); }
+  g.globalCompositeOperation = 'destination-out'; g.strokeStyle = '#000';
+  for (const [it, , T, m] of B) { const w = Math.max(it.w || 0, m) - m; if (w > 0) { g.setTransform(T); g.lineWidth = w; g.stroke(itemPath(it)); } }
+  g.globalCompositeOperation = 'source-over';
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(ucv, 0, 0); ctx.restore();
+}
 // side = which side of the board is in front; flip = mirrored drawing (bottom side seen from below)
 const view = { s: 5, ox: 0, oy: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
 // fillMode (F): 0 filled, 1 outline, 2 centerline
@@ -209,9 +234,10 @@ function hatchPattern(color, scale) {
 }
 function drawItem(it, color, minW, scale = 1) {
   if (it.t === 'text') return drawText(it, color, scale);
+  if (outlineBatch && plainStroke(it)) { outlineBatch.push([it, color, ctx.getTransform(), minW]); return; }
   const p = itemPath(it);
-  // outline modes (F): Canvas2D has no shape outline of a wide stroke, so both draw strokes as
-  // centre lines and fills by their boundary; the WebGL renderer does the real outline
+  // outline modes (F): fills by their boundary; strokes as centre lines, except in
+  // outline mode inside outlinePass (the edge of the strokes' union)
   if (state.fillMode && it.cls !== 'keepout' && it.cls !== 'pourout') { ctx.strokeStyle = color; ctx.lineWidth = minW; ctx.stroke(p); return; }
   if (it.cls === 'keepout') {
     const ga = ctx.globalAlpha;
@@ -271,9 +297,18 @@ function drawOdbLayer(ol, color, scale, insts, minW) {
     const [vx0, vy0, vx1, vy1] = viewBoxLocal(scale);
     baseTransform(scale);
     ctx.fillStyle = ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round';
-    for (const op of ol.ops) {
-      const b = op.bb;
-      if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+    const shown = ol.ops.filter(op => { const b = op.bb; return !(b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1); });
+    if (state.fillMode === 1) {
+      // outline: strokes as the edge of their union (painted widened, erased shrunk), then fill boundaries
+      const lines = shown.filter(op => !op.rings), W = op => Math.max(op.w || 0, minW);
+      for (const op of lines) { ctx.lineCap = op.cap; ctx.lineWidth = W(op) + minW; ctx.stroke(odbPath(op)); }
+      ctx.globalCompositeOperation = 'destination-out';
+      for (const op of lines) if (W(op) > minW) { ctx.lineCap = op.cap; ctx.lineWidth = W(op) - minW; ctx.stroke(odbPath(op)); }
+      ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = minW;
+      for (const op of shown) if (op.rings) ctx.stroke(odbPath(op));
+      continue;
+    }
+    for (const op of shown) {
       ctx.globalCompositeOperation = op.neg && !state.fillMode ? 'destination-out' : 'source-over';
       if (state.fillMode) { ctx.lineWidth = minW; ctx.stroke(odbPath(op)); }
       else if (op.rings) ctx.fill(odbPath(op), 'evenodd');
@@ -321,7 +356,7 @@ function drawModel(model, opacity, insts = [null]) {
       if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
       ctx = gctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
-      forCopies(([vx0, vy0, vx1, vy1]) => {
+      outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1]) => {
         for (const it of list) {
           const b = it.bb;
           if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
@@ -338,7 +373,7 @@ function drawModel(model, opacity, insts = [null]) {
           ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
         }
         ctx.globalCompositeOperation = 'source-over';
-      });
+      }));
       ctx = targetCtx;
       // octx is composited later with the comparison opacity; main needs the
       // dim-far alpha here.
@@ -356,7 +391,7 @@ function drawModel(model, opacity, insts = [null]) {
     const odbL = odbMode !== 'asc' && model.odb && model.odb.layers[l.num];
     const replace = odbL && odbMode === 'odb';
     if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, insts, minW); used = true; }
-    forCopies(([vx0, vy0, vx1, vy1], I) => {
+    outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1], I) => {
       for (const it of list) {
         const b = it.bb;
         if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
@@ -366,13 +401,14 @@ function drawModel(model, opacity, insts = [null]) {
         if (replace && ODB_REPLACES.has(it.ot)) continue;
         drawItem(it, c0, minW, scale); used = true;
       }
-    });
+    }));
     if (ctx === lctx) {
       ctx = targetCtx;
       if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
     }
     ctx.globalAlpha = 1;
-    for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); }
+    // the outline pass composites its scratch canvas, so the bright items need no layer buffer of their own
+    outlinePass(minW, () => { for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); } });
     curInst = null;
   }
   ctx.globalAlpha = 1;
