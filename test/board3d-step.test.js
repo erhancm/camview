@@ -107,8 +107,7 @@ test('buildStep: a rounded board with holes, a slot over the edge, plating and a
   assert.match(text, /AUTOMOTIVE_DESIGN/); // AP214
   assert.match(text, /CYLINDRICAL_SURFACE/);
   assert.match(text, /'test'/);
-  assert.match(text, /'test plating'/);
-  assert.match(text, /COLOUR_RGB/);
+  assert.strictEqual((text.match(/STYLED_ITEM\('color'/g) || []).length, 2); // board and plating, one part
   // read back: the file holds two solids with the same volume
   oc.FS.writeFile('/back.step', bytes);
   const rd = new oc.STEPControl_Reader();
@@ -195,10 +194,20 @@ test('buildStep: copper, mask and silk layers come out as named solids at their 
   const box = s => { const b = new oc.Bnd_Box(); oc.BRepBndLib.Add(s, b, false); return [b.CornerMin().Z(), b.CornerMax().Z()]; };
   const [z0, z1] = box(got.layers[2].shape);
   assert.ok(Math.abs(z0 - (T + 0.02)) < 1e-4 && Math.abs(z1 - (T + 0.032)) < 1e-4, `silk z ${z0}..${z1}`);
+  // default: one part in the CAD tree, its solids coloured
   const text = Buffer.from(bytes).toString('latin1');
-  assert.match(text, /'lay top copper'/);
-  assert.match(text, /'lay top soldermask'/);
-  assert.match(text, /'lay top silkscreen'/);
+  assert.strictEqual(plan.parts, 'one');
+  assert.deepStrictEqual(text.match(/PRODUCT\('[^']*'/g), ["PRODUCT('lay'"]);
+  assert.strictEqual((text.match(/MANIFOLD_SOLID_BREP/g) || []).length, 4);
+  assert.strictEqual((text.match(/STYLED_ITEM\('color'/g) || []).length, 4); // every solid has its colour
+  // board = mask green, copper, silk (white is written as a predefined colour)
+  assert.strictEqual(new Set(text.match(/COLOUR_RGB\([^)]*\)|DRAUGHTING_PRE_DEFINED_COLOUR\('\w+'\)/g)).size, 3);
+  // the option: a named part per layer
+  plan.parts = 'layers';
+  const text2 = Buffer.from(S.buildStep(oc, plan, () => {})).toString('latin1');
+  assert.match(text2, /'lay top copper'/);
+  assert.match(text2, /'lay top soldermask'/);
+  assert.match(text2, /'lay top silkscreen'/);
 });
 
 test('simplifyLines: a staircase of tiny lines thins to its corners, arcs stay', () => {
