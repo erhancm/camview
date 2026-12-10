@@ -274,9 +274,10 @@ function renderPanelDialog() {
     h += `<label for="dpFrame">Frame</label><select id="dpFrame">${Object.entries(Panel.FRAMES).map(([k, v]) => `<option value="${k}"${k === s.frame ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     for (const [k, nm] of [['t', 'Top rail'], ['b', 'Bottom rail'], ['l', 'Left rail'], ['r', 'Right rail']]) {
       const used = P.gaps.rail[k] > 0;
-      if (used) h += numRow('dpRail' + k, nm + ' width', s.rail[k], P.rules.railWidth, 'mm', 'Empty: the profile\'s rail width');
+      if (used) h += numRow('dpRail' + k, nm + ' width', s.rail[k], s.rail[k] == null ? P.gaps.rail[k] : P.rules.railWidth, 'mm', 'Empty: the profile\'s rail width, widened if the fiducials need it');
     }
     h += '</div>';
+    if (P.gaps.railAuto) h += `<p class="note">Rails without a width of their own are ${fmtMM(P.gaps.railAuto)} mm so the fiducials sit ${fmtMM(P.marks.params.fid.edge)} mm from the edge with their ${fmtMM(P.marks.params.fid.clear)} mm clear area on the panel.</p>`;
     h += `<p class="note">${s.method === 'milling' ? `Milled panels keep a routed slot of ${fmtMM(P.gaps.railGap)} mm between the boards and the rails.` : 'With V-cut the rails butt against the boards and are scored off.'} ${escHtml(prof.name)}: rails at least ${fmtMM(P.rules.railMin)} mm, ${fmtMM(P.rules.railWidth)} mm recommended.</p>`;
   } else if (panelTabShown === 'sep') {
     h += `<div class="grid"><span>Method</span><span class="seg" role="group" aria-label="Separation method"><button id="dpVcut" class="${s.method === 'vcut' ? 'on' : ''}">V-cut</button><button id="dpMill" class="${s.method === 'milling' ? 'on' : ''}">Milling</button></span><span></span></div>`;

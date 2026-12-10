@@ -180,7 +180,7 @@ test('panel.solid: the PCB material the 3D view keeps — copies\' outer outline
   const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb' }, opts.board);
   const T = PF.flatten(M, Q, opts).panel.solid;
   assert.equal(T.rects.length, 2);
-  assert.ok(Math.abs(T.rects[0][3] * k - 5) < 1e-6, 'the bottom rail is 5 mm high');
+  assert.ok(Math.abs(T.rects[0][3] * k - 7) < 1e-6, 'the bottom rail is 7 mm high (5 mm widened to fit the fiducials)');
   // a milled panel's material is its routed contour, so no solid is needed
   const R = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 2, frame: 'tb' }, opts.board);
   assert.equal(PF.flatten(M, R, opts).panel.solid, null);

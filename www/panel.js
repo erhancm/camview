@@ -44,6 +44,16 @@
   function layout(bb, settings, board, opts) {
     const s = normalize(settings), rules = PP.values(s.profile);
     const e = effective(s, rules);
+    // a profile-width rail that carries fiducials grows (to the whole mm) until a
+    // fiducial sits at the edge distance with its clear area on the panel;
+    // a width typed in stays as it is
+    const FM = markParams({ settings: s, rules }, (board && board.fiducial) || null).fid;
+    if (FM.sides !== 'none') {
+      const fidRails = e.rail.t > 0 && e.rail.b > 0 ? ['t', 'b'] : e.rail.l > 0 && e.rail.r > 0 ? ['l', 'r'] : [];
+      const need = Math.ceil(FM.edge + FM.clear / 2 - 1e-6);
+      for (const k of fidRails) if (s.rail[k] == null && e.rail[k] < need) e.rail[k] = need;
+      e.railAuto = fidRails.some(k => s.rail[k] == null && e.rail[k] > rules.railWidth) ? need : 0;
+    }
     const bw = bb[2] - bb[0], bh = bb[3] - bb[1];
     const quarter = r => r === 90 || r === 270;
     // a copy turned a quarter takes the board's height as its width; each column
