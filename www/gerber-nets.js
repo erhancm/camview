@@ -308,5 +308,48 @@
     return { nets: names.size, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };
   }
 
-  return { deriveNets };
+  // The net assignments deriveNets() made, as compact index arrays. Item
+  // indices are stable: the same files built by the same code give the same
+  // items in the same order, so a delta can be carried to the page's copy of
+  // the model or kept and reapplied the next time those files are opened.
+  function netsDelta(model) {
+    const names = [], ids = new Map(), netBB = [];
+    for (const [name, net] of Object.entries(model.nets || {})) {
+      ids.set(name, names.length);
+      names.push(name);
+      netBB.push(net.bb || null);
+    }
+    const idx = [], netId = [], split = [];
+    for (let i = 0; i < model.items.length; i++) {
+      const it = model.items[i], id = it.net === undefined ? undefined : ids.get(it.net);
+      if (id !== undefined) { idx.push(i); netId.push(id); }
+      if (it.islands) split.push([i, it.islands.map(isl => [ids.has(isl.net) ? ids.get(isl.net) : -1, isl.bb, isl.rects])]);
+    }
+    return {
+      names, netBB,
+      idx: Int32Array.from(idx), ids: Int32Array.from(netId),
+      split, derivedNets: model.derivedNets || names.length,
+    };
+  }
+  function applyNetsDelta(model, d) {
+    const nets = model.nets || (model.nets = {});
+    for (let i = 0; i < d.names.length; i++) {
+      const name = d.names[i], n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
+      if (d.netBB[i]) n.bb = unionBB([n.bb, d.netBB[i]]);
+    }
+    for (let k = 0; k < d.idx.length; k++) {
+      const it = model.items[d.idx[k]];
+      if (it) it.net = d.names[d.ids[k]];
+    }
+    for (const [i, list] of d.split || []) {
+      const it = model.items[i];
+      if (!it) continue;
+      it.islands = list.map(([id, bb, rects]) => ({ net: id >= 0 ? d.names[id] : undefined, bb, rects }));
+    }
+    model.derivedNets = d.derivedNets;
+    model.connectivityPending = false;
+    return model;
+  }
+
+  return { deriveNets, netsDelta, applyNetsDelta };
 });

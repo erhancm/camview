@@ -278,22 +278,7 @@ function netsUpdated(model) {
 }
 function applyNetsDelta(model, d) {
   if (!model || !d) return;
-  const nets = model.nets || (model.nets = {});
-  for (let i = 0; i < d.names.length; i++) {
-    const name = d.names[i], n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
-    if (d.netBB[i]) n.bb = unionBB([n.bb, d.netBB[i]]);
-  }
-  for (let k = 0; k < d.idx.length; k++) {
-    const it = model.items[d.idx[k]];
-    if (it) it.net = d.names[d.ids[k]];
-  }
-  for (const [i, list] of d.split || []) {
-    const it = model.items[i];
-    if (!it) continue;
-    it.islands = list.map(([id, bb, rects]) => ({ net: id >= 0 ? d.names[id] : undefined, bb, rects }));
-  }
-  model.derivedNets = d.derivedNets;
-  model.connectivityPending = false;
+  Gerber.applyNetsDelta(model, d);
   netsUpdated(model);
 }
 function parseGerberLocally(job) {

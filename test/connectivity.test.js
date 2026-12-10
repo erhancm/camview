@@ -123,3 +123,25 @@ test('buildDesign reports progress per layer file and a final complete call', ()
   assert.equal(calls[0].name, 'board-F_Cu.gbr');
   assert.equal(calls[2].name, 'board-Edge_Cuts.gbr');
 });
+
+test('a kept nets delta, applied to a fresh build of the same items, gives the same nets (split pours too)', () => {
+  const build = () => model([
+    rect(1, 0, 0, 10, 4), rect(1, 4.9, -1, 5.1, 5, true),
+    pad(1, 2, 2), pad(1, 8, 2), trace(2, 2, 2, 2, 8), hole(2, 2), hole(8, 2),
+  ]);
+  const solved = build();
+  G.deriveNets(solved);
+  // a structured clone stands in for IndexedDB / postMessage
+  const delta = structuredClone(G.netsDelta(solved));
+  const fresh = build();
+  fresh.connectivityPending = true;
+  G.applyNetsDelta(fresh, delta);
+  assert.equal(fresh.connectivityPending, false);
+  assert.equal(fresh.derivedNets, solved.derivedNets);
+  assert.deepEqual(fresh.items.map(it => it.net), solved.items.map(it => it.net));
+  assert.deepEqual(Object.keys(fresh.nets).sort(), Object.keys(solved.nets).sort());
+  for (const [n, net] of Object.entries(solved.nets)) assert.deepEqual(fresh.nets[n].bb, net.bb);
+  const isl = m => m.items[0].islands.map(i => [i.net, i.bb, Array.from(i.rects)]);
+  assert.ok(solved.items[0].islands && solved.items[0].islands.length === 2, 'the pour is split');
+  assert.deepEqual(isl(fresh), isl(solved));
+});
