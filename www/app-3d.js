@@ -4,7 +4,7 @@
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261210c';
+const BOARD3D_VERSION = '20261210d';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnFill', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
 // The layer list drives the 3D board, with a set of its own: the 2D set is

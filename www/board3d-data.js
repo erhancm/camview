@@ -332,6 +332,83 @@
   // mask's edge inside the milled void (a bit is a whole diameter outside a
   // board edge), never on PCB material, so the raster edge cannot show in 3D.
   // 1 = hide. Returns null when the solid covers the panel.
+  // A V-cut panel's PCB as face regions (the scrap between the boards is in
+  // none): each copy's outer ring and each rail rect, counter-clockwise, each
+  // holding the panel outline's holes (the boards' cut-outs) that lie inside it.
+  function solidRegions(solid, regions) {
+    const rev = r => { const o = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o; };
+    const outers = (solid.rings || []).filter(r => r.length >= 6).map(r => (ringArea(r) >= 0 ? r : rev(r)))
+      .concat((solid.rects || []).map(b => [b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]]));
+    const cuts = regions.flatMap(r => r.holes).map(h => ({ r: ringArea(h) <= 0 ? h : rev(h), bb: ringBB(h) }));
+    return outers.map(o => {
+      const b = ringBB(o);
+      const holes = cuts.filter(h => h.bb[0] >= b[0] && h.bb[2] <= b[2] && h.bb[1] >= b[1] && h.bb[3] <= b[3] && inRing(h.r[0], h.r[1], o)).map(h => h.r);
+      return { outer: o, holes };
+    });
+  }
+
+  // Is (x, y) inside one of the regions (in an outer ring, not in its holes)?
+  function regionTest(regions) {
+    const R = regions.map(r => ({ outer: r.outer, ob: ringBB(r.outer), holes: r.holes.map(h => ({ r: h, bb: ringBB(h) })) }));
+    const inBB = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+    return (x, y) => R.some(q => inBB(q.ob, x, y) && inRing(x, y, q.outer) && !q.holes.some(h => inBB(h.bb, x, y) && inRing(x, y, h.r)));
+  }
+
+  // A ring's edges sorted into pieces by what lies just off them, to their
+  // right (outside a counter-clockwise outer ring or a clockwise hole):
+  // cls(x, y) gives 0 (no wall there) or a class number. Each edge is sampled
+  // every `step` mm and a change of class is found to 1e-4 of the edge.
+  // Returns { [cls]: [pieces] }; a piece is the whole ring when all of it is
+  // one class, else an open chain (pts.open = true).
+  function ringPieces(r, cls, opts = {}) {
+    const step = opts.step || 0.1, off = opts.off || 0.02, n = r.length / 2, out = {};
+    if (n < 3) return out;
+    const at = (ax, ay, bx, by, t, nx, ny) => cls(ax + (bx - ax) * t + nx * off, ay + (by - ay) * t + ny * off);
+    // runs: [class, x, y] at each change, along the ring from vertex 0
+    const runs = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
+      const l = Math.hypot(bx - ax, by - ay);
+      if (!(l > 0)) continue;
+      const nx = (by - ay) / l, ny = -(bx - ax) / l, m = Math.max(1, Math.ceil(l / step));
+      let prevT = 0, prev = null;
+      for (let q = 0; q < m; q++) {
+        const t = (q + 0.5) / m, c = at(ax, ay, bx, by, t, nx, ny);
+        if (prev === null) {
+          if (!runs.length || runs[runs.length - 1][0] !== c) runs.push([c, ax, ay]);
+          else runs[runs.length - 1].push(ax, ay);
+        } else if (c !== prev) {
+          let lo = prevT, hi = t;
+          for (let it = 0; it < 14; it++) { const md = (lo + hi) / 2; if (at(ax, ay, bx, by, md, nx, ny) === prev) lo = md; else hi = md; }
+          const x = ax + (bx - ax) * (lo + hi) / 2, y = ay + (by - ay) * (lo + hi) / 2;
+          runs[runs.length - 1].push(x, y);
+          runs.push([c, x, y]);
+        }
+        prev = c; prevT = t;
+      }
+    }
+    if (!runs.length) return out;
+    // close: every run ends where the next starts
+    for (let k = 0; k < runs.length; k++) { const nx = runs[(k + 1) % runs.length]; runs[k].push(nx[1], nx[2]); }
+    if (runs.length > 1 && runs[0][0] === runs[runs.length - 1][0]) {
+      const last = runs.pop();
+      runs[0] = [last[0], ...last.slice(1, -2), ...runs[0].slice(1)];
+    }
+    if (runs.length === 1) {
+      const c = runs[0][0];
+      if (c) (out[c] || (out[c] = [])).push(r);
+      return out;
+    }
+    for (const run of runs) {
+      if (!run[0]) continue;
+      const pts = run.slice(1);
+      if (pts.length < 4) continue;
+      pts.open = true;
+      (out[run[0]] || (out[run[0]] = [])).push(pts);
+    }
+    return out;
+  }
+
   function offPanelMask(solid, bb, opts = {}) {
     const rings = solid.rings || [], rects = solid.rects || [];
     if (!rings.length && !rects.length) return null;
@@ -427,5 +504,5 @@
     return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, extract };
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, solidRegions, regionTest, ringPieces, extract };
 });
