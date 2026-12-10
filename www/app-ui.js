@@ -382,7 +382,8 @@ function measSnapPanel(X, Y, pt, ep) {
       }
     }
   }
-  if (sn.center && K) for (const m of [...K.fids, ...K.tools]) pt(m.x, m.y, 'center');
+  const PL = panelLayerConfig();
+  if (sn.center && K) for (const m of [...(PL.fid.vis ? K.fids : []), ...(PL.drill.vis ? K.tools : [])]) pt(m.x, m.y, 'center');
 }
 function measPoint(e) {
   const [wx, wy] = s2w(e.offsetX, e.offsetY), kD = unitMM(D.units);
