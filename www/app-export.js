@@ -171,19 +171,24 @@ function expLayerBitmap(num, row) {
   expBmp.set(key, c);
   return c;
 }
-// What the panel export adds to a layer (panel-export.js exportGerber), part by part
-// (ExportMap.PANEL_PARTS): outline: the panel edge on every fabrication layer (the routed contour on
-// a milled panel's outline); fid: fiducial pads on copper (inner copper: off by default), their
-// openings on mask, each file on its own; drill: tooling holes, mouse bites and drilled cut-outs in
-// the drill files, their pads on outer copper and openings on mask; text: the panel
-// texts on silkscreen. row.panel: the output's parts ([{ part, on }]); without it, the default ones.
+// What the panel export adds to the files (panel-export.js exportGerber), as panel layers
+// (ExportMap.PANEL_PARTS), each one kind of thing in one kind of file: outline: the panel edge on
+// every fabrication file (the routed contour on a milled panel's outline); fidpad / fidmask: the
+// fiducials' copper pads (inner copper: unlinked by default) and their mask openings; hole: tooling
+// holes, mouse bites and drilled cut-outs in the drill files; holepad / holemask: the copper pads of
+// the plated ones (outer copper) and their mask openings; text: the panel texts on silkscreen.
+// row.panel: the output's parts ([{ part, on }]); without it, the default ones.
+// cfg: the panel colour (panelLayerConfig) a part is drawn in; base: what the exporters call it.
 const EXP_PART = {
-  outline: { name: 'Panel outline', sym: '▭', what: 'the panel edge (on a milled panel\'s outline: the routed contour)' },
-  fid: { name: 'Fiducials', sym: '◎', what: 'the panel\'s fiducials: the copper pads on copper, their openings on mask', copper: 'the fiducial copper pads', mask: 'the fiducial mask openings' },
-  drill: { name: 'Panel drills', sym: '●', what: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs (and their pads on outer copper, their openings on mask)', copper: 'the copper pads of the panel\'s plated holes', mask: 'the mask openings of the panel\'s plated holes', drill: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs' },
-  text: { name: 'Panel texts', sym: 'T', what: 'the panel texts on silkscreen', color: '#c9a0ff' },
+  outline: { name: 'Panel outline', sym: '▭', cfg: 'outline', base: 'outline', what: 'the panel edge (on a milled panel\'s outline: the routed contour)', to: 'fabrication files' },
+  fidpad: { name: 'Fiducial pads', sym: '◎', cfg: 'fid', base: 'fid', what: 'the copper pads of the panel\'s fiducials', to: 'copper files' },
+  fidmask: { name: 'Fiducial openings', sym: '○', cfg: 'fid', base: 'fid', what: 'the solder-mask openings over the fiducial pads', to: 'solder-mask files' },
+  hole: { name: 'Panel holes', sym: '●', cfg: 'drill', base: 'drill', what: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs', to: 'drill files' },
+  holepad: { name: 'Panel-hole pads', sym: '◉', cfg: 'drill', base: 'drill', what: 'the copper pads of the panel\'s plated holes', to: 'outer copper files' },
+  holemask: { name: 'Panel-hole openings', sym: '◌', cfg: 'drill', base: 'drill', what: 'the solder-mask openings over the plated panel holes', to: 'solder-mask files' },
+  text: { name: 'Panel texts', sym: 'T', cfg: 'text', base: 'text', what: 'the panel texts on silkscreen', to: 'silkscreen files', color: '#c9a0ff' },
 };
-const expPartColor = part => (EXP_PART[part] && EXP_PART[part].color) || panelLayerConfig()[part].color;
+const expPartColor = part => (EXP_PART[part] && EXP_PART[part].color) || panelLayerConfig()[(EXP_PART[part] || {}).cfg || part].color;
 const expPartsOn = row => (row.panel || ExportMap.panelPartsOf(row, exportSettings().format).map(part => ({ part, on: true }))).filter(p => p.on).map(p => p.part);
 // Whether the panel has anything of a part for an output (or at all, without one).
 function expPartHas(part, o) {
@@ -191,13 +196,10 @@ function expPartHas(part, o) {
   const K = P.marks, side = o && (o.side || 'top'), mill = P.settings.method === 'milling';
   switch (part) {
     case 'outline': return true;
-    case 'fid': return K.fids.some(f => !o || side === 'inner' || f.side === side);
+    case 'fidpad': case 'fidmask': return K.fids.some(f => !o || side === 'inner' || f.side === side);
     case 'text': return K.texts.some(t => !t.missing && (!o || (t.side || 'top') === side));
-    case 'drill': {
-      const holes = P.holes || [];
-      if (o && o.kind !== 'drill') return !!((K.params.tool.plated && K.tools.length) || holes.some(h => h.plated));
-      return !!(K.tools.length || holes.length || (mill && P.mill && P.mill.bites.length));
-    }
+    case 'holepad': case 'holemask': return !!((K.params.tool.plated && K.tools.length) || (P.holes || []).some(h => h.plated));
+    case 'hole': return !!(K.tools.length || (P.holes || []).length || (mill && P.mill && P.mill.bites.length));
     case 'vcut': return P.vscores.some(v => !v.off);
     case 'mill': return mill ? !!P.mill : !!(P.routes && P.routes.slots.some(q => !q.off && q.pts.length >= 4));
   }
@@ -208,6 +210,7 @@ function expPanelLayer(g, row, k, minW, only) {
   for (const part of expPartsOn(row)) if (!only || only === part) expPanelPart(g, part, row, k, minW);
 }
 function expPanelPart(g, part, row, k, minW) {
+  part = (EXP_PART[part] || {}).base || part;
   const P = panelP, K = P.marks, M = K.params, side = row.side || 'top', mill = P.settings.method === 'milling';
   const disc = (x, y, d) => { g.moveTo((x + d / 2) / k, y / k); g.arc(x / k, y / k, d / 2 / k, 0, 2 * Math.PI); };
   const edge = () => { g.lineWidth = Math.max(0.1 / k, minW); g.strokeRect(0, 0, P.w / k, P.h / k); };
@@ -244,7 +247,8 @@ function expPanelPart(g, part, row, k, minW) {
 // V-scores and milling (files of their own) show as the panel guide.
 function expPanelPartAll(g, part, F) {
   if (part === 'vcut' || part === 'mill') { expPanelMarks(g, F); return; }
-  const rows = part === 'drill' ? [{ kind: 'drill' }] : part === 'outline' ? [{ kind: 'outline' }] : part === 'text' ? [{ kind: 'silk', side: 'top' }, { kind: 'silk', side: 'bottom' }] : [{ kind: 'copper', side: 'top' }, { kind: 'copper', side: 'bottom' }];
+  const kind = ExportMap.PART_KIND[part];
+  const rows = !kind || kind === 'drill' ? [{ kind: kind || 'outline' }] : [{ kind, side: 'top' }, { kind, side: 'bottom' }];
   g.save(); g.setTransform(...F.xf); g.globalAlpha = 1; g.lineCap = g.lineJoin = 'round';
   g.fillStyle = g.strokeStyle = expPartColor(part);
   for (const r of rows) expPanelPart(g, part, r, F.k, 1.5 / F.s);
@@ -273,23 +277,30 @@ function expOutputs(d) {
   for (const o of O) o.file = names[o.id] || '';
   // a panel: the parts the panel adds to each file (ODB++: layer), as the export writes them
   if (expScope() === 'panel') {
-    // saved before a mask's openings had their own setting: take over what the copper had, once
-    if (sel.panelOff && !sel.partsOwn) { ExportMap.migratePanelSet(O, sel.panelOff); sel.partsOwn = true; saveExportSettings(); }
+    // saved under an older rule (the mask following its copper; one 'fid' / 'drill' part per file): bring it over, once
+    if (sel.panelOff && sel.partsV !== 2) { ExportMap.migratePanelSet(O, sel.panelOff, sel.partsOwn); sel.partsV = 2; delete sel.partsOwn; saveExportSettings(); }
     const P = ExportMap.panelParts(O, sel.panelOff, d.format);
     for (const o of O) o.panel = P[o.id];
   }
   return O;
 }
-// Switch a panel part of one output on or off (that file only: a copper pad and its mask opening
-// are switched each in its own file). sel.panelOff keeps the parts away from their default.
-function expTogglePart(outId, part) {
+// Link a panel layer to an output or unlink it (on: undefined switches it). Each file is its own:
+// a fiducial pad and its mask opening are separate layers. sel.panelOff keeps the links away from
+// their default. A part goes only to files of its kind (fiducial pads: copper, openings: mask…).
+function expSetPart(outId, part, on) {
   const d = exportData(); if (!d) return;
-  const o = expOutputs(d).find(q => q.id === outId), p = o && o.panel && o.panel.find(q => q.part === part);
-  if (!p) return;
+  const o = expOutputs(d).find(q => q.id === outId); if (!o || !o.panel) return;
+  const p = o.panel.find(q => q.part === part);
+  if (!p) {
+    const E = EXP_PART[part];
+    expMsg = E ? E.name + ' go to ' + (d.format === 'odb' && part === 'outline' ? 'no layer: in ODB++ the panel edge is the panel step\'s profile' : E.to + ' only, not to ' + o.label) + '.' : '';
+    renderExportDialog(); return;
+  }
+  if (on === undefined) on = !p.on;
+  if (p.on === on) return;
   const sel = exportSettings()[d.format], set = sel.panelOff = sel.panelOff || {};
-  const keep = ExportMap.panelSetOf(o, o.panel.map(q => q.part === part ? { part, on: !p.on } : q));
+  const keep = ExportMap.panelOffOf(o, o.panel.map(q => q.part === part ? { part, on } : q));
   if (keep) set[outId] = keep; else delete set[outId];
-  sel.partsOwn = true;
   expMsg = ''; saveExportSettings(); renderExportDialog();
 }
 // Copper pads without mask openings on a side, or the reverse (the panel has some there): one line
@@ -297,7 +308,7 @@ function expTogglePart(outId, part) {
 function expPartWarnings(O) {
   const parts = {}; for (const o of O) parts[o.id] = o.panel || [];
   const lab = id => (O.find(o => o.id === id) || {}).label || id;
-  return ExportMap.panelMismatch(O, parts).filter(m => expPartHas(m.part, { side: m.side, kind: 'copper' })).map(m => {
+  return ExportMap.panelMismatch(O, parts).filter(m => expPartHas(m.part === 'fid' ? 'fidpad' : 'holepad', { side: m.side, kind: 'copper' })).map(m => {
     const what = m.part === 'fid' ? 'fiducial' : 'plated panel-hole';
     return m.copper.length ? 'The ' + m.side + ' ' + what + ' pads (' + m.copper.map(lab).join(', ') + ') have no mask openings: the ' + m.side + ' mask leaves them out.'
       : 'The ' + m.side + ' mask has ' + what + ' openings but the ' + m.side + ' copper has no pads under them.';
@@ -400,24 +411,13 @@ function drawExportPreview(moving) {
   $('expPrevNote').textContent = (zoom !== 100 ? 'Zoom ' + zoom + ' %. ' : '') + note;
 }
 
-// ---- the panel's parts in the layer map (Gerber panel) ----
-// Each output shows the parts the panel adds to it as chips; click one to leave it out of that file.
-function expChips(o) {
-  if (!o.panel) return '<span class="pp"></span>';
-  const hot = expHover && expHover.t === 'part' ? expHover.id : null;
-  return '<span class="pp">' + o.panel.filter(p => expPartHas(p.part, o)).map(p => {
-    const P = EXP_PART[p.part], what = P[o.kind] || P.what;
-    const own = o.kind === 'outline' && p.part === 'outline' ? ' Off: the outline file holds the board outlines only, and the ' + (panelP.settings.method === 'milling' ? 'routed contour' : 'panel edge') + ' goes into a profile file of its own.'
-      : o.kind === 'drill' ? (exportSettings().format === 'odb' ? ' Off: they go into a drill layer of their own.' : ' Off: they go into a drill file of their own.') : '';
-    const inner = p.part === 'fid' && o.kind === 'copper' && o.side === 'inner' ? ' On an inner layer for lamination or X-ray registration; the assembly machines only see the outer ones.' : '';
-    const tip = P.name + (p.on ? ' in this file' : ' left out of this file') + ': ' + what + '.' + inner + own + ' Click to ' + (p.on ? 'leave it out' : 'put it back') + '.';
-    return `<button type="button" class="chip${p.on ? '' : ' off'}${hot === p.part ? ' hot' : ''}" data-part="${p.part}" style="--c:${escHtml(expPartColor(p.part))}" title="${escHtml(tip)}" aria-pressed="${p.on}" aria-label="${escHtml(P.name)}">${P.sym}</button>`;
-  }).join('') + '</span>';
-}
-// The panel's own layers below the design's: where each goes (hover to see the files), or its own file.
+// ---- the panel's own layers in the layer map ----
+// Below the design's layers: one row per panel layer, linked to the files it goes into like a design
+// layer (drag it onto a file of its kind, click a wire to unlink it), or its own file (V-scores…).
 function expPanelGroup(d, O) {
   if (!O.some(o => o.panel)) return '';
   const L = panelLayerConfig(), mill = panelP.settings.method === 'milling', odb = d.format === 'odb';
+  const pend = k => expPending && expPending.t === 'part' && expPending.id === k ? ' pend' : '';
   // ODB++: the panel edge (milled: the routed contour) is the panel step's profile, V-scores and router slots layers of their own
   const own = odb
     ? { outline: { name: mill ? 'Routed contour' : 'Panel outline', file: 'profile of the panel step', sub: 'step profile' }, vcut: { name: 'V-scores', file: 'ROUT layer' }, mill: { name: 'Router slots', file: 'ROUT layer' } }
@@ -427,8 +427,9 @@ function expPanelGroup(d, O) {
     const name = own[k] ? own[k].name : EXP_PART[k].name, color = own[k] ? (L[k] || {}).color || expPartColor(k) : expPartColor(k);
     const unit = odb ? ' layer' : ' file';
     const sub = own[k] ? own[k].sub || 'own' + unit : n + unit + (n === 1 ? '' : 's');
-    const tip = own[k] ? name + ': written to ' + (own[k].sub ? 'the ' + own[k].file : 'a ' + own[k].file + ' of its own') : name + ': ' + EXP_PART[k].what + '. In ' + sub + '; hover to see which, switch it per file with the ' + EXP_PART[k].sym + ' chips on the right';
-    return `<div class="expPart${n || own[k] ? '' : ' un'}" data-part="${k}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
+    const to = !own[k] && EXP_PART[k].to.replace(/files$/, odb ? 'layers' : 'files');
+    const tip = own[k] ? name + ': written to ' + (own[k].sub ? 'the ' + own[k].file : 'a ' + own[k].file + ' of its own') : name + ' (panel): ' + EXP_PART[k].what + '. Goes to ' + to + '; in ' + sub + ' now. Drag it onto one, or click it and then the output, to add it there; click a wire to take it out of that ' + unit.trim() + (k === 'fidpad' ? '. Inner copper takes the pads for lamination or X-ray registration; the assembly machines only see the outer ones' : '');
+    return `<div class="expPart${own[k] ? ' own' : ''}${n || own[k] ? '' : ' un'}${pend(k)}" data-part="${k}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
   });
   return rows.length ? '<div class="expGroup" title="What the panel adds: its own layers, not part of the design">Panel</div>' + rows.join('') : '';
 }
@@ -479,7 +480,6 @@ function renderExportDialog() {
     return `<div class="expRow expOut${o.ins.length ? '' : ' empty'}${bad ? ' bad' : ''}${o.id === expSolo ? ' solo' : ''}${pend('out', o.id)}" data-id="${escHtml(o.id)}">` +
       `<span class="port"></span><span class="sw" style="background:${escHtml(o.color)}"></span>` +
       `<span class="lbl" title="${escHtml(o.label)}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` +
-      expChips(o) +
       `<input class="nm" spellcheck="false" value="${escHtml(nm)}"${o.ins.length ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ' title="Output file name"' : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}>` +
       (fixed ? '<span class="rm"></span>' : '<button type="button" class="rm" title="Remove this output (its layers are no longer exported through it)" aria-label="Remove output">×</button>') + '</div>';
   }).join('') || '<p class="note">No output files. Add one with “Add output…”, then drag layers onto it.</p>';
@@ -526,11 +526,14 @@ function drawExpWires(tmp) {
     const p = curve(at(a, true), at(b, false));
     html += `<g class="wire${hot ? ' hot' : ''}" data-in="${escHtml(i)}" data-out="${escHtml(o)}"><path class="hit" d="${p}"/><path class="ln" d="${p}" style="stroke:${escHtml(color.get(i) || '#888')}"/><title>Click to remove this link</title></g>`;
   }
-  // a hovered panel part: dashed wires to the files it goes into
-  const hp = expHover && expHover.t === 'part' && [...$('expIns').children].find(e => e.dataset.part === expHover.id);
-  if (hp) for (const el of $('expOuts').children) {
-    const c = el.querySelector('.chip[data-part="' + expHover.id + '"]:not(.off)');
-    if (c) html += `<path class="pw" d="${curve(at(hp.querySelector('.port'), true), at(el.querySelector('.port'), false))}" style="stroke:${escHtml(expPartColor(expHover.id))}"/>`;
+  // the panel's layers: dashed wires to the files they go into (click one to unlink)
+  const parts = new Map([...$('expIns').children].filter(e => e.dataset.part != null && !e.classList.contains('own')).map(e => [e.dataset.part, e.querySelector('.port')]));
+  if (parts.size) for (const o of expOutputs(d)) if (o.ins.length && o.panel) for (const p of o.panel) {
+    const a = parts.get(p.part), b = outs.get(o.id);
+    if (!p.on || !a || !b || !expPartHas(p.part, o)) continue;
+    const hot = expHover && ((expHover.t === 'part' && expHover.id === p.part) || (expHover.t === 'out' && expHover.id === o.id));
+    const q = curve(at(a, true), at(b, false));
+    html += `<g class="wire pwire${hot ? ' hot' : ''}" data-part="${escHtml(p.part)}" data-out="${escHtml(o.id)}"><path class="hit" d="${q}"/><path class="ln" d="${q}" style="stroke:${escHtml(expPartColor(p.part))}"/><title>${escHtml(EXP_PART[p.part].name)} → ${escHtml(o.label)}: click to take it out of this ${d.format === 'odb' ? 'layer' : 'file'}</title></g>`;
   }
   if (tmp) html += `<path class="tmp" d="${curve(tmp[0], tmp[1])}"/>`;
   svg.innerHTML = html;
@@ -689,16 +692,20 @@ async function runExport() {
   const box = $('expRows');
   const inOf = e => { const el = e.target.closest && e.target.closest('.expIn'); return el ? el.dataset.in : null; };
   const outOf = e => { const el = e.target.closest && e.target.closest('.expOut'); return el ? el.dataset.id : null; };
+  const partOf = e => { const el = e.target.closest && e.target.closest('.expPart:not(.own)'); return el ? el.dataset.part : null; };
+  // a link between a left-hand row (design layer 'in' or panel layer 'part') and an output
+  const linkTo = (t, id, outId) => t === 'part' ? expSetPart(outId, id, true) : expLink(id, outId);
+  const LEFT = '.expIn, .expPart:not(.own)';
   const pt = e => { const R = box.getBoundingClientRect(); return [e.clientX - R.left + box.scrollLeft, e.clientY - R.top + box.scrollTop]; };
   const portAt = (el, right) => { const R = box.getBoundingClientRect(), q = el.getBoundingClientRect(); return [(right ? q.right : q.left) - R.left + box.scrollLeft, q.top + q.height / 2 - R.top + box.scrollTop]; };
-  let wire = null; // a link being dragged: { t, id, x, y, moved }
+  let wire = null; // a link being dragged: { t: 'in' | 'part' | 'out', id, x, y, moved }
   box.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.target.closest('input, button, select')) return;
-    const i = inOf(e), o = i == null ? outOf(e) : null;
-    if (i == null && o == null) return;
+    const i = inOf(e), pa = i == null ? partOf(e) : null, o = i == null && pa == null ? outOf(e) : null;
+    if (i == null && pa == null && o == null) return;
     // an output is dragged from its port; its label is a click (solo)
     if (o != null && !e.target.classList.contains('port')) return;
-    wire = { t: i != null ? 'in' : 'out', id: i != null ? i : o, x: e.clientX, y: e.clientY, moved: false, el: e.target.closest('.expIn, .expOut') };
+    wire = { t: i != null ? 'in' : pa != null ? 'part' : 'out', id: i != null ? i : pa != null ? pa : o, x: e.clientX, y: e.clientY, moved: false, el: e.target.closest('.expIn, .expPart, .expOut') };
     box.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
@@ -706,9 +713,12 @@ async function runExport() {
     if (!wire) return;
     if (!wire.moved && Math.hypot(e.clientX - wire.x, e.clientY - wire.y) < 4) return;
     wire.moved = true; box.classList.add('linking');
-    const from = portAt(wire.el.querySelector('.port'), wire.t === 'in'), to = pt(e);
-    drawExpWires(wire.t === 'in' ? [from, to] : [to, from]);
-    const over = document.elementFromPoint(e.clientX, e.clientY), tgt = over && over.closest(wire.t === 'in' ? '.expOut' : '.expIn');
+    // near the list's top or bottom edge: scroll it, so a far row can be reached
+    const BR = box.getBoundingClientRect();
+    if (e.clientY < BR.top + 24) box.scrollTop -= 14; else if (e.clientY > BR.bottom - 24) box.scrollTop += 14;
+    const left = wire.t !== 'out', from = portAt(wire.el.querySelector('.port'), left), to = pt(e);
+    drawExpWires(left ? [from, to] : [to, from]);
+    const over = document.elementFromPoint(e.clientX, e.clientY), tgt = over && over.closest(left ? '.expOut' : LEFT);
     for (const el of box.querySelectorAll('.drop')) if (el !== tgt) el.classList.remove('drop');
     if (tgt) tgt.classList.add('drop');
   });
@@ -717,19 +727,19 @@ async function runExport() {
     const w = wire; wire = null; box.classList.remove('linking');
     for (const el of box.querySelectorAll('.drop')) el.classList.remove('drop');
     if (!w.moved) { // a click: pick it, or link it to what was picked on the other side
-      if (expPending && expPending.t !== w.t) { const p = expPending; expPending = null; w.t === 'in' ? expLink(w.id, p.id) : expLink(p.id, w.id); return; }
+      if (expPending && (expPending.t === 'out') !== (w.t === 'out')) { const p = expPending; expPending = null; w.t === 'out' ? linkTo(p.t, p.id, w.id) : linkTo(w.t, w.id, p.id); return; }
       expPending = expPending && expPending.t === w.t && expPending.id === w.id ? null : { t: w.t, id: w.id };
       renderExportDialog(); return;
     }
-    const over = e && document.elementFromPoint(e.clientX, e.clientY), tgt = over && over.closest(w.t === 'in' ? '.expOut' : '.expIn');
-    if (tgt) { w.t === 'in' ? expLink(w.id, tgt.dataset.id) : expLink(tgt.dataset.in, w.id); return; }
+    const over = e && document.elementFromPoint(e.clientX, e.clientY), tgt = over && over.closest(w.t === 'out' ? LEFT : '.expOut');
+    if (tgt) { w.t === 'out' ? linkTo(tgt.dataset.part != null ? 'part' : 'in', tgt.dataset.part != null ? tgt.dataset.part : tgt.dataset.in, w.id) : linkTo(w.t, w.id, tgt.dataset.id); return; }
     // an input dropped on the outputs' free space: a new output for it, from the menu
     if (w.t === 'in' && over && over.closest('#expOuts')) { expPending = { t: 'in', id: w.id }; renderExportDialog(); $('expAdd').focus(); expMsg = ''; $('expNote').textContent = 'Choose the output for this layer in “Add output…”.'; return; }
     drawExpWires();
   };
   box.addEventListener('pointerup', endWire);
   box.addEventListener('pointercancel', () => { wire = null; box.classList.remove('linking'); drawExpWires(); });
-  $('expWires').addEventListener('click', e => { const g = e.target.closest('.wire'); if (g) expUnlink(g.dataset.in, g.dataset.out); });
+  $('expWires').addEventListener('click', e => { const g = e.target.closest('.wire'); if (g) g.dataset.part != null ? expSetPart(g.dataset.out, g.dataset.part, false) : expUnlink(g.dataset.in, g.dataset.out); });
   box.addEventListener('change', e => { if (e.target.classList.contains('nm')) renderExportDialog(); });
   box.addEventListener('input', e => {
     const id = outOf(e); if (id == null || !e.target.classList.contains('nm')) return;
@@ -741,28 +751,21 @@ async function runExport() {
   });
   box.addEventListener('click', e => {
     const id = outOf(e); if (id == null) return;
-    const chip = e.target.closest('.chip');
-    if (chip) { expTogglePart(id, chip.dataset.part); return; }
     if (e.target.classList.contains('rm')) {
       expEditMap(m => { m.outs = m.outs.filter(o => o.id !== id); m.links = m.links.filter(l => l[1] !== id); });
       delete sel().names[id]; if (sel().panelOff) delete sel().panelOff[id]; if (expSolo === id) expSolo = null; saveExportSettings();
       return;
     }
     if (!e.target.classList.contains('lbl') && !e.target.closest('.lbl')) return;
-    if (expPending && expPending.t === 'in') { const p = expPending; expPending = null; expLink(p.id, id); return; }
+    if (expPending && expPending.t !== 'out') { const p = expPending; expPending = null; linkTo(p.t, p.id, id); return; }
     expSolo = expSolo === id ? null : id; renderExportDialog();
   });
   box.addEventListener('mouseover', e => {
     if (wire) return;
     const g = e.target.closest && e.target.closest('.wire');
     const pe = e.target.closest && e.target.closest('.expPart');
-    const i = inOf(e), o = outOf(e), h = pe ? { t: 'part', id: pe.dataset.part } : i != null ? { t: 'in', id: i } : o != null ? { t: 'out', id: o } : g ? { t: 'out', id: g.dataset.out } : null;
-    if (JSON.stringify(h) !== JSON.stringify(expHover)) {
-      const was = expHover && expHover.t === 'part' ? expHover.id : null;
-      expHover = h; drawExportPreview(); drawExpWires();
-      const now = h && h.t === 'part' ? h.id : null;
-      if (was !== now) for (const c of box.querySelectorAll('.chip')) c.classList.toggle('hot', c.dataset.part === now);
-    }
+    const i = inOf(e), o = outOf(e), h = pe ? { t: 'part', id: pe.dataset.part } : i != null ? { t: 'in', id: i } : o != null ? { t: 'out', id: o } : g ? (g.dataset.part != null ? { t: 'part', id: g.dataset.part } : { t: 'out', id: g.dataset.out }) : null;
+    if (JSON.stringify(h) !== JSON.stringify(expHover)) { expHover = h; drawExportPreview(); drawExpWires(); }
   });
   box.addEventListener('mouseleave', () => { if (expHover) { expHover = null; drawExportPreview(); drawExpWires(); } });
   $('expGo').onclick = e => { e.preventDefault(); trackWork(runExport()); };

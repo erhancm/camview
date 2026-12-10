@@ -136,32 +136,41 @@
   }
 
   // ---------- panel parts ----------
-  // What a panel export adds to each output file, as parts the export window shows (and lets you
-  // switch off) per file. outline: the panel edge (the routed contour on the outline of a milled
-  // panel); fid: the panel's fiducials (pads on copper, openings on mask); drill: the panel's own
-  // holes (tooling holes, mouse bites, drilled cut-outs; their pads on outer copper and openings on
-  // mask); text: the panel texts on silkscreen. V-scores and router slots are files of their own.
-  // Each file's part is its own: a copper pad and its mask opening are separate flashes in separate
-  // files, as Gerber and ODB++ keep them, so switching one never switches the other.
-  // Inner copper may carry the fiducial pads too (lamination / X-ray registration), off by default.
+  // What a panel export adds to the output files, as panel layers of their own: each one is one kind
+  // of thing in one kind of file, and goes to the files of that kind it is linked to.
+  // outline: the panel edge on every fabrication file (the routed contour on the outline of a milled
+  // panel); fidpad: the fiducials' copper pads; fidmask: their solder-mask openings; hole: the panel's
+  // own holes in the drill files (tooling holes, mouse bites, drilled cut-outs); holepad: the copper
+  // pads of its plated holes (outer copper); holemask: their mask openings; text: the panel texts on
+  // silkscreen. V-scores and router slots are files of their own.
+  // A pad and its opening are separate layers, as Gerber and ODB++ keep them: unlinking one never
+  // unlinks the other. Inner copper may take the fiducial pads (lamination / X-ray registration),
+  // unlinked by default.
   // fmt 'odb': the panel edge is the panel step's profile, not a feature of any layer, so no outline.
-  const PANEL_PARTS = ['outline', 'fid', 'drill', 'text'];
+  const PANEL_PARTS = ['outline', 'fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'text'];
+  // What the exporters call each part (exportGerber entry.panel, exportOdb opts.panel): they know
+  // the file's role, so a pad and an opening are both its 'fid' / 'drill'.
+  const EXPORT_PART = { outline: 'outline', fidpad: 'fid', fidmask: 'fid', hole: 'drill', holepad: 'drill', holemask: 'drill', text: 'text' };
+  // The kind of file each part goes to (outline: any fabrication file).
+  const PART_KIND = { fidpad: 'copper', fidmask: 'mask', hole: 'drill', holepad: 'copper', holemask: 'mask', text: 'silk' };
   const outer = o => o.side === 'top' || o.side === 'bottom';
   function panelPartsOf(o, fmt) {
     return fmt === 'odb' ? gerberPanelParts(o).filter(p => p !== 'outline') : gerberPanelParts(o);
   }
   function gerberPanelParts(o) {
     switch (o.kind) {
-      case 'copper': return outer(o) ? ['outline', 'fid', 'drill'] : ['outline', 'fid'];
-      case 'mask': return ['outline', 'fid', 'drill'];
+      case 'copper': return outer(o) ? ['outline', 'fidpad', 'holepad'] : ['outline', 'fidpad'];
+      case 'mask': return ['outline', 'fidmask', 'holemask'];
       case 'silk': return ['outline', 'text'];
       case 'paste': case 'outline': return ['outline'];
-      case 'drill': return ['drill'];
+      case 'drill': return ['hole'];
       default: return [];
     }
   }
+  // Whether a panel part may be linked to an output (a file of its kind).
+  const partFits = (o, part, fmt) => panelPartsOf(o, fmt).includes(part);
   // Whether a part is in a file when nobody switched it: everything but the inner-copper fiducials.
-  const partDefault = (o, part) => !(part === 'fid' && o.kind === 'copper' && !outer(o));
+  const partDefault = (o, part) => !(part === 'fidpad' && o.kind === 'copper' && !outer(o));
   // O: outputs(); set: { outputId: { part: bool } } (the parts switched away from their default) ->
   // { outputId: [{ part, on }] }
   function panelParts(O, set, fmt) {
@@ -174,33 +183,48 @@
     return res;
   }
   // The parts of one output that differ from their default, as the exporters take them
-  // (exportGerber entry.panel, exportOdb opts.panel): { part: bool }, or undefined.
+  // (exportGerber entry.panel, exportOdb opts.panel): { fid | drill | outline | text: bool }, or undefined.
   function panelSetOf(o, list) {
+    const r = {}, own = panelOffOf(o, list) || {};
+    for (const part in own) r[EXPORT_PART[part]] = own[part];
+    return Object.keys(r).length ? r : undefined;
+  }
+  // The same under the panel layers' own names, as the window stores them (sel.panelOff[outputId]).
+  function panelOffOf(o, list) {
     const r = {};
     for (const p of list || []) if (p.on !== partDefault(o, p.part)) r[p.part] = p.on;
     return Object.keys(r).length ? r : undefined;
   }
-  // Settings saved while a mask's fiducial / tooling openings followed the copper of their side:
-  // a mask with no setting of its own takes the state its copper had, so the export stays the same.
-  function migratePanelSet(O, set) {
+  // Settings saved under older rules, brought to the panel layers (the export stays the same):
+  // - before PR #97 a mask's fiducial / tooling openings followed the copper of their side: a mask
+  //   with no setting of its own takes the state its copper had (only when !own);
+  // - until the panel layers, a file's part was 'fid' / 'drill' whatever the file: renamed after
+  //   what it is in that file (pad, opening, hole).
+  function migratePanelSet(O, set, own) {
     if (!set) return set;
-    for (const m of O) if (m.kind === 'mask') for (const part of ['fid', 'drill']) {
+    if (!own) for (const m of O) if (m.kind === 'mask') for (const part of ['fid', 'drill']) {
       if (set[m.id] && part in set[m.id]) continue;
       const cu = O.filter(q => q.kind === 'copper' && q.ins.length && (q.side || 'top') === (m.side || 'top'));
       if (cu.length && cu.every(q => set[q.id] && set[q.id][part] === false)) (set[m.id] = set[m.id] || {})[part] = false;
     }
+    const kindOf = new Map(O.map(o => [o.id, o.kind]));
+    for (const id of Object.keys(set)) {
+      const s = set[id], k = kindOf.get(id);
+      const to = { fid: k === 'mask' ? 'fidmask' : 'fidpad', drill: k === 'mask' ? 'holemask' : k === 'drill' ? 'hole' : 'holepad' };
+      for (const old of ['fid', 'drill']) if (old in s) { if (!(to[old] in s)) s[to[old]] = s[old]; delete s[old]; }
+    }
     return set;
   }
-  // Fiducial pads and openings that do not match across one side: [{ side, part, copper: [ids], mask: [ids] }]
+  // Pads and openings that do not match across one side: [{ side, part: 'fid' | 'hole', copper: [ids], mask: [ids] }]
   // for each outer side where the copper and the mask disagree (pads without openings, or the reverse).
   function panelMismatch(O, parts) {
     const res = [];
-    for (const side of ['top', 'bottom']) for (const part of ['fid', 'drill']) {
-      const of = kind => O.filter(o => o.kind === kind && o.ins.length && (o.side || 'top') === side && (parts[o.id] || []).some(p => p.part === part));
-      const on = L => L.filter(o => parts[o.id].some(p => p.part === part && p.on)).map(o => o.id);
-      const cu = of('copper'), mk = of('mask');
+    for (const side of ['top', 'bottom']) for (const [part, pad, open] of [['fid', 'fidpad', 'fidmask'], ['hole', 'holepad', 'holemask']]) {
+      const of = (kind, p) => O.filter(o => o.kind === kind && o.ins.length && (o.side || 'top') === side && (parts[o.id] || []).some(q => q.part === p));
+      const on = (L, p) => L.filter(o => parts[o.id].some(q => q.part === p && q.on)).map(o => o.id);
+      const cu = of('copper', pad), mk = of('mask', open);
       if (!cu.length || !mk.length) continue;
-      const c = on(cu), m = on(mk);
+      const c = on(cu, pad), m = on(mk, open);
       if (!c.length !== !m.length) res.push({ side, part, copper: c, mask: m });
     }
     return res;
@@ -435,5 +459,5 @@
     return { files: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id), panel };
   }
 
-  return { PANEL_PARTS, panelPartsOf, panelParts, panelSetOf, migratePanelSet, panelMismatch, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
+  return { PANEL_PARTS, PART_KIND, panelPartsOf, partFits, panelParts, panelSetOf, panelOffOf, migratePanelSet, panelMismatch, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
 });
