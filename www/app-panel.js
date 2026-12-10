@@ -10,9 +10,14 @@ state.selInst = 0;
 function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
 // The panel's own view layers, shown above the design's layers while Panelize
 // is on: the V-scores and the milling (router slots on a V-cut panel, the
-// routed contour and the mouse bites on a milled one). Their visibility and
-// colour are view state, kept in this browser next to the panel settings.
-const PANEL_LAYER_DEF = { vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' } };
+// routed contour and the mouse bites on a milled one), the panel's own drills
+// (drilled round cut-outs and edge half-holes, tooling holes) and an optional
+// highlight of every fiducial (off by default). Their visibility and colour are
+// view state, kept in this browser next to the panel settings.
+const PANEL_LAYER_DEF = {
+  vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' },
+  drill: { name: 'Panel drills', color: '#59e0ff' }, fidhi: { name: 'Fiducial highlight', color: '#3fd0ff', off: true },
+};
 let panelLayerCfg = null;
 function panelLayerConfig() {
   if (!panelLayerCfg) {
@@ -21,7 +26,7 @@ function panelLayerConfig() {
     panelLayerCfg = {};
     for (const [k, d] of Object.entries(PANEL_LAYER_DEF)) {
       const o = saved[k] || {};
-      panelLayerCfg[k] = { vis: o.vis !== false, color: /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : d.color };
+      panelLayerCfg[k] = { vis: o.vis === undefined ? !d.off : o.vis !== false, color: /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : d.color };
     }
   }
   return panelLayerCfg;
@@ -48,6 +53,11 @@ function panelLayerRows(P) {
     const on = P.mill.tabs.filter(t => !t.off && !t.missing).length;
     rows.push(['mill', `${on} tab${on === 1 ? '' : 's'} · ${P.mill.bites.length} bites`, 'The routed contour, the tabs and the mouse bites (in 3D they are the panel\'s shape)']);
   }
+  const nh = (P.holes || []).length, nt = P.marks.tools.length;
+  if (nh || nt) rows.push(['drill', [nh ? `${nh} drilled` : '', nt ? `${nt} tooling` : ''].filter(Boolean).join(' · '),
+    'The panel\'s own drill hits: round cut-outs and edge half-holes drilled instead of routed, and the tooling holes. On export they go into the drill file of their plating (non-plated or plated) with the board\'s holes. Canvas view; in 3D the holes stay cut']);
+  const nf = new Set(P.marks.fids.map(f => f.x + ':' + f.y)).size, nb = panelBoardData().fids.length * P.boards.length;
+  if (nf || nb) rows.push(['fidhi', `${nb + nf}`, 'Rings every fiducial: the board\'s own in every copy (solid: the one the panel fiducials take their size from) and the panel\'s fiducials']);
   return rows;
 }
 function renderPanelLayers() {
@@ -634,15 +644,21 @@ function panelSourceName() {
 function drawPanelMarks(k, minW) {
   const K = panelP.marks, M = K.params, bottomView = view.side === 'bottom';
   const disc = (x, y, r) => { ctx.beginPath(); ctx.arc(x / k, y / k, r / k, 0, 2 * Math.PI); };
-  // the board's fiducials: cyan rings, the template one solid
-  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
-  if (bd.fids.length) for (const b of panelP.boards) for (const f of bd.fids) {
-    const [x, y] = Panel.apply(b.m, f.x, f.y);
-    ctx.strokeStyle = f === pick && panelSettings.fid.source === 'board' ? '#3fd0ff' : 'rgba(63, 208, 255, 0.55)';
-    ctx.lineWidth = 1.5 * minW; ctx.setLineDash(f === pick ? [] : [3 * minW, 3 * minW]);
-    disc(x, y, Math.max(f.d, 6 * minW * k)); ctx.stroke();
+  // fiducial highlight (a layer, off by default): every board fiducial in every
+  // copy ringed, the template one solid, and every panel fiducial
+  const PL = panelLayerConfig(), bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+  if (PL.fidhi.vis) {
+    const hc = PL.fidhi.color;
+    if (bd.fids.length) for (const b of panelP.boards) for (const f of bd.fids) {
+      const [x, y] = Panel.apply(b.m, f.x, f.y);
+      ctx.strokeStyle = f === pick && panelSettings.fid.source === 'board' ? hc : hexA(hc, 0.55);
+      ctx.lineWidth = 1.5 * minW; ctx.setLineDash(f === pick ? [] : [3 * minW, 3 * minW]);
+      disc(x, y, Math.max(f.d, 6 * minW * k)); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = hc; ctx.lineWidth = 1.5 * minW;
+    for (const f of K.fids) { disc(f.x, f.y, Math.max(M.fid.clear / 2 + 0.5, 8 * minW * k)); ctx.stroke(); }
   }
-  ctx.setLineDash([]);
   const seen = new Set();
   for (const f of K.fids) {
     const onView = (f.side === 'bottom') === bottomView, both = seen.has(f.id + ':' + f.x + ':' + f.y);
@@ -656,10 +672,10 @@ function drawPanelMarks(k, minW) {
     if (onView) { ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.strokeStyle = '#e8b04a'; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
     if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * minW; disc(f.x, f.y, M.fid.clear / 2); ctx.stroke(); }
   }
-  for (const t of K.tools) {
+  if (PL.drill.vis) for (const t of K.tools) {
     const hot = markHover === t.id || (markDrag && markDrag.id === t.id && markDrag.moved);
     disc(t.x, t.y, M.tool.d / 2); ctx.fillStyle = '#05070a'; ctx.fill();
-    ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : '#9aa4ae'; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
+    ctx.strokeStyle = hot ? '#fff' : M.tool.plated ? '#e8b04a' : PL.drill.color; ctx.lineWidth = (hot ? 2.5 : 1.5) * minW; ctx.stroke();
   }
   // the source board's drill hits: a fine ring, so they read as holes on the 2D view
   const srcM = variants.primary.model;
@@ -676,10 +692,10 @@ function drawPanelMarks(k, minW) {
   }
   // the panel's own drill holes: dark bore, a bright ring and a cross, at least
   // a few pixels on screen so a 2 mm hole is visible at fit zoom
-  for (const h of panelP.holes || []) {
+  if (PL.drill.vis) for (const h of panelP.holes || []) {
     const r = h.d / 2;
     disc(h.x, h.y, r); ctx.fillStyle = '#05070a'; ctx.fill();
-    ctx.strokeStyle = h.plated ? '#ffd166' : '#59e0ff';
+    ctx.strokeStyle = h.plated ? '#ffd166' : PL.drill.color;
     ctx.lineWidth = 1.6 * minW;
     disc(h.x, h.y, Math.max(r, 3 * minW * k)); ctx.stroke();
     const c = Math.max(2.5 * minW * k, r * 0.5);
@@ -707,7 +723,7 @@ function panelMarkAt(wx, wy) {
   if (!panelOn || !panelP) return null;
   const k = panelUnit(), x = wx * k, y = wy * k, M = panelP.marks.params;
   let best = null, bd = Infinity;
-  for (const m of [...panelP.marks.fids, ...panelP.marks.tools]) {
+  for (const m of [...panelP.marks.fids, ...(panelLayerConfig().drill.vis ? panelP.marks.tools : [])]) {
     const r = Math.max((m.id[0] === 't' ? M.tool.d : M.fid.mask) / 2, 6 / view.s * k), d = Math.hypot(m.x - x, m.y - y);
     if (d <= r && d < bd) { bd = d; best = m; }
   }
