@@ -34,7 +34,7 @@
   } = PanelExportRead;
   const {
     addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
-    primLines, rectPoly, routSlots, routSummary, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
+    primLines, rectPoly, routSlots, routSummary, VCUT_W, writeExcellon, writeGerber, writeMill, writeVcut
   } = PanelExportWrite;
   const { crc32, gzip, tar, tgz, zip } = PanelExportPack;
   const {
@@ -173,14 +173,11 @@
           keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && (edgeOps.has(o.op) || cOps.has(o.op)));
           extra.push({ prims: { w: 0.1, list: millOut.list, fn: 'Profile' } });
         } else {
-          // every board's full outline stays (also where a score cuts it), with
-          // the panel edge, the router slots' boundaries and the score lines
+          // just the outlines: every board's full outline (also where a score
+          // cuts it) and the panel edge; V-scores and router slots have their own files
           keep = (o, c) => !(o.k === 'region' && regionOnCircle(o.op, P.circles))
             && !(o.k === 'draw' && (cOps.has(o.op) || (edgeDropByCopy.get(c.idx) && edgeDropByCopy.get(c.idx).has(o.op))));
           extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
-          const so = slotOutlines(P);
-          if (so.length) extra.push({ lines: { w: 0.1, polys: so, fn: 'Profile' } });
-          if (scores.length) extra.push({ lines: { w: VCUT_W, polys: vcutLines(P), fn: 'Other,V-score' } });
         }
         // a straight chord on the board edge replaces each drilled notch; the
         // drill then takes the half-disc out of the board (and the rail)
@@ -218,10 +215,6 @@
     if (!profileDone) {
       const nm = fileName(base + '-Profile.gbr');
       const body = mill ? primLines(millOut.list) : ['X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'];
-      if (!mill) {
-        for (const pl of slotOutlines(P)) { body.push('X' + ci(pl[0]) + 'Y' + ci(pl[1]) + 'D02*'); for (let i = 2; i < pl.length; i += 2) body.push('X' + ci(pl[i]) + 'Y' + ci(pl[i + 1]) + 'D01*'); }
-        if (scores.length) { body.push('%TA.AperFunction,Other,V-score*%%ADD11C,' + VCUT_W.toFixed(6) + '*%%TD*%', 'D11*'); for (const l of vcutLines(P)) body.push('X' + ci(l[0]) + 'Y' + ci(l[1]) + 'D02*', 'X' + ci(l[2]) + 'Y' + ci(l[3]) + 'D01*'); }
-      }
       files.push({ name: dir + nm, data: gerberFile('Profile,NP', ['%TA.AperFunction,Profile*%%ADD10C,0.100000*%%TD*%', 'D10*', ...body], mill ? 'Routed panel contour' : 'Panel edge') });
       outlineName = nm;
       report.written.push([nm, mill ? 'routed panel contour' : 'panel edge']); jobFiles.push({ Path: nm, FileFunction: 'Profile,NP', FilePolarity: 'Positive' });
@@ -285,7 +278,7 @@
     if (P.edgeHolesSkipped && P.edgeHolesSkipped.size) rd.push('', P.edgeHolesSkippedCount + ' edge half-hole' + (P.edgeHolesSkippedCount === 1 ? '' : 's') + ' on a section that is routed anyway ' + (P.edgeHolesSkippedCount === 1 ? 'was' : 'were') + ' skipped as a drill: no drill tool, no extra operation.');
     rd.push('', 'Fabrication drawing: ' + pdfName + ' (A3): the panel with each operation (V-scoring, routing or milling, drilling, fiducials) on its own sheet, with coordinate tables and the instructions for the manufacturer.');
     rd.push('', 'Every copper, soldermask, silkscreen and paste layer also draws the panel edge (' + f2(P.w) + ' × ' + f2(P.h) + ' mm, 0.1 mm line).');
-    if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), drawn ' + VCUT_W + ' mm wide, and also on the outline layer at the same width. The outline layer keeps every board\'s full outline (also where a score line cuts it), the panel edge and the router slots\' boundaries.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention the V-cut file in the order remarks.' : ''));
+    if (vcutName) rd.push('', 'V-scores are in ' + vcutName + ' (Gerber FileFunction Vcut), drawn ' + VCUT_W + ' mm wide. The outline layer holds only the outlines: every board\'s full outline (also where a score line cuts it) and the panel edge.' + (/jlc/i.test(prof.id) ? ' JLCPCB: mention the V-cut file in the order remarks.' : ''));
     if (millName) rd.push('', 'Router slots are in ' + millName + ' (Gerber FileFunction NonPlated…Rout): where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line drawn with the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each slot carries the bit of its section and has its own aperture), so the drawn area is the material removed. The outline layer still shows the finished board edges.');
     if (mill) rd.push('', 'Milled panel: the outline layer holds the routed contour (boards, tabs and frame as one shape; the board edges as lines and arcs from the source, cut where a tab joins). Mouse-bite holes are in the non-plated drill file.');
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
