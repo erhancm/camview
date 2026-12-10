@@ -33,7 +33,9 @@ function glGeo(model) {
   const scale = modelScale(model), pus = primaryUnitScale();
   // panel copies: a geometry of their own, without what lies wholly outside the board (see viewBoxLocal)
   const ob = instsOf(model)[0] ? panelOnBoardBox(scale) : null;
-  const key = scale + '|' + pus + '|' + (ob ? ob.join(',') : ''), slot = ob ? '_glPanel' : '_gl';
+  // fill boundaries are only tessellated while an outline mode is on
+  const edges = state.fillMode > 0;
+  const key = scale + '|' + pus + '|' + (ob ? ob.join(',') : '') + '|' + edges, slot = ob ? '_glPanel' : '_gl';
   let g = model[slot];
   if (g && g.key === key && g.odb === model.odb) return g;
   if (g) glFreeGeo(g);
@@ -42,7 +44,7 @@ function glGeo(model) {
   const on = o => !ob || !o.bb || !(o.bb[2] < ob[0] || o.bb[0] > ob[2] || o.bb[3] < ob[1] || o.bb[1] > ob[3]);
   const layers = ob ? Object.fromEntries(Object.entries(model.byLayer).map(([n, l]) => [n, l.filter(on)])) : model.byLayer;
   const odbL = model.odb ? (ob ? Object.fromEntries(Object.entries(model.odb.layers).map(([n, ol]) => [n, Object.assign({}, ol, { ops: ol.ops.filter(on) })])) : model.odb.layers) : null;
-  const t = GLR.tessellate({ layers, odb: odbL, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra });
+  const t = GLR.tessellate({ layers, odb: odbL, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra, edges });
   const ext = [Infinity, Infinity, -Infinity, -Infinity], grow = bb => { if (bb[0] < ext[0]) ext[0] = bb[0]; if (bb[1] < ext[1]) ext[1] = bb[1]; if (bb[2] > ext[2]) ext[2] = bb[2]; if (bb[3] > ext[3]) ext[3] = bb[3]; };
   for (const it of model.items) if (it.bb) grow(it.bb);
   if (model.odb) for (const ol of Object.values(model.odb.layers)) for (const op of ol.ops) if (op.bb) grow(op.bb);
@@ -54,7 +56,7 @@ function glGeo(model) {
 // Highlighted-net items, drawn bright over their dimmed layer (the dimmed copy
 // underneath is the same shape, so it is fully covered).
 function glBright(model, g) {
-  const key = [...state.hiNets].join('\u0000');
+  const key = [...state.hiNets].join('\u0000') + '|' + (state.fillMode > 0);
   if (g.bright && g.bright.key === key) return g.bright;
   if (g.bright) glr.free(g.bright.h);
   const layers = {};
@@ -65,7 +67,7 @@ function glBright(model, g) {
     const list = model.byLayer[num].filter(it => isLit(it) || (lpc && it.neg));
     if (list.some(it => !it.neg)) layers[num] = list.concat(unlitIslands(list));
   }
-  const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra });
+  const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra, edges: state.fillMode > 0 });
   return (g.bright = { key, t, h: glr.upload(t) });
 }
 function glFreeGeo(g) {
@@ -113,9 +115,12 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
   const minW = 1 / (cssS * scale);
   // world = I(scale * (q + origin)) for tessellated q; device = view(world)
   const [ox, oy] = T.origin, insts = instsOf(model);
+  const mode = state.fillMode;
   const viewOf = I => !I
-    ? { sx, sy, rx: 0, ry: 0, tx: view.ox * d + sx * ox, ty: view.oy * d + sy * oy, ppw: s * d, minHw: minW / 2 }
-    : { sx: sx * I[0], sy: sy * I[3], rx: sx * I[2], ry: sy * I[1], tx: sx * (I[0] * ox + I[2] * oy) + sx * I[4] / scale + view.ox * d, ty: sy * (I[1] * ox + I[3] * oy) + sy * I[5] / scale + view.oy * d, ppw: s * d, minHw: minW / 2 };
+    ? { sx, sy, rx: 0, ry: 0, tx: view.ox * d + sx * ox, ty: view.oy * d + sy * oy, ppw: s * d, minHw: minW / 2, mode }
+    : { sx: sx * I[0], sy: sy * I[3], rx: sx * I[2], ry: sy * I[1], tx: sx * (I[0] * ox + I[2] * oy) + sx * I[4] / scale + view.ox * d, ty: sy * (I[1] * ox + I[3] * oy) + sy * I[5] / scale + view.oy * d, ppw: s * d, minHw: minW / 2, mode };
+  // the outline modes draw clear-polarity shapes as outlines too, instead of erasing
+  const erase = run => run.neg && !mode;
   const views = insts.map(viewOf);
   // draw a run list once per copy
   const each = f => { for (const v of views) { glr.setView(v); f(); } };
@@ -136,14 +141,14 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
       // clear polarity: paint order matters, erase inside the isolated layer
       glr.beginLayer(true);
       const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
-      each(() => { for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : dark, run.neg); });
+      each(() => { for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : dark, erase(run)); });
       glExtras(L.extras, itemCol, scale, insts, minW);
       glr.endLayer(opacity < 1 ? 1 : dimA);
       const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
       if (BL) {
         glr.beginLayer(true);
         const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-        each(() => { for (const run of BL.runs) glr.draw(B.h, run, run.neg ? GL_ERASE : bright, run.neg); });
+        each(() => { for (const run of BL.runs) glr.draw(B.h, run, erase(run) ? GL_ERASE : bright, erase(run)); });
         glr.endLayer(1);
       }
       continue;
@@ -155,7 +160,7 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
     glr.beginLayer(dimA < 1 || !!(showOdb && odbL.hasNeg));
     if (showOdb) {
       const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
-      each(() => { for (const run of odbL.runs) glr.draw(g.h, run, run.neg ? GL_ERASE : copper, run.neg); });
+      each(() => { for (const run of odbL.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : copper, erase(run)); });
     }
     const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
     const oneColour = glOneColour(l, ot => !(replace && ODB_REPLACES.has(ot)) && css(ot));
@@ -186,7 +191,7 @@ const GL_CACHE_MIN = 60000; // segments + triangles from which the cache is used
 const cacheExtent = (model, g) => (instsOf(model)[0] ? panelWorldBB() : g.extent);
 function glStyleKey(model, opacity) {
   const ls = layerOrder(model).map(l => l.num + ':' + (l.vis ? 1 : 0) + ':' + l.color + ':' + (l.vis ? JSON.stringify(l.oc) : '')).join('|');
-  return [ls, JSON.stringify(state.typeVis), state.dimFar, view.side, view.flip, model === D ? [...state.hiNets].join('\u0000') : '', model.odbDesign ? 'odb' : state.odbMode, opacity < 1, instsOf(model)[0] ? JSON.stringify(panelInsts) : ''].join('#');
+  return [ls, JSON.stringify(state.typeVis), state.dimFar, view.side, view.flip, model === D ? [...state.hiNets].join('\u0000') : '', model.odbDesign ? 'odb' : state.odbMode, state.fillMode, opacity < 1, instsOf(model)[0] ? JSON.stringify(panelInsts) : ''].join('#');
 }
 function glBuildCache(model, g, s, key, opacity) {
   const scale = modelScale(model), [x0, y0, x1, y1] = cacheExtent(model, g), m = 4;

@@ -30,6 +30,9 @@
   const STRIDE = 8; // floats per capsule instance: ax, ay, bx, by, halfWidth, ringRadius, flags, type
   const TSTRIDE = 3; // floats per triangle vertex: x, y, type
   const CAP_SQ_A = 1, CAP_SQ_B = 2, NO_MIN = 4; // flags: square cap at a / at b; no minimum on-screen width
+  // EDGE: boundary of a filled area, drawn only in the outline/centerline modes;
+  // OUTL: the width-w outline of a filled item, drawn only in filled mode
+  const EDGE = 8, OUTL = 16;
   // Object types, indexing the colour table each draw passes (an unknown type draws as 'line').
   const TYPES = ['pad', 'trace', 'via', 'copper', 'line', 'text', 'refdes', 'attr', 'odb'];
   const TYPE_INDEX = Object.fromEntries(TYPES.map((t, i) => [t, i]));
@@ -97,12 +100,13 @@
   // triangle lists. Mirrors drawItem(): fills are filled (plus an outline of
   // width w when `outline` says the Canvas renderer would stroke one), strokes
   // get at least a 1 px on-screen width.
-  function emitItem(it, r, outline, ox, oy, ty) {
+  // edges: also emit the boundaries of filled areas (EDGE) for the outline modes.
+  function emitItem(it, r, outline, ox, oy, ty, edges) {
     if (it.t === 'circ') {
       const x = it.cx - ox, y = it.cy - oy;
       if (it.fill) {
         r.c.push(x, y, x, y, it.r, 0, NO_MIN, ty);
-        if (outline && it.w > 0) r.c.push(x, y, x, y, it.w / 2, it.r, NO_MIN, ty);
+        if (outline && it.w > 0) r.c.push(x, y, x, y, it.w / 2, it.r, NO_MIN | OUTL, ty);
       } else r.c.push(x, y, x, y, (it.w || 0) / 2, it.r, 0, ty);
       return;
     }
@@ -111,15 +115,19 @@
     if (it.fill) {
       fill(r.t, q, it.holes, ox, oy, ty);
       if (outline && it.w > 0) {
-        stroke(r.c, q, !!it.closed, it.w / 2, NO_MIN, false, ox, oy, ty);
-        if (it.holes) for (const h of it.holes) stroke(r.c, h, true, it.w / 2, NO_MIN, false, ox, oy, ty);
+        stroke(r.c, q, !!it.closed, it.w / 2, NO_MIN | OUTL, false, ox, oy, ty);
+        if (it.holes) for (const h of it.holes) stroke(r.c, h, true, it.w / 2, NO_MIN | OUTL, false, ox, oy, ty);
       }
+      if (edges) { stroke(r.c, q, true, 0, EDGE, false, ox, oy, ty); if (it.holes) for (const h of it.holes) stroke(r.c, h, true, 0, EDGE, false, ox, oy, ty); }
     } else stroke(r.c, q, !!it.closed, (it.w || 0) / 2, 0, false, ox, oy, ty);
   }
 
-  function emitOdb(op, r, ox, oy) {
+  function emitOdb(op, r, ox, oy, edges) {
     const ty = TYPE_INDEX.odb;
-    if (op.rings) { for (const isl of islands(op.rings, op.holes)) fill(r.t, isl.outer, isl.holes, ox, oy, ty); }
+    if (op.rings) {
+      for (const isl of islands(op.rings, op.holes)) fill(r.t, isl.outer, isl.holes, ox, oy, ty);
+      if (edges) for (const ring of op.rings) stroke(r.c, ring, true, 0, EDGE, false, ox, oy, ty);
+    }
     else stroke(r.c, op.pts, false, (op.w || 0) / 2, 0, op.cap === 'square', ox, oy, ty);
   }
   const isFill = it => !!it.rings || (it.t === 'poly' && !!it.fill);
@@ -130,6 +138,7 @@
   //   origin:  [x, y]                       subtracted from every coordinate (float32 precision)
   //   outline: it => bool                   whether a filled item also gets its width-w outline
   //   extra:   it => bool                   items left to the Canvas2D pass (text, hatches, dashes)
+  //   edges:   bool                         also emit fill boundaries (EDGE) for the outline modes
   // }
   // Returns { origin, caps: Float32Array, tris: Float32Array, layers, odb } where
   //   layers[num] = { lpc, runs: [{ neg, c0, cn, t0, tn }], merged, extras: item[] }
@@ -168,7 +177,7 @@
       const extras = [], geo = [];
       // the Canvas renderer skips text on clear-polarity layers
       for (const it of list) { if (src.extra(it)) { if (!(lpc && it.t === 'text')) extras.push(it); } else geo.push(it); }
-      const runs = order(geo, (it, r) => emitItem(it, r, src.outline(it), ox, oy, typeOf(it.ot)));
+      const runs = order(geo, (it, r) => emitItem(it, r, src.outline(it), ox, oy, typeOf(it.ot), !!src.edges));
       if (!lpc) for (const r of runs) r.neg = false;
       // runs are contiguous in caps/tris, so neighbours of one polarity join into one range
       const merged = [];
@@ -181,7 +190,7 @@
     }
     if (src.odb) for (const num of Object.keys(src.odb)) {
       const ops = src.odb[num].ops;
-      out.odb[num] = { hasNeg: ops.some(op => op.neg), runs: order(ops, (op, r) => emitOdb(op, r, ox, oy)) };
+      out.odb[num] = { hasNeg: ops.some(op => op.neg), runs: order(ops, (op, r) => emitOdb(op, r, ox, oy, !!src.edges)) };
     }
     out.caps = new Float32Array(caps);
     out.tris = new Float32Array(tris);
@@ -202,6 +211,7 @@ layout(location=1) in vec4 seg;
 layout(location=2) in vec4 prm;
 uniform vec2 uS, uR, uT, uInv;
 uniform float uPpw, uMinHw;
+uniform int uMode;
 uniform vec4 uCol[9];
 out vec2 vP;
 flat out vec4 vSeg;
@@ -210,13 +220,18 @@ flat out vec4 vCol;
 void main() {
   vCol = uCol[int(prm.w + 0.5)];
   int f = int(prm.z + 0.5);
-  float hw = (f & 4) != 0 ? prm.x : max(prm.x, uMinHw), R = prm.y;
+  // filled mode hides fill boundaries; the outline modes hide the outlines of fills
+  if ((uMode == 0 && (f & 8) != 0) || (uMode != 0 && (f & 16) != 0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // centerline: strokes collapse to their centre line (flashes keep their outline)
+  bool centre = (f & 8) != 0 || (uMode == 2 && (f & 4) == 0);
+  float hw = centre ? 0.0 : (f & 4) != 0 ? prm.x : max(prm.x, uMinHw), R = prm.y;
   vec2 a = seg.xy, b = seg.zw, d = b - a;
   float L = length(d);
   vec2 u = L > 0.0 ? d / L : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
-  float pad = 1.5 / uPpw, capExt = R + hw + pad;
-  float extA = (f & 1) != 0 ? hw : capExt, extB = (f & 2) != 0 ? hw : capExt;
-  float side = (R > 0.0 || L == 0.0) ? capExt : hw;
+  // the outline modes shade every edge from the distance field: pad all sides for the line
+  float pad = 1.5 / uPpw + (uMode != 0 ? uMinHw : 0.0), capExt = R + hw + pad, body = uMode != 0 ? hw + pad : hw;
+  float extA = (f & 1) != 0 ? body : capExt, extB = (f & 2) != 0 ? body : capExt;
+  float side = (R > 0.0 || L == 0.0) ? capExt : body;
   vec2 wp = (corner.x < 0.0 ? a - u * extA : b + u * extB) + n * (side * corner.y);
   vP = wp; vSeg = seg; vPrm = vec3(hw, R, prm.z);
   vec2 sp = vec2(wp.x * uS.x + wp.y * uR.x, wp.x * uR.y + wp.y * uS.y) + uT;
@@ -228,7 +243,8 @@ in vec2 vP;
 flat in vec4 vSeg;
 flat in vec3 vPrm;
 flat in vec4 vCol;
-uniform float uPpw;
+uniform float uPpw, uMinHw;
+uniform highp int uMode; // highp: must match the vertex shader's default
 out vec4 o;
 void main() {
   if (vCol.a <= 0.0) discard; // object type hidden
@@ -237,7 +253,16 @@ void main() {
   float L = length(d), hw = vPrm.x, dist;
   vec2 u = L > 0.0 ? d / L : vec2(1.0, 0.0), pa = vP - a;
   int f = int(vPrm.z + 0.5);
-  if (vPrm.y > 0.0) dist = abs(length(pa) - vPrm.y) - hw;
+  if (uMode != 0) {
+    // outline / centerline: a 1 px line along the zero of the shape's signed distance
+    float t = dot(pa, u), s = abs(dot(pa, vec2(-u.y, u.x)));
+    if (vPrm.y > 0.0) dist = abs(length(pa) - vPrm.y) - hw;
+    else if (t < 0.0) dist = (f & 1) != 0 ? max(s - hw, -t - hw) : length(pa) - hw;
+    else if (t > L) dist = (f & 2) != 0 ? max(s - hw, t - L - hw) : length(vP - b) - hw;
+    else dist = s - hw;
+    dist = abs(dist) - uMinHw;
+  }
+  else if (vPrm.y > 0.0) dist = abs(length(pa) - vPrm.y) - hw;
   else {
     float t = dot(pa, u);
     if (t < 0.0) { if ((f & 1) != 0) { o = uColor; return; } dist = length(pa) - hw; }
@@ -493,10 +518,11 @@ void main() {
       freeCache(c) { if (c) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.tex); } },
       // Draw one run of a tessellated layer with a colour table (TYPES order,
       // premultiplied rgba, alpha 0 = hidden). neg erases what the layer holds.
+      // view.mode: 0 filled, 1 outline, 2 centerline (setView).
       draw(h, r, colors, neg) {
         if (neg) gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
         else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        if (r.tn) {
+        if (r.tn && !view.mode) { // the outline modes draw fills from their EDGE boundaries
           gl.useProgram(triP.p);
           setViewUniforms(triP);
           gl.uniform4fv(triP.u['uCol[0]'], colors);
@@ -508,6 +534,7 @@ void main() {
           setViewUniforms(capP);
           gl.uniform1f(capP.u.uPpw, view.ppw);
           gl.uniform1f(capP.u.uMinHw, view.minHw);
+          gl.uniform1i(capP.u.uMode, view.mode || 0);
           gl.uniform4fv(capP.u['uCol[0]'], colors);
           gl.bindVertexArray(h.capVao);
           gl.bindBuffer(gl.ARRAY_BUFFER, h.cb);
@@ -537,5 +564,5 @@ void main() {
     return a;
   }
 
-  return { tessellate, islands, create, colorTable, TYPES, STRIDE, TSTRIDE, CAP_SQ_A, CAP_SQ_B, NO_MIN };
+  return { tessellate, islands, create, colorTable, TYPES, STRIDE, TSTRIDE, CAP_SQ_A, CAP_SQ_B, NO_MIN, EDGE, OUTL };
 });
