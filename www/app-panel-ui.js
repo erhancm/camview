@@ -69,7 +69,7 @@ function syncPanelUI() {
     const st = panelExportState();
     $('pnExport').disabled = !st.ok || panelExporting;
     const off = panelBoardData().offBoard;
-    $('pnExport').textContent = 'Export panel (' + (st.out === 'odb' ? 'ODB++' : 'Gerber') + ')…';
+    setLabel($('pnExport'), 'Export panel (' + (st.out === 'odb' ? 'ODB++' : 'Gerber') + ')…');
     const conv = st.route === 'C' ? ` Converted from ${SRC_NAME[st.kind]}: lines, arcs and pad shapes are kept; anything approximated is listed in the README.` : '';
     if (!panelExporting) $('pnExportNote').textContent = st.ok ? (panelExportMsg || conv.trim() && (st.out === 'odb'
       ? `An ODB++ job of the board (step PCB) with a panel step that repeats it, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts.` + conv

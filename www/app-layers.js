@@ -400,9 +400,9 @@ function activePreset() {
 function updatePresetButtons() {
   const on = activePreset(), group = on && presetGroup(on), restoring = !!(D && D.disabledLayerSelection);
   const none = document.querySelector('.headBtns [data-p=none]');
-  none.textContent = restoring ? 'Restore' : 'None';
+  setLabel(none, restoring ? 'Restore' : 'None');
   none.title = restoring ? 'Bring back the layers that were checked before None' : 'Hide every layer; the checked layers are remembered so Restore brings them back';
-  for (const b of document.querySelectorAll('#left button[data-p], #left button[data-menu]')) {
+  for (const b of document.querySelectorAll('#layerBtns button[data-p], #layerBtns button[data-menu], .headBtns button[data-p]')) {
     const p = b.dataset.p || b.dataset.menu;
     b.disabled = !D || (b.dataset.p ? !presetAvailable(p) : false);
     const lit = b.dataset.p ? (presetGroup(p) === p ? group === p : on === p) : group === p;
@@ -451,7 +451,7 @@ function openPresetMenu(group, focus = true) {
   menu.style.top = Math.min(r.bottom + 2, innerHeight - menu.offsetHeight - 4) + 'px';
   if (focus) (menu.querySelector('[aria-checked=true]:not(:disabled)') || menu.querySelector('button:not(:disabled)'))?.focus();
 }
-$('left').addEventListener('click', e => {
+$('ribbon').addEventListener('click', e => {
   const caret = e.target.closest('button[data-menu]');
   if (caret) { if (!caret.disabled) openMenuFor === caret.dataset.menu ? closePresetMenu() : openPresetMenu(caret.dataset.menu); return; }
   const b = e.target.closest('#layerBtns button[data-p], .headBtns button[data-p]');

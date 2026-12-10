@@ -478,24 +478,13 @@ function drawMeasureOverlay() {
     ctx.font = '10px Segoe UI, Arial'; ctx.fillStyle = live; ctx.fillText(sp.kind, x + 9, y + 14);
   }
 }
+// The measure options live in the ribbon's Measure tab, which comes to the front while measuring.
 function syncMeasBar() {
-  $('measureBar').hidden = !state.measure;
-  $('measMode').value = meas.mode;
+  for (const b of document.querySelectorAll('[data-meas]')) { const on = b.dataset.meas === meas.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('measSnaps').hidden = meas.mode !== 'pp';
-  $('measHint').textContent = meas.mode === 'pp' ? 'Shift: H/V lock' : 'Alt+click: pick from the other design';
-  measInset();
+  $('measHint').textContent = !state.measure ? 'Press Measure (M), then click two points or items' : meas.mode === 'pp' ? 'Shift: H/V lock · Esc: cancel' : 'Alt+click: pick from the other design';
+  if (typeof ribbonMeasure === 'function') ribbonMeasure(state.measure);
 }
-// The canvas starts below the measure bar, so nothing hides under it; the view
-// moves up by the same amount, so the board stays where it was on screen.
-let measTop = 0;
-function measInset() {
-  const bar = $('measureBar'), top = bar.hidden ? 0 : bar.offsetTop + bar.offsetHeight + 4;
-  if (top === measTop) return;
-  view.oy -= top - measTop; measTop = top;
-  $('canvasWrap').style.setProperty('--measTop', top + 'px');
-  resize();
-}
-if (window.ResizeObserver) new ResizeObserver(measInset).observe($('measureBar')); // the bar wraps when the view narrows
 function setMeasMode(m) { meas.mode = m; meas.cur = meas.hover = meas.snapPt = meas.cursor = null; syncMeasBar(); updateMeasStatus(); requestDraw(); }
 function clearMeasurements() { meas.cur = meas.hover = null; meas.kept = []; updateMeasStatus(); requestDraw(); }
 function toggleMeasure(on = !state.measure) {
@@ -504,7 +493,7 @@ function toggleMeasure(on = !state.measure) {
   $('btnMeasure').classList.toggle('on', on);
   syncMeasBar(); updateMeasStatus(); requestDraw();
 }
-$('measMode').onchange = e => { setMeasMode(e.target.value); e.target.blur(); };
+for (const b of document.querySelectorAll('[data-meas]')) b.onclick = () => { if (!state.measure) toggleMeasure(true); setMeasMode(b.dataset.meas); };
 for (const el of document.querySelectorAll('#measSnaps input')) el.onchange = () => { meas.snap[el.dataset.snap] = el.checked; };
 $('measOrtho').onchange = e => { meas.ortho = e.target.checked; };
 $('measKeep').onchange = e => { meas.keep = e.target.checked; };
@@ -532,14 +521,13 @@ function removeComparison() {
 $('btnRemoveComparison').onclick = removeComparison;
 $('btnFit').onclick = () => (mode3d && view3d ? view3d.goTo('angled') : fit());
 // Draw mode (F): filled, outline (shape edges only) or centerline (strokes as their centre line)
-const FILL_MODES = ['Filled', 'Outline', 'Centerline'];
-function cycleFillMode() {
-  state.fillMode = (state.fillMode + 1) % 3;
-  $('btnFill').textContent = FILL_MODES[state.fillMode];
-  $('btnFill').classList.toggle('on', state.fillMode > 0);
+function setFillMode(m) {
+  state.fillMode = m;
+  for (const b of document.querySelectorAll('[data-fill]')) { const on = +b.dataset.fill === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   requestDraw();
 }
-$('btnFill').onclick = () => { if (!mode3d) cycleFillMode(); };
+const cycleFillMode = () => setFillMode((state.fillMode + 1) % 3);
+for (const b of document.querySelectorAll('[data-fill]')) b.onclick = () => { if (!mode3d) setFillMode(+b.dataset.fill); };
 $('btnTop').onclick = () => setSide('top');
 $('btnBottom').onclick = () => setSide('bottom');
 $('btnMeasure').onclick = () => toggleMeasure();

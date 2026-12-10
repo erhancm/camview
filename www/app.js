@@ -5,6 +5,8 @@
 // The PADS parser and model (parseLayout, buildModel, the matrix helpers) are in pads.js.
 
 let D = null;      // current design model
+// Ribbon buttons carry an icon: change only their text label.
+function setLabel(el, text) { (el.querySelector('.lbl') || el).textContent = text; }
 let SCH = null;    // schematic model (optional)
 const variants = {
   primary: { model: null, sch: null, files: { layout: '', sch: '' }, visible: true, gerberSources: null },
