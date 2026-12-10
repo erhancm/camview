@@ -14,7 +14,7 @@ function exportSettings() {
   expSet = Object.assign({ format: (panelSettings && panelSettings.out) || (kind === 'odb' ? 'odb' : 'gerber'), scope: '', scheme: 'protel', base: '' }, own || {});
   expSet.gerber = Object.assign({ off: {}, names: {} }, expSet.gerber);
   expSet.odb = Object.assign({ off: {}, names: {} }, expSet.odb);
-  expSet.extrasOff = Object.assign({}, expSet.extrasOff);
+  delete expSet.extrasOff; // the package-extras toggles are gone: everything goes in the panel package
   if (expSet.guide === undefined) expSet.guide = false; delete expSet.marks;
   return expSet;
 }
@@ -345,7 +345,6 @@ function renderExportDialog() {
   $('expShowAll').classList.toggle('on', !expSolo); $('expShowOne').classList.toggle('on', !!expSolo);
   $('expPrevL').disabled = $('expNextL').disabled = !can;
   $('expMarksL').hidden = scope !== 'panel'; $('expMarks').checked = !!S.guide;
-  renderExportExtras(scope, gerber);
   if (!can) {
     $('expIns').innerHTML = '<p class="note">Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.</p>'; $('expOuts').innerHTML = ''; $('expWires').innerHTML = '';
     $('expGo').disabled = true; return;
@@ -402,6 +401,8 @@ function drawExpWires(tmp) {
   const box = $('expRows'), svg = $('expWires'); if (!box || !svg) return;
   const R = box.getBoundingClientRect(), at = (el, right) => { const q = el.getBoundingClientRect(); return [(right ? q.right : q.left) - R.left + box.scrollLeft, q.top + q.height / 2 - R.top + box.scrollTop]; };
   svg.setAttribute('width', box.scrollWidth); svg.setAttribute('height', box.scrollHeight);
+  const head = document.querySelector('#exportDialog .expHead'); // the headings over the two columns, as wide as they are
+  if (head) head.style.gridTemplateColumns = getComputedStyle(box).gridTemplateColumns;
   const d = exportData(); if (!d) { svg.innerHTML = ''; return; }
   const ins = new Map([...$('expIns').children].filter(e => e.dataset.in != null).map(e => [e.dataset.in, e.querySelector('.port')]));
   const outs = new Map([...$('expOuts').children].filter(e => e.dataset.id != null).map(e => [e.dataset.id, e.querySelector('.port')]));
@@ -416,33 +417,6 @@ function drawExpWires(tmp) {
   }
   if (tmp) html += `<path class="tmp" d="${curve(tmp[0], tmp[1])}"/>`;
   svg.innerHTML = html;
-}
-// What a panel package holds besides the layers; each can be left out (matched on the file name).
-const EXP_EXTRAS = [
-  ['pdf', 'Fabrication drawing (PDF)', /-panel-fab\.pdf$/],
-  ['svg', 'Panel drawing (SVG)', /-panel-drawing\.svg$/],
-  ['job', 'Gerber job file', /-panel\.gbrjob$/, 'gerber'],
-  ['xy', 'Assembly XY (CSV)', /-panel-xy\.csv$/, 'parts'],
-  ['json', 'Panel settings (CAMView)', /-panel\.json$/],
-  ['readme', 'Read-me', /(^|\/)README\.txt$/],
-];
-function renderExportExtras(scope, gerber) {
-  const box = $('expExtras'), off = exportSettings().extrasOff;
-  box.hidden = scope !== 'panel';
-  if (box.hidden) return;
-  const parts = panelParts().length;
-  box.innerHTML = '<span class="grp">Also in the panel package</span>' + EXP_EXTRAS.filter(([, , , need]) => need !== 'gerber' || gerber).map(([id, label, , need]) => {
-    const na = need === 'parts' && !parts;
-    return `<label${na ? ' title="The board has no components with positions"' : ''}><input type="checkbox" data-x="${id}"${!off[id] && !na ? ' checked' : ''}${na ? ' disabled' : ''}>${label}</label>`;
-  }).join('');
-}
-// The package without the extras left out; the read-me (when kept) says which.
-function dropExtras(files, gerber) {
-  const off = exportSettings().extrasOff, out = [], gone = [];
-  const drop = EXP_EXTRAS.filter(([id, , , need]) => off[id] && (need !== 'gerber' || gerber));
-  for (const f of files) { if (drop.some(([, , re]) => re.test(f.name))) gone.push(f.name.split('/').pop()); else out.push(f); }
-  if (gone.length) for (const f of out) if (/(^|\/)README\.txt$/.test(f.name)) f.data = String(f.data).replace(/\n*$/, '\n\nLeft out of this package in the export window: ' + gone.join(', ') + '.\n');
-  return out;
 }
 function openExportDialog(scope) {
   if (!variants.primary.model) return;
@@ -482,7 +456,7 @@ async function runExport() {
       let x;
       if (gerber) x = PanelExport.exportGerber(R.entries, panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts }, pre));
       else x = PanelExport.exportOdb(R.files, panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped }, pre));
-      files = dropExtras(x.files, gerber); report = x.report;
+      files = x.files; report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
     } else if (gerber) {
       files = R.entries.map(e => ({ name: base + '/' + e.name, data: e.text }));
@@ -536,12 +510,6 @@ async function runExport() {
     changed();
   };
   $('expOrig').onclick = () => { sel().names = {}; changed(); };
-  $('expExtras').addEventListener('change', e => {
-    const id = e.target.dataset.x; if (!id) return;
-    const off = exportSettings().extrasOff;
-    if (e.target.checked) delete off[id]; else off[id] = true;
-    expMsg = ''; saveExportSettings();
-  });
   // preview: buttons, wheel, drag, keys
   $('expZoomIn').onclick = () => expZoom(1.5);
   $('expZoomOut').onclick = () => expZoom(1 / 1.5);
