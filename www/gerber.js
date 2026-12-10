@@ -21,7 +21,7 @@
     bboxOf, classifyFile, evalExpr, friendlyName, layerFromFilename, layerFromFunction, tokens, unionBB
   } = GerberUtil;
   const { fileKind, isExcellon, isGerber, isJob, parseExcellon, parseGerber, parseJob } = GerberParse;
-  const { deriveNets } = GerberNets;
+  const { deriveNets, netsDelta, applyNetsDelta } = GerberNets;
 
   // ---------- design builder ----------
   // Parts from Gerber X3 component layers: one per ComponentMain flash. rot is
@@ -244,7 +244,7 @@
   }
 
   return {
-    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, tokens,
+    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, netsDelta, applyNetsDelta, tokens,
     fileKind, isGerber, isExcellon, isJob,
     classifyFile, layerFromFilename, layerFromFunction,
     evalExpr, bboxOf, unionBB,

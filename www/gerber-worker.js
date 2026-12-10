@@ -6,53 +6,101 @@
 // gerber.js and its parts (gerber-*.js) share that one ?v= tag in index.html.
 importScripts(...['gerber-util.js', 'gerber-parse.js', 'gerber-nets.js', 'gerber.js'].map(f => f + self.location.search));
 
-// The net assignments deriveNets() made, as compact index arrays: the page's
-// model is a clone of this one with the same items in the same order.
-function netsDelta(model) {
-  const names = [], ids = new Map(), netBB = [];
-  for (const [name, net] of Object.entries(model.nets || {})) {
-    ids.set(name, names.length);
-    names.push(name);
-    netBB.push(net.bb || null);
-  }
-  const idx = [], netId = [];
-  for (let i = 0; i < model.items.length; i++) {
-    const it = model.items[i], id = it.net === undefined ? undefined : ids.get(it.net);
-    if (id !== undefined) { idx.push(i); netId.push(id); }
-  }
-  const split = [];
-  for (let i = 0; i < model.items.length; i++) {
-    const it = model.items[i];
-    if (it.islands) split.push([i, it.islands.map(isl => [ids.has(isl.net) ? ids.get(isl.net) : -1, isl.bb, isl.rects])]);
-  }
-  return {
-    names, netBB,
-    idx: Int32Array.from(idx), ids: Int32Array.from(netId),
-    split, derivedNets: model.derivedNets || names.length,
-  };
+// ---------- connectivity cache ----------
+// Working out the copper connectivity is the slow part of a dense board and
+// its result depends only on the files and on this code, so it is kept in the
+// browser's IndexedDB, keyed by a hash of both, and reused the next time the
+// same files are opened (a session restore reopens every tab). Any failure
+// here just means the nets are worked out again.
+const NETS_DB = 'camview-nets', NETS_STORE = 'nets', NETS_KEEP = 40;
+function netsDb() {
+  return new Promise((ok, ko) => {
+    if (typeof indexedDB === 'undefined') { ko(new Error('no IndexedDB')); return; }
+    const open = indexedDB.open(NETS_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(NETS_STORE);
+    open.onerror = () => ko(open.error);
+    open.onsuccess = () => ok(open.result);
+  });
+}
+function netsTx(mode, fn) {
+  return netsDb().then(db => new Promise((ok, ko) => {
+    const tx = db.transaction(NETS_STORE, mode), req = fn(tx.objectStore(NETS_STORE));
+    tx.oncomplete = () => { db.close(); ok(req && req.result); };
+    tx.onerror = tx.onabort = () => { db.close(); ko(tx.error); };
+  }));
+}
+async function netsKey(entries) {
+  if (!self.crypto || !crypto.subtle) return null;
+  const enc = new TextEncoder();
+  const parts = await Promise.all(entries.map(e => crypto.subtle.digest('SHA-256', enc.encode(String(e && e.text)))));
+  const head = enc.encode(JSON.stringify([self.location.search, entries.map(e => String(e && e.name))]));
+  const all = new Uint8Array(head.length + 32 * parts.length);
+  all.set(head);
+  parts.forEach((h, i) => all.set(new Uint8Array(h), head.length + 32 * i));
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', all));
+  return Array.from(h, b => b.toString(16).padStart(2, '0')).join('');
+}
+async function cachedNets(key) {
+  if (!key) return null;
+  try {
+    const rec = await netsTx('readonly', st => st.get(key));
+    if (!rec || !rec.delta) return null;
+    netsTx('readwrite', st => st.put({ t: Date.now(), delta: rec.delta }, key)).catch(() => {});
+    return rec.delta;
+  } catch (e) { return null; }
+}
+function keepNets(key, delta) {
+  if (!key) return;
+  netsTx('readwrite', st => {
+    st.put({ t: Date.now(), delta }, key);
+    // keep the most recently used boards only
+    const ages = [];
+    const cur = st.openCursor();
+    cur.onsuccess = () => {
+      const c = cur.result;
+      if (c) { if (c.key !== key) ages.push([c.value.t || 0, c.key]); c.continue(); return; }
+      ages.sort((a, b) => b[0] - a[0]);
+      for (const [, k] of ages.slice(NETS_KEEP - 1)) st.delete(k);
+    };
+  }).catch(e => console.warn('Could not keep the copper connectivity:', e));
 }
 
-self.onmessage = e => {
+self.onmessage = async e => {
   const { id, entries, deferNets } = e.data;
   let model;
   try {
     model = Gerber.buildDesign(entries, {
       onProgress: (done, total, file) => self.postMessage({ id, progress: { done, total, file } }),
-      connectivity: deferNets ? false : undefined,
+      connectivity: false,
     });
   } catch (err) {
     self.postMessage({ id, error: (err && err.message) || String(err) });
     return;
   }
+  let key = null;
+  if (model.connectivityPending) {
+    try {
+      key = await netsKey(entries);
+      const delta = await cachedNets(key);
+      if (delta) Gerber.applyNetsDelta(model, delta);
+    } catch (err) { /* worked out below */ }
+  }
+  if (model.connectivityPending && !deferNets) {
+    try { Gerber.deriveNets(model); keepNets(key, Gerber.netsDelta(model)); }
+    catch (err) { (model.warnings || []).push('Could not work out the copper connectivity: ' + ((err && err.message) || err)); }
+    model.connectivityPending = false;
+  }
   self.postMessage({ id, model });
-  if (!deferNets || !model.connectivityPending) return;
+  if (!model.connectivityPending) return;
   // The board is on the page now; work out the copper connectivity here, off its
   // thread, and send only the assignments. This is the expensive part on dense
   // boards, so it must not hold the first paint back.
   try {
     self.postMessage({ id, netsStart: true });
     Gerber.deriveNets(model);
-    const delta = netsDelta(model);
+    const delta = Gerber.netsDelta(model);
+    // the copy is kept: the buffers below are handed to the page and detached
+    if (key) keepNets(key, structuredClone(delta));
     const transfer = [delta.idx.buffer, delta.ids.buffer];
     for (const [, list] of delta.split) for (const [, , rects] of list) if (rects && rects.buffer) transfer.push(rects.buffer);
     self.postMessage({ id, netsDelta: delta }, transfer);
