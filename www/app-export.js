@@ -15,7 +15,7 @@ function exportSettings() {
   expSet.gerber = Object.assign({ off: {}, names: {} }, expSet.gerber);
   expSet.odb = Object.assign({ off: {}, names: {} }, expSet.odb);
   expSet.extrasOff = Object.assign({}, expSet.extrasOff);
-  if (expSet.marks === undefined) expSet.marks = true;
+  if (expSet.guide === undefined) expSet.guide = false; delete expSet.marks;
   return expSet;
 }
 function saveExportSettings() {
@@ -123,7 +123,7 @@ function expZoom(f, cx, cy) {
   expSetView(s, cx - (cx - F.tx) * f, cy - (cy - F.ty) * f);
 }
 function expFitView() { expView = null; clearTimeout(expSettle); drawExportPreview(); }
-function expLayerBitmap(num) {
+function expLayerBitmap(num, row) {
   if (expBmp.has(num)) return expBmp.get(num);
   const F = expXf, M = variants.primary.model, l = M.layers[num];
   const c = document.createElement('canvas'); c.width = F.W; c.height = F.H;
@@ -147,12 +147,64 @@ function expLayerBitmap(num) {
       if (it.fill) { g.fill(p, 'evenodd'); if (it.w) { g.lineWidth = it.w; g.stroke(p); } } else { g.lineWidth = Math.max(it.w || 0, minW); g.stroke(p); }
     }
   }
+  g.globalCompositeOperation = 'source-over';
+  if (F.panel && panelP) { g.setTransform(...F.xf); expPanelLayer(g, num === 'DRILL' ? { kind: 'drill' } : num === 'BOARD' ? { kind: 'outline' } : row, F.k, minW); }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-in';
   g.fillStyle = num === 'DRILL' ? '#9aa4ae' : (l && l.color) || '#c0c0c0';
   g.fillRect(0, 0, c.width, c.height);
   expBmp.set(num, c);
   return c;
+}
+// What the panel export adds to a layer (panel-export.js exportGerber): the panel edge on every
+// fabrication layer, fiducials and plated tooling pads on outer copper and mask, the panel texts on
+// silkscreen, the panel edge or routed contour on the outline, tooling holes and mouse bites in the drill.
+function expPanelLayer(g, row, k, minW) {
+  if (!row) return;
+  const P = panelP, K = P.marks, M = K.params, side = row.side || 'top', mill = P.settings.method === 'milling';
+  const disc = (x, y, d) => { g.moveTo((x + d / 2) / k, y / k); g.arc(x / k, y / k, d / 2 / k, 0, 2 * Math.PI); };
+  const edge = () => { g.lineWidth = Math.max(0.1 / k, minW); g.strokeRect(0, 0, P.w / k, P.h / k); };
+  const poly = p => { g.moveTo(p[0] / k, p[1] / k); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i] / k, p[i + 1] / k); };
+  const tools = M.tool.plated ? K.tools : [], ring = 0.3, cut = (P.holes || []).filter(h => h.plated);
+  const pads = (fid, grow) => {
+    g.beginPath();
+    for (const f of K.fids) if (f.side === side) disc(f.x, f.y, fid);
+    for (const t of tools) disc(t.x, t.y, M.tool.d + grow);
+    for (const h of cut) disc(h.x, h.y, h.d + grow);
+    g.fill();
+  };
+  g.beginPath();
+  switch (row.kind) {
+    case 'copper':
+      edge();
+      if (side !== 'inner') pads(M.fid.d, 2 * ring);
+      break;
+    case 'mask': edge(); pads(M.fid.mask, 2 * ring + 0.1); break;
+    case 'paste': edge(); break;
+    case 'silk': {
+      edge();
+      let w = 0; g.beginPath();
+      for (const t of K.texts) if (!t.missing && (t.side || 'top') === side) { const st = Panel.textStrokes(t, P, panelSourceName() || 'board'); st.lines.forEach(poly); w = Math.max(w, st.w); }
+      g.lineWidth = Math.max(w / k, minW); g.stroke();
+      break;
+    }
+    case 'outline':
+      if (mill && P.mill && P.mill.contour) {
+        g.lineWidth = Math.max(0.1 / k, minW);
+        for (const l of P.mill.contour.loops) { poly(PanelMill.sample(l, Math.PI / 36)); g.closePath(); }
+        g.stroke();
+      } else edge();
+      break;
+    case 'drill': {
+      const plated = row.plated, pick = pl => plated == null || plated === pl;
+      g.beginPath();
+      for (const t of K.tools) if (pick(!!M.tool.plated)) disc(t.x, t.y, M.tool.d);
+      if (mill && P.mill && pick(false)) for (const b of P.mill.bites) disc(b.x, b.y, b.d);
+      for (const h of P.holes || []) if (pick(!!h.plated)) disc(h.x, h.y, h.d);
+      g.fill();
+      break;
+    }
+  }
 }
 // The panel overlay of the main view (rails, edge, V-scores / milling, fiducials, tooling holes), drawn
 // into the preview: the main view's context and transform are swapped for the preview's while it draws.
@@ -184,7 +236,7 @@ function drawExportPreview(moving) {
   const F = expPreviewFrame(moving), B = expXf, g = c.getContext('2d'), S = exportSettings(), sel = S[d.format];
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
   g.fillStyle = '#161616'; g.fillRect(0, 0, c.width, c.height);
-  if (F.panel) { g.setTransform(...F.xf); g.fillStyle = '#1f2a22'; g.fillRect(0, 0, panelP.w / F.k, panelP.h / F.k); }
+  if (F.panel && S.guide) { g.setTransform(...F.xf); g.fillStyle = '#1f2a22'; g.fillRect(0, 0, panelP.w / F.k, panelP.h / F.k); }
   // the bitmaps' view to the current one (identity once settled)
   const r = F.s / B.s, put = bmp => { g.setTransform(r, 0, 0, r, F.tx - r * B.tx, F.ty - r * B.ty); g.drawImage(bmp, 0, 0); };
   const hover = expHover && d.rows.find(q => q.id === expHover);
@@ -193,7 +245,7 @@ function drawExportPreview(moving) {
   if (solo) {
     // one layer on its own
     g.globalAlpha = 1;
-    for (const n of solo.nums) put(expLayerBitmap(n));
+    for (const n of solo.nums) put(expLayerBitmap(n, solo));
     note = solo.label + (sel.off[solo.id] ? ' (left out of the export)' : '') + (solo.nums.length ? '' : ': no preview (no matching layer in the view)') + '.';
   } else {
     // stacking: bottom side first, top side last, holes and outline on top
@@ -201,19 +253,19 @@ function drawExportPreview(moving) {
     const shown = d.rows.filter(q => !sel.off[q.id] && q.nums.length).sort((a, b) => z(a) - z(b) || (a.kind === 'copper' ? b.idx - a.idx : 0));
     const drawn = new Set();
     // the outline as a faint guide when it is not exported
-    if (!shown.some(q => q.nums.includes('BOARD')) && variants.primary.model.byLayer.BOARD) { g.globalAlpha = 0.25; put(expLayerBitmap('BOARD')); }
+    if (!shown.some(q => q.nums.includes('BOARD')) && variants.primary.model.byLayer.BOARD) { g.globalAlpha = 0.25; put(expLayerBitmap('BOARD', { kind: 'outline' })); }
     for (const q of shown) for (const n of q.nums) {
       if (drawn.has(n)) continue;
       drawn.add(n);
       g.globalAlpha = hover && hover !== q && !hover.nums.includes(n) ? 0.18 : q.side === 'bottom' && !hover ? 0.7 : 1;
-      put(expLayerBitmap(n));
+      put(expLayerBitmap(n, q));
     }
-    if (hover && sel.off[hover.id]) { g.globalAlpha = 0.5; for (const n of hover.nums) put(expLayerBitmap(n)); }
+    if (hover && sel.off[hover.id]) { g.globalAlpha = 0.5; for (const n of hover.nums) put(expLayerBitmap(n, hover)); }
     const without = d.rows.filter(q => !q.nums.length && !sel.off[q.id]).length;
     note = (hover && !hover.nums.length ? hover.label + ': no preview. ' : '') + (without ? without + ' chosen file' + (without === 1 ? '' : 's') + ' not drawn here (no matching layer in the view).' : '');
   }
   g.globalAlpha = 1;
-  if (F.panel && S.marks) expPanelMarks(g, F);
+  if (F.panel && S.guide) expPanelMarks(g, F);
   g.setTransform(1, 0, 0, 1, 0, 0);
   const zoom = Math.round(F.s / F.fit * 100);
   $('expPrevNote').textContent = (zoom !== 100 ? 'Zoom ' + zoom + ' %. ' : '') + note;
@@ -237,7 +289,7 @@ function renderExportDialog() {
   $('expOrig').title = gerber ? 'Back to the source file names' : 'Back to the job\'s layer names';
   $('expShowAll').classList.toggle('on', !expSolo); $('expShowOne').classList.toggle('on', !!expSolo);
   $('expPrevL').disabled = $('expNextL').disabled = !can;
-  $('expMarksL').hidden = scope !== 'panel'; $('expMarks').checked = !!S.marks;
+  $('expMarksL').hidden = scope !== 'panel'; $('expMarks').checked = !!S.guide;
   renderExportExtras(scope, gerber);
   const box = $('expRows');
   if (!can) { box.innerHTML = '<p class="note">Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.</p>'; $('expGo').disabled = true; return; }
@@ -398,7 +450,7 @@ async function runExport() {
   $('expShowOne').onclick = () => { if (!expSolo) expStepSolo(1); };
   $('expPrevL').onclick = () => expStepSolo(-1);
   $('expNextL').onclick = () => expStepSolo(1);
-  $('expMarks').onchange = e => { exportSettings().marks = e.target.checked; saveExportSettings(); drawExportPreview(); };
+  $('expMarks').onchange = e => { exportSettings().guide = e.target.checked; saveExportSettings(); drawExportPreview(); };
   const pv = $('expPreview'), dpr = () => window.devicePixelRatio || 1;
   const at = e => { const r = pv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr()]; };
   pv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = at(e); expZoom(Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), x, y); }, { passive: false });
