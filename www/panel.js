@@ -555,6 +555,7 @@
     }
     P.findings = check(P);
     P.findings.push(...marksDrc(P));
+    P.findings.push(...overhangDrc(P, board || null));
     if (P.mill) P.findings.push(...P.mill.findings);
     if (P.routes) P.findings.push(...P.routes.findings);
     if (s.method === 'vcut') {
@@ -563,6 +564,43 @@
       for (const f of vcutDrc(P, board || null)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
     }
     return P;
+  }
+
+  // ---- overhang ----
+
+  // Silkscreen or assembly drawings that reach past the board edge (a USB or
+  // power jack hanging over it) take that room on the panel too: into the copy
+  // beside it, the part would collide there at assembly and the silkscreen
+  // prints onto that copy; past the panel edge, the part hangs off the panel.
+  // board.overhang: { l, b, r, t } mm past the outline's box, board frame.
+  function overhangDrc(P, board) {
+    const out = [], o = board && board.overhang, sb = P.srcBB;
+    if (!o || !sb) return out;
+    const MIN = 1; // silk drawn on or just over the edge pokes out a little; a part hanging over it is more
+    const side = { l: Math.max(0, o.l), b: Math.max(0, o.b), r: Math.max(0, o.r), t: Math.max(0, o.t) };
+    if (!Object.values(side).some(v => v >= MIN)) return out;
+    const fmt = n => (Math.round(n * 100) / 100).toString();
+    const ext = [sb[0] - (side.l >= MIN ? side.l : 0), sb[1] - (side.b >= MIN ? side.b : 0), sb[2] + (side.r >= MIN ? side.r : 0), sb[3] + (side.t >= MIN ? side.t : 0)];
+    const reach = Object.entries(side).filter(([, v]) => v >= MIN).map(([k, v]) => `${{ l: 'left', b: 'bottom', r: 'right', t: 'top' }[k]} ${fmt(v)} mm`).join(', ');
+    const into = [], off = [];
+    const TOL = 0.05;
+    P.boards.forEach((b, i) => {
+      const e = mapBB(b.m, ext);
+      P.boards.forEach((c, j) => {
+        if (i === j) return;
+        const q = c.bb;
+        if (e[2] > q[0] + TOL && e[0] < q[2] - TOL && e[3] > q[1] + TOL && e[1] < q[3] - TOL) into.push([i, j, [Math.max(e[0], q[0]), Math.max(e[1], q[1]), Math.min(e[2], q[2]), Math.min(e[3], q[3])]]);
+      });
+      if (e[0] < -TOL || e[1] < -TOL || e[2] > P.w + TOL || e[3] > P.h + TOL) off.push([i, e]);
+    });
+    const list = a => a.slice(0, 4).join('; ') + (a.length > 4 ? `; …and ${a.length - 4} more` : '');
+    if (into.length) {
+      out.push({ level: 'warn', text: `Silkscreen or part outlines reach past the board edge (${reach}), and on this panel into the copy beside them (${list(into.map(([i, j]) => `copy ${i + 1} into copy ${j + 1}`))}): a part hanging over the edge, such as a connector, would collide there at assembly, and the silkscreen prints onto that copy. Leave that much room on that side (a gap, or a rail), or turn the copies so it faces outward.`, bb: into[0][2] });
+    }
+    if (off.length) {
+      out.push({ level: 'info', text: `Silkscreen or part outlines reach past the board edge (${reach}) and off the panel at copies ${off.slice(0, 6).map(([i]) => i + 1).join(', ')}${off.length > 6 ? ', …' : ''}: a part hanging over the panel edge can catch in the assembly line's conveyor. A rail on that side gives it room.`, bb: off[0][1] });
+    }
+    return out;
   }
 
   // ---- V-cut ----

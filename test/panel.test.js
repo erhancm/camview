@@ -620,3 +620,26 @@ test('a half-hole at a seam next to a routed section is skipped, not drilled', (
   assert.ok(P.routes.slots.length >= 1, 'the notch section is routed');
   assert.ok(P.findings.some(f => /1 half-hole skipped because the edge section it sits on is routed anyway/.test(f.text)));
 });
+
+test('overhang: markings past the board edge into the next copy warn; off the panel is a note', () => {
+  const board = { copper: [], outline: [], overhang: { l: 6.5, b: 0, r: 0.7, t: 0 } };
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, board);
+  const w = P.findings.filter(f => /reach past the board edge/.test(f.text));
+  const warn = w.find(f => f.level === 'warn'), info = w.find(f => f.level === 'info');
+  assert.ok(warn, 'a warning for the copies reaching into their neighbours');
+  assert.match(warn.text, /left 6\.5 mm/);
+  assert.match(warn.text, /copy 2 into copy 1/);
+  assert.match(warn.text, /copy 3 into copy 2/);
+  assert.doesNotMatch(warn.text, /right/); // 0.7 mm is silk on or just over the edge
+  assert.doesNotMatch(warn.text, /copy 1 into copy 2/);
+  assert.ok(info && /copies 1\b/.test(info.text), 'copy 1 hangs off the panel edge');
+});
+
+test('overhang: room enough (a wide gap and a rail) gives no finding; small pokes are ignored', () => {
+  const wide = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 3, frame: 'frame', gapX: 8, gapY: 8, rail: { l: 10, r: 10, t: 10, b: 10 } }, { copper: [], outline: [], overhang: { l: 6.5, b: 0, r: 0, t: 0 } });
+  assert.ok(!wide.findings.some(f => /reach past the board edge/.test(f.text)));
+  const tiny = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, { copper: [], outline: [], overhang: { l: 0.9, b: 0.9, r: 0.9, t: 0.9 } });
+  assert.ok(!tiny.findings.some(f => /reach past the board edge/.test(f.text)));
+  const none = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, { copper: [], outline: [] });
+  assert.ok(!none.findings.some(f => /reach past the board edge/.test(f.text)));
+});
