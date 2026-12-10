@@ -30,6 +30,17 @@
   // back to bytes: the viewer reads files with TextDecoder('latin1'), which is windows-1252 (0x80 -> U+20AC …)
   const CP1252 = (() => { const m = new Map(), d = new TextDecoder('latin1').decode(Uint8Array.from({ length: 256 }, (_, i) => i)); for (let i = 0; i < 256; i++) m.set(d.charCodeAt(i), i); return m; })();
   const latin1 = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); u[i] = c < 128 ? c : (CP1252.get(c) ?? c & 255); } return u; };
+  // A DOCUMENT layer whose name says it is a silkscreen, soldermask or paste
+  // plot (some exporters file their CAM plots so, e.g. "PLOT-SILKSCREEN-TOP.DOC"):
+  // [kind, side], else null. Assembly and fab drawings stay documents.
+  function odbDocRole(l) {
+    if (String(l.TYPE || '').toUpperCase() !== 'DOCUMENT') return null;
+    const n = String(l.NAME || '').toLowerCase();
+    if (/assem|assy|drawing|dwg|fab|drill|place|courtyard/.test(n)) return null;
+    const kind = /silk|legend|overlay|nomenclature/.test(n) ? 'silk' : /solder.?mask|(?:^|[^a-z])mask/.test(n) ? 'mask' : /paste/.test(n) ? 'paste' : null;
+    return kind ? [kind, /bot/.test(n) ? 'bottom' : 'top'] : null;
+  }
+
   // matrix/matrix -> { steps: [{ COL, NAME }], layers: [{ ROW, NAME, TYPE, … }] } (keys upper case, values as written)
   function odbMatrix(text) {
     const steps = [], layers = [];
@@ -264,6 +275,9 @@
       else if (l.TYPE === 'SOLDER_MASK') role[n] = ['mask', sideOfRow(l)];
       else if (l.TYPE === 'SILK_SCREEN') role[n] = ['silk', sideOfRow(l)];
     }
+    // silkscreen/mask plots filed as documents: the panel marks go on them too
+    const typed = new Set(Object.values(role).map(r => r[0] + r[1]));
+    for (const l of mx.layers) { const r = odbDocRole(l); if (r && r[0] !== 'paste' && !typed.has(r[0] + r[1]) && !role[l.NAME.toLowerCase()]) role[l.NAME.toLowerCase()] = r; }
     // tooling holes: the first drill layer through the whole board, else a new one
     const through = board.filter(l => l.TYPE === 'DRILL' && (!l.START_NAME || !l.END_NAME || (l.START_NAME.toUpperCase() === outer.top.NAME.toUpperCase() && (!outer.bottom || l.END_NAME.toUpperCase() === outer.bottom.NAME.toUpperCase()))));
     const K = P.marks, M = K.params, plated = M.tool.plated, ring = 0.3, maskGrow = 0.05;
@@ -440,5 +454,5 @@
     return { files, report, base, step: stepName };
   }
 
-  return { exportOdb, odbFeatures, odbLoops, odbMatrix, odbStepHeader, profileWithoutCircles };
+  return { exportOdb, odbDocRole, odbFeatures, odbLoops, odbMatrix, odbStepHeader, profileWithoutCircles };
 });

@@ -403,3 +403,27 @@ test('off-board objects: left out of a converted ODB++ board step, counted per l
   assert.ok(/left out of every copy:\n  top: 2\n  non-plated holes: 1/.test(readme), readme);
   assert.ok(!/part of the board step/.test(readme));
 });
+
+test('ODB++ in: silkscreen and mask plots filed as DOCUMENT layers are read by their names', () => {
+  assert.deepEqual(PE.odbDocRole({ TYPE: 'DOCUMENT', NAME: 'SILKSCREEN-TOP.DOC' }), ['silk', 'top']);
+  assert.deepEqual(PE.odbDocRole({ TYPE: 'DOCUMENT', NAME: 'silk_bot' }), ['silk', 'bottom']);
+  assert.deepEqual(PE.odbDocRole({ TYPE: 'DOCUMENT', NAME: 'SOLDERMASK-BOTTOM.DOC' }), ['mask', 'bottom']);
+  assert.equal(PE.odbDocRole({ TYPE: 'DOCUMENT', NAME: 'ASSEMBLY-TOP.DOC' }), null);
+  assert.equal(PE.odbDocRole({ TYPE: 'DOCUMENT', NAME: 'FABRICATION-NOTES.DOC' }), null);
+  assert.equal(PE.odbDocRole({ TYPE: 'SILK_SCREEN', NAME: 'top_silk' }), null, 'typed layers keep their type');
+  // a job whose silkscreen is a MISC document layer: converted, it has a top silkscreen
+  const B = PC.newBoard('docsilk');
+  B.layers.push({ name: 'top', kind: 'copper', side: 'top', order: 1, objs: [{ t: 'pad', x: 5, y: 5, ap: { s: 'c', d: 1 }, rot: 0 }] });
+  B.layers.push({ name: 'top_silk', kind: 'silk', side: 'top', objs: [{ t: 'ln', x0: 1, y0: 1, x: 9, y: 1, w: 0.2 }] });
+  B.profile = [{ outer: PM.rectPrims([0, 0, 10, 10]), holes: [] }];
+  const J = PC.toOdb(B, { name: 'docsilk' });
+  const files = new Map();
+  for (const [p, t] of J.files) files.set(p.replace('/layers/top_silk/', '/layers/plot-silkscreen-top.doc/'), p.endsWith('matrix/matrix')
+    ? t.replace(/CONTEXT=BOARD(\s+)TYPE=SILK_SCREEN(\s+)NAME=TOP_SILK/i, 'CONTEXT=MISC$1TYPE=DOCUMENT$2NAME=PLOT-SILKSCREEN-TOP.DOC') : t);
+  assert.match(files.get('docsilk/matrix/matrix'), /TYPE=DOCUMENT\s+NAME=PLOT-SILKSCREEN-TOP\.DOC/, 'fixture: silk filed as a document');
+  const B1 = PC.fromOdb(files);
+  const silk = layerOf(B1, 'silk', 'top');
+  assert.ok(silk && silk.objs.length === 1, 'silkscreen kept');
+  assert.ok(!B1.skipped.some(s => /SILKSCREEN/.test(s[0])));
+  assert.ok(PC.toGerber(B1, { name: 'docsilk' }).some(f => /F_Silkscreen/.test(f.name)));
+});

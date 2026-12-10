@@ -38,7 +38,7 @@
   } = PanelExportWrite;
   const { crc32, gzip, tar, tgz, zip } = PanelExportPack;
   const {
-    exportOdb, odbFeatures, odbLoops, odbMatrix, odbStepHeader, profileWithoutCircles
+    exportOdb, odbDocRole, odbFeatures, odbLoops, odbMatrix, odbStepHeader, profileWithoutCircles
   } = PanelExportOdb;
 
   // ---------- the package ----------
@@ -293,5 +293,5 @@
     return { files, report, base };
   }
 
-  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, profileWithoutCircles, circleSummary, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
+  return { writeMill, assemblyXY, odbLoops, primLines, edgeLoops, tagAttr, readGerber, writeGerber, writeExcellon, writeVcut, macroBody, turned, drawingSvg, zip, crc32, exportGerber, exportOdb, profileWithoutCircles, circleSummary, odbDocRole, odbMatrix, odbStepHeader, odbFeatures, tar, gzip, tgz };
 });

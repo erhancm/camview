@@ -342,10 +342,13 @@
     B.profile = profObjs.filter(o => o.t === 'surf' && !o.neg).flatMap(o => o.islands);
     if (!B.profile.length) B.profile = null;
     const KIND = { SOLDER_MASK: 'mask', SOLDER_PASTE: 'paste', SILK_SCREEN: 'silk' };
+    // a silkscreen/mask/paste plot filed as a document, when the job has no such layer on that side
+    const typed = new Set(board.filter(l => KIND[l.TYPE]).map(l => KIND[l.TYPE] + sideOfRow(l)));
+    const docRole = l => { const r = PE.odbDocRole(l); return r && !typed.has(r[0] + r[1]) ? r : null; };
     for (const l of mx.layers) {
       const n = String(l.NAME).toLowerCase(), text = get('steps/' + step + '/layers/' + n + '/features');
-      const isCu = copper.includes(l);
-      if (l.CONTEXT !== 'BOARD' || !(isCu || KIND[l.TYPE] || l.TYPE === 'DRILL')) {
+      const isCu = copper.includes(l), doc = docRole(l);
+      if (!doc && (l.CONTEXT !== 'BOARD' || !(isCu || KIND[l.TYPE] || l.TYPE === 'DRILL'))) {
         if (text && /\n\s*[LAPS]\s/.test(text) && !/^(COMPONENT|DIELECTRIC)$/.test(l.TYPE)) B.skipped.push([l.NAME, (l.TYPE || 'document').toLowerCase().replace(/_/g, ' ') + ' layer: not part of a fabrication panel']);
         continue;
       }
@@ -371,7 +374,8 @@
         B.notes.push(l.NAME + ': a negative plane layer, written as a positive image (the board profile in copper, its features clearing it).');
       }
       for (const o of objs) { delete o.fi; if (o.attrs) { const u = o.attrs['.pad_usage']; if (u === '1' || u === 'via') o.fn = 'ViaPad'; else if (u === '2' || u === 'g_fiducial') o.fn = 'FiducialPad,Global'; delete o.attrs; } }
-      const L = { name: n, kind: isCu ? 'copper' : KIND[l.TYPE], side: isCu ? null : sideOfRow(l), objs };
+      if (doc) B.notes.push(l.NAME + ': a document layer named as ' + doc[1] + ' ' + { silk: 'silkscreen', mask: 'soldermask', paste: 'paste' }[doc[0]] + ', exported as that layer.');
+      const L = { name: n, kind: isCu ? 'copper' : doc ? doc[0] : KIND[l.TYPE], side: isCu ? null : doc ? doc[1] : sideOfRow(l), objs };
       B.layers.push(L);
     }
     const cu = B.layers.filter(l => l.kind === 'copper');
