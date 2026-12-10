@@ -177,7 +177,7 @@
       const idx = kind === 'copper' ? copper.indexOf(l) + 1 : 0;
       const side = doc ? doc[1] : kind === 'copper' ? (idx === 1 ? 'top' : idx === copper.length ? 'bottom' : 'inner')
         : /^comp_\+_bot/i.test(l.NAME) ? 'bottom' : /^comp_\+_top/i.test(l.NAME) ? 'top' : +l.ROW < first ? 'top' : +l.ROW > last ? 'bottom' : '';
-      const r = { id: l.NAME, out: l.NAME, kind, side, idx, name: l.NAME, type: l.TYPE, context: l.CONTEXT, fixed: kind === 'copper', plated: kind === 'drill' ? !/np|non.?plat/i.test(l.NAME) : undefined };
+      const r = { id: l.NAME, out: l.NAME, kind, side, idx, name: l.NAME, type: l.TYPE, context: l.CONTEXT, fixed: kind === 'copper', keepName: kind === 'copper' || kind === 'component', plated: kind === 'drill' ? !/np|non.?plat/i.test(l.NAME) : undefined };
       r.label = ['doc', 'other'].includes(kind) ? l.NAME : label(r);
       return r;
     });
@@ -205,5 +205,38 @@
     return out;
   }
 
-  return { gerberRows, autoNames, outNames, cleanName, rewriteJob, gerberFiles, odbRows, odbFilter, odbRoot, tfAttrs, label, SCHEMES };
+  // An ODB++ layer name: upper case in the matrix, lower case as a folder; letters, digits and _ + - . only.
+  const odbName = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9_+.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
+  // The names to use: { OLD: new } for the rows that may be renamed, without clashes
+  // (a name already taken, or given twice, keeps the old one; the clashes are returned).
+  function odbNames(rows, names) {
+    const want = new Map(), out = {}, clash = [];
+    for (const r of rows) { const nm = odbName(names && names[r.id]); if (!r.keepName && nm && nm !== String(r.name).toLowerCase()) want.set(r.id, nm); }
+    const taken = new Set(rows.filter(r => !want.has(r.id)).map(r => String(r.name).toLowerCase()));
+    for (const [id, nm] of want) { if (taken.has(nm)) clash.push(id); else { taken.add(nm); out[id] = nm; } }
+    // a refused rename keeps its old name: undo a rename that took it
+    for (const id of clash) for (const [k, v] of Object.entries(out)) if (v === String(id).toLowerCase()) { delete out[k]; clash.push(k); }
+    return { names: out, clash };
+  }
+  // A copy of the job with layers renamed ({ OLD: new }): matrix NAME (and START/END_NAME) and layer folders.
+  function odbRename(files, names) {
+    const root = odbRoot(files), map = new Map(Object.entries(names || {}).filter(([, v]) => v).map(([k, v]) => [k.toLowerCase(), odbName(v)]));
+    if (root === null || !map.size) return files;
+    const mxText = asText(files.get(root + 'matrix/matrix'));
+    // inside LAYER blocks only: a step of the same name keeps its name
+    const text = mxText.replace(/\bLAYER\s*\{[^}]*\}/g, b => b.replace(/^(\s*(?:NAME|START_NAME|END_NAME)\s*=\s*)(.*?)(\s*)$/gm, (all, p, v, t) => {
+      const n = map.get(v.toLowerCase());
+      return n ? p + n.toUpperCase() + t : all;
+    }));
+    const out = new Map();
+    for (const [p, v] of files) {
+      if (p === root + 'matrix/matrix') { out.set(p, text); continue; }
+      const m = p.startsWith(root) && /^(steps\/[^/]+\/layers\/)([^/]+)(\/.*)$/.exec(p.slice(root.length));
+      const n = m && map.get(m[2].toLowerCase());
+      out.set(n ? root + m[1] + n + m[3] : p, v);
+    }
+    return out;
+  }
+
+  return { odbName, odbNames, odbRename, gerberRows, autoNames, outNames, cleanName, rewriteJob, gerberFiles, odbRows, odbFilter, odbRoot, tfAttrs, label, SCHEMES };
 });

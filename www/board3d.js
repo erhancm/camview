@@ -2610,6 +2610,8 @@ export function show() {
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
 export function hide() { active = false; tween = null; }
+// The STEP options, once the board in view is built (the export window opens 3D, then this).
+export async function openStep() { while (building) await building; openStepDialog(); }
 export function layersChanged() { if (board) applyLayers(); }
 export { selectionChanged, focus, goTo };
 export function designChanged() {

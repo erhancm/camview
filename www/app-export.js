@@ -13,7 +13,9 @@ function exportSettings() {
   exportSettingsKey = key;
   expSet = Object.assign({ format: (panelSettings && panelSettings.out) || (kind === 'odb' ? 'odb' : 'gerber'), scope: '', scheme: 'protel', base: '' }, own || {});
   expSet.gerber = Object.assign({ off: {}, names: {} }, expSet.gerber);
-  expSet.odb = Object.assign({ off: {} }, expSet.odb);
+  expSet.odb = Object.assign({ off: {}, names: {} }, expSet.odb);
+  expSet.extrasOff = Object.assign({}, expSet.extrasOff);
+  if (expSet.marks === undefined) expSet.marks = true;
   return expSet;
 }
 function saveExportSettings() {
@@ -85,19 +87,42 @@ function previewNums(r, d) {
 }
 
 // ---- preview ----
-const expBmp = new Map(); // layer num -> tinted bitmap at the preview size
-let expXf = null;
-function expPreviewFrame() {
-  const c = $('expPreview'), dpr = window.devicePixelRatio || 1, W = c.clientWidth * dpr, H = c.clientHeight * dpr;
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+// The view is the fit (whole board or panel) or a zoom/pan of it: expView = { s, tx, ty } in device pixels.
+// Layer bitmaps are drawn at one view (expXf); while zooming or panning they are stretched, then redrawn when it settles.
+const expBmp = new Map(); // layer num -> tinted bitmap at expXf
+let expXf = null, expView = null, expSolo = null, expSettle = 0;
+function expFit() {
+  const c = $('expPreview'), dpr = window.devicePixelRatio || 1, W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; expView = null; expXf = null; }
   const M = variants.primary.model, k = unitMM(M.units), panel = expScope() === 'panel';
   const bb = panel ? [0, 0, panelP.w / k, panelP.h / k] : panelBoardData().bb.map(v => v / k);
   const s = Math.min(W / (bb[2] - bb[0]), H / (bb[3] - bb[1])) * 0.94;
-  const xf = [s, 0, 0, -s, (W - s * (bb[2] - bb[0])) / 2 - s * bb[0], (H + s * (bb[3] - bb[1])) / 2 + s * bb[1]];
-  const key = xf.join(',') + (panel ? 'p' : 'b');
-  if (!expXf || expXf.key !== key) { expBmp.clear(); expXf = { key, xf, s, W, H, panel, k }; }
-  return expXf;
+  return { s, tx: (W - s * (bb[2] - bb[0])) / 2 - s * bb[0], ty: (H + s * (bb[3] - bb[1])) / 2 + s * bb[1], W, H, panel, k, fit: s };
 }
+// The current view; the bitmaps follow it unless asked to keep their own (stretched while moving).
+function expPreviewFrame(keep) {
+  const F = expFit();
+  if (expView && expView.panel === F.panel) Object.assign(F, { s: expView.s, tx: expView.tx, ty: expView.ty }); else expView = null;
+  F.xf = [F.s, 0, 0, -F.s, F.tx, F.ty];
+  const key = F.xf.join(',') + (F.panel ? 'p' : 'b') + F.W + 'x' + F.H;
+  if (!expXf || (!keep && expXf.key !== key) || expXf.panel !== F.panel || expXf.W !== F.W || expXf.H !== F.H) { expBmp.clear(); expXf = Object.assign({ key }, F); }
+  return F;
+}
+function expSetView(s, tx, ty) {
+  const F = expFit();
+  s = Math.min(Math.max(s, F.fit * 0.5), F.fit * 400);
+  expView = { s, tx, ty, panel: F.panel };
+  drawExportPreview(true);
+  clearTimeout(expSettle);
+  expSettle = setTimeout(() => drawExportPreview(), 160);
+}
+function expZoom(f, cx, cy) {
+  const F = expPreviewFrame(true);
+  if (cx == null) { cx = F.W / 2; cy = F.H / 2; }
+  const s = Math.min(Math.max(F.s * f, F.fit * 0.5), F.fit * 400); f = s / F.s;
+  expSetView(s, cx - (cx - F.tx) * f, cy - (cy - F.ty) * f);
+}
+function expFitView() { expView = null; clearTimeout(expSettle); drawExportPreview(); }
 function expLayerBitmap(num) {
   if (expBmp.has(num)) return expBmp.get(num);
   const F = expXf, M = variants.primary.model, l = M.layers[num];
@@ -129,30 +154,69 @@ function expLayerBitmap(num) {
   expBmp.set(num, c);
   return c;
 }
-function drawExportPreview() {
+// The panel overlay of the main view (rails, edge, V-scores / milling, fiducials, tooling holes), drawn
+// into the preview: the main view's context and transform are swapped for the preview's while it draws.
+function expPanelMarks(g, F) {
+  if (!panelP) return;
+  const keep = { ctx, s: view.s, ox: view.ox, oy: view.oy, dpr: view.dpr, flip: view.flip, side: view.side, inst: curInst, spot: panelSpot };
+  try {
+    ctx = g; Object.assign(view, { s: F.s, ox: F.tx, oy: F.ty, dpr: 1, flip: false, side: 'top' }); curInst = null; panelSpot = null;
+    g.save(); drawPanelOverlay(); g.restore();
+  } catch (e) { console.error(e); }
+  finally {
+    ctx = keep.ctx; Object.assign(view, { s: keep.s, ox: keep.ox, oy: keep.oy, dpr: keep.dpr, flip: keep.flip, side: keep.side }); curInst = keep.inst; panelSpot = keep.spot;
+  }
+}
+// The rows the preview steps through in one-layer mode: those with something to draw.
+const expSoloRows = d => d.rows.filter(r => r.nums.length);
+function expStepSolo(dir) {
+  const d = exportData(); if (!d) return;
+  const list = expSoloRows(d); if (!list.length) return;
+  const i = list.findIndex(r => r.id === expSolo);
+  expSolo = list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length].id;
+  renderExportDialog();
+  const el = [...$('expRows').children].find(e => e.dataset.id === expSolo);
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+function drawExportPreview(moving) {
   const d = exportData(), c = $('expPreview');
   if (!d || $('exportDialog').hidden || !$('exportDialog').open) return;
-  const F = expPreviewFrame(), g = c.getContext('2d'), sel = exportSettings()[d.format];
+  const F = expPreviewFrame(moving), B = expXf, g = c.getContext('2d'), S = exportSettings(), sel = S[d.format];
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
   g.fillStyle = '#161616'; g.fillRect(0, 0, c.width, c.height);
-  if (F.panel) { g.setTransform(...F.xf); g.fillStyle = '#1f2a22'; g.fillRect(0, 0, panelP.w / F.k, panelP.h / F.k); g.setTransform(1, 0, 0, 1, 0, 0); }
-  // stacking: bottom side first, top side last, holes and outline on top
-  const z = r => (r.kind === 'drill' || r.kind === 'outline' ? 3 : r.side === 'bottom' ? 0 : r.side === 'inner' ? 1 : 2);
-  const shown = d.rows.filter(r => !sel.off[r.id] && r.nums.length).sort((a, b) => z(a) - z(b) || (a.kind === 'copper' ? b.idx - a.idx : 0));
-  const hover = expHover && d.rows.find(r => r.id === expHover);
-  const drawn = new Set();
-  // the outline as a faint guide when it is not exported
-  if (!shown.some(r => r.nums.includes('BOARD')) && variants.primary.model.byLayer.BOARD) { g.globalAlpha = 0.25; g.drawImage(expLayerBitmap('BOARD'), 0, 0); }
-  for (const r of shown) for (const n of r.nums) {
-    if (drawn.has(n)) continue;
-    drawn.add(n);
-    g.globalAlpha = hover && hover !== r && !hover.nums.includes(n) ? 0.18 : r.side === 'bottom' && !hover ? 0.7 : 1;
-    g.drawImage(expLayerBitmap(n), 0, 0);
+  if (F.panel) { g.setTransform(...F.xf); g.fillStyle = '#1f2a22'; g.fillRect(0, 0, panelP.w / F.k, panelP.h / F.k); }
+  // the bitmaps' view to the current one (identity once settled)
+  const r = F.s / B.s, put = bmp => { g.setTransform(r, 0, 0, r, F.tx - r * B.tx, F.ty - r * B.ty); g.drawImage(bmp, 0, 0); };
+  const hover = expHover && d.rows.find(q => q.id === expHover);
+  let note = '';
+  const solo = expSolo && (hover || d.rows.find(q => q.id === expSolo));
+  if (solo) {
+    // one layer on its own
+    g.globalAlpha = 1;
+    for (const n of solo.nums) put(expLayerBitmap(n));
+    note = solo.label + (sel.off[solo.id] ? ' (left out of the export)' : '') + (solo.nums.length ? '' : ': no preview (no matching layer in the view)') + '.';
+  } else {
+    // stacking: bottom side first, top side last, holes and outline on top
+    const z = q => (q.kind === 'drill' || q.kind === 'outline' ? 3 : q.side === 'bottom' ? 0 : q.side === 'inner' ? 1 : 2);
+    const shown = d.rows.filter(q => !sel.off[q.id] && q.nums.length).sort((a, b) => z(a) - z(b) || (a.kind === 'copper' ? b.idx - a.idx : 0));
+    const drawn = new Set();
+    // the outline as a faint guide when it is not exported
+    if (!shown.some(q => q.nums.includes('BOARD')) && variants.primary.model.byLayer.BOARD) { g.globalAlpha = 0.25; put(expLayerBitmap('BOARD')); }
+    for (const q of shown) for (const n of q.nums) {
+      if (drawn.has(n)) continue;
+      drawn.add(n);
+      g.globalAlpha = hover && hover !== q && !hover.nums.includes(n) ? 0.18 : q.side === 'bottom' && !hover ? 0.7 : 1;
+      put(expLayerBitmap(n));
+    }
+    if (hover && sel.off[hover.id]) { g.globalAlpha = 0.5; for (const n of hover.nums) put(expLayerBitmap(n)); }
+    const without = d.rows.filter(q => !q.nums.length && !sel.off[q.id]).length;
+    note = (hover && !hover.nums.length ? hover.label + ': no preview. ' : '') + (without ? without + ' chosen file' + (without === 1 ? '' : 's') + ' not drawn here (no matching layer in the view).' : '');
   }
-  if (hover && sel.off[hover.id]) { g.globalAlpha = 0.5; for (const n of hover.nums) g.drawImage(expLayerBitmap(n), 0, 0); }
   g.globalAlpha = 1;
-  const without = d.rows.filter(r => !r.nums.length && !sel.off[r.id]).length;
-  $('expPrevNote').textContent = (hover && !hover.nums.length ? hover.label + ': no preview. ' : '') + (without ? without + ' chosen file' + (without === 1 ? '' : 's') + ' not drawn here (no matching layer in the view).' : '');
+  if (F.panel && S.marks) expPanelMarks(g, F);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const zoom = Math.round(F.s / F.fit * 100);
+  $('expPrevNote').textContent = (zoom !== 100 ? 'Zoom ' + zoom + ' %. ' : '') + note;
 }
 
 // ---- the window ----
@@ -168,39 +232,76 @@ function renderExportDialog() {
   $('expBase').placeholder = panelSourceName() || 'board';
   $('expScheme').value = S.scheme;
   const gerber = S.format === 'gerber';
-  $('expScheme').disabled = $('expAuto').disabled = $('expOrig').disabled = !gerber || !can;
+  $('expScheme').disabled = $('expAuto').disabled = !gerber || !can;
+  $('expOrig').disabled = !can;
+  $('expOrig').title = gerber ? 'Back to the source file names' : 'Back to the job\'s layer names';
+  $('expShowAll').classList.toggle('on', !expSolo); $('expShowOne').classList.toggle('on', !!expSolo);
+  $('expPrevL').disabled = $('expNextL').disabled = !can;
+  $('expMarksL').hidden = scope !== 'panel'; $('expMarks').checked = !!S.marks;
+  renderExportExtras(scope, gerber);
   const box = $('expRows');
   if (!can) { box.innerHTML = '<p class="note">Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.</p>'; $('expGo').disabled = true; return; }
-  const sel = S[S.format];
+  const sel = S[S.format], odbN = gerber ? null : ExportFiles.odbNames(d.rows, sel.names);
+  if (expSolo && !d.rows.some(r => r.id === expSolo)) expSolo = null;
   box.innerHTML = d.rows.map(r => {
-    const on = !sel.off[r.id], nm = gerber ? (sel.names[r.id] || r.out) : r.out;
+    const on = !sel.off[r.id], nm = gerber ? (sel.names[r.id] || r.out) : r.keepName ? r.out : (sel.names[r.id] || r.out);
+    const ro = !gerber && r.keepName, bad = odbN && odbN.clash.includes(r.id);
     const src = gerber && d.converted ? '' : String(r.id).replace(/\\/g, '/').split('/').pop();
-    return `<div class="expRow${on ? '' : ' off'}" data-id="${escHtml(r.id)}">` +
+    return `<div class="expRow${on ? '' : ' off'}${r.id === expSolo ? ' solo' : ''}" data-id="${escHtml(r.id)}">` +
       `<input type="checkbox"${on ? ' checked' : ''}${r.fixed ? ' disabled title="ODB++ drill spans and components refer to the copper layers by name: they always go out"' : ''}>` +
-      `<span class="lbl" title="${escHtml(r.label)}">${escHtml(r.label)}</span>` +
-      `<input class="nm" spellcheck="false" value="${escHtml(nm)}"${gerber ? '' : ' readonly title="ODB++ layer name (renaming ODB++ layers is not supported yet)"'}>` +
+      `<span class="lbl" title="${escHtml(r.label)}: click to see it on its own">${escHtml(r.label)}</span>` +
+      `<input class="nm" spellcheck="false" value="${escHtml(nm)}"${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? '' : bad ? ' style="border-color:#c33" title="Another layer has this name: it keeps its own"' : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}>` +
       `<span class="src" title="${escHtml(r.id)}">${src && src !== nm ? escHtml(src) : ''}</span></div>`;
   }).join('');
-  const n = d.rows.filter(r => !sel.off[r.id]).length;
+  const n = d.rows.filter(r => !sel.off[r.id]).length, clashes = odbN ? odbN.clash.length : 0;
   $('expAll').checked = n === d.rows.length; $('expAll').indeterminate = n > 0 && n < d.rows.length;
   $('expGo').disabled = expBusy || (scope === 'panel' && !panelExportState().ok) || !n;
   $('expGo').textContent = expBusy ? 'Writing…' : 'Export ' + (scope === 'panel' ? 'panel' : 'board') + (gerber ? ' (.zip)' : ' (.tgz)');
   const st = scope === 'panel' ? panelExportState() : null;
-  $('expNote').textContent = expMsg || (st && !st.ok ? st.why
+  $('expNote').textContent = expMsg || (st && !st.ok ? st.why : clashes ? clashes + ' layer name' + (clashes === 1 ? ' is' : 's are') + ' taken by another layer and stay' + (clashes === 1 ? 's' : '') + ' as in the job.'
     : (d.converted ? 'Converted from ' + SRC_NAME[variants.primary.source.kind] + ': lines, arcs and pad shapes are kept; anything approximated is listed in the read-me. ' : '') +
       (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length ? ', assembly XY' : '') + ').'
         : gerber ? (d.converted ? '' : 'The files as they are, under the names above; a Gerber job file in the set is rewritten to match.') : 'The ODB++ job without the layers left out.'));
   drawExportPreview();
 }
+// What a panel package holds besides the layers; each can be left out (matched on the file name).
+const EXP_EXTRAS = [
+  ['pdf', 'Fabrication drawing (PDF)', /-panel-fab\.pdf$/],
+  ['svg', 'Panel drawing (SVG)', /-panel-drawing\.svg$/],
+  ['job', 'Gerber job file', /-panel\.gbrjob$/, 'gerber'],
+  ['xy', 'Assembly XY (CSV)', /-panel-xy\.csv$/, 'parts'],
+  ['json', 'Panel settings (CAMView)', /-panel\.json$/],
+  ['readme', 'Read-me', /(^|\/)README\.txt$/],
+];
+function renderExportExtras(scope, gerber) {
+  const box = $('expExtras'), off = exportSettings().extrasOff;
+  box.hidden = scope !== 'panel';
+  if (box.hidden) return;
+  const parts = panelParts().length;
+  box.innerHTML = '<span class="grp">Also in the panel package</span>' + EXP_EXTRAS.filter(([, , , need]) => need !== 'gerber' || gerber).map(([id, label, , need]) => {
+    const na = need === 'parts' && !parts;
+    return `<label${na ? ' title="The board has no components with positions"' : ''}><input type="checkbox" data-x="${id}"${!off[id] && !na ? ' checked' : ''}${na ? ' disabled' : ''}>${label}</label>`;
+  }).join('');
+}
+// The package without the extras left out; the read-me (when kept) says which.
+function dropExtras(files, gerber) {
+  const off = exportSettings().extrasOff, out = [], gone = [];
+  const drop = EXP_EXTRAS.filter(([id, , , need]) => off[id] && (need !== 'gerber' || gerber));
+  for (const f of files) { if (drop.some(([, , re]) => re.test(f.name))) gone.push(f.name.split('/').pop()); else out.push(f); }
+  if (gone.length) for (const f of out) if (/(^|\/)README\.txt$/.test(f.name)) f.data = String(f.data).replace(/\n*$/, '\n\nLeft out of this package in the export window: ' + gone.join(', ') + '.\n');
+  return out;
+}
 function openExportDialog(scope) {
   if (!variants.primary.model) return;
   if (scope) exportSettings().scope = scope;
-  expMsg = ''; expHover = null; expXf = null; expBmp.clear();
+  expMsg = ''; expHover = null; expXf = null; expView = null; expBmp.clear();
   const dlg = $('exportDialog');
   dlg.hidden = false;
   if (!dlg.open) dlg.showModal();
   try { renderExportDialog(); } catch (e) { console.error(e); $('expNote').textContent = 'Could not read the board for export: ' + ((e && e.message) || e); }
 }
+// The ODB++ job as chosen: layers left out, the rest under their new names.
+const expOdbFiles = (d, sel) => ExportFiles.odbRename(ExportFiles.odbFilter(d.files, sel.off), ExportFiles.odbNames(d.rows, sel.names).names);
 function downloadBlob(u8, name, type) {
   const url = URL.createObjectURL(new Blob([u8], { type }));
   const link = document.createElement('a');
@@ -229,15 +330,15 @@ async function runExport() {
         const names = ExportFiles.outNames(d.rows, sel);
         x = PanelExport.exportGerber(d.entries.filter(e => !sel.off[e.name]), panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, outName: n => names[n] }, pre));
       } else {
-        x = PanelExport.exportOdb(ExportFiles.odbFilter(d.files, sel.off), panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped }, pre));
+        x = PanelExport.exportOdb(expOdbFiles(d, sel), panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped }, pre));
       }
-      files = x.files; report = x.report;
+      files = dropExtras(x.files, gerber); report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
     } else if (gerber) {
       files = ExportFiles.gerberFiles(d.entries, sel, base + '/');
       outName = base + '-gerber.zip';
     } else {
-      files = [...ExportFiles.odbFilter(d.files, sel.off)].map(([name, data]) => ({ name, data }));
+      files = [...expOdbFiles(d, sel)].map(([name, data]) => ({ name, data }));
       outName = base + '-odb.tgz';
     }
     const u8 = gerber ? PanelExport.zip(files) : await PanelExport.tgz(files);
@@ -283,6 +384,43 @@ async function runExport() {
     changed();
   };
   $('expOrig').onclick = () => { sel().names = {}; changed(); };
+  $('expExtras').addEventListener('change', e => {
+    const id = e.target.dataset.x; if (!id) return;
+    const off = exportSettings().extrasOff;
+    if (e.target.checked) delete off[id]; else off[id] = true;
+    expMsg = ''; saveExportSettings();
+  });
+  // preview: buttons, wheel, drag, keys
+  $('expZoomIn').onclick = () => expZoom(1.5);
+  $('expZoomOut').onclick = () => expZoom(1 / 1.5);
+  $('expFit').onclick = expFitView;
+  $('expShowAll').onclick = () => { expSolo = null; renderExportDialog(); };
+  $('expShowOne').onclick = () => { if (!expSolo) expStepSolo(1); };
+  $('expPrevL').onclick = () => expStepSolo(-1);
+  $('expNextL').onclick = () => expStepSolo(1);
+  $('expMarks').onchange = e => { exportSettings().marks = e.target.checked; saveExportSettings(); drawExportPreview(); };
+  const pv = $('expPreview'), dpr = () => window.devicePixelRatio || 1;
+  const at = e => { const r = pv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr()]; };
+  pv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = at(e); expZoom(Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), x, y); }, { passive: false });
+  let drag = null;
+  pv.addEventListener('pointerdown', e => { if (e.button !== 0) return; const F = expPreviewFrame(true); drag = { x: e.clientX, y: e.clientY, F }; pv.setPointerCapture(e.pointerId); pv.classList.add('drag'); });
+  pv.addEventListener('pointermove', e => { if (!drag) return; const k = dpr(); expSetView(drag.F.s, drag.F.tx + (e.clientX - drag.x) * k, drag.F.ty + (e.clientY - drag.y) * k); });
+  const endDrag = () => { drag = null; pv.classList.remove('drag'); };
+  pv.addEventListener('pointerup', endDrag); pv.addEventListener('pointercancel', endDrag);
+  pv.addEventListener('dblclick', expFitView);
+  $('exportDialog').addEventListener('keydown', e => {
+    if (e.target.matches('input:not([type=checkbox]), select') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === '+' || k === '=') expZoom(1.5); else if (k === '-') expZoom(1 / 1.5); else if (k === '0') expFitView();
+    else if (k === '[' || k === 'ArrowLeft') expStepSolo(-1); else if (k === ']' || k === 'ArrowRight') expStepSolo(1);
+    else return;
+    e.preventDefault();
+  });
+  $('expStep').onclick = async () => {
+    $('exportDialog').close();
+    if (!mode3d) await set3D(true);
+    if (view3d && mode3d) await view3d.openStep(); // once the 3D board is built
+  };
   $('expAll').onchange = e => {
     const d = exportData(); if (!d) return;
     const s = sel(); s.off = {};
@@ -294,14 +432,20 @@ async function runExport() {
     const id = rowOf(e); if (id == null) return;
     const s = sel();
     if (e.target.type === 'checkbox') { if (e.target.checked) delete s.off[id]; else s.off[id] = true; changed(); }
+    else if (e.target.classList.contains('nm')) renderExportDialog(); // ODB++ name clashes
   });
   box.addEventListener('input', e => {
     const id = rowOf(e); if (id == null || !e.target.classList.contains('nm')) return;
     const d = exportData(), r = d && d.rows.find(q => q.id === id), s = sel();
-    if (!r || d.format !== 'gerber') return;
-    const v = e.target.value.trim();
-    if (!v || v === r.out) delete s.names[id]; else s.names[id] = v;
+    if (!r || r.keepName && d.format === 'odb') return;
+    const v = d.format === 'odb' ? ExportFiles.odbName(e.target.value) : e.target.value.trim();
+    if (!v || v.toLowerCase() === String(r.out).toLowerCase()) delete s.names[id]; else s.names[id] = v;
     expMsg = ''; saveExportSettings();
+  });
+  box.addEventListener('click', e => {
+    if (!e.target.classList.contains('lbl')) return;
+    const id = rowOf(e); if (id == null) return;
+    expSolo = expSolo === id ? null : id; renderExportDialog();
   });
   box.addEventListener('mouseover', e => { const id = rowOf(e); if (id !== expHover) { expHover = id; drawExportPreview(); } });
   box.addEventListener('mouseleave', () => { expHover = null; drawExportPreview(); });
