@@ -254,6 +254,8 @@
   //            where outer copper is exported as solids of its own)
   //   layers:  [{ name, kind, z0, t, color, prims, open }] copper, soldermask and
   //            silkscreen (board3d-step-layers.js merges them into `polys`)
+  //   parts:   'one' (default): one part in the CAD tree, its solids coloured
+  //            (board, plating, copper, mask, silk); 'layers': a part per layer
   function stepPlan(o) {
     const T = o.thickness, pl = o.plating > 0 ? o.plating : 0;
     const tol = o.arcTol || 0.005; // 5 µm: CAD coordinates are rounded to ~2.5 µm
@@ -293,7 +295,7 @@
     const layers = (o.layers || []).filter(l => l.t > 0);
     // what the layers are clipped to and cut by: the outline, and the holes at their finished size
     const mergeBoard = layers.length ? { regions: o.regions, caps: (o.holes || []).concat(o.routes || []).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r })) } : null;
-    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {} };
+    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {}, parts: o.parts === 'layers' ? 'layers' : 'one' };
   }
 
   // ------------------------------------------------------------ OpenCascade
@@ -514,9 +516,22 @@
       oc.TDataStd_Name.Set(l, str(name));
       colors.SetColor(l, rgb(color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
     };
-    put(body, plan.name, plan.colors.board);
-    if (plating) put(plating, plan.name + ' plating', plan.colors.plating || '#d98b5f');
-    for (const L of layerShapes) put(L.shape, plan.name + ' ' + L.name, L.color);
+    const items = [{ shape: body, name: plan.name, color: plan.colors.board }];
+    if (plating) items.push({ shape: plating, name: plan.name + ' plating', color: plan.colors.plating || '#d98b5f' });
+    for (const L of layerShapes) items.push({ shape: L.shape, name: plan.name + ' ' + L.name, color: L.color });
+    if (plan.parts === 'layers' || items.length === 1) for (const it of items) put(it.shape, it.name, it.color);
+    else {
+      // one part: every piece is a sub-shape of a single compound, coloured on its own
+      const all = compound(items.map(it => it.shape));
+      const top = shapes.NewShape();
+      shapes.SetShape(top, all);
+      oc.TDataStd_Name.Set(top, str(plan.name));
+      for (const it of items) {
+        const l = shapes.AddSubShape(top, it.shape);
+        oc.TDataStd_Name.Set(l, str(it.name));
+        colors.SetColor(l, rgb(it.color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+      }
+    }
     shapes.UpdateAssemblies();
     oc.Interface_Static.SetCVal('write.step.unit', 'MM');
     oc.Interface_Static.SetIVal('write.step.schema', 5); // AP214

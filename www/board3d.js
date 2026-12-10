@@ -2402,8 +2402,8 @@ function screenshot() {
 // vector primitives (board3d-raster.js vectorLayer), and step-worker.js
 // merges them and builds the solids with OpenCascade.
 // Options: board (always), plating, copper top / inner / bottom, soldermask
-// and silkscreen per side.
-const STEP_DEFAULTS = { plating: true, cuTop: true, cuInner: false, cuBottom: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
+// and silkscreen per side; one coloured part (for enclosure design) or a part per layer.
+const STEP_DEFAULTS = { perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
 const stepOpts = () => Object.assign({}, STEP_DEFAULTS, settings.step || {});
 // what the design has for each option (false: greyed out), and a detail line
 function stepAvail() {
@@ -2412,6 +2412,7 @@ function stepAvail() {
   const hasSilk = s => d[s].silk.length > 0 || d[s].silkFrom === 'parts';
   const cu = s => (stackCopper(s) || {}).t;
   return {
+    perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids'],
     plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
     cuTop: [d.top.copper != null, d.top.copper != null ? `traces, pads and pours, ${fmtT(cu('top'))}` : 'no top copper layer'],
     cuInner: [inner > 0, inner ? `${inner} layer${inner > 1 ? 's' : ''} inside the board, ${fmtT((stackCopper('inner') || {}).t)}` : 'a two-layer board'],
@@ -2450,8 +2451,9 @@ function openStepDialog() {
     row('plating', 'Hole plating') +
     '<div class="grp">Copper</div>' + row('cuTop', 'Top') + row('cuInner', 'Inner layers') + row('cuBottom', 'Bottom') +
     '<div class="grp">Soldermask</div>' + row('maskTop', 'Top') + row('maskBottom', 'Bottom') +
-    '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom');
-  $('stepNote').textContent = 'Parts are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+    '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom') +
+    '<div class="grp">CAD tree</div>' + row('perLayer', 'A part per layer');
+  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
   dlg.onclose = () => {
     if (dlg.returnValue !== 'export') return;
     const pick = {};
@@ -2544,7 +2546,7 @@ function exportStep(pick = stepOpts()) {
     bodyZ: [cuBot ? cuBot.t : 0, cuTop ? T - cuTop.t : T],
     regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
     holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
-    colors: { board: mk.c || FR4.face, plating: fin.c }, layers,
+    colors: { board: mk.c || FR4.face, plating: fin.c }, layers, parts: pick.perLayer ? 'layers' : 'one',
   });
   const tag = document.querySelector('script[src^="board3d-step.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
   let w;
