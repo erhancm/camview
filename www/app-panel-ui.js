@@ -385,7 +385,7 @@ function renderPanelDialog() {
     if (!bf.length) h += '<p class="note">No fiducial found: none is declared (X2 FiducialPad, ODB++ fiducial attribute, FID parts) and no lone round pad in a wide mask opening looks like one.</p>';
     else h += '<table><thead><tr><th></th><th>Where (board mm)</th><th>Size</th><th>Why</th></tr></thead><tbody>' + bf.map((f, i) =>
       `<tr><td><input type="radio" name="dpFPick" value="${i}"${i === F.pick || (!bf[F.pick] && i === 0) ? ' checked' : ''} title="Use as the template"></td><td>${f.side}, ${fmtMM(f.x)}, ${fmtMM(f.y)}</td><td>${fmtMM(f.d)}${f.mask ? ' / ' + fmtMM(f.mask) : ''} mm</td><td>${escHtml(f.why)}${f.declared ? '' : ' <span class="dflt">(detected)</span>'}</td></tr>`).join('') + '</tbody></table>' +
-      '<p class="note">Ringed in cyan in every copy; the template is the solid ring. Board fiducials stay as local fiducials of each board.</p>';
+      '<p class="note">With the Fiducial highlight layer on (layer list, Panel), they are ringed in every copy, the template one solid, and the panel fiducials too. Board fiducials stay as local fiducials of each board.</p>';
   } else if (panelTabShown === 'tool') {
     const T = s.tool, M = P.marks.params.tool;
     h += '<div class="grid">';
