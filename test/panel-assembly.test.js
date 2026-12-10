@@ -163,4 +163,33 @@ test('exportGerber leaves out the panel parts switched off per file; outline and
   assert.equal(own.length, 2);
   assert.equal((file(off, /b-NPTH\.drl$/).match(/^X/gm) || []).length, 2, 'two copies of the board hole');
   assert.match(file(off, /README\.txt$/), /except b-F_Cu\.gbr/);
+  // the copper pad and the mask opening are separate files: one goes without the other
+  const padOnly = PE.exportGerber(set({ m: { fid: false } }), P, { name: 'b', source: 'b' });
+  assert.match(file(padOnly, /F_Cu\.gbr$/), /FiducialPad,Panel/);
+  assert.doesNotMatch(file(padOnly, /F_Mask\.gbr$/), /FiducialPad/);
+  const openOnly = PE.exportGerber(set({ c: { fid: false } }), P, { name: 'b', source: 'b' });
+  assert.doesNotMatch(file(openOnly, /F_Cu\.gbr$/), /FiducialPad/);
+  assert.match(file(openOnly, /F_Mask\.gbr$/), /FiducialPad,Panel/);
+});
+
+test('inner copper takes the panel fiducial pads only when switched on (Gerber and ODB++)', () => {
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2 });
+  const cu = (fn, x) => '%TF.FileFunction,Copper,' + fn + '*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX' + x + 'Y5000000D03*\nM02*\n';
+  const set = inner => [{ name: 'b-Edge_Cuts.gbr', text: outline }, { name: 'b-F_Cu.gbr', text: cu('L1,Top', 10000000) },
+    { name: 'b-In1_Cu.gbr', text: cu('L2,Inr', 11000000), panel: inner }, { name: 'b-B_Cu.gbr', text: cu('L3,Bot', 12000000) }];
+  const file = (x, re) => (x.files.find(f => re.test(f.name)) || {}).data || '';
+  const flashes = t => (t.split('FiducialPad,Panel')[1] || '').split(/%TA|M02/)[0].split('D03').length - 1;
+  assert.doesNotMatch(file(PE.exportGerber(set(undefined), P, { name: 'b', source: 'b' }), /In1_Cu\.gbr$/), /FiducialPad/);
+  const g = PE.exportGerber(set({ fid: true }), P, { name: 'b', source: 'b' });
+  const uniq = new Set(P.marks.fids.map(f => f.x.toFixed(3) + ',' + f.y.toFixed(3))).size;
+  assert.match(file(g, /In1_Cu\.gbr$/), /FiducialPad,Panel/);
+  assert.equal(flashes(file(g, /In1_Cu\.gbr$/)), uniq, 'every fiducial position once');
+  const L = (row, name) => 'LAYER {\n    ROW=' + row + '\n    CONTEXT=BOARD\n    TYPE=SIGNAL\n    NAME=' + name + '\n    POLARITY=POSITIVE\n}\n';
+  const job = () => new Map([['job/matrix/matrix', 'STEP {\n    COL=1\n    NAME=PCB\n}\n\n' + L(1, 'TOP') + L(2, 'IN1') + L(3, 'BOT')],
+    ['job/misc/info', 'UNITS=MM\n'], ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\n'],
+    ['job/steps/pcb/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 40 0\nOS 40 30\nOS 0 30\nOS 0 0\nOE\nSE\n'], ['job/steps/pcb/layers/top/features', 'U MM\n$0 r500\nP 10 5 0 P 0 0\n']]);
+  const inner = x => (x.files.find(f => /steps\/panel\/layers\/in1\/features$/.test(f.name)) || {}).data || '';
+  assert.doesNotMatch(inner(PE.exportOdb(job(), P, { name: 'b', source: 'b' })), /^P /m);
+  const o = PE.exportOdb(job(), P, { name: 'b', source: 'b', panel: { in1: { fid: true } } });
+  assert.equal((inner(o).match(/^P /gm) || []).length, uniq);
 });

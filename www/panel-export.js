@@ -37,6 +37,8 @@
     primLines, rectPoly, routSlots, routSummary, VCUT_W, writeExcellon, writeGerber, writeMill, writeVcut
   } = PanelExportWrite;
   const { crc32, gzip, tar, tgz, zip } = PanelExportPack;
+  // points [[x, y]] with the repeats (within 1 µm) left out
+  const uniqPts = pts => pts.filter((p, i) => pts.findIndex(q => Math.abs(q[0] - p[0]) < 1e-3 && Math.abs(q[1] - p[1]) < 1e-3) === i);
   const {
     exportOdb, odbDocRole, odbFeatures, odbLoops, odbMatrix, odbStepHeader, profileWithoutCircles
   } = PanelExportOdb;
@@ -71,8 +73,10 @@
     const jobMap = {};
     for (const e of entries) if (G.fileKind(e.name, e.text) === 'job') Object.assign(jobMap, G.parseJob(e.text).map);
     const src = [];
-    // e.panel: the panel parts the export window switched off for that file ({ outline, fid, drill, text: false })
+    // e.panel: the panel parts the export window switched away from their default for that file
+    // ({ outline, fid, drill, text: bool }); all are in by default but the inner-copper fiducials
     const has = (s, part) => !(s.e.panel && s.e.panel[part] === false);
+    const hasInner = (s, part) => !!(s.e.panel && s.e.panel[part] === true);
     for (const e of entries) {
       const kind = G.fileKind(e.name, e.text);
       if (kind === 'job') { report.skipped.push([e.name, 'job file: a new one is written for the panel']); continue; }
@@ -97,7 +101,8 @@
     for (const s of src) if (s.kind !== 'copper') s.side = sideOf(s.info, s.e.name);
 
     const K = P.marks, M = K.params, copies = P.boards.map((b, i) => Object.assign({}, b, { idx: i, tag: P.boards.length > 1 ? 'Board_' + (i + 1) + '-' : '' }));
-    const fidsOn = side => K.fids.filter(f => f.side === side).map(f => [f.x, f.y]);
+    // the fiducials of a side; inner copper: every fiducial position once
+    const fidsOn = side => uniqPts(K.fids.filter(f => side === 'inner' || f.side === side).map(f => [f.x, f.y]));
     const plated = M.tool.plated, tools = K.tools.map(t => ({ x: t.x, y: t.y, d: M.tool.d }));
     // the board's exact round cut-outs and edge half-holes that are drilled
     // instead of routed; each diameter is its own tool
@@ -165,6 +170,8 @@
           if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring, pts: tools.map(t => [t.x, t.y]), fn: 'ComponentPad' } });
           for (const e of holesOn(2 * ring)) extra.push({ flash: { d: e.d, pts: e.pts, fn: 'ComponentPad' } });
         }
+      } else if (s.kind === 'copper' && s.side === 'inner') {
+        if (hasInner(s, 'fid') && K.fids.length) extra.push({ flash: { d: M.fid.d, pts: fidsOn('inner'), fn: 'FiducialPad,Panel' } });
       } else if (s.kind === 'mask') {
         if (has(s, 'fid')) extra.push({ flash: { d: M.fid.mask, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
         if (has(s, 'drill')) {

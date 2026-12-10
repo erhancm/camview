@@ -260,7 +260,7 @@
     const layerNames = new Set(mx.layers.map(l => String(l.NAME).toLowerCase()));
     const freeLayer = n => { let c = n, k = 2; while (layerNames.has(c)) c = n + '_' + (k++); layerNames.add(c); return c; };
 
-    // layer roles: outer copper by row, mask/silk by their side of the copper
+    // layer roles: copper by row (outer: top / bottom, the rest inner), mask/silk by their side of the copper
     const board = mx.layers.filter(l => l.CONTEXT === 'BOARD');
     const copper = board.filter(l => /^(SIGNAL|MIXED|POWER_GROUND)$/.test(l.TYPE));
     if (!copper.length) throw new Error('No copper layers in the ODB++ job.');
@@ -272,6 +272,7 @@
       const n = l.NAME.toLowerCase();
       if (l === outer.top) role[n] = ['copper', 'top'];
       else if (l === outer.bottom) role[n] = ['copper', 'bottom'];
+      else if (copper.includes(l)) role[n] = ['copper', 'inner'];
       else if (l.TYPE === 'SOLDER_MASK') role[n] = ['mask', sideOfRow(l)];
       else if (l.TYPE === 'SILK_SCREEN') role[n] = ['silk', sideOfRow(l)];
     }
@@ -309,9 +310,11 @@
     const newLayers = [];
     const bites = mill ? P.mill.bites : [];
     const needDrill = K.tools.length || bites.length || drillHoles.length;
-    // opts.panel: the parts the export window switched off per layer ({ name: { fid, drill, text: false } });
+    // opts.panel: the parts the export window switched away from their default per layer
+    // ({ name: { fid, drill, text: bool } }; all are in by default but the inner-copper fiducials);
     // panel drills switched off on the through drill layers go into a drill layer of their own
     const has = (n, part) => !(opts.panel && opts.panel[n] && opts.panel[n][part] === false);
+    const hasInner = (n, part) => !!(opts.panel && opts.panel[n] && opts.panel[n][part] === true);
     const drillTo = through.find(l => has(l.NAME.toLowerCase(), 'drill'));
     let drillLayer = needDrill ? (drillTo ? drillTo.NAME.toLowerCase() : null) : null;
     if (needDrill && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
@@ -324,10 +327,13 @@
     // the panel step's own features, per layer
     const feats = {};
     const push = (n, f) => (feats[n] = feats[n] || []).push(f);
-    const fids = side => K.fids.filter(f => f.side === side);
+    // the fiducials of a side; inner copper: every fiducial position once
+    const fids = side => K.fids.filter((f, i) => side === 'inner' ? K.fids.findIndex(g => Math.abs(g.x - f.x) < 1e-3 && Math.abs(g.y - f.y) < 1e-3) === i : f.side === side);
     for (const [n, [kind, side]] of Object.entries(role)) {
       const fidOn = has(n, 'fid'), drillOn = has(n, 'drill');
-      if (kind === 'copper') {
+      if (kind === 'copper' && side === 'inner') {
+        if (hasInner(n, 'fid')) for (const f of fids('inner')) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+      } else if (kind === 'copper') {
         if (fidOn) for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
         if (drillOn && plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
         if (drillOn) for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });

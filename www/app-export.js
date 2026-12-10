@@ -173,13 +173,14 @@ function expLayerBitmap(num, row) {
 }
 // What the panel export adds to a layer (panel-export.js exportGerber), part by part
 // (ExportMap.PANEL_PARTS): outline: the panel edge on every fabrication layer (the routed contour on
-// a milled panel's outline); fid: fiducials on outer copper and mask; drill: tooling holes, mouse
-// bites and drilled cut-outs in the drill files, their pads on outer copper and mask; text: the panel
+// a milled panel's outline); fid: fiducial pads on copper (inner copper: off by default), their
+// openings on mask, each file on its own; drill: tooling holes, mouse bites and drilled cut-outs in
+// the drill files, their pads on outer copper and openings on mask; text: the panel
 // texts on silkscreen. row.panel: the output's parts ([{ part, on }]); without it, the default ones.
 const EXP_PART = {
   outline: { name: 'Panel outline', sym: '▭', what: 'the panel edge (on a milled panel\'s outline: the routed contour)' },
-  fid: { name: 'Fiducials', sym: '◎', what: 'the panel\'s fiducials (outer copper, and their mask openings)' },
-  drill: { name: 'Panel drills', sym: '●', what: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs (and their pads on outer copper and mask)' },
+  fid: { name: 'Fiducials', sym: '◎', what: 'the panel\'s fiducials: the copper pads on copper, their openings on mask', copper: 'the fiducial copper pads', mask: 'the fiducial mask openings' },
+  drill: { name: 'Panel drills', sym: '●', what: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs (and their pads on outer copper, their openings on mask)', copper: 'the copper pads of the panel\'s plated holes', mask: 'the mask openings of the panel\'s plated holes', drill: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs' },
   text: { name: 'Panel texts', sym: 'T', what: 'the panel texts on silkscreen', color: '#c9a0ff' },
 };
 const expPartColor = part => (EXP_PART[part] && EXP_PART[part].color) || panelLayerConfig()[part].color;
@@ -190,7 +191,7 @@ function expPartHas(part, o) {
   const K = P.marks, side = o && (o.side || 'top'), mill = P.settings.method === 'milling';
   switch (part) {
     case 'outline': return true;
-    case 'fid': return K.fids.some(f => !o || f.side === side);
+    case 'fid': return K.fids.some(f => !o || side === 'inner' || f.side === side);
     case 'text': return K.texts.some(t => !t.missing && (!o || (t.side || 'top') === side));
     case 'drill': {
       const holes = P.holes || [];
@@ -220,7 +221,7 @@ function expPanelPart(g, part, row, k, minW) {
       g.stroke();
     } else edge();
   } else if (part === 'fid') {
-    for (const f of K.fids) if (f.side === side) disc(f.x, f.y, row.kind === 'mask' ? M.fid.mask : M.fid.d);
+    for (const f of K.fids) if (side === 'inner' || f.side === side) disc(f.x, f.y, row.kind === 'mask' ? M.fid.mask : M.fid.d);
     g.fill();
   } else if (part === 'text') {
     let w = 0;
@@ -272,22 +273,35 @@ function expOutputs(d) {
   for (const o of O) o.file = names[o.id] || '';
   // a panel: the parts the panel adds to each file (ODB++: layer), as the export writes them
   if (expScope() === 'panel') {
+    // saved before a mask's openings had their own setting: take over what the copper had, once
+    if (sel.panelOff && !sel.partsOwn) { ExportMap.migratePanelSet(O, sel.panelOff); sel.partsOwn = true; saveExportSettings(); }
     const P = ExportMap.panelParts(O, sel.panelOff, d.format);
     for (const o of O) o.panel = P[o.id];
   }
   return O;
 }
-// Switch a panel part of an output on or off; a mask's fiducials and tooling pads follow its copper,
-// so they switch there.
+// Switch a panel part of one output on or off (that file only: a copper pad and its mask opening
+// are switched each in its own file). sel.panelOff keeps the parts away from their default.
 function expTogglePart(outId, part) {
   const d = exportData(); if (!d) return;
   const o = expOutputs(d).find(q => q.id === outId), p = o && o.panel && o.panel.find(q => q.part === part);
   if (!p) return;
-  const sel = exportSettings()[d.format], id = p.follows || outId, off = sel.panelOff = sel.panelOff || {};
-  off[id] = off[id] || {};
-  if (p.on) off[id][part] = false; else delete off[id][part];
-  if (!Object.keys(off[id]).length) delete off[id];
+  const sel = exportSettings()[d.format], set = sel.panelOff = sel.panelOff || {};
+  const keep = ExportMap.panelSetOf(o, o.panel.map(q => q.part === part ? { part, on: !p.on } : q));
+  if (keep) set[outId] = keep; else delete set[outId];
+  sel.partsOwn = true;
   expMsg = ''; saveExportSettings(); renderExportDialog();
+}
+// Copper pads without mask openings on a side, or the reverse (the panel has some there): one line
+// each, for the window's note and the export's read-me. Nothing is changed: it may be meant.
+function expPartWarnings(O) {
+  const parts = {}; for (const o of O) parts[o.id] = o.panel || [];
+  const lab = id => (O.find(o => o.id === id) || {}).label || id;
+  return ExportMap.panelMismatch(O, parts).filter(m => expPartHas(m.part, { side: m.side, kind: 'copper' })).map(m => {
+    const what = m.part === 'fid' ? 'fiducial' : 'plated panel-hole';
+    return m.copper.length ? 'The ' + m.side + ' ' + what + ' pads (' + m.copper.map(lab).join(', ') + ') have no mask openings: the ' + m.side + ' mask leaves them out.'
+      : 'The ' + m.side + ' mask has ' + what + ' openings but the ' + m.side + ' copper has no pads under them.';
+  });
 }
 // A name typed for an output that another output already has (it is written with a suffix).
 const expClash = (d, o, sel) => !!(o.ins.length && sel.names[o.id] && o.file && (d.format === 'odb' ? ExportFiles.odbName(sel.names[o.id]) : sel.names[o.id]).toLowerCase() !== String(o.file).toLowerCase());
@@ -392,11 +406,12 @@ function expChips(o) {
   if (!o.panel) return '<span class="pp"></span>';
   const hot = expHover && expHover.t === 'part' ? expHover.id : null;
   return '<span class="pp">' + o.panel.filter(p => expPartHas(p.part, o)).map(p => {
-    const P = EXP_PART[p.part], f = p.follows && p.follows !== o.id;
+    const P = EXP_PART[p.part], what = P[o.kind] || P.what;
     const own = o.kind === 'outline' && p.part === 'outline' ? ' Off: the outline file holds the board outlines only, and the ' + (panelP.settings.method === 'milling' ? 'routed contour' : 'panel edge') + ' goes into a profile file of its own.'
       : o.kind === 'drill' ? (exportSettings().format === 'odb' ? ' Off: they go into a drill layer of their own.' : ' Off: they go into a drill file of their own.') : '';
-    const tip = P.name + (p.on ? ' in this file' : ' left out of this file') + ': ' + P.what + '.' + (f ? ' Follows the copper of this side, as on the boards: switching it here switches both.' : '') + own + ' Click to ' + (p.on ? 'leave it out' : 'put it back') + '.';
-    return `<button type="button" class="chip${p.on ? '' : ' off'}${f ? ' fol' : ''}${hot === p.part ? ' hot' : ''}" data-part="${p.part}" style="--c:${escHtml(expPartColor(p.part))}" title="${escHtml(tip)}" aria-pressed="${p.on}" aria-label="${escHtml(P.name)}">${P.sym}</button>`;
+    const inner = p.part === 'fid' && o.kind === 'copper' && o.side === 'inner' ? ' On an inner layer for lamination or X-ray registration; the assembly machines only see the outer ones.' : '';
+    const tip = P.name + (p.on ? ' in this file' : ' left out of this file') + ': ' + what + '.' + inner + own + ' Click to ' + (p.on ? 'leave it out' : 'put it back') + '.';
+    return `<button type="button" class="chip${p.on ? '' : ' off'}${hot === p.part ? ' hot' : ''}" data-part="${p.part}" style="--c:${escHtml(expPartColor(p.part))}" title="${escHtml(tip)}" aria-pressed="${p.on}" aria-label="${escHtml(P.name)}">${P.sym}</button>`;
   }).join('') + '</span>';
 }
 // The panel's own layers below the design's: where each goes (hover to see the files), or its own file.
@@ -483,8 +498,9 @@ function renderExportDialog() {
   const st = scope === 'panel' ? panelExportState() : null;
   const clashes = O.filter(o => expClash(d, o, sel));
   const unknown = d.rows.filter(r => !linked.has(r.id) && !ExportMap.roleOf(r)).length;
+  const partWarn = scope === 'panel' ? expPartWarnings(O) : [];
   $('expNote').textContent = expMsg || (st && !st.ok ? st.why
-    : (clashes.length ? clashes.map(o => '“' + sel.names[o.id] + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
+    : partWarn.map(w => w + ' ').join('') + (clashes.length ? clashes.map(o => '“' + sel.names[o.id] + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
       (unknown ? unknown + ' layer' + (unknown === 1 ? '' : 's') + ' (marked ?) ' + (unknown === 1 ? 'has' : 'have') + ' no known role and ' + (unknown === 1 ? 'is' : 'are') + ' not exported: drag ' + (unknown === 1 ? 'it' : 'them') + ' onto an output to include ' + (unknown === 1 ? 'it' : 'them') + '. ' : '') +
       (d.converted ? 'Converted from ' + SRC_NAME[variants.primary.source.kind] + ': lines, arcs and pad shapes are kept; anything approximated is listed in the read-me. ' : '') +
       (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length ? ', assembly XY' : '') + ').'
@@ -557,7 +573,8 @@ async function runExport() {
     if (scope === 'panel') {
       const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = panelParts();
       const src = variants.primary.source;
-      const pre = d.converted ? { notes: d.notes.concat(R.notes), skipped: d.skipped.concat(left), preface: 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).' } : { notes: R.notes, skipped: left };
+      const warn = expPartWarnings(expOutputs(d).filter(o => o.ins.length));
+      const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface: 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).' } : { notes: R.notes.concat(warn), skipped: left };
       let x;
       if (gerber) x = PanelExport.exportGerber(R.entries, panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts }, pre));
       else x = PanelExport.exportOdb(R.files, panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel }, pre));

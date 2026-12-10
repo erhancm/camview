@@ -145,24 +145,40 @@ test('panel writer honours the map role of an Excellon file', () => {
   assert.equal(EM.setGerberFn(gbr('Legend,Top'), 'Paste,Bot').match(/FileFunction,([^*]*)/)[1], 'Paste,Bot');
 });
 
-test('panel parts: per output role, a mask follows its copper for fiducials and tooling pads', () => {
+test('panel parts: per output role, each file switched on its own (a mask opening is not its copper pad)', () => {
   const o = (id, kind, side, n = 1) => ({ id, kind, side, ins: Array(n).fill({}) });
   const O = [o('t', 'copper', 'top'), o('i', 'copper', 'inner'), o('b', 'copper', 'bottom'), o('tm', 'mask', 'top'), o('bm', 'mask', 'bottom'), o('s', 'silk', 'top'), o('e', 'outline', ''), o('d', 'drill', ''), o('a', 'assembly', 'top')];
-  const parts = (R, id) => R[id].map(p => p.part + (p.on ? '' : '-off') + (p.follows ? '>' + p.follows : ''));
+  const parts = (R, id) => R[id].map(p => p.part + (p.on ? '' : '-off'));
   let R = EM.panelParts(O, {});
   assert.deepEqual(parts(R, 't'), ['outline', 'fid', 'drill']);
-  assert.deepEqual(parts(R, 'i'), ['outline'], 'panel fiducials are outer layers only');
-  assert.deepEqual(parts(R, 'tm'), ['outline', 'fid>t', 'drill>t']);
+  assert.deepEqual(parts(R, 'i'), ['outline', 'fid-off'], 'inner copper may take the fiducial pads, off by default');
+  assert.deepEqual(parts(R, 'tm'), ['outline', 'fid', 'drill']);
   assert.deepEqual(parts(R, 's'), ['outline', 'text']);
   assert.deepEqual(parts(R, 'e'), ['outline']);
   assert.deepEqual(parts(R, 'd'), ['drill']);
   assert.deepEqual(parts(R, 'a'), []);
-  R = EM.panelParts(O, { t: { fid: false }, tm: { fid: true, outline: false }, bm: { fid: false } });
-  assert.deepEqual(parts(R, 'tm'), ['outline-off', 'fid-off>t', 'drill>t'], 'the mask follows the copper, not its own setting');
-  assert.deepEqual(parts(R, 'bm'), ['outline', 'fid>b', 'drill>b']);
-  // no copper output on that side: the mask has its own setting
-  R = EM.panelParts([o('tm', 'mask', 'top'), o('t', 'copper', 'top', 0)], { tm: { fid: false } });
-  assert.deepEqual(parts(R, 'tm'), ['outline', 'fid-off', 'drill']);
+  assert.ok(Object.values(R).every(L => L.every(p => !('follows' in p))));
+  R = EM.panelParts(O, { t: { fid: false }, tm: { outline: false }, bm: { fid: false }, i: { fid: true } });
+  assert.deepEqual(parts(R, 't'), ['outline', 'fid-off', 'drill']);
+  assert.deepEqual(parts(R, 'tm'), ['outline-off', 'fid', 'drill'], 'the mask keeps its openings when its copper drops the pads');
+  assert.deepEqual(parts(R, 'b'), ['outline', 'fid', 'drill'], 'the copper keeps its pads when its mask drops the openings');
+  assert.deepEqual(parts(R, 'bm'), ['outline', 'fid-off', 'drill']);
+  assert.deepEqual(parts(R, 'i'), ['outline', 'fid']);
+  // what the exporters get: only what differs from the default
+  assert.deepEqual(EM.panelSetOf(O[0], R.t), { fid: false });
+  assert.deepEqual(EM.panelSetOf(O[1], R.i), { fid: true });
+  assert.equal(EM.panelSetOf(O[2], R.b), undefined);
+  // pads without openings (top) and openings without pads (bottom) are reported, not changed
+  assert.deepEqual(EM.panelMismatch(O, R).map(m => m.side + ' ' + m.part + ' ' + m.copper.join() + '/' + m.mask.join()), ['top fid /tm', 'bottom fid b/']);
+  assert.deepEqual(EM.panelMismatch(O, EM.panelParts(O, {})), []);
+});
+
+test('panel parts: settings saved while the mask followed its copper keep their output', () => {
+  const o = (id, kind, side) => ({ id, kind, side, ins: [{}] });
+  const O = [o('t', 'copper', 'top'), o('b', 'copper', 'bottom'), o('tm', 'mask', 'top'), o('bm', 'mask', 'bottom')];
+  const set = EM.migratePanelSet(O, { t: { fid: false, drill: false }, b: { drill: false }, bm: { drill: true } });
+  assert.deepEqual(set.tm, { fid: false, drill: false });
+  assert.deepEqual(set.bm, { drill: true }, 'a mask setting of its own is kept');
 });
 
 test('panel parts, ODB++: no outline part (the panel edge is the panel step profile)', () => {
@@ -171,19 +187,19 @@ test('panel parts, ODB++: no outline part (the panel edge is the panel step prof
   const R = EM.panelParts(O, { t: { drill: false } }, 'odb');
   const parts = id => R[id].map(p => p.part + (p.on ? '' : '-off'));
   assert.deepEqual(parts('t'), ['fid', 'drill-off']);
-  assert.deepEqual(parts('i'), []);
-  assert.deepEqual(parts('tm'), ['fid', 'drill-off']);
+  assert.deepEqual(parts('i'), ['fid-off']);
+  assert.deepEqual(parts('tm'), ['fid', 'drill']);
   assert.deepEqual(parts('s'), ['text']);
   assert.deepEqual(parts('e'), []);
   assert.deepEqual(parts('d'), ['drill']);
 });
 
-test('applyGerber hands the switched-off panel parts on with each entry', () => {
+test('applyGerber hands the switched panel parts on with each entry, the mask apart from its copper', () => {
   const { rows } = EF.gerberRows(SET);
   const map = EM.defaultMap(rows);
   const R = EM.applyGerber(SET, map, { base: 'b', panelOff: { 'x/board-F_Cu.gbr': { fid: false } } });
   const by = n => R.entries.find(e => e.output === n);
   assert.deepEqual(by('x/board-F_Cu.gbr').panel, { fid: false });
-  assert.deepEqual(by('x/board-F_Mask.gbr').panel, { fid: false });
+  assert.equal(by('x/board-F_Mask.gbr').panel, undefined);
   assert.equal(by('x/board-B_Cu.gbr').panel, undefined);
 });
