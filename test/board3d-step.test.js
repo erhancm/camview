@@ -1,0 +1,145 @@
+'use strict';
+// STEP export: arc recovery, hole placement, and the solid OpenCascade builds.
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const S = require('../www/board3d-step.js');
+
+// a ring sampled like the Gerber parser samples arcs (5 degree steps, points on the circle)
+function roundedRect(x0, y0, x1, y1, r, step = Math.PI / 36) {
+  const p = [];
+  const corner = (cx, cy, a0) => { for (let a = 0; a <= Math.PI / 2 + 1e-9; a += step) p.push(cx + r * Math.cos(a0 + a), cy + r * Math.sin(a0 + a)); };
+  corner(x1 - r, y0 + r, -Math.PI / 2); corner(x1 - r, y1 - r, 0); corner(x0 + r, y1 - r, Math.PI / 2); corner(x0 + r, y0 + r, Math.PI);
+  return p; // counter-clockwise
+}
+const circle = (cx, cy, r, n = 64) => { const p = []; for (let i = 0; i < n; i++) p.push(cx + r * Math.cos(i / n * 2 * Math.PI), cy + r * Math.sin(i / n * 2 * Math.PI)); return p; };
+const kinds = segs => segs.map(s => s[0]).join('');
+
+test('fitArcs: rounded corners come back as four arcs between four lines', () => {
+  const segs = S.fitArcs(roundedRect(0, 0, 100, 80, 3), 0.002);
+  assert.strictEqual(segs.filter(s => s[0] === 'A').length, 4);
+  assert.strictEqual(segs.filter(s => s[0] === 'L').length, 4);
+  // each arc's middle point is on its corner's circle
+  for (const s of segs.filter(s => s[0] === 'A')) {
+    const c = S.circle3(s[1], s[2], s[3], s[4], s[5], s[6]);
+    assert.ok(Math.abs(c.r - 3) < 1e-6, 'radius ' + c.r);
+  }
+  // the segments join end to end
+  for (let i = 0; i < segs.length; i++) {
+    const a = segs[i], b = segs[(i + 1) % segs.length], n = a.length;
+    assert.ok(Math.hypot(a[n - 2] - b[1], a[n - 1] - b[2]) < 1e-9);
+  }
+});
+
+test('fitArcs: a sampled circle is one circle, an octagon stays eight lines', () => {
+  const c = S.fitArcs(circle(5, 6, 2), 0.002);
+  assert.strictEqual(kinds(c), 'C');
+  assert.ok(Math.abs(c[0][1] - 5) < 1e-6 && Math.abs(c[0][2] - 6) < 1e-6 && Math.abs(c[0][3] - 2) < 1e-6 && c[0][4] === true);
+  assert.strictEqual(kinds(S.fitArcs(circle(0, 0, 10, 8), 0.002)), 'LLLLLLLL');
+  assert.strictEqual(kinds(S.fitArcs([0, 0, 10, 0, 10, 10, 0, 10], 0.002)), 'LLLL');
+});
+
+test('fitArcs: a ring starting mid-arc still finds the whole arc', () => {
+  const r = roundedRect(0, 0, 50, 40, 5);
+  const rot = r.slice(6).concat(r.slice(0, 6)); // start three points into the first corner
+  assert.strictEqual(S.fitArcs(rot, 0.002).filter(s => s[0] === 'A').length, 4);
+});
+
+test('fitArcs: corners of a polyline with rounded coordinates (Eagle, 2.54 µm) are still arcs', () => {
+  const q = 0.00254, r = roundedRect(0, 0, 60, 40, 2, 7 * Math.PI / 180).map(v => Math.round(v / q) * q);
+  const segs = S.fitArcs(r, 0.005);
+  assert.strictEqual(segs.filter(s => s[0] === 'A').length, 4, segs.map(s => s[0]).join(''));
+});
+
+test('placeHoles: holes clear of everything go in the face, the rest are cut', () => {
+  const regions = [{ outer: [0, 0, 50, 0, 50, 40, 0, 40], holes: [[20, 20, 20, 30, 30, 30, 30, 20]] }];
+  const caps = [
+    { x1: 5, y1: 5, x2: 5, y2: 5, r: 0.5 },     // 0 clear
+    { x1: 49.8, y1: 10, x2: 49.8, y2: 10, r: 0.5 }, // 1 crosses the edge
+    { x1: 10, y1: 10, x2: 10, y2: 10, r: 0.5 }, // 2 overlaps 3
+    { x1: 10.8, y1: 10, x2: 10.8, y2: 10, r: 0.5 }, // 3
+    { x1: 25, y1: 25, x2: 25, y2: 25, r: 0.5 }, // 4 in the cutout: nothing to cut
+    { x1: 40, y1: 5, x2: 40, y2: 15, r: 0.6 },  // 5 a clear slot
+  ];
+  const p = S.placeHoles(regions, caps, 1e-3);
+  assert.deepStrictEqual(p.inFace[0].sort(), [0, 5]);
+  assert.deepStrictEqual(p.cut.sort(), [1, 2, 3]);
+});
+
+// ---------------------------------------------------------------- OpenCascade
+let oc = null;
+async function occt() {
+  if (!oc) oc = await (await import(path.join(__dirname, '../www/vendor/opencascade/replicad_single.js'))).default();
+  return oc;
+}
+const volume = s => { const p = new oc.GProp_GProps(); oc.BRepGProp.VolumeProperties(s, p, false, false, false); return p.Mass(); };
+
+test('buildStep: a rounded board with holes, a slot over the edge, plating and a V-score', { timeout: 120000 }, async () => {
+  await occt();
+  const T = 1.6, pl = 0.025;
+  const holes = [
+    { x1: 10, y1: 10, x2: 10, y2: 10, r: 0.5, plated: true },
+    { x1: 20, y1: 10, x2: 26, y2: 10, r: 0.4, plated: false },
+    { x1: 100, y1: 40, x2: 100, y2: 40, r: 1, plated: false }, // half off the right edge
+  ];
+  const plan = S.stepPlan({ name: 'test', thickness: T, plating: pl, regions: [{ outer: roundedRect(0, 0, 100, 80, 3), holes: [circle(50, 40, 5)] }], holes,
+    grooves: [{ axis: 'x', at: 70, from: 0, to: 80 }], vcut: { angle: 30, web: 0.4 }, colors: { board: '#0d5a26', plating: '#f0c46e' } });
+  assert.strictEqual(kinds(plan.bodies[0].inner[0]), 'C');
+  assert.strictEqual(plan.bodies[0].holes.length, 2);
+  assert.strictEqual(plan.cuts.length, 1);
+  assert.strictEqual(plan.barrels.length, 1);
+  let solids = null;
+  const steps = [];
+  const bytes = S.buildStep(oc, plan, (p, m) => steps.push(m), s => { solids = s; });
+  assert.ok(steps.length >= 4);
+  assert.ok(new oc.BRepCheck_Analyzer(solids.body, true, false).IsValid(), 'the board solid is valid');
+  // volume: the rounded outline, less the cutout, the holes and the V-score
+  const area = 100 * 80 - (4 - Math.PI) * 9;
+  const gone = Math.PI * 25 + Math.PI * (0.5 + pl) ** 2 + (Math.PI * 0.16 + 6 * 0.8) + Math.PI / 2;
+  const depth = (T - 0.4) / 2, groove = 2 * depth * depth * Math.tan(15 * Math.PI / 180) * 80;
+  const want = (area - gone) * T - groove;
+  const got = volume(solids.body);
+  assert.ok(Math.abs(got - want) / want < 2e-3, `volume ${got} vs ${want}`);
+  const plate = Math.PI * ((0.5 + pl) ** 2 - 0.25) * T;
+  assert.ok(Math.abs(volume(solids.plating) - plate) / plate < 1e-3, 'plating volume');
+  const text = Buffer.from(bytes).toString('latin1');
+  assert.match(text, /^ISO-10303-21;/);
+  assert.match(text, /AUTOMOTIVE_DESIGN/); // AP214
+  assert.match(text, /CYLINDRICAL_SURFACE/);
+  assert.match(text, /'test'/);
+  assert.match(text, /'test plating'/);
+  assert.match(text, /COLOUR_RGB/);
+  // read back: the file holds two solids with the same volume
+  oc.FS.writeFile('/back.step', bytes);
+  const rd = new oc.STEPControl_Reader();
+  assert.strictEqual(rd.ReadFile('/back.step'), oc.IFSelect_ReturnStatus.IFSelect_RetDone);
+  rd.TransferRoots(new oc.Message_ProgressRange());
+  const back = rd.OneShape();
+  assert.ok(Math.abs(volume(back) - (want + plate)) / want < 3e-3, 'read back volume ' + volume(back));
+});
+
+test('fitArcs: repeated points never give a zero-length line', () => {
+  const r = [0, 0, 10, 0, 10, 0, 10, 5, 0, 5, 0, 0];
+  const segs = S.fitArcs(r, 0.005);
+  assert.strictEqual(segs.length, 4);
+  for (const g of segs) assert.ok(Math.hypot(g[3] - g[1], g[4] - g[2]) > 0, JSON.stringify(g));
+});
+
+test('buildStep: a router path and a row of touching holes are cut whole', { timeout: 120000 }, async () => {
+  const oc = await occt();
+  const ring = [0, 0, 100, 0, 100, 80, 0, 80];
+  // an L-shaped route in from the bottom edge, and three holes that overlap each other on the left edge
+  const pts = [20, -5, 20, 10, 40, 10, 40, -5], routes = [];
+  for (let i = 0; i + 3 < pts.length; i += 2) routes.push({ x1: pts[i], y1: pts[i + 1], x2: pts[i + 2], y2: pts[i + 3], r: 1 });
+  const holes = [30, 31.5, 33].map(y => ({ x1: 0, y1: y, x2: 0, y2: y, r: 1, plated: false }));
+  const plan = S.stepPlan({ regions: [{ outer: ring, holes: [] }], holes, routes, thickness: 1.6, plating: 0, name: 't' });
+  assert.strictEqual(plan.paths.length, 1);
+  let vol = 0;
+  S.buildStep(oc, plan, () => {}, ({ body }) => { vol = volume(body); });
+  // route: legs 2 x 10 each, crossbar 20 x 2, less the two 1 x 1 squares they share, plus the
+  // quarter disk outside each corner; holes: half of three circles, less where they overlap
+  const capsIn = 20 + 20 + 40 - 2 + Math.PI / 2;
+  const two = 2 * Math.acos(0.75) - 0.75 * Math.sqrt(1 - 0.75 * 0.75) * 2; // overlap of two r=1 circles 1.5 apart
+  const holesIn = (3 * Math.PI - 2 * two) / 2;
+  assert.ok(Math.abs(100 * 80 * 1.6 - vol - 1.6 * (capsIn + holesIn)) < 0.05, `${100 * 80 * 1.6 - vol} vs ${1.6 * (capsIn + holesIn)}`);
+});
