@@ -56,9 +56,10 @@
   .splitter:hover, .splitter.drag { background: #0e639c; }
   body.resizing { cursor: col-resize; user-select: none; }
   #canvasWrap { flex: 1; position: relative; overflow: hidden; }
-  #glcv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* --measTop: room for the measure bar, so the canvas starts below it (set in app-ui.js) */
+  #glcv { position: absolute; left: 0; top: var(--measTop, 0px); width: 100%; height: calc(100% - var(--measTop, 0px)); pointer-events: none; }
   #glcv[hidden] { display: none; }
-  #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #cv { position: absolute; left: 0; top: var(--measTop, 0px); width: 100%; height: calc(100% - var(--measTop, 0px)); cursor: crosshair; }
   #drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: #888; font-size: 16px; pointer-events: none; text-align: center; }
   #drop.drag { background: rgba(14, 99, 156, .25); color: #fff; }
   #bootProgress { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 9px 12px 10px; background: rgba(30, 30, 34, .95); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 6px 22px rgba(0, 0, 0, .45); pointer-events: none; }

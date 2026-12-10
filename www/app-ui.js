@@ -483,7 +483,19 @@ function syncMeasBar() {
   $('measMode').value = meas.mode;
   $('measSnaps').hidden = meas.mode !== 'pp';
   $('measHint').textContent = meas.mode === 'pp' ? 'Shift: H/V lock' : 'Alt+click: pick from the other design';
+  measInset();
 }
+// The canvas starts below the measure bar, so nothing hides under it; the view
+// moves up by the same amount, so the board stays where it was on screen.
+let measTop = 0;
+function measInset() {
+  const bar = $('measureBar'), top = bar.hidden ? 0 : bar.offsetTop + bar.offsetHeight + 4;
+  if (top === measTop) return;
+  view.oy -= top - measTop; measTop = top;
+  $('canvasWrap').style.setProperty('--measTop', top + 'px');
+  resize();
+}
+if (window.ResizeObserver) new ResizeObserver(measInset).observe($('measureBar')); // the bar wraps when the view narrows
 function setMeasMode(m) { meas.mode = m; meas.cur = meas.hover = meas.snapPt = meas.cursor = null; syncMeasBar(); updateMeasStatus(); requestDraw(); }
 function clearMeasurements() { meas.cur = meas.hover = null; meas.kept = []; updateMeasStatus(); requestDraw(); }
 function toggleMeasure(on = !state.measure) {
