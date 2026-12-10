@@ -353,6 +353,29 @@ test('ODB++ export: panel step, STEP-REPEAT per copy, marks, V-score layer, unch
   assert.equal(back.size, x.files.length);
   assert.deepEqual([...back.get('demo-panel/steps/pcb/layers/top/features.z')], [...bin]);
 });
+test('ODB++ export: panel parts switched off per layer (export window), through the layer map', () => {
+  const EM = require('../www/export-map.js'), EF = require('../www/export-files.js');
+  const src = odbJob();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb', rail: { t: 8, b: 8 },
+    fid: { sides: 'both' }, texts: [{ text: 'TOP', side: 'top', size: 2, rail: 'b', align: 'l' }, { text: 'BOT', side: 'bottom', size: 2, rail: 't', align: 'r' }] });
+  const rows = EF.odbRows(src), map = EM.defaultMap(rows);
+  const id = n => EM.outputs(rows, map).find(o => o.ins.length && o.ins[0].name.toLowerCase() === n).id;
+  // top copper: no fiducials (its mask follows), no panel drills on the drill layer, no text on the bottom silk
+  const R = EM.applyOdb(src, map, { panelOff: { [id('top')]: { fid: false }, [id('drill')]: { drill: false }, [id('ssb')]: { text: false } } });
+  assert.deepEqual(R.panel.top, { fid: false }); assert.deepEqual(R.panel.smt, { fid: false });
+  const x = PE.exportOdb(R.files, P, { name: 'demo', source: 'demo', panel: R.panel });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const feat = n => f.get('demo-panel/steps/panel/layers/' + n + '/features') || '';
+  const fidN = n => (feat(n).match(/^P .* ;0=2$/mg) || []).length;
+  assert.equal(fidN('top'), 0); assert.equal(fidN('smt'), 0);
+  assert.ok(fidN('bot') > 0 && fidN('smb') > 0);
+  assert.ok((feat('sst').match(/^L /mg) || []).length > 3); assert.equal((feat('ssb').match(/^L /mg) || []).length, 0);
+  // the panel drills went to a drill layer of their own
+  const mx = PE.odbMatrix(f.get('demo-panel/matrix/matrix')), own = mx.layers.find(l => l.NAME === 'DRILL_PANEL');
+  assert.ok(own && own.TYPE === 'DRILL', mx.layers.map(l => l.NAME).join(' '));
+  assert.equal((feat('drill_panel').match(/^P /mg) || []).length, P.marks.tools.length);
+  assert.equal((feat('drill').match(/^P /mg) || []).length, 0);
+});
 test('ODB++ export refuses jobs that are already panels', () => {
   const src = odbJob();
   src.set('job/steps/pcb/stephdr', 'UNITS=MM\nSTEP-REPEAT {\n NAME=OTHER\n X=0\n Y=0\n}\n');
