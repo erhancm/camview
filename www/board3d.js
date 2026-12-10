@@ -587,22 +587,7 @@ function wallGeometry(rings, z0, z1) {
 // capsules. Open pieces, or the whole ring when all of it stands.
 function routeWallLines(caps, regions) {
   if (!caps.length) return [];
-  const CELL = 2, grid = new Map(), key = (a, b) => a + ',' + b;
-  caps.forEach((c, i) => {
-    for (let a = Math.floor((Math.min(c.x1, c.x2) - c.r) / CELL); a <= Math.floor((Math.max(c.x1, c.x2) + c.r) / CELL); a++)
-      for (let b = Math.floor((Math.min(c.y1, c.y2) - c.r) / CELL); b <= Math.floor((Math.max(c.y1, c.y2) + c.r) / CELL); b++) {
-        const kk = key(a, b); if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push(i);
-      }
-  });
-  const capDist = (c, x, y) => {
-    const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
-    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
-    return Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) - c.r;
-  };
-  const inOther = (x, y, self) => (grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) || []).some(i => i !== self && capDist(caps[i], x, y) < 0);
-  const rings = regions.map(r => ({ outer: r.outer, ob: D3.ringBB(r.outer), holes: r.holes.map(h => ({ r: h, bb: D3.ringBB(h) })) }));
-  const inBB = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
-  const material = (x, y) => rings.some(R => inBB(R.ob, x, y) && D3.inRing(x, y, R.outer) && !R.holes.some(h => inBB(h.bb, x, y) && D3.inRing(x, y, h.r)));
+  const inOther = capTest(caps), material = D3.regionTest(regions);
   const out = [];
   caps.forEach((c, ci) => {
     const ring = holeRing(c), n = ring.length / 2, pts = [];
@@ -629,6 +614,39 @@ function routeWallLines(caps, regions) {
     }
     if (cur) out.push(cur);
   });
+  return out;
+}
+// (x, y, self) -> is the point inside a router slot capsule (other than caps[self])?
+function capTest(caps) {
+  const CELL = 2, grid = new Map(), key = (a, b) => a + ',' + b;
+  caps.forEach((c, i) => {
+    for (let a = Math.floor((Math.min(c.x1, c.x2) - c.r) / CELL); a <= Math.floor((Math.max(c.x1, c.x2) + c.r) / CELL); a++)
+      for (let b = Math.floor((Math.min(c.y1, c.y2) - c.r) / CELL); b <= Math.floor((Math.max(c.y1, c.y2) + c.r) / CELL); b++) {
+        const kk = key(a, b); if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push(i);
+      }
+  });
+  const capDist = (c, x, y) => {
+    const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
+    return Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) - c.r;
+  };
+  return (x, y, self = -1) => (grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) || []).some(i => i !== self && capDist(caps[i], x, y) < 0);
+}
+// The board's edge walls: { edgeRings, slotEdges }. A V-cut panel's regions
+// (copies and rails) butt along the V-scores: no wall where one meets another,
+// and where a router slot runs along the edge the slot's own wall stands
+// instead (slotEdges: the edge there, shown when the Milling layer is hidden).
+function edgeRings(regions, caps, solid) {
+  const rings = regions.flatMap(r => [r.outer, ...r.holes]);
+  if (!solid) return { edgeRings: rings, slotEdges: [] };
+  const pcb = D3.regionTest(regions), inCap = caps.length ? capTest(caps) : () => false;
+  const cls = (x, y) => (pcb(x, y) ? 0 : inCap(x, y) ? 2 : 1);
+  const out = { edgeRings: [], slotEdges: [] };
+  for (const r of rings) {
+    const p = D3.ringPieces(r, cls);
+    if (p[1]) out.edgeRings.push(...p[1]);
+    if (p[2]) out.slotEdges.push(...p[2]);
+  }
   return out;
 }
 // A hole's wall as a clockwise ring (a circle, or a stadium for a slot).
@@ -892,7 +910,12 @@ async function build(reason) {
   const [bx0, by0, bx1, by1] = data.bb;
   const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
   const toMM = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = (r[i] - cx) * k; o[i + 1] = (r[i + 1] - cy) * k; } return o; };
-  const regions = data.regions.map(r => ({ outer: toMM(r.outer), holes: r.holes.map(toMM) }));
+  // a V-cut panel: the PCB is the copies and the rails/frame; the substrate
+  // beyond them is scrap the router cuts off along the board edges. The faces
+  // and edge walls follow the PCB, so the scrap is not drawn at all.
+  const pso = snap.panel && snap.panel.solid;
+  const shape = pso ? D3.solidRegions(pso, data.regions) : data.regions; // model units
+  const regions = shape.map(r => ({ outer: toMM(r.outer), holes: r.holes.map(toMM) }));
   const holes = data.holes.map(h => ({ x1: (h.x1 - cx) * k, y1: (h.y1 - cy) * k, x2: (h.x2 - cx) * k, y2: (h.y2 - cy) * k, r: h.r * k, plated: h.plated }));
   // a V-cut panel's router slots (model units, panel frame): one capsule per segment, mm about the centre.
   // They are part of the board's shape, cut with the drill layer on or off.
@@ -902,9 +925,7 @@ async function build(reason) {
     for (let i = 2; i < p.length; i += 2)
       routeCaps.push({ x1: (p[i - 2] - cx) * k, y1: (p[i - 1] - cy) * k, x2: (p[i] - cx) * k, y2: (p[i + 1] - cy) * k, r: rr, plated: false, route: true });
   });
-  // a V-cut panel: the PCB is the copies and the rails/frame; the substrate
-  // beyond them is scrap the router cuts off along the board edges, so it is hidden
-  const pso = snap.panel && snap.panel.solid;
+  // what else stands in the scrap (traced layer walls, barrels) is hidden by a coarse mask
   let off = null;
   if (pso) {
     const toMMA = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = (r[i] - cx) * k; o[i + 1] = (r[i + 1] - cy) * k; } return o; };
@@ -973,7 +994,7 @@ async function build(reason) {
   U.pcbGrooveN.value = grooves.length;
 
   const copper = designCopper(model);
-  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, routeWalls: routeWallLines(routeCaps, regions),
+  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, routeWalls: routeWallLines(routeCaps, regions), ...edgeRings(regions, routeCaps, !!pso), shape,
     off: offTex, stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
@@ -1025,12 +1046,13 @@ function buildMeshes() {
       boardGroup.add(f.walls);
     }
   }
-  const edges = new THREE.Mesh(wallGeometry(regions.flatMap(r => [r.outer, ...r.holes]), -0.5, 0.5), edgeMaterial);
-  edges.castShadow = true; boardGroup.add(edges);
-  // the router slots' walls in their own mesh: the Milling layer hides them
-  let routeEdge = null;
-  if ((board.routeWalls || []).length) { routeEdge = new THREE.Mesh(wallGeometry(board.routeWalls, -0.5, 0.5), edgeMaterial); routeEdge.castShadow = true; boardGroup.add(routeEdge); }
-  board.routeEdgeMesh = routeEdge;
+  const edgeMesh = rings => { const m = new THREE.Mesh(wallGeometry(rings, -0.5, 0.5), edgeMaterial); m.castShadow = true; boardGroup.add(m); return m; };
+  const edges = edgeMesh(board.edgeRings);
+  // the router slots' walls in their own mesh: the Milling layer hides them, and
+  // shows instead the board edge they stand on (a V-cut panel's, in its own mesh)
+  board.routeEdgeMesh = board.routeWalls.length ? edgeMesh(board.routeWalls) : null;
+  board.slotEdgeMesh = board.slotEdges.length ? edgeMesh(board.slotEdges) : null;
+  board.edgeMeshes = [edges, board.routeEdgeMesh, board.slotEdgeMesh].filter(Boolean);
   // the bare laminate's faces: clicks and the camera's distance are measured on them
   board.faceMeshes = [faces.top.planes[0], faces.bottom.planes[0]]; board.edgeMesh = edges;
   const plated = holes.filter(h => h.plated), bare = holes.filter(h => !h.plated);
@@ -1065,8 +1087,7 @@ const laminateZ = side => stackTotal() / 2 - sideCu(side);
 const surfaceTopZ = () => Math.max(laminateZ('top') + sideCu('top'), laminateZ('bottom') + sideCu('bottom')) + H_MASK + H_SILK;
 function placeEdge() {
   const e = paintStackTex();
-  board.edgeMesh.position.z = (e.top + e.bottom) / 2;
-  board.edgeMesh.scale.z = Math.max(e.top - e.bottom, 1e-4);
+  for (const m of board.edgeMeshes) { m.position.z = (e.top + e.bottom) / 2; m.scale.z = Math.max(e.top - e.bottom, 1e-4); }
   placeGrooves(e);
 }
 // The V-score grooves' sloped walls, for the edge's span e: two per face per
@@ -1181,7 +1202,7 @@ async function ensureExplode() {
 }
 function buildExplode() {
   clearGroup(explodeGroup);
-  const rings = board.regions.flatMap(r => [r.outer, ...r.holes]); // exploded layers are shown whole
+  const rings = board.edgeRings.concat(board.slotEdges); // exploded layers are shown whole
   board.layers = explodeLayers();
   for (const l of board.layers) {
     const g = new THREE.Group();
@@ -1745,7 +1766,7 @@ async function buildDetail(plan, job) {
 function outlinePath(ox = 0, oy = 0) {
   if (!ox && !oy && board.outlinePath) return board.outlinePath;
   const p = new Path2D();
-  for (const r of board.data.regions) for (const ring of [r.outer, ...r.holes]) {
+  for (const r of board.shape) for (const ring of [r.outer, ...r.holes]) {
     p.moveTo(ring[0] - ox, ring[1] - oy);
     for (let i = 2; i < ring.length; i += 2) p.lineTo(ring[i] - ox, ring[i + 1] - oy);
     p.closePath();
@@ -2080,6 +2101,7 @@ function applyLayers(force) {
   const gm = boardGroup.getObjectByName('grooves');
   if (gm) gm.visible = PL.vcut;
   if (board.routeEdgeMesh) board.routeEdgeMesh.visible = PL.mill;
+  if (board.slotEdgeMesh) board.slotEdgeMesh.visible = !PL.mill || !board.routeEdgeMesh;
   if (board.routeTex) {
     // the router slots stay cut with the drill layer off; the Milling layer hides them
     const want = drill ? (PL.mill ? 'all' : 'drill') : (PL.mill ? 'routes' : 'none');

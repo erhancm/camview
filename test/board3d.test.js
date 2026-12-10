@@ -218,3 +218,35 @@ test('panel-flat: the panel solid is the copies\' outer outlines plus the rails'
   const M = require('../www/panel.js') && null; // keep the module list unchanged
   void M;
 });
+
+// ---- solidRegions / ringPieces: a V-cut panel's faces and edge walls follow the PCB
+
+const pieceLen = ps => (ps || []).reduce((a, q) => {
+  let L = 0;
+  for (let i = 2; i < q.length; i += 2) L += Math.hypot(q[i] - q[i - 2], q[i + 1] - q[i - 1]);
+  if (!q.open) L += Math.hypot(q[0] - q[q.length - 2], q[1] - q[q.length - 1]);
+  return a + L;
+}, 0);
+
+test('solidRegions: copies and rails, counter-clockwise, each with the cut-outs inside it', () => {
+  // two butted 10 x 10 copies (the second drawn clockwise), a rail below, a cut-out in the first copy
+  const regs = B.solidRegions({ rings: [[0, 0, 10, 0, 10, 10, 0, 10], [10, 10, 20, 10, 20, 0, 10, 0]], rects: [[0, -3, 20, 0]] },
+    [{ outer: [-1, -4, 21, -4, 21, 11, -1, 11], holes: [[2, 2, 4, 2, 4, 4, 2, 4]] }]);
+  assert.deepEqual(regs.map(r => [B.ringArea(r.outer), r.holes.length]), [[100, 1], [100, 0], [60, 0]]);
+  assert.ok(B.ringArea(regs[0].holes[0]) < 0, 'the hole runs clockwise');
+});
+
+test('ringPieces: no wall where regions butt; a wall where the edge faces scrap or a slot', () => {
+  const regs = B.solidRegions({ rings: [[0, 0, 10, 0, 10, 10, 0, 10], [10, 0, 20, 0, 20, 10, 10, 10]], rects: [[0, -3, 25, 0]] },
+    [{ outer: [], holes: [[2, 2, 4, 2, 4, 4, 2, 4]] }]);
+  const pcb = B.regionTest(regs);
+  // a slot standing on the top edge of the second copy, x 12..18
+  const slot = (x, y) => x > 12 && x < 18 && y > 10 && y < 12;
+  const cls = (x, y) => (pcb(x, y) ? 0 : slot(x, y) ? 2 : 1);
+  const all = { 1: [], 2: [] };
+  for (const r of regs) for (const ring of [r.outer, ...r.holes]) { const p = B.ringPieces(ring, cls); for (const c of [1, 2]) if (p[c]) all[c].push(...p[c]); }
+  // outside: copies 20 + 2 x 10 sides + top 20 (6 under the slot) + rail 25 + 2 x 3 + the rail's top past the copies (5); the cut-out 8
+  assert.ok(Math.abs(pieceLen(all[1]) - (14 + 20 + 25 + 6 + 5 + 8)) < 1e-3, pieceLen(all[1]));
+  assert.ok(Math.abs(pieceLen(all[2]) - 6) < 1e-3, pieceLen(all[2]));
+  assert.ok(all[1].some(q => !q.open), 'the cut-out is a whole ring');
+});
