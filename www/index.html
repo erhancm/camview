@@ -6,7 +6,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261209f">
+<link rel="stylesheet" href="assets/styles.css?v=20261210a">
 </head>
 <body>
 <div id="toolbar">
@@ -283,7 +283,7 @@
 <div id="dlgPanel" hidden role="dialog" aria-labelledby="dpHeading">
   <div class="dt" id="dpTitle"><b id="dpHeading">Panel settings</b><span id="dpClose" title="Close (Esc)" role="button" aria-label="Close">✕</span></div>
   <div class="dtabs" role="tablist">
-    <button data-ptab="profile" class="on">Fab profile</button><button data-ptab="layout">Layout</button><button data-ptab="frame">Frame &amp; rails</button><button data-ptab="sep">Separation</button><button data-ptab="mill">Milling</button><button data-ptab="fid">Fiducials</button><button data-ptab="tool">Tooling holes</button><button data-ptab="text">Text</button><button data-ptab="out">Output</button>
+    <button data-ptab="profile" class="on" title="Fab profile">Profile</button><button data-ptab="layout">Layout</button><button data-ptab="frame" title="Frame &amp; rails">Frame</button><button data-ptab="sep">Separation</button><button data-ptab="mill">Milling</button><button data-ptab="fid">Fiducials</button><button data-ptab="tool" title="Tooling holes and drilled round holes">Tooling</button><button data-ptab="text">Text</button><button data-ptab="out">Output</button><button data-ptab="checks" title="Problems found on the panel for this fab profile">Checks<span id="dpCheckBadge"></span></button>
   </div>
   <div class="db" id="dpBody"></div>
 </div>
@@ -360,7 +360,7 @@
 <script src="app-session.js?v=20261210c"></script>
 <script src="app-3d.js?v=20261210c"></script>
 <script src="app-panel.js?v=20261210c"></script>
-<script src="app-panel-ui.js?v=20261210c"></script>
+<script src="app-panel-ui.js?v=20261210d"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
 </html>

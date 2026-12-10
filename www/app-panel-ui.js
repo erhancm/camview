@@ -259,6 +259,39 @@ function setPanelTurn(kind, at, rot) {
   panelSettings = Panel.editTurn(panelSettings, kind, at, rot);
   relayoutPanel(false);
 }
+// The Checks tab: findings grouped by level, worst first; data-f keeps the
+// index into P.findings so a click still zooms to the spot.
+function panelChecksHtml(list) {
+  if (!list.length) return '<ul class="findings"><li class="ok">No problems found for this profile.</li></ul>';
+  const groups = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Notes']];
+  let h = list.some(f => f.bb) ? '<p class="note">Click an underlined check to zoom the panel to it.</p>' : '';
+  for (const [lv, title] of groups) {
+    const items = list.map((f, i) => [f, i]).filter(([f]) => f.level === lv);
+    if (!items.length) continue;
+    h += `<h4>${title} (${items.length})</h4><ul class="findings">` + items.map(([f, i]) =>
+      `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('') + '</ul>';
+  }
+  return h;
+}
+// Count of errors / warnings on the Checks tab button.
+function panelCheckBadge(list) {
+  const nE = list.filter(f => f.level === 'error').length, nW = list.filter(f => f.level === 'warn').length;
+  $('dpCheckBadge').innerHTML = (nE ? `<b class="e">${nE}</b>` : '') + (nW ? `<b class="w">${nW}</b>` : '');
+}
+// Long explanations show two lines; "more" opens the rest. What was opened
+// stays open across re-renders (keyed by tab and note number).
+const panelNotesOpen = new Set();
+function panelClampNotes(body) {
+  body.querySelectorAll('p.note').forEach((p, i) => {
+    if (p.textContent.length < 220) return;
+    const key = panelTabShown + ':' + i, b = document.createElement('a');
+    b.href = '#'; b.className = 'more';
+    const set = open => { p.classList.toggle('clamp', !open); b.textContent = open ? 'less' : 'more…'; };
+    set(panelNotesOpen.has(key));
+    b.onclick = e => { e.preventDefault(); const open = !panelNotesOpen.has(key); open ? panelNotesOpen.add(key) : panelNotesOpen.delete(key); set(open); };
+    p.after(b);
+  });
+}
 function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
@@ -425,9 +458,10 @@ function renderPanelDialog() {
       if (dk.length) h += '<p class="note">Left out as outside the board, per copy: ' + dk.map(([n, c]) => `${escHtml(n)} ${c / Math.max(1, R.copies)}`).join(', ') + '</p>';
       if (R.notes.length) h += '<ul class="notes">' + R.notes.map(n => `<li>${escHtml(n)}</li>`).join('') + '</ul>';
     }
-  }
-  h += '<h4>Checks</h4><ul class="findings">' + findingsHtml(P.findings) + '</ul>';
+  } else if (panelTabShown === 'checks') h += panelChecksHtml(P.findings);
+  panelCheckBadge(P.findings);
   body.innerHTML = h;
+  panelClampNotes(body);
   const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
   const numIn = (id, f) => on(id, 'change', e => f(e.target.value === '' ? null : +e.target.value));
   on('dpProfile', 'change', e => setPanelSetting({ profile: e.target.value }));
