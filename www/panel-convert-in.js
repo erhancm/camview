@@ -167,6 +167,7 @@
       }
       if (kind === 'outline') { outlines.push(s); continue; }
       if (kind === 'other' && PE.isMfrInfo(s.e.name)) { B.docs.push({ name: s.b.replace(/\.[^.]*$/, ''), objs: gerberObjs(s.R, B, s.b) }); continue; }
+      if (!['copper', 'mask', 'silk', 'paste'].includes(kind) && opts.keepAll) { (B.extra = B.extra || []).push({ name: s.b.replace(/\.[^.]*$/, ''), kind: 'other', file: s.e.name, objs: gerberObjs(s.R, B, s.b) }); continue; }
       if (!['copper', 'mask', 'silk', 'paste'].includes(kind)) { B.skipped.push([s.e.name, (kind === 'other' ? 'documentation' : kind) + ' layer: not part of a fabrication panel']); continue; }
       const L = { name: s.b.replace(/\.[^.]*$/, ''), file: s.e.name, kind, side: kind === 'copper' ? s.side : sideOf(s), objs: gerberObjs(s.R, B, s.b) };
       if (kind === 'copper') L.order = s.order;
@@ -352,6 +353,7 @@
       const mfr = !doc && !isCu && !KIND[l.TYPE] && l.TYPE !== 'DRILL' && PE.isMfrInfo(l.NAME);
       if (mfr && text !== undefined) { B.docs.push({ name: l.NAME, objs: odbObjs(text, sym, B, l.NAME).map(o => { delete o.fi; delete o.attrs; return o; }) }); continue; }
       if (!doc && (l.CONTEXT !== 'BOARD' || !(isCu || KIND[l.TYPE] || l.TYPE === 'DRILL'))) {
+        if (opts.keepAll && text && /\n\s*[LAPS]\s/.test(text) && !/^(COMPONENT|DIELECTRIC)$/.test(l.TYPE)) { (B.extra = B.extra || []).push({ name: l.NAME, kind: 'other', objs: odbObjs(text, sym, B, l.NAME).map(o => { delete o.fi; delete o.attrs; return o; }) }); continue; }
         if (text && /\n\s*[LAPS]\s/.test(text) && !/^(COMPONENT|DIELECTRIC)$/.test(l.TYPE)) B.skipped.push([l.NAME, (l.TYPE || 'document').toLowerCase().replace(/_/g, ' ') + ' layer: not part of a fabrication panel']);
         continue;
       }
@@ -435,6 +437,7 @@
       else if (KIND[String(l.type || '').toUpperCase()] && (l.side === 'top' || l.side === 'bottom')) L = { name: l.name, kind: KIND[String(l.type).toUpperCase()], side: l.side, objs: [] };
       if (L) { layerOf.set(String(l.num), L); B.layers.push(L); }
       else if (!l.copper && PE.isMfrInfo(l.name)) { L = { name: l.name, kind: 'doc', objs: [] }; layerOf.set(String(l.num), L); B.docs.push(L); }
+      else if (opts.keepAll && !l.copper && String(l.num) !== 'KEEPOUT') { L = { name: l.name || String(l.num), kind: 'other', objs: [] }; layerOf.set(String(l.num), L); (B.extra = B.extra || []).push(L); }
     }
     // the attached ODB++ copper, layer i to the layout's copper layer i + 1 (the last to the bottom), as the viewer maps it
     const odbCu = new Map();
@@ -503,6 +506,7 @@
     B.layers.sort((a, b) => (a.kind === 'copper' && b.kind === 'copper' ? a.order - b.order : 0) || (order[a.side] - order[b.side]));
     B.layers = B.layers.filter(L => L.objs.length || L.kind === 'copper');
     B.docs = B.docs.filter(L => L.objs.length);
+    if (B.extra) B.extra = B.extra.filter(L => L.objs.length);
     return copperCount(B);
   }
 

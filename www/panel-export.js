@@ -75,7 +75,8 @@
       const kind = G.fileKind(e.name, e.text);
       if (kind === 'job') { report.skipped.push([e.name, 'job file: a new one is written for the panel']); continue; }
       if (kind === 'excellon') {
-        const info = G.classifyFile(e.name, null, null);
+        // e.role: the role the export window's layer map gave the file
+        const info = Object.assign(G.classifyFile(e.name, null, null), e.role && { plated: e.role.plated });
         const ex = G.parseExcellon(e.text, e.name, info.plated !== false);
         src.push({ e, kind: 'excellon', info, ex, plated: info.plated !== false });
       } else if (kind === 'gerber') {
@@ -84,6 +85,7 @@
         const b = String(e.name).replace(/\\/g, '/').split('/').pop().toLowerCase();
         let info = G.classifyFile(e.name, attrs, jobMap[b] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()]);
         if (info.kind === 'other' && Object.values(R.aps).some(a => /^profile/i.test(a.ta.AperFunction || ''))) info = Object.assign({}, info, { kind: 'outline' });
+        if (e.role) info = Object.assign({}, info, e.role, { side: e.role.side || info.side });
         src.push({ e, kind: info.kind, info, R, attrs });
       } else report.skipped.push([e.name, 'not Gerber or Excellon']);
     }
@@ -140,7 +142,7 @@
     for (const s of src) {
       if (s.kind === 'excellon') continue;
       const nm = fileName(s.e.name);
-      if (s.kind === 'other' && isMfrInfo(s.e.name)) {
+      if (s.kind === 'other' && (isMfrInfo(s.e.name) || s.info.doc)) {
         // the manufacturer's notes for one board: the source file, unchanged, beside the panel layers
         const dn = 'board-docs/' + nm;
         files.push({ name: dir + dn, data: s.e.text });

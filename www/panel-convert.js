@@ -36,7 +36,7 @@
   const {
     fromGerber, fromOdb, fromPads, gerberObjs, odbObjs, odbSymbol, profileOf, textObjs
   } = PanelConvertIn;
-  const { fracture, odbFont, toGerber, toOdb } = PanelConvertOut;
+  const { fracture, odbFont, toGerber, toOdb, gerberImage, odbFeaturesOf } = PanelConvertOut;
 
   // ---------- checks ----------
   // Every arc of a board, as [layer, cx, cy, r, x0, y0, x, y, cw] in mm (strokes, surface edges, profile).
@@ -89,5 +89,5 @@
     return { worst, arcs: A.length, against: Bs.length };
   }
 
-  return { dropOffBoard, objBB, fromGerber, fromOdb, fromPads, textObjs, toGerber, toOdb, odbSymbol, odbObjs, gerberObjs, fracture, flatObjs, expand, moveObj, shapeObjs, arcsOf, arcError, profileOf, odbFont, newBoard, polyLoop, circleLoop };
+  return { dropOffBoard, objBB, fromGerber, fromOdb, fromPads, textObjs, toGerber, toOdb, odbSymbol, odbObjs, gerberObjs, fracture, flatObjs, expand, moveObj, shapeObjs, arcsOf, arcError, profileOf, odbFont, newBoard, polyLoop, circleLoop, gerberImage, odbFeaturesOf };
 });

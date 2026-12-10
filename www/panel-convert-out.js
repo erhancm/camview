@@ -177,6 +177,15 @@
       while (out.some(f => f.name === name)) name = base + '-' + nm + '-' + (i++) + '.gbr';
       out.push({ name, text: img.text(fn, 'Layer ' + L.name), layer: L });
     }
+    // layers without a fabrication role (opts.keepAll on the reader): their own name, FileFunction Other
+    for (const X of B.extra || []) {
+      const img = gerberImage();
+      for (const o of X.objs) img.add(o);
+      const nm = String(X.name).replace(/[^\w.-]+/g, '_');
+      let name = base + '-' + nm + '.gbr', i = 2;
+      while (out.some(f => f.name === name)) name = base + '-' + nm + '-' + (i++) + '.gbr';
+      out.push({ name, text: img.text('Other,' + String(X.name).replace(/[,*%]/g, ' '), 'Layer ' + X.name), layer: X });
+    }
     // the manufacturer's notes, one board (route A copies them unchanged into board-docs/)
     for (const D of B.docs || []) {
       const img = gerberImage();
@@ -307,7 +316,7 @@
     let row = 0;
     const matrix = [block('STEP', { COL: 1, NAME: 'PCB' })];
     for (const x of layerOut) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: x.type, NAME: x.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', COLOR: 0 }));
-    const docs = (B.docs || []).map(D => ({ D, name: uniq(String(D.name).toLowerCase().replace(/[^a-z0-9_.+-]+/g, '_')) }));
+    const docs = (B.docs || []).concat(B.extra || []).map(D => ({ D, name: uniq(String(D.name).toLowerCase().replace(/[^a-z0-9_.+-]+/g, '_')) }));
     for (const d of drills) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: 'DRILL', NAME: d.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', START_NAME: topCu ? topCu.name.toUpperCase() : '', END_NAME: botCu ? botCu.name.toUpperCase() : '', COLOR: 0 }));
     for (const x of docs) matrix.push(block('LAYER', { ROW: ++row, CONTEXT: 'MISC', TYPE: 'DOCUMENT', NAME: x.name.toUpperCase(), OLD_NAME: '', POLARITY: 'POSITIVE', COLOR: 0 }));
     put('matrix/matrix', matrix.join('\n'));
@@ -353,5 +362,5 @@
     return { files, job, step: 'pcb', layers: layerOut.map(x => x.name), drills: drills.map(d => d.name) };
   }
 
-  return { fracture, odbFont, toGerber, toOdb };
+  return { fracture, odbFont, toGerber, toOdb, gerberImage, odbFeaturesOf };
 });
