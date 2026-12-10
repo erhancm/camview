@@ -9,19 +9,19 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs $
 test('V-cut grid with top and bottom rails', () => {
   const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 3, frame: 'tb' });
   near(P.w, 150, 'width: 3 boards, no gaps, no side rails');
-  near(P.h, 2 * 30 + 2 * 5, 'height: 2 boards + two 5 mm rails');
+  near(P.h, 2 * 30 + 2 * 6, 'height: 2 boards + two 6 mm rails (5 mm widened to fit the fiducials)');
   assert.strictEqual(P.boards.length, 6);
-  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 5, 50, 35]);
-  assert.deepStrictEqual(P.boards[5].bb.map(n => +n.toFixed(9)), [100, 35, 150, 65]);
+  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 6, 50, 36]);
+  assert.deepStrictEqual(P.boards[5].bb.map(n => +n.toFixed(9)), [100, 36, 150, 66]);
   assert.strictEqual(P.rails.length, 2);
-  assert.deepStrictEqual(P.rails[1], [0, 65, 150, 70]);
+  assert.deepStrictEqual(P.rails[1], [0, 66, 150, 72]);
 });
 
 test('milling adds gaps between boards and a routed slot to the rails', () => {
   const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 2, frame: 'frame' });
-  // rails 5, slot 2 on each side, gap 2 between the boards
+  // side rails 5, top and bottom 6 (they carry the fiducials), slot 2 on each side, gap 2 between the boards
   near(P.w, 5 + 2 + 50 + 2 + 50 + 2 + 5, 'width');
-  near(P.h, 5 + 2 + 30 + 2 + 5, 'height');
+  near(P.h, 6 + 2 + 30 + 2 + 6, 'height');
   near(P.boards[1].bb[0] - P.boards[0].bb[2], 2, 'gap');
 });
 
@@ -151,7 +151,7 @@ test('scores on every board-board and board-rail boundary, edge to edge', () => 
   const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 3, frame: 'tb' });
   const xs = P.vscores.filter(v => v.axis === 'x').map(v => v.at), ys = P.vscores.filter(v => v.axis === 'y').map(v => v.at);
   assert.deepStrictEqual(xs, [50, 100], 'between the columns; no side rails');
-  assert.deepStrictEqual(ys, [5, 35, 65], 'bottom rail, between the rows, top rail');
+  assert.deepStrictEqual(ys, [6, 36, 66], 'bottom rail, between the rows, top rail');
   for (const v of P.vscores) { near(v.from, 0, 'from'); near(v.to, v.axis === 'x' ? P.h : P.w, 'to'); }
   const M = Panel.layout(BB, { method: 'milling', rows: 2, cols: 3 });
   assert.strictEqual(M.vscores.length, 0, 'milling has no scores');
@@ -337,9 +337,26 @@ test('fiducials and tooling holes on the rails, asymmetric, clear of the boards'
   assert.ok(!P.findings.some(f => /reaches into copy|cuts into copy|look the same/.test(f.text)), P.findings.map(f => f.text).join('\n'));
   // centre 5 mm from the edge, clear area 3 mm -> fits a 8 mm rail
   assert.ok(!P.findings.some(f => /from the panel edge/.test(f.text)));
-  // 5 mm rails: the edge distance cannot be met, the message names the rail that would fit
-  const Q = Panel.layout(BB, { profile: 'generic', method: 'vcut', rows: 2, cols: 3, frame: 'tb' });
+  // 5 mm rails typed in: the edge distance cannot be met, the message names the rail that would fit
+  const Q = Panel.layout(BB, { profile: 'generic', method: 'vcut', rows: 2, cols: 3, frame: 'tb', rail: { t: 5, b: 5 } });
   assert.ok(Q.findings.some(f => /from the panel edge/.test(f.text) && /rail of 6.5 mm/.test(f.text)));
+});
+
+test('default rails grow to fit the fiducials on every profile; typed widths and fiducial-free rails stay', () => {
+  const PP = require('../www/panel-profiles.js');
+  const tpl = { fiducial: { sides: ['top'], template: { d: 1, mask: 3.04 } }, copper: [], outline: [] };
+  for (const { id } of PP.PROFILES) for (const b of [undefined, tpl]) for (const frame of ['tb', 'lr', 'frame']) {
+    const P = Panel.layout(BB, { profile: id, method: 'vcut', rows: 2, cols: 3, frame }, b);
+    const bad = P.findings.filter(f => /from the panel edge|runs off the panel/.test(f.text));
+    assert.deepStrictEqual(bad, [], `${id} ${frame} ${b ? 'board template' : 'profile sizes'}`);
+    const k = frame === 'lr' ? ['l', 'r'] : ['t', 'b'];
+    for (const s of k) assert.ok(P.gaps.rail[s] >= P.rules.railWidth && Number.isInteger(P.gaps.rail[s]), 'whole mm, never narrower than the profile');
+    if (frame === 'frame') { near(P.gaps.rail.l, P.rules.railWidth, 'side rails carry no fiducials'); near(P.gaps.rail.r, P.rules.railWidth, 'side rails'); }
+  }
+  assert.strictEqual(Panel.layout(BB, { profile: 'jlcpcb', frame: 'tb' }, tpl).gaps.rail.t, 6, 'JLCPCB: 3.85 + 3.04 / 2 -> 6');
+  assert.strictEqual(Panel.layout(BB, { profile: 'generic', frame: 'tb' }).gaps.rail.t, 7, 'Generic: 5 + 3 / 2 -> 7');
+  assert.strictEqual(Panel.layout(BB, { profile: 'generic', frame: 'tb', rail: { b: 5 } }).gaps.rail.b, 5, 'a typed width stays');
+  assert.strictEqual(Panel.layout(BB, { profile: 'generic', frame: 'tb', fid: { sides: 'none' } }).gaps.rail.t, 5, 'no fiducials: the profile width');
 });
 
 test('a symmetric fiducial pattern is an error; moving one fixes it', () => {
@@ -578,7 +595,7 @@ test('the two copies either side of a seam share one edge half-hole', () => {
   pts.push(40, 0, 0, 0);
   const outer = pts.slice(); outer.closed = true;
   const B = { copper: [], outline: [outer], drills: [] };
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr' }, B);
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr', rail: { l: 5, r: 5 } }, B);
   assert.equal(P.edgeHolesFound.length, 2);
   assert.equal(P.edgeHits.length, 4, 'two copies each side of the seam');
   assert.equal(P.holes.length, 3, 'left rail, shared seam, right rail');
@@ -612,7 +629,7 @@ test('a half-hole at a seam next to a routed section is skipped, not drilled', (
   for (let i = 0; i <= 18; i++) { const a = -Math.PI / 2 + i / 18 * Math.PI; pts.push(Math.cos(a), 15 + Math.sin(a)); }
   pts.push(0, 16, 0, 30, 40, 30, 40, 20, 38, 20, 38, 10, 40, 10, 40, 0, 0, 0);
   const outer = pts.slice(); outer.closed = true;
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr' }, { copper: [], outline: [outer], drills: [] });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'lr', rail: { l: 5, r: 5 } }, { copper: [], outline: [outer], drills: [] });
   assert.equal(P.edgeHolesFound.length, 1);
   assert.equal(P.holes.length, 1, 'only the rail-side copy is drilled');
   assert.deepStrictEqual(P.holes.map(h => +h.x.toFixed(3)), [5]);

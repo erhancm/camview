@@ -296,7 +296,7 @@ test('Gerber export: a semicircular edge half-hole is drilled and the outline ge
   const kitH = () => [{ name: 'h-Edge_Cuts.gbr', text: EDGE_H }, { name: 'h-F_Cu.gbr', text: CU }];
   const d0 = G.buildDesign(kitH());
   const outline = d0.items.filter(it => it.L === 'BOARD').map(it => { const p = it.pts.slice(); p.closed = !!it.closed; return p; });
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr', rail: { l: 5, r: 5 } }, { copper: [], outline });
   assert.equal(P.edgeHolesFound.length, 1);
   assert.equal(P.edgeHits.length, 1);
   assert.equal(P.edgeHits[0].d, 4);
@@ -319,7 +319,7 @@ test('ODB++ export: a safe edge half-hole becomes a chord in the child profile a
   const src = () => new Map([['job/matrix/matrix', matrix], ['job/misc/info', 'UNITS=MM\n'], ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\n'], ['job/steps/pcb/profile', prof],
     ['job/steps/pcb/layers/top/features', 'UNITS=MM\n$0 r500\nP 5 5 0 P 0 0\n']]);
   const outline = PE.odbLoops(prof, 1).map(l => { const p = PM.sample(l, Math.PI / 36); p.closed = true; return p; });
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr', rail: { l: 5, r: 5 } }, { copper: [], outline });
   assert.equal(P.edgeHolesGlobal.length, 1);
   const x = PE.exportOdb(src(), P, { name: 'demo', source: 'demo' });
   const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
@@ -341,7 +341,7 @@ test('Gerber export: a half-hole on a section that is routed anyway gets no dril
   const kitS = () => [{ name: 's-Edge_Cuts.gbr', text: EDGE_S }, { name: 's-F_Cu.gbr', text: CU }];
   const d0 = G.buildDesign(kitS());
   const outline = d0.items.filter(it => it.L === 'BOARD').map(it => { const p = it.pts.slice(); p.closed = !!it.closed; return p; });
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr' }, { copper: [], outline });
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'lr', rail: { l: 5, r: 5 } }, { copper: [], outline });
   assert.equal(P.edgeHolesFound.length, 1);
   assert.equal(P.edgeHolesSkipped.size, 1);
   assert.equal(P.edgeHits.length, 0);
