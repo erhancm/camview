@@ -457,14 +457,40 @@ function drawPanelMill(k, minW) {
 // V-cut router slots: the bit's width along its centre line (what it removes),
 // an outline of the centre line on top; removed automatic slots faint and
 // dashed, so a click brings them back. A slot being drawn (Shift+drag) too.
+const rcv = document.createElement('canvas'), rctx = rcv.getContext('2d'); // scratch for the slot outlines
 function drawPanelRoutes(k, minW) {
   const R = panelP.routes, bit = R.params.bit, col = panelLayerConfig().mill.color;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const path = pts => { ctx.beginPath(); ctx.moveTo(pts[0] / k, pts[1] / k); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] / k, pts[i + 1] / k); };
+  // Draw mode F = outline: the edge of the bit's whole sweep, so a slot sampled
+  // along a rounded corner reads as one band. Each sweep is stroked wide on a
+  // scratch canvas, then its inside is erased; overlapping slots merge.
+  const outl = [];
   const slot = (pts, hot, b = bit) => {
+    const lw = (hot ? 2 : 1) * minW, line = hot ? '#fff' : col;
+    if (state.fillMode === 1) { outl.push({ pts, hot, w: b / k, lw }); return; }
     path(pts);
-    ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = Math.max(b / k, 2 * minW); ctx.stroke();
-    ctx.strokeStyle = hot ? '#fff' : col; ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.stroke();
+    if (!state.fillMode) { ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = Math.max(b / k, 2 * minW); ctx.stroke(); }
+    ctx.strokeStyle = line; ctx.lineWidth = lw; ctx.stroke();
+  };
+  const flushOutlines = () => {
+    if (!outl.length) return;
+    const cvs = ctx.canvas;
+    if (rcv.width !== cvs.width || rcv.height !== cvs.height) { rcv.width = cvs.width; rcv.height = cvs.height; }
+    const g = rctx, T = ctx.getTransform(), main = ctx;
+    for (const hot of [false, true]) {
+      const set = outl.filter(o => !!o.hot === hot);
+      if (!set.length) continue;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, rcv.width, rcv.height);
+      g.setTransform(T); g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = hot ? '#fff' : col;
+      ctx = g;
+      for (const o of set) { path(o.pts); g.lineWidth = o.w + 2 * o.lw; g.stroke(); }
+      g.globalCompositeOperation = 'destination-out';
+      for (const o of set) { path(o.pts); g.lineWidth = o.w; g.stroke(); }
+      g.globalCompositeOperation = 'source-over';
+      ctx = main;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(rcv, 0, 0); ctx.restore();
+    }
   };
   for (const q of R.slots) {
     const hot = routeHover === q.id || (routeDrag && routeDrag.id === q.id && routeDrag.moved);
@@ -484,6 +510,7 @@ function drawPanelRoutes(k, minW) {
     ctx.strokeStyle = hot ? '#fff' : hexA(col, 0.6); ctx.lineWidth = (hot ? 2 : 1) * minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
   }
   if (routeDraw && routeDraw.moved) slot([routeDraw.x0, routeDraw.y0, routeDraw.x1, routeDraw.y1], true);
+  flushOutlines();
 }
 // The stretches of board edge no slot reaches: red, so the unmilled section is
 // visible on the panel and not only in the findings.
