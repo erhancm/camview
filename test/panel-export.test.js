@@ -360,8 +360,8 @@ test('ODB++ export: panel parts switched off per layer (export window), through 
     fid: { sides: 'both' }, texts: [{ text: 'TOP', side: 'top', size: 2, rail: 'b', align: 'l' }, { text: 'BOT', side: 'bottom', size: 2, rail: 't', align: 'r' }] });
   const rows = EF.odbRows(src), map = EM.defaultMap(rows);
   const id = n => EM.outputs(rows, map).find(o => o.ins.length && o.ins[0].name.toLowerCase() === n).id;
-  // top copper: no fiducials (its mask follows), no panel drills on the drill layer, no text on the bottom silk
-  const R = EM.applyOdb(src, map, { panelOff: { [id('top')]: { fid: false }, [id('drill')]: { drill: false }, [id('ssb')]: { text: false } } });
+  // top copper and mask: no fiducials (each switched in its own layer), no panel drills on the drill layer, no text on the bottom silk
+  const R = EM.applyOdb(src, map, { panelOff: { [id('top')]: { fid: false }, [id('smt')]: { fid: false }, [id('drill')]: { drill: false }, [id('ssb')]: { text: false } } });
   assert.deepEqual(R.panel.top, { fid: false }); assert.deepEqual(R.panel.smt, { fid: false });
   const x = PE.exportOdb(R.files, P, { name: 'demo', source: 'demo', panel: R.panel });
   const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
@@ -375,6 +375,13 @@ test('ODB++ export: panel parts switched off per layer (export window), through 
   assert.ok(own && own.TYPE === 'DRILL', mx.layers.map(l => l.NAME).join(' '));
   assert.equal((feat('drill_panel').match(/^P /mg) || []).length, P.marks.tools.length);
   assert.equal((feat('drill').match(/^P /mg) || []).length, 0);
+  // the mask openings stay when only the copper pads are switched off
+  const R2 = EM.applyOdb(src, map, { panelOff: { [id('top')]: { fid: false } } });
+  assert.equal(R2.panel.smt, undefined);
+  const x2 = PE.exportOdb(R2.files, P, { name: 'demo', source: 'demo', panel: R2.panel });
+  const f2 = new Map(x2.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const fid2 = n => ((f2.get('demo-panel/steps/panel/layers/' + n + '/features') || '').match(/^P .* ;0=2$/mg) || []).length;
+  assert.equal(fid2('top'), 0); assert.ok(fid2('smt') > 0);
 });
 test('ODB++ export refuses jobs that are already panels', () => {
   const src = odbJob();
