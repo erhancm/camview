@@ -1842,6 +1842,9 @@ function prepareDesignModel(model, target, opts = {}) {
 }
 function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   const previous = variants[target].model;
+  // A rebuild of the same board (a layer deleted or added) changes the panel
+  // settings key; remember the old one so the board keeps its panel.
+  const panelKeyBefore = target === 'primary' && opts.keepStyling && previous ? panelDesignKey() : null;
   prepareDesignModel(model, target, Object.assign({}, opts, { previous }));
   const v = variants[target];
   v.model = model; v.files.layout = name; v.visible = true; v.gerberSources = opts.gerberSources || null;
@@ -1853,7 +1856,7 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
   else { updateFileNames(); updateVariantControls(); renderList(); }
   if (opts.preserveView) requestDraw(); else fit();
-  if (target === 'primary') notify3D();
+  if (target === 'primary') { if (panelKeyBefore) carryPanelSettings(panelKeyBefore); notify3D(); }
 }
 function loadSchematicText(text, name, target = 'primary') {
   const v = variants[target];
@@ -2061,11 +2064,17 @@ function killGerberSlot(slot) {
 function pumpGerberQueue() {
   if (gerberDisabled) { drainGerberQueueLocally(); return; }
   while (gerberQueue.length) {
-    let slot = gerberSlots.find(s => !s.job && !s.dead);
+    // A worker that handed its model back may still be working out that
+    // design's copper connectivity (the slow part on a dense board): a job
+    // posted to it waits behind that. Prefer a free worker, then a new one,
+    // and queue behind connectivity only when the pool is full.
+    let slot = gerberSlots.find(s => !s.job && !s.netsJob && !s.dead);
+    if (!slot && gerberSlots.length < gerberPoolSize()) slot = spawnGerberWorker();
+    if (!slot) slot = gerberSlots.find(s => !s.job && !s.dead);
     if (!slot) {
-      if (gerberSlots.length >= gerberPoolSize()) return;
-      slot = spawnGerberWorker();
-      if (!slot) { drainGerberQueueLocally(); return; }
+      // no worker could be started and none is left to queue on
+      if (!gerberSlots.some(s => !s.dead)) drainGerberQueueLocally();
+      return;
     }
     const job = gerberQueue.shift();
     slot.job = job;
@@ -5035,6 +5044,26 @@ function loadPanelSettings() {
   const st = panelStore(), key = panelDesignKey(), own = st.designs && st.designs[key];
   panelSettingsKey = key;
   return own ? Panel.normalize(own) : Panel.carry(st.last || null);
+}
+// The primary board was rebuilt from a changed file set (a layer deleted, or a
+// file added to it): its object and layer counts, and so its settings key,
+// changed. While the outline is the same size it is the same board, so its
+// panel (layout, hand edits) moves to the new key instead of being reset.
+function carryPanelSettings(oldKey) {
+  if (!variants.primary.model) return;
+  const newKey = panelDesignKey();
+  if (newKey === oldKey || newKey.split(':')[1] !== oldKey.split(':')[1]) return;
+  if (panelOn && panelSettings && panelSettingsKey === oldKey) {
+    panelSettingsKey = newKey;
+    savePanelSettings();
+    return;
+  }
+  try {
+    const st = panelStore(), own = st.designs && st.designs[oldKey];
+    if (!own) return;
+    st.designs[newKey] = own;
+    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+  } catch (e) { /* storage unavailable */ }
 }
 function savePanelSettings() {
   try {
