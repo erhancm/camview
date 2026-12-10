@@ -350,7 +350,8 @@ function renderExportDialog() {
     $('expGo').disabled = true; return;
   }
   const sel = S[S.format], O = expOutputs(d);
-  if (expSolo && !O.some(r => r.id === expSolo)) expSolo = null;
+  // a layer that went away (format or map changed): stay in one-layer mode on the first one left
+  if (expSolo && !O.some(r => r.id === expSolo)) { const L = O.filter(o => o.nums.length); expSolo = L.length ? L[0].id : null; }
   const linked = new Set(O.flatMap(o => o.ins.map(r => r.id)));
   const pend = (t, id) => expPending && expPending.t === t && expPending.id === id ? ' pend' : '';
   $('expIns').innerHTML = d.rows.map(r => {
@@ -425,7 +426,11 @@ function openExportDialog(scope) {
   const dlg = $('exportDialog');
   dlg.hidden = false;
   if (!dlg.open) dlg.showModal();
-  try { renderExportDialog(); } catch (e) { console.error(e); $('expNote').textContent = 'Could not read the board for export: ' + ((e && e.message) || e); }
+  // the preview opens in one-layer mode, on the layer it last showed or the first one
+  try {
+    if (!expSolo) { const d = exportData(), L = d ? expSoloRows(d) : []; if (L.length) expSolo = L[0].id; }
+    renderExportDialog();
+  } catch (e) { console.error(e); $('expNote').textContent = 'Could not read the board for export: ' + ((e && e.message) || e); }
 }
 function downloadBlob(u8, name, type) {
   const url = URL.createObjectURL(new Blob([u8], { type }));
