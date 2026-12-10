@@ -6,7 +6,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261210rb">
+<link rel="stylesheet" href="assets/styles.css?v=20261210lm">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261210rb">
 </head>
 <body>
@@ -470,8 +470,11 @@
           <label for="expScheme">File names</label>
           <span class="expNaming"><select id="expScheme" title="Naming convention for Auto-name"></select><button type="button" id="expAuto" title="Name every file by its layer, in the chosen convention">Auto-name</button><button type="button" id="expOrig" title="Back to the source file names">Original</button></span>
         </div>
-        <div class="expHead"><label><input type="checkbox" id="expAll"> Layer</label><span>Output file</span></div>
-        <div id="expRows"></div>
+        <div class="expHead"><span title="The layers of the design, as in the layers panel. A layer marked ? has no known role: give it an output to export it">Design layers</span><span title="The files (Gerber) or job layers (ODB++) that are written. Drag a layer onto an output to include it; several layers onto one output are combined">Output files</span></div>
+        <div id="expRows"><div id="expIns"></div><div id="expOuts"></div><svg id="expWires" aria-hidden="true"></svg></div>
+        <div class="expMapBar"><select id="expAdd" title="A new output file: the usual ones (those not in the export first), or a custom layer you name. A layer picked (clicked) on the left is assigned to it"></select>
+          <span id="expCustom" hidden><input id="expCustomName" spellcheck="false" placeholder="Custom layer name"><button type="button" id="expCustomAdd">Add</button><button type="button" id="expCustomCancel">Cancel</button></span>
+          <span class="grow"></span><button type="button" id="expReset" title="Back to the automatic layer map: recognised layers to their usual outputs, the rest left out">Automatic</button></div>
         <div id="expExtras" hidden></div>
         <p class="note" id="expNote"></p>
       </div>
@@ -511,10 +514,10 @@
 </dialog>
 <div id="status"><span id="stPos">x: –  y: –</span><span id="stZoom"></span><span id="stMeas"></span><span id="st3d"></span><span id="help3d">Click: select · Dbl-click: zoom to · Drag: turn freely · Right-drag: pan · Wheel: zoom · T / B / A / H views · axes (top right): click to look along, drag to turn · P projection · E explode · R spin · Esc: clear, then back to 2D</span><span id="help">Wheel: zoom · Drag: pan · Click: select · Alt+click: select in other design · Dbl-click: zoom to · H fit · F draw mode · B flip · M measure (1–4 mode, Shift H/V) · Esc clear</span></div>
 <!-- bump the ?v= values when app.js/tabs.js/gerber.js/styles.css change (gerber-worker.js is loaded with gerber.js's ?v=, board3d-trace-worker.js with board3d-trace.js's, board3d.js with BOARD3D_VERSION in app.js); Cloudflare caches JS for 4h -->
-<script src="gerber-util.js?v=20261210f"></script>
-<script src="gerber-parse.js?v=20261210f"></script>
-<script src="gerber-nets.js?v=20261210f"></script>
-<script src="gerber.js?v=20261210f"></script>
+<script src="gerber-util.js?v=20261210lm"></script>
+<script src="gerber-parse.js?v=20261210lm"></script>
+<script src="gerber-nets.js?v=20261210lm"></script>
+<script src="gerber.js?v=20261210lm"></script>
 <script src="vendor/earcut.js?v=2.2.4"></script>
 <script src="glrender.js?v=20261210g"></script>
 <script src="board3d-data.js?v=20261210a"></script>
@@ -535,12 +538,13 @@
 <script src="panel-export-pack.js?v=20261210c"></script>
 <script src="panel-pdf.js?v=20261210o"></script>
 <script src="panel-export-odb.js?v=20261210p"></script>
-<script src="panel-export.js?v=20261210r"></script>
+<script src="panel-export.js?v=20261210lm"></script>
 <script src="panel-convert-model.js?v=20261210q"></script>
-<script src="panel-convert-in.js?v=20261210q"></script>
-<script src="panel-convert-out.js?v=20261210q"></script>
-<script src="panel-convert.js?v=20261210c"></script>
+<script src="panel-convert-in.js?v=20261210lm"></script>
+<script src="panel-convert-out.js?v=20261210lm"></script>
+<script src="panel-convert.js?v=20261210lm"></script>
 <script src="export-files.js?v=20261210b"></script>
+<script src="export-map.js?v=20261210lm"></script>
 <script src="panel-flat.js?v=20261209f"></script>
 <script src="pads.js?v=20261208s"></script>
 <script src="tabs.js?v=20261209d"></script>
@@ -556,7 +560,7 @@
 <script src="app-3d.js?v=20261210rb"></script>
 <script src="app-panel.js?v=20261210pg"></script>
 <script src="app-panel-ui.js?v=20261210rb"></script>
-<script src="app-export.js?v=20261210pg"></script>
+<script src="app-export.js?v=20261210lm"></script>
 <script src="app-help.js?v=20261210pg"></script>
 <script src="app-ribbon.js?v=20261210rb"></script>
 <script src="app-boot.js?v=20261210c"></script>

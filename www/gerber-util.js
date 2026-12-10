@@ -264,7 +264,7 @@
     if (head === 'legend' || head === 'silkscreen' || head === 'silk_screen') return { kind: 'silk', side };
     if (head === 'solderpaste' || head === 'paste' || head === 'solder_paste') return { kind: 'paste', side };
     if (head === 'profile') return { kind: 'outline', side: '' };
-    if (head === 'assembly') return { kind: 'assembly', side };
+    if (head === 'assembly' || head === 'assemblydrawing') return { kind: 'assembly', side };
     if (head === 'component') return { kind: 'component', side };
     if (/^(plated|nonplated|non-plated)$/.test(head)) return { kind: 'drill', side: '', plated: head === 'plated' };
     if (/drill|route/.test(fn || '')) return { kind: 'drill', side: '' };

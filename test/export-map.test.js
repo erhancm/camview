@@ -1,0 +1,146 @@
+'use strict';
+// The export window's layer map (www/export-map.js): inputs to output files and layers.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const G = require('../www/gerber.js');
+const EF = require('../www/export-files.js');
+const EM = require('../www/export-map.js');
+const PC = require('../www/panel-convert.js');
+const PE = require('../www/panel-export.js');
+const PADS = require('../www/pads.js');
+
+const gbr = (fn, x = 1000000) => `%FSLAX46Y46*%\n%MOMM*%\n${fn ? `%TF.FileFunction,${fn}*%\n` : ''}%ADD10C,0.1*%\nD10*\nX0Y0D02*\nX${x}Y0D01*\nM02*\n`;
+const drl = 'M48\nMETRIC\nT1C0.3\n%\nT1\nX1.0Y1.0\nM30\n';
+const SET = [
+  { name: 'x/board-F_Cu.gbr', text: gbr('Copper,L1,Top') },
+  { name: 'x/board-B_Cu.gbr', text: gbr('Copper,L2,Bot') },
+  { name: 'x/board-F_Mask.gbr', text: gbr('Soldermask,Top') },
+  { name: 'x/weird-layer.gbr', text: gbr(null, 2000000) },
+  { name: 'x/also-weird.gbr', text: gbr(null, 3000000) },
+  { name: 'x/board-PTH.drl', text: drl },
+  { name: 'x/board-job.gbrjob', text: JSON.stringify({ FilesAttributes: [{ Path: 'board-F_Cu.gbr', FileFunction: 'Copper,L1,Top' }, { Path: 'board-F_Mask.gbr', FileFunction: 'Soldermask,Top', FilePolarity: 'Negative' }] }) },
+];
+
+test('default map: recognised inputs get their own output, unknown ones stay unassigned', () => {
+  const { rows } = EF.gerberRows(SET);
+  const map = EM.defaultMap(rows);
+  assert.deepEqual(map.outs.map(o => o.kind), ['copper', 'copper', 'mask', 'drill']);
+  assert.ok(!map.links.some(([i]) => /weird/.test(i)));
+  const R = EM.applyGerber(SET, map, { base: 'b' });
+  assert.deepEqual(R.unused.sort(), ['x/also-weird.gbr', 'x/weird-layer.gbr']);
+  // one input in its own role: the file unchanged, under its own name
+  const top = R.entries.find(e => e.name === 'board-F_Cu.gbr');
+  assert.equal(top.text, SET[0].text);
+  assert.equal(R.entries.find(e => /gbrjob$/.test(e.name)).name, 'board-job.gbrjob');
+});
+
+test('an unrecognised layer assigned to a new top paste output: X2 role, job entry, auto name', () => {
+  const { rows } = EF.gerberRows(SET);
+  const map = EM.defaultMap(rows);
+  map.outs.push({ id: 'n1', kind: 'paste', side: 'top' });
+  map.links.push(['x/weird-layer.gbr', 'n1']);
+  const R = EM.applyGerber(SET, map, { base: 'b', scheme: 'protel' });
+  const p = R.entries.find(e => e.output === 'n1');
+  assert.equal(p.name, 'b.GTP');
+  assert.match(p.text, /%TF\.FileFunction,Paste,Top\*%/);
+  assert.deepEqual(p.role, { kind: 'paste', side: 'top', plated: undefined, order: undefined, name: undefined, doc: undefined });
+  const back = G.buildDesign(R.entries.filter(e => !/gbrjob/.test(e.name)));
+  assert.ok(Object.values(back.layers).some(l => String(l.type).toUpperCase() === 'PASTE_MASK'), 'the viewer reads it as paste');
+  const job = JSON.parse(R.entries.find(e => /gbrjob$/.test(e.name)).text);
+  assert.deepEqual(job.FilesAttributes.map(f => [f.Path, f.FileFunction]), [['board-F_Cu.gbr', 'Copper,L1,Top'], ['board-B_Cu.gbr', 'Copper,L2,Bot'], ['board-F_Mask.gbr', 'Soldermask,Top'], ['board-PTH.drl', 'Plated,1,2,PTH'], ['b.GTP', 'Paste,Top']]);
+  assert.equal(job.FilesAttributes[2].FilePolarity, 'Negative', 'the old entry is kept where there was one');
+  // the panel writer takes the role from the entry
+  assert.equal(EF.gerberRows(R.entries).rows.find(r => r.id === 'b.GTP').kind, 'paste');
+});
+
+test('combined layers: one Gerber written anew from both; drill and Gerber cross over', () => {
+  const { rows } = EF.gerberRows(SET);
+  const map = { outs: [{ id: 's', kind: 'silk', side: 'top' }, { id: 'd', kind: 'drill', plated: false }], links: [['x/weird-layer.gbr', 's'], ['x/also-weird.gbr', 's'], ['x/board-PTH.drl', 'd']] };
+  const R = EM.applyGerber(SET, map, { base: 'b', names: { s: 'silk.gto' } });
+  const s = R.entries.find(e => e.output === 's');
+  assert.equal(s.name, 'silk.gto');
+  assert.match(s.text, /%TF\.FileFunction,Legend,Top\*%/);
+  const D = G.buildDesign([{ name: s.name, text: s.text }]);
+  assert.equal(D.items.length, 2, 'both strokes');
+  assert.ok(R.notes.some(n => /combined/.test(n)));
+  const d = R.entries.find(e => e.output === 'd');
+  assert.equal(d.name, 'b-NPTH.DRL');
+  assert.match(d.text, /TF\.FileFunction,NonPlated/);
+  assert.equal(d.role.plated, false);
+  assert.equal(R.unused.length, 3);
+});
+
+test('resolve: stale links drop, new recognised inputs join, ODB++ copper stays linked', () => {
+  const { rows } = EF.gerberRows(SET);
+  const stored = { outs: [{ id: 'n1', kind: 'paste', side: 'top' }], links: [['x/weird-layer.gbr', 'n1'], ['gone.gbr', 'n1']], known: rows.filter(r => r.kind !== 'mask').map(r => r.id) };
+  const m = EM.resolve(rows, stored);
+  assert.deepEqual(m.links, [['x/weird-layer.gbr', 'n1'], ['x/board-F_Mask.gbr', 'x/board-F_Mask.gbr']]);
+  const O = EM.outputs(rows, m);
+  assert.equal(O.find(o => o.id === 'n1').label, 'Top paste');
+  // a catalog that marks what is missing
+  const cat = EM.catalog('gerber', O);
+  assert.ok(cat.find(c => c.kind === 'paste' && c.side === 'bottom').missing);
+  assert.ok(!cat.find(c => c.kind === 'paste' && c.side === 'top').missing);
+});
+
+const fixture = n => fs.readFileSync(path.join(__dirname, 'fixtures', n), 'latin1');
+// the synthetic layout plus a drawing layer without a fabrication role (a copy of the top silkscreen's objects)
+function padsModel() {
+  const M = PADS.buildModel(PADS.parseLayout(fixture('synthetic-pads.asc')));
+  M.layers[25] = { num: 25, name: 'Drill Drawing', type: 'GENERAL' };
+  for (const it of M.items.filter(i => String(i.L) === '26')) M.items.push(Object.assign({}, it, { L: 25 }));
+  return M;
+}
+test('ODB++: retype a document layer to bottom silk, combine two layers, copy one, drop the rest', () => {
+  const M = padsModel();
+  const B = PC.fromPads(M, { k: PADS.unitMM(M.units), name: 'synth', keepAll: true });
+  const J = PC.toOdb(B, { name: 'synth' });
+  const rows = EF.odbRows(J.files);
+  const docs = rows.filter(r => r.kind === 'doc' || r.kind === 'other');
+  assert.ok(docs.length >= 1, 'keepAll brings the layers without a role along: ' + rows.map(r => r.name + ':' + r.kind).join(' '));
+  const map = EM.defaultMap(rows);
+  assert.ok(!map.links.some(([i]) => docs.some(d => d.id === i)), 'unrecognised layers are not exported by default');
+  const silk = rows.filter(r => r.kind === 'silk'), topSilk = silk.find(r => r.side === 'top');
+  // bottom silk output: drop the default one, put a document layer there instead
+  const botOut = map.outs.find(o => o.kind === 'silk' && o.side === 'bottom');
+  map.links = map.links.filter(l => l[1] !== botOut.id);
+  map.links.push([docs[0].id, botOut.id]);
+  // a combined custom layer from top silk + the document layer (top silk also stays as it is: a copy)
+  map.outs.push({ id: 'c', kind: 'other', name: 'Combined' });
+  map.links.push([topSilk.id, 'c'], [docs[0].id, 'c']);
+  const R = EM.applyOdb(J.files, map, {});
+  const root = EF.odbRoot(R.files), mx = PE.odbMatrix(R.files.get(root + 'matrix/matrix'));
+  assert.deepEqual(mx.layers.map(l => +l.ROW), mx.layers.map((_, i) => i + 1));
+  const L = n => mx.layers.find(l => l.NAME === n.toUpperCase());
+  const back = EF.odbRows(R.files);
+  const bs = back.find(r => r.name === R.names[botOut.id].toUpperCase());
+  assert.equal(bs.kind, 'silk');
+  assert.equal(bs.side, 'bottom', 'moved below the bottom copper: ' + mx.layers.map(l => l.NAME).join(' '));
+  assert.equal(L(R.names.c).TYPE, 'DOCUMENT');
+  assert.equal(L(R.names.c).CONTEXT, 'MISC');
+  const feat = R.files.get(root + 'steps/pcb/layers/' + R.names.c + '/features');
+  assert.ok(feat && /\nF \d+/.test(feat));
+  assert.ok(L(topSilk.name), 'the top silk layer is still there');
+  assert.equal(back.filter(r => r.kind === 'copper').length, rows.filter(r => r.kind === 'copper').length);
+  assert.ok(![...R.files.keys()].some(p => p.includes('/layers/' + String(silk.find(r => r.side === 'bottom').name).toLowerCase() + '/')), 'the unassigned bottom silk is gone');
+  assert.ok(R.notes.some(n => /combined/.test(n)));
+});
+
+test('converters keep the layers without a role when asked (keepAll), as Other files', () => {
+  const M = padsModel();
+  const B = PC.fromPads(M, { k: PADS.unitMM(M.units), name: 'synth', keepAll: true });
+  const plain = PC.fromPads(M, { k: PADS.unitMM(M.units), name: 'synth' });
+  assert.ok(B.extra && B.extra.length > 0);
+  assert.ok(!plain.extra);
+  const files = PC.toGerber(B, { name: 'synth' });
+  assert.equal(files.length, PC.toGerber(plain, { name: 'synth' }).length + B.extra.length);
+  assert.ok(files.some(f => /%TF\.FileFunction,Other,/.test(f.text)));
+});
+
+test('panel writer honours the map role of an Excellon file', () => {
+  assert.equal(EM.fileFunction({ kind: 'copper', side: 'inner', idx: 2 }), 'Copper,L2,Inr');
+  assert.equal(EM.setDrillFn(drl, 'NonPlated,1,2,NPTH').split('\n')[1], '; #@! TF.FileFunction,NonPlated,1,2,NPTH');
+  assert.equal(EM.setGerberFn(gbr('Legend,Top'), 'Paste,Bot').match(/FileFunction,([^*]*)/)[1], 'Paste,Bot');
+});
