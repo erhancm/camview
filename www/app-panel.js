@@ -40,6 +40,15 @@ function savePanelLayerConfig() {
     localStorage.setItem(PANEL_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
+// The panel guide: rail areas, the panel edge and the fiducials' clearance
+// halos, drawn for orientation but held by no layer. On by default; the
+// Panel guide button turns it off, kept in this browser like the layers.
+function panelGuideOn() { return panelStore().guide !== false; }
+function setPanelGuide(on) {
+  try { const st = panelStore(); st.guide = !!on; localStorage.setItem(PANEL_KEY, JSON.stringify(st)); } catch (e) { /* storage unavailable */ }
+  syncPanelGuideBtn(); requestDraw();
+}
+function syncPanelGuideBtn() { const b = $('pnGuide'), on = panelGuideOn(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
 const hexA = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 // The rows in the layer list: only what the current panel actually uses.
 function panelLayerRows(P) {
@@ -404,17 +413,20 @@ function panelLocate(wx, wy) {
   return null;
 }
 // Rails and the panel edge, over the copies (Canvas2D, design units).
-function drawPanelOverlay() {
+// guide: draw the panel guide (default: the Panel guide button's state)
+function drawPanelOverlay(guide = panelGuideOn()) {
   if (!panelP) return;
   const k = panelUnit(), minW = 1 / view.s;
   baseTransform();
   const rect = q => [q[0] / k, q[1] / k, (q[2] - q[0]) / k, (q[3] - q[1]) / k];
-  ctx.fillStyle = 'rgba(255, 215, 0, 0.10)';
-  for (const q of panelP.rails) ctx.fillRect(...rect(q));
-  ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)'; ctx.lineWidth = minW;
-  for (const q of panelP.rails) ctx.strokeRect(...rect(q));
-  ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
-  ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+  if (guide) {
+    ctx.fillStyle = 'rgba(255, 215, 0, 0.10)';
+    for (const q of panelP.rails) ctx.fillRect(...rect(q));
+    ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)'; ctx.lineWidth = minW;
+    for (const q of panelP.rails) ctx.strokeRect(...rect(q));
+    ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
+    ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+  }
   // V-scores: dashed, edge to edge; removed ones faint, so a click brings them back
   const PL = panelLayerConfig();
   if (PL.vcut.vis) for (const v of panelP.vscores) {
@@ -433,7 +445,7 @@ function drawPanelOverlay() {
     if (panelP.routes) { drawPanelRoutes(k, minW); drawPanelGaps(k, minW); }
     if (panelP.mill) drawPanelMill(k, minW);
   }
-  drawPanelMarks(k, minW);
+  drawPanelMarks(k, minW, guide);
   // the spot a finding in the list points at
   if (panelSpot) {
     const q = panelSpot.map(n => n / k), pad = 4 * minW;
@@ -641,7 +653,7 @@ function panelSourceName() {
 }
 // Fiducials (copper, mask opening, clear area), tooling holes, rail texts, and
 // the board's own fiducials ringed in every copy.
-function drawPanelMarks(k, minW) {
+function drawPanelMarks(k, minW, guide = true) {
   const K = panelP.marks, M = K.params, bottomView = view.side === 'bottom';
   const disc = (x, y, r) => { ctx.beginPath(); ctx.arc(x / k, y / k, r / k, 0, 2 * Math.PI); };
   // fiducial highlight (a layer, off by default): every board fiducial in every
@@ -665,8 +677,10 @@ function drawPanelMarks(k, minW) {
     seen.add(f.id + ':' + f.x + ':' + f.y);
     if (both && !onView) continue;
     const hot = markHover === f.id || (markDrag && markDrag.id === f.id && markDrag.moved);
-    ctx.fillStyle = 'rgba(120, 200, 255, 0.07)'; disc(f.x, f.y, M.fid.clear / 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(120, 200, 255, 0.45)'; ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+    if (guide) {
+      ctx.fillStyle = 'rgba(120, 200, 255, 0.07)'; disc(f.x, f.y, M.fid.clear / 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(120, 200, 255, 0.45)'; ctx.lineWidth = minW; ctx.setLineDash([2 * minW, 3 * minW]); ctx.stroke(); ctx.setLineDash([]);
+    }
     ctx.strokeStyle = '#2e8b57'; ctx.lineWidth = (hot ? 2.5 : 1.2) * minW; disc(f.x, f.y, M.fid.mask / 2); ctx.stroke();
     disc(f.x, f.y, M.fid.d / 2);
     if (onView) { ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.strokeStyle = '#e8b04a'; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
@@ -830,6 +844,8 @@ function panelFill() {
   if (f) { setPanelSetting({ rows: f.rows, cols: f.cols, rot: f.rot }); fit(); }
 }
 $('pnFill').onclick = panelFill;
+$('pnGuide').onclick = () => setPanelGuide(!panelGuideOn());
+syncPanelGuideBtn();
 $('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };
 $('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
 for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
