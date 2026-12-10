@@ -15,6 +15,7 @@ function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY))
 // fiducials and an optional highlight of every fiducial (off by default). Their visibility and colour are
 // view state, kept in this browser next to the panel settings.
 const PANEL_LAYER_DEF = {
+  outline: { name: 'Panel outline', color: '#ffd700' },
   vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' },
   drill: { name: 'Panel drills', color: '#59e0ff' }, fid: { name: 'Fiducials', color: '#e8b04a' }, fidhi: { name: 'Fiducial highlight', color: '#3fd0ff', off: true },
 };
@@ -40,7 +41,7 @@ function savePanelLayerConfig() {
     localStorage.setItem(PANEL_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
-// The panel guide: rail areas, the panel edge and the fiducials' clearance
+// The panel guide: rail areas and the fiducials' clearance
 // halos, drawn for orientation but held by no layer. On by default; the
 // Panel guide button turns it off, kept in this browser like the layers.
 function panelGuideOn() { return panelStore().guide !== false; }
@@ -53,6 +54,9 @@ const hexA = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return 
 // The rows in the layer list: only what the current panel actually uses.
 function panelLayerRows(P) {
   const s = P.settings, rows = [];
+  const milled = s.method === 'milling' && P.mill && P.mill.contour;
+  rows.push(['outline', milled ? 'routed contour' : `${+P.w.toFixed(2)} × ${+P.h.toFixed(2)} mm`,
+    'The panel\'s own outline: the panel edge (on a milled panel, the routed contour). On export it goes onto the board outline file with every copy\'s outline']);
   const scores = P.vscores.filter(v => !v.off).length;
   if (s.method === 'vcut') rows.push(['vcut', `${scores} score${scores === 1 ? '' : 's'}`, 'V-score lines (dashed on the canvas, grooves in 3D)']);
   if (s.method === 'vcut' && P.routes && P.routes.slots.length) {
@@ -416,8 +420,9 @@ function panelLocate(wx, wy) {
   return null;
 }
 // Rails and the panel edge, over the copies (Canvas2D, design units).
-// guide: draw the panel guide (default: the Panel guide button's state)
-function drawPanelOverlay(guide = panelGuideOn()) {
+// guide: draw the panel guide (default: the Panel guide button's state);
+// outline: draw the Panel outline layer (the export preview has its own)
+function drawPanelOverlay(guide = panelGuideOn(), outline = true) {
   if (!panelP) return;
   const k = panelUnit(), minW = 1 / view.s;
   baseTransform();
@@ -427,11 +432,18 @@ function drawPanelOverlay(guide = panelGuideOn()) {
     for (const q of panelP.rails) ctx.fillRect(...rect(q));
     ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)'; ctx.lineWidth = minW;
     for (const q of panelP.rails) ctx.strokeRect(...rect(q));
-    ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5 * minW;
-    ctx.strokeRect(0, 0, panelP.w / k, panelP.h / k);
+  }
+  // the panel's outline, as the export writes it: the panel edge, or the routed contour of a milled panel
+  const PL = panelLayerConfig();
+  if (outline && PL.outline.vis) {
+    ctx.strokeStyle = PL.outline.color; ctx.lineWidth = 1.5 * minW; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (panelP.settings.method === 'milling' && panelP.mill && panelP.mill.contour) {
+      for (const l of panelP.mill.contour.loops) { const p = PanelMill.sample(l, Math.PI / 36); ctx.moveTo(p[0] / k, p[1] / k); for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k); ctx.closePath(); }
+    } else ctx.rect(0, 0, panelP.w / k, panelP.h / k);
+    ctx.stroke();
   }
   // V-scores: dashed, edge to edge; removed ones faint, so a click brings them back
-  const PL = panelLayerConfig();
   if (PL.vcut.vis) for (const v of panelP.vscores) {
     const drag = scoreDrag && scoreDrag.anchor === v.anchor && scoreDrag.moved;
     const hot = scoreHover === v.anchor || drag;

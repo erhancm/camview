@@ -212,14 +212,14 @@ function expPanelLayer(g, row, k, minW) {
     }
   }
 }
-// The panel overlay of the main view (rails, edge, V-scores / milling, fiducials, tooling holes), drawn
+// The panel overlay of the main view (rails, V-scores / milling, fiducials, tooling holes), drawn
 // into the preview: the main view's context and transform are swapped for the preview's while it draws.
 function expPanelMarks(g, F) {
   if (!panelP) return;
   const keep = { ctx, s: view.s, ox: view.ox, oy: view.oy, dpr: view.dpr, flip: view.flip, side: view.side, inst: curInst, spot: panelSpot };
   try {
     ctx = g; Object.assign(view, { s: F.s, ox: F.tx, oy: F.ty, dpr: 1, flip: false, side: 'top' }); curInst = null; panelSpot = null;
-    g.save(); drawPanelOverlay(true); g.restore();
+    g.save(); drawPanelOverlay(true, false); g.restore();
   } catch (e) { console.error(e); }
   finally {
     ctx = keep.ctx; Object.assign(view, { s: keep.s, ox: keep.ox, oy: keep.oy, dpr: keep.dpr, flip: keep.flip, side: keep.side }); curInst = keep.inst; panelSpot = keep.spot;
