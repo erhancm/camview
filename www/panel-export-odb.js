@@ -309,7 +309,11 @@
     const newLayers = [];
     const bites = mill ? P.mill.bites : [];
     const needDrill = K.tools.length || bites.length || drillHoles.length;
-    let drillLayer = needDrill ? (through[0] ? through[0].NAME.toLowerCase() : null) : null;
+    // opts.panel: the parts the export window switched off per layer ({ name: { fid, drill, text: false } });
+    // panel drills switched off on the through drill layers go into a drill layer of their own
+    const has = (n, part) => !(opts.panel && opts.panel[n] && opts.panel[n][part] === false);
+    const drillTo = through.find(l => has(l.NAME.toLowerCase(), 'drill'));
+    let drillLayer = needDrill ? (drillTo ? drillTo.NAME.toLowerCase() : null) : null;
     if (needDrill && !drillLayer) { drillLayer = freeLayer('drill_panel'); newLayers.push({ NAME: drillLayer.toUpperCase(), TYPE: 'DRILL', START_NAME: outer.top.NAME, END_NAME: (outer.bottom || outer.top).NAME }); }
     const scores = P.vscores.filter(s => !s.off);
     const vLayer = scores.length ? freeLayer('vscore') : null;
@@ -322,15 +326,16 @@
     const push = (n, f) => (feats[n] = feats[n] || []).push(f);
     const fids = side => K.fids.filter(f => f.side === side);
     for (const [n, [kind, side]] of Object.entries(role)) {
+      const fidOn = has(n, 'fid'), drillOn = has(n, 'drill');
       if (kind === 'copper') {
-        for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
-        if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
-        for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+        if (fidOn) for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (drillOn && plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+        if (drillOn) for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
       } else if (kind === 'mask' && side !== 'inner') {
-        for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.mask, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
-        if (plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
-        for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
-      } else if (kind === 'silk' && side !== 'inner') {
+        if (fidOn) for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.mask, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (drillOn && plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+        if (drillOn) for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
+      } else if (kind === 'silk' && side !== 'inner' && has(n, 'text')) {
         for (const t of K.texts) if (!t.missing && (t.side || 'top') === side) {
           const st = Panel.textStrokes(t, P, opts.source);
           for (const pl of st.lines) for (let j = 2; j < pl.length; j += 2) push(n, { rec: 'L', x0: pl[j - 2], y0: pl[j - 1], x1: pl[j], y1: pl[j + 1], d: st.w });

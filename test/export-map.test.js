@@ -165,6 +165,19 @@ test('panel parts: per output role, a mask follows its copper for fiducials and 
   assert.deepEqual(parts(R, 'tm'), ['outline', 'fid-off', 'drill']);
 });
 
+test('panel parts, ODB++: no outline part (the panel edge is the panel step profile)', () => {
+  const o = (id, kind, side) => ({ id, kind, side, ins: [{}] });
+  const O = [o('t', 'copper', 'top'), o('i', 'copper', 'inner'), o('tm', 'mask', 'top'), o('s', 'silk', 'top'), o('e', 'outline', ''), o('d', 'drill', '')];
+  const R = EM.panelParts(O, { t: { drill: false } }, 'odb');
+  const parts = id => R[id].map(p => p.part + (p.on ? '' : '-off'));
+  assert.deepEqual(parts('t'), ['fid', 'drill-off']);
+  assert.deepEqual(parts('i'), []);
+  assert.deepEqual(parts('tm'), ['fid', 'drill-off']);
+  assert.deepEqual(parts('s'), ['text']);
+  assert.deepEqual(parts('e'), []);
+  assert.deepEqual(parts('d'), ['drill']);
+});
+
 test('applyGerber hands the switched-off panel parts on with each entry', () => {
   const { rows } = EF.gerberRows(SET);
   const map = EM.defaultMap(rows);

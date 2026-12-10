@@ -141,9 +141,13 @@
   // panel); fid: the panel's fiducials (outer copper, and their mask openings); drill: the panel's
   // own holes (tooling holes, mouse bites, drilled cut-outs; their pads on outer copper and mask);
   // text: the panel texts on silkscreen. V-scores and router slots are files of their own.
+  // fmt 'odb': the panel edge is the panel step's profile, not a feature of any layer, so no outline.
   const PANEL_PARTS = ['outline', 'fid', 'drill', 'text'];
   const outer = o => o.side === 'top' || o.side === 'bottom';
-  function panelPartsOf(o) {
+  function panelPartsOf(o, fmt) {
+    return fmt === 'odb' ? gerberPanelParts(o).filter(p => p !== 'outline') : gerberPanelParts(o);
+  }
+  function gerberPanelParts(o) {
     switch (o.kind) {
       case 'copper': return outer(o) ? ['outline', 'fid', 'drill'] : ['outline'];
       case 'mask': return ['outline', 'fid', 'drill'];
@@ -156,12 +160,12 @@
   // O: outputs(); off: { outputId: { part: false } } (the parts switched off) ->
   // { outputId: [{ part, on, follows }] }: a mask's fiducial openings and tooling-pad openings follow
   // the copper of its side (follows: that copper output's id), as on the boards themselves.
-  function panelParts(O, off) {
+  function panelParts(O, off, fmt) {
     off = off || {};
     const isOn = (o, p) => !(off[o.id] && off[o.id][p] === false);
     const res = {};
     for (const o of O) {
-      res[o.id] = panelPartsOf(o).map(part => {
+      res[o.id] = panelPartsOf(o, fmt).map(part => {
         if (o.kind === 'mask' && (part === 'fid' || part === 'drill')) {
           const cu = O.filter(q => q.kind === 'copper' && q.ins.length && (q.side || 'top') === (o.side || 'top'));
           if (cu.length) return { part, on: cu.some(q => isOn(q, part)), follows: cu[0].id };
@@ -306,9 +310,11 @@
     return odbOutNames(O, names);
   }
   // files: Map path -> text/bytes of a job -> { files, names, notes, unused }.
+  // opts.panelOff (a panel export): the parts switched off per output; returned as
+  // panel: { layer name (lower case): { part: false } }, as exportOdb takes them.
   function applyOdb(files, map, opts = {}) {
     const root = EF.odbRoot(files);
-    if (root === null) return { files, names: {}, notes: [], unused: [] };
+    if (root === null) return { files, names: {}, notes: [], unused: [], panel: {} };
     const asText = d => (typeof d === 'string' ? d : d instanceof Uint8Array ? new TextDecoder().decode(d) : String(d || ''));
     const rows = EF.odbRows(files), O = outputs(rows, map).filter(o => o.ins.length);
     const names = odbNamesFor(O, opts.names), notes = [];
@@ -396,7 +402,9 @@
     for (const [n, t] of user.files) out.set(root + 'symbols/' + n + '/features', t);
     for (const n of Bn.notes) notes.push(n);
     const used = new Set(plan.flatMap(p => p.o.ins.map(r => r.id)));
-    return { files: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id) };
+    const parts = panelParts(O, opts.panelOff, 'odb'), panel = {};
+    for (const o of O) { const off = panelOffOf(parts[o.id]); if (off && names[o.id]) panel[lc(names[o.id])] = off; }
+    return { files: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id), panel };
   }
 
   return { PANEL_PARTS, panelPartsOf, panelParts, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
