@@ -600,7 +600,9 @@
       const blocks = [];
       blocks.push({ h: 'Instructions to the manufacturer' });
       instr.forEach((t, i) => blocks.push({ t, n: i + 1 }));
-      if (o.files && o.files.length) { blocks.push({ h: 'Files in this package' }); for (const [nm, what] of o.files) blocks.push({ t: what, k: nm }); }
+      if (o.files && o.files.length) { blocks.push({ h: 'Files in this package' }); // one key column for the list, as wide as its longest name (columns are 188 mm)
+        const kw = Math.min(110, Math.max(56, ...o.files.map(([nm]) => widthOf(nm, 7, true) + 3)));
+        for (const [nm, what] of o.files) blocks.push({ t: what, k: nm, kw }); }
       if (errs.length || warns.length) { blocks.push({ h: 'Open findings of the panel checks' }); for (const f of errs) blocks.push({ t: f.text, k: 'error' }); for (const f of warns) blocks.push({ t: f.text, k: 'warning' }); }
       if (o.notes && o.notes.length) { blocks.push({ h: 'Notes' }); for (const t of o.notes) blocks.push({ t, b: true }); }
       let bi = 0;
@@ -615,13 +617,18 @@
               const B = blocks[bi], w = x1 - x0;
               let need, lines;
               if (B.h) need = 9;
-              else if (B.k) { lines = wrap(B.t, w - 56, 7.5); need = Math.max(1, lines.length) * 3.4 + 1.2; }
+              else if (B.k) {
+                // a name wider than the key column puts its description on the next line
+                B.kx = B.kw || 56; B.below = widthOf(B.k, 7, true) + 2 > B.kx;
+                lines = wrap(B.t, w - B.kx, 7.5); need = (Math.max(1, lines.length) + (B.below ? 1 : 0)) * 3.4 + 1.2;
+              }
               else { lines = wrap(B.t, w - (B.n ? 7 : 4), 8); need = lines.length * 3.7 + 1.8; }
               if (y - need < yMin) break;
               if (B.h) y = heading(pg, x0, y - (y < 271 ? 3 : 0), B.h, w);
               else if (B.k) {
                 pg.text(x0, y, B.k, { size: 7, bold: true, color: B.k === 'error' ? '#c00000' : B.k === 'warning' ? '#b06000' : COL.ink });
-                lines.forEach((l, j) => pg.text(x0 + 56, y - j * 3.4, l, { size: 7.5 }));
+                const y1 = B.below ? y - 3.4 : y;
+                lines.forEach((l, j) => pg.text(x0 + B.kx, y1 - j * 3.4, l, { size: 7.5 }));
                 y -= need;
               } else {
                 if (B.n) pg.text(x0, y, B.n + '.', { size: 8, bold: true });
