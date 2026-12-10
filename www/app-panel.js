@@ -11,12 +11,12 @@ function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY))
 // The panel's own view layers, shown above the design's layers while Panelize
 // is on: the V-scores and the milling (router slots on a V-cut panel, the
 // routed contour and the mouse bites on a milled one), the panel's own drills
-// (drilled round cut-outs and edge half-holes, tooling holes) and an optional
-// highlight of every fiducial (off by default). Their visibility and colour are
+// (drilled round cut-outs and edge half-holes, tooling holes), the panel's
+// fiducials and an optional highlight of every fiducial (off by default). Their visibility and colour are
 // view state, kept in this browser next to the panel settings.
 const PANEL_LAYER_DEF = {
   vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' },
-  drill: { name: 'Panel drills', color: '#59e0ff' }, fidhi: { name: 'Fiducial highlight', color: '#3fd0ff', off: true },
+  drill: { name: 'Panel drills', color: '#59e0ff' }, fid: { name: 'Fiducials', color: '#e8b04a' }, fidhi: { name: 'Fiducial highlight', color: '#3fd0ff', off: true },
 };
 let panelLayerCfg = null;
 function panelLayerConfig() {
@@ -65,7 +65,10 @@ function panelLayerRows(P) {
   const nh = (P.holes || []).length, nt = P.marks.tools.length;
   if (nh || nt) rows.push(['drill', [nh ? `${nh} drilled` : '', nt ? `${nt} tooling` : ''].filter(Boolean).join(' · '),
     'The panel\'s own drill hits: round cut-outs and edge half-holes drilled instead of routed, and the tooling holes. On export they go into the drill file of their plating (non-plated or plated) with the board\'s holes. Canvas view; in 3D the holes stay cut']);
-  const nf = new Set(P.marks.fids.map(f => f.x + ':' + f.y)).size, nb = panelBoardData().fids.length * P.boards.length;
+  const nf = new Set(P.marks.fids.map(f => f.x + ':' + f.y)).size, nfs = P.marks.fids.length;
+  if (nfs) rows.push(['fid', nf === nfs ? `${nf}` : `${nf} × 2 sides`,
+    'The panel\'s fiducials: copper disc and soldermask opening. On export they go onto the outer copper and soldermask of their side with the board\'s layers. Canvas view; in 3D they stay on the copper']);
+  const nb = panelBoardData().fids.length * P.boards.length;
   if (nf || nb) rows.push(['fidhi', `${nb + nf}`, 'Rings every fiducial: the board\'s own in every copy (solid: the one the panel fiducials take their size from) and the panel\'s fiducials']);
   return rows;
 }
@@ -671,8 +674,8 @@ function drawPanelMarks(k, minW, guide = true) {
     ctx.strokeStyle = hc; ctx.lineWidth = 1.5 * minW;
     for (const f of K.fids) { disc(f.x, f.y, Math.max(M.fid.clear / 2 + 0.5, 8 * minW * k)); ctx.stroke(); }
   }
-  const seen = new Set();
-  for (const f of K.fids) {
+  const seen = new Set(), fc = PL.fid.color;
+  if (PL.fid.vis) for (const f of K.fids) {
     const onView = (f.side === 'bottom') === bottomView, both = seen.has(f.id + ':' + f.x + ':' + f.y);
     seen.add(f.id + ':' + f.x + ':' + f.y);
     if (both && !onView) continue;
@@ -683,7 +686,7 @@ function drawPanelMarks(k, minW, guide = true) {
     }
     ctx.strokeStyle = '#2e8b57'; ctx.lineWidth = (hot ? 2.5 : 1.2) * minW; disc(f.x, f.y, M.fid.mask / 2); ctx.stroke();
     disc(f.x, f.y, M.fid.d / 2);
-    if (onView) { ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.strokeStyle = '#e8b04a'; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
+    if (onView) { ctx.fillStyle = fc; ctx.fill(); } else { ctx.strokeStyle = fc; ctx.lineWidth = 1.2 * minW; ctx.stroke(); }
     if (hot) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * minW; disc(f.x, f.y, M.fid.clear / 2); ctx.stroke(); }
   }
   if (PL.drill.vis) for (const t of K.tools) {
@@ -737,7 +740,8 @@ function panelMarkAt(wx, wy) {
   if (!panelOn || !panelP) return null;
   const k = panelUnit(), x = wx * k, y = wy * k, M = panelP.marks.params;
   let best = null, bd = Infinity;
-  for (const m of [...panelP.marks.fids, ...(panelLayerConfig().drill.vis ? panelP.marks.tools : [])]) {
+  const PL = panelLayerConfig();
+  for (const m of [...(PL.fid.vis ? panelP.marks.fids : []), ...(PL.drill.vis ? panelP.marks.tools : [])]) {
     const r = Math.max((m.id[0] === 't' ? M.tool.d : M.fid.mask) / 2, 6 / view.s * k), d = Math.hypot(m.x - x, m.y - y);
     if (d <= r && d < bd) { bd = d; best = m; }
   }
