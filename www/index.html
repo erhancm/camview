@@ -6,72 +6,288 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261210o">
+<link rel="stylesheet" href="assets/styles.css?v=20261210rb">
+<link rel="stylesheet" href="assets/ribbon.css?v=20261210rb">
 </head>
 <body>
-<div id="toolbar">
-  <button id="btnOpen" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or an archive of it: .zip, .7z, .rar, .tar.gz and the like); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (an archive such as .tgz or .zip, or its extracted folder by drag and drop). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them.">Import design…</button>
-  <button id="btnCloseAll" disabled title="Close the open designs. Opened files are kept in this browser (never uploaded) so a reload restores them; this forgets them.">Close all</button>
-  <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
-  <select id="odbMode" hidden title="Copper source for layers covered by the ODB++ export">
-    <option value="odb">Copper: ODB++</option>
-    <option value="both">Copper: ODB++ + ASCII</option>
-    <option value="asc">Copper: ASCII only</option>
-  </select>
-  <span id="fileNames">No file loaded</span>
-  <span class="sep"></span>
-  <button id="btnFit" title="Fit board (H)">Fit</button>
-  <button id="btnFill" title="Draw mode: filled, outline or centerline (F cycles)">Filled</button>
-  <button id="btnMeasure" title="Measure distance (M)">Measure</button>
-  <button id="btnClear" title="Clear selection / highlight (Esc)">Clear</button>
-  <button id="btn3d" disabled aria-pressed="false" title="Show the board in 3D here: soldermask, surface finish, silkscreen and drill holes, with its settings in the 3D tab on the right. Press again (or Esc) to go back to the 2D view.">3D view</button>
-  <button id="btnPanel" disabled aria-pressed="false" title="Panelize: lay out copies of the board in a manufacturing panel with rails, for a fab profile (JLCPCB, PCBWay, Eurocircuits or generic). Its settings are in the Panel tab on the right. Press again (or Esc) to go back to the board.">Panelize</button>
-  <button id="btnExport" disabled title="Export the board, or the panel when Panelize is on, as Gerber + Excellon or ODB++: choose the layers, their file names and the format, with a preview. Written in this browser; nothing is uploaded.">Export…</button>
-  <span class="sep"></span>
-  <div id="sideGroup" role="group" aria-label="Board side in front">
-    <span class="groupLabel">View</span>
-    <span class="seg">
-      <button id="btnTop" class="on" aria-pressed="true" title="Look at the top side of the board (B toggles)">Top</button>
-      <button id="btnBottom" aria-pressed="false" title="Look at the bottom side of the board (B toggles)">Bottom</button>
-    </span>
-    <label id="lblMirror"><input type="checkbox" id="chkMirror" checked disabled>Mirrored</label>
+<header id="chrome">
+<div id="ribbon">
+  <div class="rb-tabs">
+    <span class="rb-brand"><img src="assets/favicon.svg?v=20261210a" alt="" width="16" height="16">CAMView</span>
+    <div class="rb-tablist" role="tablist" aria-label="Ribbon tabs">
+      <button role="tab" class="rb-tab rb-file" data-rtab="file" aria-selected="false">File</button>
+      <button role="tab" class="rb-tab" data-rtab="home" aria-selected="true">Home</button>
+      <button role="tab" class="rb-tab" data-rtab="view" aria-selected="false">View</button>
+      <button role="tab" class="rb-tab" data-rtab="layers" aria-selected="false">Layers</button>
+      <button role="tab" class="rb-tab" data-rtab="compare" aria-selected="false">Compare</button>
+      <button role="tab" class="rb-tab" data-rtab="measure" aria-selected="false">Measure</button>
+      <button role="tab" class="rb-tab rb-ctx" data-rtab="v3d" id="rtab3d" aria-selected="false" hidden>3D View</button>
+      <button role="tab" class="rb-tab rb-ctx rb-ctx2" data-rtab="panel" id="rtabPanel" aria-selected="false" hidden>Panel</button>
+      <button role="tab" class="rb-tab" data-rtab="help" aria-selected="false">Help</button>
+    </div>
+    <span id="fileNames">No file loaded</span>
+    <div id="tellBox" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-owns="tellList">
+      <svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-search"/></svg><input id="tellMe" placeholder="Tell me what you want to do (Alt+Q)" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="tellList">
+      <div id="tellList" role="listbox" hidden></div>
+    </div>
+    <button id="rbCollapse" class="rb-icon" data-help="collapse" title="Collapse the ribbon to its tab names; click a tab to open it for one command (Ctrl+F1)" aria-label="Collapse the ribbon"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronUp"/></svg></button>
   </div>
-  <span class="sep"></span>
-  <label title="Show part labels (ref des, value)"><input type="checkbox" id="chkLabels" checked>Labels</label>
-  <label title="Dim items on the far side of the board"><input type="checkbox" id="chkDim" autocomplete="off">Dim far side</label>
-  <span class="sep"></span>
-  <input id="search" list="searchList" placeholder="Search part or net… (Enter)">
-  <datalist id="searchList"></datalist>
-  <nav id="links" aria-label="Author">
-    <a href="https://github.com/erhancm" target="_blank" rel="noopener" title="Erhan on GitHub (CAMView source: github.com/erhancm/camview)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
-    <a href="https://erhancm.com" target="_blank" rel="noopener" title="Erhan's website"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.3" d="M8 .9a7.1 7.1 0 1 0 0 14.2A7.1 7.1 0 0 0 8 .9zM.9 8h14.2M8 .9c-2 2-2.9 4.4-2.9 7.1S6 13.1 8 15.1M8 .9c2 2 2.9 4.4 2.9 7.1S10 13.1 8 15.1M2 4.4h12M2 11.6h12"/></svg>erhancm.com</a>
-  </nav>
+  <div class="rb-body">
+    <!-- FILE -->
+    <div class="rb-panel" data-rpanel="file" role="tabpanel" aria-label="File">
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnOpen" class="rb-btn lg" data-help="import" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or an archive of it: .zip, .7z, .rar, .tar.gz and the like); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (an archive such as .tgz or .zip). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Import design</span></button>
+        <div class="rb-col">
+          <button id="rbImportFolder" class="rb-btn sm" data-help="importFolder" title="Import every file in a folder: a Gerber set, or an extracted ODB++ job"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-folder"/></svg><span class="lbl">Import folder</span></button>
+          <button class="rb-btn sm" data-proxy="btnNewTab" data-help="newTab" title="Open a new, empty design tab (Alt+T)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-newTab"/></svg><span class="lbl">New tab</span></button>
+          <button id="btnCloseAll" class="rb-btn sm" data-help="closeAll" disabled title="Close the open designs. Opened files are kept in this browser (never uploaded) so a reload restores them; this forgets them."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-closeAll"/></svg><span class="lbl">Close all</span></button>
+        </div>
+        <input type="file" id="file" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
+        <input type="file" id="folderFile" webkitdirectory multiple hidden>
+      </div><div class="rb-glabel">Open</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnExport" class="rb-btn lg" data-help="export" disabled title="Export the board, or the panel when Panelize is on, as Gerber + Excellon or ODB++: choose the layers, their file names and the format, with a preview. Written in this browser; nothing is uploaded."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
+        <button id="rbStep" class="rb-btn lg" data-help="step" disabled title="Save the board as solids for mechanical CAD (STEP AP214): opens the 3D view and its STEP options"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">STEP model…</span></button>
+      </div><div class="rb-glabel">Export</div></div>
+      <div class="rb-group" id="rgCopper"><div class="rb-items"><div class="rb-col">
+        <label class="rb-field" data-help="copperSource"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-copper"/></svg>
+          <select id="odbMode" hidden title="Copper source for layers covered by the ODB++ export">
+            <option value="odb">Copper: ODB++</option>
+            <option value="both">Copper: ODB++ + ASCII</option>
+            <option value="asc">Copper: ASCII only</option>
+          </select></label>
+      </div></div><div class="rb-glabel">Copper source</div></div>
+    </div>
+    <!-- HOME -->
+    <div class="rb-panel" data-rpanel="home" role="tabpanel" aria-label="Home">
+      <div class="rb-group"><div class="rb-items">
+        <button class="rb-btn lg" data-proxy="btnOpen" data-help="import" title="Import a design: Gerber + drills, PADS ASCII or ODB++"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Import</span></button>
+      </div><div class="rb-glabel">Design</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnFit" class="rb-btn lg" data-help="fit" title="Fit the whole board in the view (H)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fit"/></svg><span class="lbl">Fit board</span></button>
+        <div class="rb-col">
+          <button id="rbZoomIn" class="rb-btn sm" data-help="zoom" title="Zoom in on the middle of the view (+)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomIn"/></svg><span class="lbl">Zoom in</span></button>
+          <button id="rbZoomOut" class="rb-btn sm" data-help="zoom" title="Zoom out (−)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomOut"/></svg><span class="lbl">Zoom out</span></button>
+        </div>
+      </div><div class="rb-glabel">Navigate</div></div>
+      <div class="rb-group" id="sideGroup" role="group" aria-label="Board side in front"><div class="rb-items"><div class="rb-col">
+        <button id="btnTop" class="rb-btn sm on" data-help="side" aria-pressed="true" title="Look at the top side of the board (B toggles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-top"/></svg><span class="lbl">Top side</span></button>
+        <button id="btnBottom" class="rb-btn sm" data-help="side" aria-pressed="false" title="Look at the bottom side of the board (B toggles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-bottom"/></svg><span class="lbl">Bottom side</span></button>
+        <label id="lblMirror" class="rb-btn sm rb-check" data-help="mirror"><input type="checkbox" id="chkMirror" checked disabled><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-mirror"/></svg><span class="lbl">Mirrored</span></label>
+      </div></div><div class="rb-glabel">Side</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnMeasure" class="rb-btn lg" data-help="measure" title="Measure distances and clearances (M)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-measure"/></svg><span class="lbl">Measure</span></button>
+        <div class="rb-col">
+          <button id="btnClear" class="rb-btn sm" data-help="clear" title="Clear the selection, net highlight and measurements (Esc)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-clear"/></svg><span class="lbl">Clear selection</span></button>
+        </div>
+      </div><div class="rb-glabel">Tools</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btn3d" class="rb-btn lg" data-help="v3d" disabled aria-pressed="false" title="Show the board in 3D here: soldermask, surface finish, silkscreen and drill holes, with its settings in the 3D View tab. Press again (or Esc) to go back to the 2D view."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D view</span></button>
+        <button id="btnPanel" class="rb-btn lg" data-help="panelize" disabled aria-pressed="false" title="Panelize: lay out copies of the board in a manufacturing panel with rails, for a fab profile (JLCPCB, PCBWay, Eurocircuits or generic). Its settings are in the Panel tab. Press again to go back to the single board."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-panel"/></svg><span class="lbl">Panelize</span></button>
+        <button class="rb-btn lg" data-proxy="btnExport" data-help="export" title="Export the board or panel as Gerber + Excellon or ODB++"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
+      </div><div class="rb-glabel">Modes</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col rb-findcol">
+        <label class="rb-search" data-help="search"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-search"/></svg><input id="search" list="searchList" placeholder="Part or net… (Enter)" title="Find a part by reference or a net by name: Enter zooms to it and highlights it"></label>
+        <datalist id="searchList"></datalist>
+        <span class="rb-note">Zooms to it and highlights it</span>
+      </div></div><div class="rb-glabel">Find</div></div>
+    </div>
+    <!-- VIEW -->
+    <div class="rb-panel" data-rpanel="view" role="tabpanel" aria-label="View">
+      <div class="rb-group" role="group" aria-label="Draw mode"><div class="rb-items"><div class="rb-col">
+        <button class="rb-btn sm on" data-fill="0" data-help="drawMode" title="Draw every shape filled (F cycles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-filled"/></svg><span class="lbl">Filled</span></button>
+        <button class="rb-btn sm" data-fill="1" data-help="drawMode" title="Draw only the edges of each shape (F cycles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-outline"/></svg><span class="lbl">Outline</span></button>
+        <button class="rb-btn sm" data-fill="2" data-help="drawMode" title="Draw tracks as their centre line (F cycles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-centerline"/></svg><span class="lbl">Centerline</span></button>
+      </div></div><div class="rb-glabel">Draw mode</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <label class="rb-btn sm rb-check" data-help="labels" title="Show part labels: reference designators and values (L)"><input type="checkbox" id="chkLabels" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-tag"/></svg><span class="lbl">Labels</span></label>
+        <label class="rb-btn sm rb-check" data-help="dim" title="Dim the items on the far side of the board"><input type="checkbox" id="chkDim" autocomplete="off"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-dim"/></svg><span class="lbl">Dim far side</span></label>
+      </div></div><div class="rb-glabel">Show</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="rbPaneLeft" class="rb-btn lg" data-help="panes" aria-pressed="true" title="Show or hide the layers pane on the left"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-paneLeft"/></svg><span class="lbl">Layers pane</span></button>
+        <button id="rbPaneRight" class="rb-btn lg" data-help="panes" aria-pressed="true" title="Show or hide the properties pane on the right (parts, nets, 3D and panel settings)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-paneRight"/></svg><span class="lbl">Properties pane</span></button>
+        <button id="rbFullscreen" class="rb-btn lg" data-help="fullscreen" title="Use the whole screen (F11 in most browsers; Esc leaves)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fullscreen"/></svg><span class="lbl">Full screen</span></button>
+      </div><div class="rb-glabel">Window</div></div>
+    </div>
+    <!-- LAYERS -->
+    <div class="rb-panel" data-rpanel="layers" role="tabpanel" aria-label="Layers">
+      <div class="rb-group headBtns"><div class="rb-items">
+        <button class="rb-btn lg" data-p="all" data-help="layersAll" title="Show every layer"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-all"/></svg><span class="lbl">Show all</span></button>
+        <button class="rb-btn lg" data-p="none" data-help="layersNone" title="Hide every layer; the checked layers are remembered so Restore brings them back"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-none"/></svg><span class="lbl">None</span></button>
+      </div><div class="rb-glabel">Visibility</div></div>
+      <div class="rb-group"><div class="rb-items" id="layerBtns" role="group" aria-label="Layer presets">
+        <div class="rb-col">
+          <span class="split"><button class="rb-btn sm" data-p="top" data-help="presets" title="Top side as shown by default, plus outline and drills; turns the view to the top. In 3D: the realistic layers, with the board top side up"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-arrowUp"/></svg><span class="lbl">Top</span></button><button class="caret" data-menu="top" aria-haspopup="menu" aria-expanded="false" aria-label="Top side presets" title="Top side presets: copper only, silkscreen, assembly…"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronDown"/></svg></button></span>
+          <span class="split"><button class="rb-btn sm" data-p="bottom" data-help="presets" title="Bottom side as shown by default, plus outline and drills; turns the view to the bottom. In 3D: the realistic layers, with the board bottom side up"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-arrowDown"/></svg><span class="lbl">Bottom</span></button><button class="caret" data-menu="bottom" aria-haspopup="menu" aria-expanded="false" aria-label="Bottom side presets" title="Bottom side presets: copper only, silkscreen, assembly…"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronDown"/></svg></button></span>
+        </div>
+        <div class="rb-col">
+          <span class="split"><button class="rb-btn sm" data-p="copper" data-help="presets" title="All copper layers, plus outline and drills"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-copper"/></svg><span class="lbl">Copper</span></button><button class="caret" data-menu="copper" aria-haspopup="menu" aria-expanded="false" aria-label="Pick copper layers" title="Inner layers, or one copper layer on its own"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronDown"/></svg></button></span>
+          <button class="rb-btn sm" data-p="drill" data-help="presets" title="Board outline and drill holes only: mechanical check"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-drill"/></svg><span class="lbl">Drill</span></button>
+        </div>
+      </div><div class="rb-glabel">Presets</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnColors" class="rb-btn lg" data-help="colors" title="Display colors: per-layer / per-object-type colors and visibility (C)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-color"/></svg><span class="lbl">Display colors</span></button>
+      </div><div class="rb-glabel">Colors</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <button class="rb-btn sm" data-proxy="chkLabels" data-help="labels" title="Show part labels (L)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-tag"/></svg><span class="lbl">Labels</span></button>
+        <button class="rb-btn sm" data-proxy="chkDim" data-help="dim" title="Dim the items on the far side of the board"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-dim"/></svg><span class="lbl">Dim far side</span></button>
+      </div></div><div class="rb-glabel">Show</div></div>
+    </div>
+    <!-- COMPARE -->
+    <div class="rb-panel" data-rpanel="compare" role="tabpanel" aria-label="Compare">
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnCompare" class="rb-btn lg" data-help="compare" disabled title="Add or replace a comparison design: Gerber layers/drills, a PADS layout .asc (optionally with its schematic/netlist and/or ODB++ export), or an ODB++ export. It is overlaid at the original file coordinates in a cyan / magenta palette."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-compare"/></svg><span class="lbl">Add comparison</span></button>
+        <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
+        <button id="btnTestpoints" class="rb-btn lg" data-help="testpoints" title="Compare the testpoints of two layouts by probe position, independently of the layout overlay"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-testpoint"/></svg><span class="lbl">Testpoints…</span></button>
+      </div><div class="rb-glabel">Compare</div></div>
+      <div class="rb-group" id="comparisonTools" hidden><div class="rb-items">
+        <div class="rb-col">
+          <label class="rb-field" data-help="opacity" title="How strongly the comparison design shows over the primary one"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-opacity"/></svg><span>Opacity</span><input type="range" id="comparisonOpacity" min="0" max="100" value="55"><output id="comparisonOpacityValue" for="comparisonOpacity">55%</output></label>
+            </div>
+        <button id="btnRemoveComparison" class="rb-btn lg" data-help="removeCompare" title="Remove the comparison design"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-delete"/></svg><span class="lbl">Remove</span></button>
+      </div><div class="rb-glabel">Overlay</div></div>
+    </div>
+    <!-- MEASURE -->
+    <div class="rb-panel" data-rpanel="measure" role="tabpanel" aria-label="Measure">
+      <div class="rb-group"><div class="rb-items">
+        <button class="rb-btn lg" data-proxy="btnMeasure" data-help="measure" title="Start or stop measuring (M)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-measure"/></svg><span class="lbl">Measure</span></button>
+      </div><div class="rb-glabel">Tool</div></div>
+      <div class="rb-group" role="group" aria-label="What to measure"><div class="rb-items">
+        <div class="rb-col">
+          <button class="rb-btn sm" data-meas="pp" data-help="measPP" title="Point to point: free distance between two snapped points (1)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-pp"/></svg><span class="lbl">Point → point</span></button>
+          <button class="rb-btn sm" data-meas="cc" data-help="measCC" title="Center to center: between the centres of two items (2)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cc"/></svg><span class="lbl">Center → center</span></button>
+        </div>
+        <div class="rb-col">
+          <button class="rb-btn sm" data-meas="ee" data-help="measEE" title="Edge to edge: the clearance between two items (3)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-ee"/></svg><span class="lbl">Edge → edge</span></button>
+          <button class="rb-btn sm" data-meas="ce" data-help="measCE" title="Center to edge: from an item's centre to another item's edge (4)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-ce"/></svg><span class="lbl">Center → edge</span></button>
+        </div>
+      </div><div class="rb-glabel">Mode</div></div>
+      <div class="rb-group" id="measSnaps"><div class="rb-items">
+        <div class="rb-col">
+          <label class="rb-btn sm rb-check" data-help="snap" title="Snap to the centres of pads, vias and arcs"><input type="checkbox" data-snap="center" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-snap"/></svg><span class="lbl">Centers</span></label>
+          <label class="rb-btn sm rb-check" data-help="snap" title="Snap to the corners of shapes"><input type="checkbox" data-snap="vertex" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-snap"/></svg><span class="lbl">Vertices</span></label>
+        </div>
+        <div class="rb-col">
+          <label class="rb-btn sm rb-check" data-help="snap" title="Snap to the middle of segments"><input type="checkbox" data-snap="mid" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-snap"/></svg><span class="lbl">Midpoints</span></label>
+          <label class="rb-btn sm rb-check" data-help="snap" title="Snap to the nearest point on an edge"><input type="checkbox" data-snap="edge" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-snap"/></svg><span class="lbl">Edges</span></label>
+        </div>
+      </div><div class="rb-glabel">Snap to</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <div class="rb-col">
+          <label class="rb-btn sm rb-check" data-help="ortho" title="Constrain to horizontal / vertical (or hold Shift)"><input type="checkbox" id="measOrtho"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-lock"/></svg><span class="lbl">H/V lock</span></label>
+          <label class="rb-btn sm rb-check" data-help="keep" title="Keep finished measurements on screen while you take new ones"><input type="checkbox" id="measKeep"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-pin"/></svg><span class="lbl">Keep</span></label>
+          <label class="rb-field" data-help="units" title="Unit for results"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-unit"/></svg><select id="measUnit">
+            <option value="layout">Layout units</option>
+            <option value="mm">mm</option>
+            <option value="mil">mil</option>
+            <option value="in">inch</option>
+          </select></label>
+        </div>
+        <button id="measClear" class="rb-btn lg" data-help="measClear" title="Remove all measurements"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-delete"/></svg><span class="lbl">Clear all</span></button>
+      </div><div class="rb-glabel">Options</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col"><span id="measHint" class="rb-note"></span></div></div><div class="rb-glabel">Hint</div></div>
+    </div>
+    <!-- 3D VIEW (contextual) -->
+    <div class="rb-panel" data-rpanel="v3d" role="tabpanel" aria-label="3D View">
+      <div class="rb-group" role="group" aria-label="3D view direction"><div class="rb-items">
+        <div class="rb-col">
+          <button id="v_top" class="rb-btn sm" data-help="look3d" title="Look straight down on the top side (T)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-arrowDown"/></svg><span class="lbl">Top</span></button>
+          <button id="v_bottom" class="rb-btn sm" data-help="look3d" title="Turn the board over and look down on the bottom side, mirrored left to right as in the 2D bottom view; the light stays the same (B)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-bottom"/></svg><span class="lbl">Bottom</span></button>
+          <button id="v_angled" class="rb-btn sm" data-help="look3d" title="Angled overview, whole board in view (A)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-angled"/></svg><span class="lbl">Angled</span></button>
+        </div>
+        <div class="rb-col" role="group" aria-label="Projection">
+          <button id="p_persp" class="rb-btn sm" data-help="projection" title="Perspective projection: near things look bigger (P toggles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-persp"/></svg><span class="lbl">Perspective</span></button>
+          <button id="p_ortho" class="rb-btn sm" data-help="projection" title="Orthographic projection: no foreshortening, sizes compare directly (P toggles)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-ortho"/></svg><span class="lbl">Orthographic</span></button>
+        </div>
+      </div><div class="rb-glabel">View</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <label class="rb-field" for="rngExplode" data-help="explode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores. Up to 400% spreads the layers further."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-explode"/></svg><span>Explode</span></label>
+        <span class="rb-field"><input type="range" id="rngExplode" min="0" max="400" value="0"><output id="outExplode">0%</output></span>
+        <label class="rb-btn sm rb-check" data-help="spin" title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-rotate"/></svg><span class="lbl">Spin</span></label>
+      </div></div><div class="rb-glabel">Motion</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <div class="rb-grid2">
+          <label for="selMask" data-help="look"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-paint"/></svg>Mask</label><select id="selMask"></select>
+          <label for="selFinish" data-help="look"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-sun"/></svg>Finish</label><select id="selFinish"></select>
+          <label for="selSilk" data-help="look"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-text"/></svg>Silk</label><select id="selSilk"></select>
+        </div>
+        <div class="rb-col">
+          <label class="rb-field" for="selQuality" data-help="quality"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-image"/></svg><span>Detail</span></label>
+          <select id="selQuality" title="Texture resolution for copper, mask and silkscreen; High uses more graphics memory"></select>
+          <label class="rb-btn sm rb-check" data-help="shadow" title="Soft shadow under the board"><input type="checkbox" id="chkShadow"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-shadow"/></svg><span class="lbl">Shadow</span></label>
+        </div>
+        <button id="btnRealistic" class="rb-btn lg" data-help="realistic" title="Check the layers a finished board shows: outer copper, soldermask, silkscreen, drills; hide documentation, assembly and paste"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-realistic"/></svg><span class="lbl">Realistic layers</span></button>
+      </div><div class="rb-glabel">Appearance</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="rbLighting" class="rb-btn lg" data-help="lighting" title="Light type, direction, brightness, reflections and exposure: opens the Lighting settings in the properties pane"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-light"/></svg><span class="lbl">Lighting</span></button>
+        <button id="rbStackup" class="rb-btn lg" data-help="stackup" title="Manufacturer build and layer thicknesses: opens the Stackup settings in the properties pane"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-stack"/></svg><span class="lbl">Stackup</span></button>
+      </div><div class="rb-glabel">Settings</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnShot" class="rb-btn lg" data-help="screenshot" title="Save the current 3D view as a PNG"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-camera"/></svg><span class="lbl">Screenshot</span></button>
+        <button id="btnStep" class="rb-btn lg" data-help="step" title="Save the board as solids for mechanical CAD (STEP AP214, mm): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen layers"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">STEP model…</span></button>
+      </div><div class="rb-glabel">Save</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button class="rb-btn lg rb-close" data-proxy="btn3d" data-help="v3d" title="Leave the 3D view (Esc)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-close"/></svg><span class="lbl">Close 3D</span></button>
+      </div><div class="rb-glabel">Close</div></div>
+    </div>
+    <!-- PANEL (contextual) -->
+    <div class="rb-panel" data-rpanel="panel" role="tabpanel" aria-label="Panel">
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <label class="rb-field" for="pnProfile" data-help="profile"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-factory"/></svg><span>Fab profile</span></label>
+        <select id="pnProfile" title="The fab whose rules the panel follows: it sets the default rail width and gaps and the limits the checks use"></select>
+      </div></div><div class="rb-glabel">Fab</div></div>
+      <div class="rb-group" role="group" aria-label="How the boards are separated"><div class="rb-items"><div class="rb-col">
+        <button id="pnVcut" class="rb-btn sm" data-help="vcut" title="V-cut: straight V-grooves scored from both sides, boards butt against each other; rectangular boards only"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cut"/></svg><span class="lbl">V-cut</span></button>
+        <button id="pnMill" class="rb-btn sm" data-help="milling" title="Milling: the boards are routed free with a gap around them and held by tabs with mouse bites; any board shape"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-drill"/></svg><span class="lbl">Milling + tabs</span></button>
+      </div></div><div class="rb-glabel">Separation</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <div class="rb-grid2">
+          <label for="pnCols" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Columns</label><input type="number" id="pnCols" min="1" max="50" step="1">
+          <label for="pnRows" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Rows</label><input type="number" id="pnRows" min="1" max="50" step="1">
+          <label for="pnRot" data-help="rotation"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-rotateCcw"/></svg>Rotation</label><select id="pnRot" title="Turn every copy counter-clockwise"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+        </div>
+        <div class="rb-col">
+          <label class="rb-field" for="pnFrame" data-help="frame"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-frame"/></svg><span>Frame</span></label>
+          <select id="pnFrame" title="Rails carry the fiducials and tooling holes and run along the assembly line's conveyor"></select>
+        </div>
+        <button id="pnFill" class="rb-btn lg" data-help="fillPanel" title="Fit as many copies as the fab profile's largest panel allows, with the current frame and gaps, in either orientation"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fillPanel"/></svg><span class="lbl">Fill panel</span></button>
+      </div><div class="rb-glabel">Layout</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="pnAdvanced" class="rb-btn lg" data-help="panelAdvanced" title="All panel settings, and the fab profile's rules with their sources"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-settings"/></svg><span class="lbl">Advanced…</span></button>
+        <button id="pnExport" class="rb-btn lg" data-help="panelExport" title="Open the export window for the panel: format, layers and file names, with a preview"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export panel…</span></button>
+      </div><div class="rb-glabel">Panel</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button class="rb-btn lg rb-close" data-proxy="btnPanel" data-help="panelize" title="Leave panel mode and go back to the single board"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-close"/></svg><span class="lbl">Close panel</span></button>
+      </div><div class="rb-glabel">Close</div></div>
+    </div>
+    <!-- HELP -->
+    <div class="rb-panel" data-rpanel="help" role="tabpanel" aria-label="Help">
+      <div class="rb-group"><div class="rb-items">
+        <button id="rbTour" class="rb-btn lg" data-help="tour" title="A short guided tour of the ribbon: where everything is"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-tutorial"/></svg><span class="lbl">Getting started</span></button>
+        <button id="rbGuide" class="rb-btn lg" data-help="guide" title="Every feature explained, with animations (F1)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-book"/></svg><span class="lbl">Feature guide</span></button>
+        <button id="rbKeys" class="rb-btn lg" data-help="keys" title="All keyboard shortcuts (?)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-keyboard"/></svg><span class="lbl">Shortcuts</span></button>
+      </div><div class="rb-glabel">Learn</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <label class="rb-btn sm rb-check" data-help="tips" title="Show a card that explains each ribbon command when you hover over it"><input type="checkbox" id="chkTips" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-info"/></svg><span class="lbl">Feature tips on hover</span></label>
+      </div></div><div class="rb-glabel">Tips</div></div>
+      <div class="rb-group"><div class="rb-items" id="links">
+        <a class="rb-btn lg" href="https://github.com/erhancm" target="_blank" rel="noopener" data-help="source" title="Erhan on GitHub (CAMView source: github.com/erhancm/camview)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-code"/></svg><span class="lbl">Source</span></a>
+        <a class="rb-btn lg" href="https://erhancm.com" target="_blank" rel="noopener" data-help="website" title="Erhan's website"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-globe"/></svg><span class="lbl">Website</span></a>
+      </div><div class="rb-glabel">About</div></div>
+    </div>
+  </div>
 </div>
 <div id="designTabs"><div id="designTabStrip" role="tablist" aria-label="Open designs"></div><button id="btnNewTab" title="New design tab: import another design here, or drop files (Alt+T)" aria-label="New design tab">＋</button></div>
+</header>
 <div id="main" role="tabpanel" aria-label="Design workspace">
   <div id="left">
     <div id="variantPanel">
       <h3>Layouts</h3>
       <label class="vrow"><input type="checkbox" id="showPrimary" checked disabled><span id="primaryName">Primary (not loaded)</span></label>
       <label class="vrow" id="comparisonRow" hidden><input type="checkbox" id="showComparison" checked><span id="comparisonName">Comparison</span></label>
-      <details id="compareSection">
-      <summary title="Overlay a second design, or compare testpoints">Compare</summary>
-      <button id="btnCompare" disabled title="Add or replace a comparison design: Gerber layers/drills, a PADS layout .asc (optionally with its schematic/netlist and/or ODB++ export), or an ODB++ export">Add comparison design...</button>
-      <input type="file" id="comparisonFile" multiple accept=".asc,.txt,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gml,.g1,.g2,.g3,.g4,.g5,.g6,.gp1,.gp2,.gpt,.gpb,.cmp,.sol,.stc,.sts,.plc,.pls,.crc,.crs,.sst,.ssb,.smt,.smb,.spt,.spb,.pho,.art,.gdo,.drl,.drd,.xln,.exc,.nc,.gbrjob,.zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,.txz,.xz,.cab" hidden>
-      <button id="btnTestpoints" title="Compare testpoints independently of the layout overlay">Compare testpoints...</button>
-      <div id="comparisonTools" hidden>
-        <label>Opacity <input type="range" id="comparisonOpacity" min="0" max="100" value="55"><output id="comparisonOpacityValue" for="comparisonOpacity">55%</output></label>
-        <button id="btnRemoveComparison">Remove comparison</button>
-        <p class="hint">Overlaid at the original file coordinates; units are converted automatically. Export both boards with matching origins.</p>
-      </div>
-      <p class="hint">The comparison uses a separate cyan / magenta palette. Select a variant to edit its layer colors.</p>
-      </details>
       <label id="variantEditor" hidden title="Layer presets, Display colors, search, selection and schematic checks apply to this variant">Inspect / edit <select id="activeVariant"><option value="primary">Primary</option><option value="comparison">Comparison</option></select></label>
     </div>
-    <div class="panelHead"><h3>Layers</h3><span class="headBtns">
-      <button data-p="all" title="Show every layer">All</button><button data-p="none" title="Hide every layer; the checked layers are remembered so Restore brings them back">None</button>
-      <button id="btnColors" title="Display colors: per-layer / per-object-type colors and visibility (C)">Colors…</button>
-    </span></div>
+    <div class="panelHead"><h3>Layers</h3></div>
     <div id="layerBulkControls" hidden>
       <div role="group" aria-label="Primary layers" data-layer-variant="primary">
         <span>Primary</span><button data-layer-action="all" disabled>All</button><button data-layer-action="none" disabled>None</button><button data-layer-action="selected" disabled>Disable selected</button>
@@ -79,12 +295,6 @@
       <div role="group" aria-label="Comparison layers" data-layer-variant="comparison" class="comparison" hidden>
         <span>Comparison</span><button data-layer-action="all">All</button><button data-layer-action="none">None</button><button data-layer-action="selected">Disable selected</button>
       </div>
-    </div>
-    <div id="layerBtns" role="group" aria-label="Layer presets">
-      <span class="split"><button data-p="top" title="Top side as shown by default, plus outline and drills; turns the view to the top. In 3D: the realistic layers, with the board top side up">Top</button><button class="caret" data-menu="top" aria-haspopup="menu" aria-expanded="false" aria-label="More top-side presets" title="More top-side presets">▾</button></span>
-      <span class="split"><button data-p="bottom" title="Bottom side as shown by default, plus outline and drills; turns the view to the bottom. In 3D: the realistic layers, with the board bottom side up">Bottom</button><button class="caret" data-menu="bottom" aria-haspopup="menu" aria-expanded="false" aria-label="More bottom-side presets" title="More bottom-side presets">▾</button></span>
-      <span class="split"><button data-p="copper" title="All copper layers, plus outline and drills">Copper</button><button class="caret" data-menu="copper" aria-haspopup="menu" aria-expanded="false" aria-label="Pick copper layers" title="Inner layers, or one copper layer on its own">▾</button></span>
-      <button data-p="drill" title="Board outline and drill holes only: mechanical check">Drill</button>
     </div>
     <p id="layerHint" hidden>Toggle either design independently. Disable selected remembers the checked layers; Re-enable selected restores that exact set. Presets and Display colors apply to Inspect / edit.</p>
     <div id="panelLayers" hidden></div>
@@ -94,31 +304,6 @@
   <div id="canvasWrap">
     <canvas id="glcv" aria-hidden="true"></canvas>
     <canvas id="cv"></canvas>
-    <div id="measureBar" hidden>
-      <b>Measure</b>
-      <select id="measMode" title="What to measure (keys 1–4)">
-        <option value="pp">1 · Point → point</option>
-        <option value="cc">2 · Center → center</option>
-        <option value="ee">3 · Edge → edge (clearance)</option>
-        <option value="ce">4 · Center → edge</option>
-      </select>
-      <span id="measSnaps" title="What the cursor snaps to in point mode (all shown designs)">Snap:
-        <label><input type="checkbox" data-snap="center" checked>Centers</label>
-        <label><input type="checkbox" data-snap="vertex" checked>Vertices</label>
-        <label><input type="checkbox" data-snap="mid" checked>Midpoints</label>
-        <label><input type="checkbox" data-snap="edge" checked>Edges</label>
-      </span>
-      <label title="Constrain to horizontal / vertical (or hold Shift)"><input type="checkbox" id="measOrtho">H/V lock</label>
-      <label title="Keep finished measurements on screen while you take new ones"><input type="checkbox" id="measKeep">Keep</label>
-      <select id="measUnit" title="Unit for results">
-        <option value="layout">Layout units</option>
-        <option value="mm">mm</option>
-        <option value="mil">mil</option>
-        <option value="in">inch</option>
-      </select>
-      <button id="measClear" title="Remove all measurements">Clear</button>
-      <span id="measHint"></span>
-    </div>
     <div id="view3d">
       <canvas id="view" tabindex="0" aria-label="3D view of the board"></canvas>
       <div id="labels" aria-hidden="true"></div>
@@ -152,25 +337,6 @@
     <div id="list"></div>
     <div id="panelTab">
       <details open>
-        <summary>Panel</summary>
-        <div class="grid">
-          <label for="pnProfile">Fab profile</label><select id="pnProfile" title="The fab whose rules the panel follows: it sets the default rail width and gaps and the limits the checks below use"></select>
-          <span class="lbl3">Separation</span>
-          <span class="seg" role="group" aria-label="How the boards are separated">
-            <button id="pnVcut" title="V-cut: straight V-grooves scored from both sides, boards butt against each other; rectangular boards only">V-cut</button>
-            <button id="pnMill" title="Milling: the boards are routed free with a gap around them and held by tabs with mouse bites; any board shape">Milling</button>
-          </span>
-          <label for="pnCols">Columns</label><input type="number" id="pnCols" min="1" max="50" step="1">
-          <label for="pnRows">Rows</label><input type="number" id="pnRows" min="1" max="50" step="1">
-          <label for="pnRot">Rotation</label><select id="pnRot" title="Turn every copy counter-clockwise"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
-          <label for="pnFrame">Frame</label><select id="pnFrame" title="Rails carry the fiducials and tooling holes and run along the assembly line's conveyor"></select>
-        </div>
-        <div class="checks">
-          <button id="pnFill" class="mini" title="Fit as many copies as the fab profile's largest panel allows, with the current frame and gaps, in either orientation">Fill the largest panel</button>
-          <button id="pnAdvanced" class="mini" title="All panel settings, and the fab profile's rules with their sources">Advanced settings…</button>
-        </div>
-      </details>
-      <details open>
         <summary>Size</summary>
         <div id="pnSummary" class="note"></div>
       </details>
@@ -181,37 +347,12 @@
       <details open>
         <summary>Export</summary>
         <p id="pnExportNote" class="note"></p>
-        <div class="checks"><button id="pnExport" class="mini" title="Open the export window for the panel: format, layers and file names, with a preview">Export panel…</button></div>
       </details>
     </div>
     <div id="panel3d">
       <details open>
         <summary>View</summary>
-        <div class="grid">
-          <span class="lbl3">Look at</span>
-          <span class="seg" role="group" aria-label="3D view direction">
-            <button id="v_top" title="Look straight down on the top side (T)">Top</button>
-            <button id="v_bottom" title="Turn the board over and look down on the bottom side, mirrored left to right as in the 2D bottom view; the light stays the same (B)">Bottom</button>
-            <button id="v_angled" title="Angled overview, whole board in view (A)">Angled</button>
-          </span>
-          <span class="lbl3">Projection</span>
-          <span class="seg" role="group" aria-label="Projection">
-            <button id="p_persp" title="Perspective projection: near things look bigger (P toggles)">Perspective</button>
-            <button id="p_ortho" title="Orthographic projection: no foreshortening, sizes compare directly (P toggles)">Orthographic</button>
-          </span>
-          <label for="rngExplode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores. Up to 400% spreads the layers further (E: in / out)">Explode</label>
-          <span class="rng"><input type="range" id="rngExplode" min="0" max="400" value="0"><output id="outExplode">0%</output></span>
-        </div>
-        <div class="checks">
-          <label title="Soft shadow under the board"><input type="checkbox" id="chkShadow">Shadow</label>
-          <label title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin">Spin</label>
-          <button id="btnShot" class="mini" title="Save the current 3D view as a PNG">Screenshot</button>
-        </div>
-        <div class="checks">
-          <button id="btnStep" class="mini" title="Save the board as solids for mechanical CAD (STEP AP214, mm): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen you choose, at the stackup's thicknesses. Built in the browser; nothing is uploaded">Export STEP…</button>
-        </div>
         <p class="note">The layer list on the left chooses what is on the board; click the board to select as in 2D (exploded: click copper on any layer to highlight its net), double-click to zoom to the selection.</p>
-        <button id="btnRealistic" class="mini" title="Check the layers a finished board shows: outer copper, soldermask, silkscreen, drills; hide documentation, assembly and paste">Realistic layers</button>
       </details>
       <details open id="drawSection">
         <summary>Drawings</summary>
@@ -227,7 +368,7 @@
           <label for="selQuality">Detail</label><select id="selQuality" title="Texture resolution for copper, mask and silkscreen; High uses more graphics memory"></select>
         </div>
       </details>
-      <details open>
+      <details open id="dLighting">
         <summary>Lighting</summary>
         <div class="grid">
           <label for="selLightPreset">Preset</label><select id="selLightPreset"></select>
@@ -254,7 +395,7 @@
           <label title="Turn the studio surroundings with the view, so the top and the bottom show the same reflections"><input type="checkbox" id="chkEnvFollow">Reflections follow the view</label>
         </div>
       </details>
-      <details open>
+      <details open id="dStackup">
         <summary>Stackup</summary>
         <div class="grid">
           <label for="selFab">Manufacturer</label><select id="selFab"></select>
@@ -402,19 +543,21 @@
 <script src="panel-flat.js?v=20261209f"></script>
 <script src="pads.js?v=20261208s"></script>
 <script src="tabs.js?v=20261209d"></script>
-<script src="app.js?v=20261210c"></script>
+<script src="app.js?v=20261210rb"></script>
 <script src="app-odb.js?v=20261210c"></script>
 <script src="app-render.js?v=20261210i"></script>
 <script src="app-gl.js?v=20261210g"></script>
-<script src="app-open.js?v=20261210e"></script>
+<script src="app-open.js?v=20261210rb"></script>
 <script src="app-testpoints.js?v=20261210c"></script>
-<script src="app-layers.js?v=20261210c"></script>
-<script src="app-ui.js?v=20261210m2"></script>
+<script src="app-layers.js?v=20261210rb"></script>
+<script src="app-ui.js?v=20261210rb"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261210l"></script>
+<script src="app-3d.js?v=20261210rb"></script>
 <script src="app-panel.js?v=20261210n"></script>
-<script src="app-panel-ui.js?v=20261210s"></script>
+<script src="app-panel-ui.js?v=20261210rb"></script>
 <script src="app-export.js?v=20261210c"></script>
+<script src="app-help.js?v=20261210rb"></script>
+<script src="app-ribbon.js?v=20261210rb"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
 </html>

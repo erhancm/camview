@@ -31,9 +31,9 @@ function updateVariantControls() {
   $('btn3d').disabled = !variants.primary.model || panelOn;
   $('btnPanel').disabled = !variants.primary.model;
   $('btnExport').disabled = !variants.primary.model;
-  $('btnCompare').textContent = compared ? 'Replace comparison design...' : 'Add comparison design...';
+  setLabel($('btnCompare'), compared ? 'Replace comparison' : 'Add comparison');
+  $('rbStep').disabled = !variants.primary.model;
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
-  if (compared) $('compareSection').open = true; // keep the opacity / remove controls in reach
   $('activeVariant').value = activeVariant;
   $('comparisonOpacity').value = Math.round(state.comparisonOpacity * 100);
   $('comparisonOpacityValue').textContent = Math.round(state.comparisonOpacity * 100) + '%';

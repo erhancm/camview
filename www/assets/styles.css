@@ -1,39 +1,16 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font: 12px Segoe UI, Arial, sans-serif; background: #1e1e1e; color: #ddd; overflow: hidden; }
-  #toolbar { height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #2d2d30; border-bottom: 1px solid #444; }
-  #toolbar button, #layerBtns button, #layerBulkControls button, #tabs button, #variantPanel button, #variantPanel select { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 9px; cursor: pointer; font: inherit; }
-  #toolbar button:hover, #layerBtns button:hover, #layerBulkControls button:hover, #tabs button:hover, #variantPanel button:hover { background: #505050; }
+  #layerBulkControls button, #tabs button, #variantPanel button, #variantPanel select { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 9px; cursor: pointer; font: inherit; }
+  #layerBulkControls button:hover, #tabs button:hover, #variantPanel button:hover { background: #505050; }
   #variantPanel { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #444; }
   #variantPanel button:disabled { opacity: .5; cursor: default; }
   #variantPanel .vrow { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
   #variantPanel .vrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #comparisonRow { color: #74e9ff; }
-  #btnCompare { margin: 4px 0; }
-  #comparisonTools > label, #variantEditor { display: flex; align-items: center; gap: 4px; margin: 4px 0; }
-  #comparisonOpacity { flex: 1; min-width: 0; }
-  #comparisonOpacityValue { min-width: 30px; text-align: right; }
-  #variantEditor select { flex: 1; min-width: 0; padding: 2px; }
   #variantPanel .hint { margin: 6px 0 0; color: #999; font-size: 11px; }
   #variantPanel [hidden] { display: none; }
   .infoVariant { color: #74e9ff; margin-bottom: 6px; overflow-wrap: anywhere; }
   button.on { background: #0e639c !important; border-color: #1177bb !important; color: #fff !important; }
-  #toolbar input[type=text], #toolbar input:not([type]) { background: #252526; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 4px 6px; width: 220px; font: inherit; }
-  #toolbar label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
-  #toolbar #search { flex: 0 1 220px; min-width: 110px; }
-  #toolbar label:has(input:disabled) { opacity: .5; cursor: default; }
-  #sideGroup { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border: 1px solid #4a4a4a; border-radius: 4px; background: #262628; }
-  #sideGroup .groupLabel { color: #999; }
-  #toolbar .seg { display: inline-flex; }
-  #toolbar .seg button { border-radius: 0; }
-  #toolbar .seg button:first-child { border-radius: 3px 0 0 3px; }
-  #toolbar .seg button:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
-  #fileNames { color: #9cdcfe; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sep { width: 1px; height: 22px; background: #555; }
-  #links { margin-left: auto; display: flex; gap: 4px; flex: none; }
-  #links a { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 3px; color: #ddd; text-decoration: none; white-space: nowrap; }
-  #links a:hover, #links a:focus-visible { background: #505050; color: #fff; }
-  #links svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
-  @media (max-width: 1250px) { #links a { font-size: 0; gap: 0; padding: 4px 6px; } }
   #designTabs { height: 30px; display: flex; align-items: stretch; gap: 2px; padding: 0 6px; background: #2d2d30; border-bottom: 1px solid #444; }
   #designTabStrip { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #505050 transparent; }
   .dtab { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-width: 80px; max-width: 200px; padding: 0 8px; background: #3c3c3c; color: #ddd; border: 0; border-radius: 3px 3px 0 0; font: inherit; cursor: pointer; white-space: nowrap; }
@@ -47,7 +24,7 @@
   #btnNewTab { flex: none; display: flex; align-items: center; justify-content: center; align-self: center; width: 24px; height: 22px; padding: 0; background: none; border: 0; border-radius: 3px; color: #999; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
   #btnNewTab:hover { background: #505050; color: #fff; }
   @media (max-width: 1000px) { .dtab { max-width: 140px; } }
-  #main { position: absolute; top: 66px; bottom: 22px; left: 0; right: 0; display: flex; }
+  #main { position: absolute; top: var(--chromeH, 168px); bottom: 22px; left: 0; right: 0; display: flex; }
   #left { width: 230px; background: #252526; border-right: 1px solid #444; overflow-y: auto; padding: 6px; }
   #left.comparing { width: 320px; flex-shrink: 0; }
   #right { width: 330px; background: #252526; border-left: 1px solid #444; display: flex; flex-direction: column; }
@@ -56,10 +33,9 @@
   .splitter:hover, .splitter.drag { background: #0e639c; }
   body.resizing { cursor: col-resize; user-select: none; }
   #canvasWrap { flex: 1; position: relative; overflow: hidden; }
-  /* --measTop: room for the measure bar, so the canvas starts below it (set in app-ui.js) */
-  #glcv { position: absolute; left: 0; top: var(--measTop, 0px); width: 100%; height: calc(100% - var(--measTop, 0px)); pointer-events: none; }
+  #glcv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
   #glcv[hidden] { display: none; }
-  #cv { position: absolute; left: 0; top: var(--measTop, 0px); width: 100%; height: calc(100% - var(--measTop, 0px)); cursor: crosshair; }
+  #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
   #drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: #888; font-size: 16px; pointer-events: none; text-align: center; }
   #drop.drag { background: rgba(14, 99, 156, .25); color: #fff; }
   #bootProgress { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 9px 12px 10px; background: rgba(30, 30, 34, .95); border: 1px solid #0e639c; border-radius: 5px; box-shadow: 0 6px 22px rgba(0, 0, 0, .45); pointer-events: none; }
@@ -76,32 +52,9 @@
   .dtab.restoring .dtabName::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; vertical-align: middle; border: 1.5px solid #9cdcfe; border-right-color: transparent; border-radius: 50%; animation: dtabspin .8s linear infinite; }
   @keyframes dtabspin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #bootProgress.indeterminate #bpFill, .dtab.restoring .dtabName::before { animation: none; } #bpFill { transition: none; } }
-  #measureBar { position: absolute; top: 6px; left: 6px; right: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; background: rgba(30, 30, 34, .92); border: 1px solid #00ff88; border-radius: 4px; font-size: 12px; z-index: 2; }
-  #measureBar[hidden], #measureBar [hidden] { display: none; }
-  #measureBar b { color: #00ff88; }
-  #measureBar label, #measSnaps { display: flex; align-items: center; gap: 3px; cursor: pointer; }
-  #measSnaps { gap: 6px; }
-  #measureBar select { background: #252526; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 2px; font: inherit; }
-  #measHint { color: #999; margin-left: auto; }
   h3 { margin: 4px 0 6px; font-size: 12px; text-transform: uppercase; color: #aaa; letter-spacing: .5px; }
-  #layerBtns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-  #layerBtns { align-items: center; }
-  #compareSection { margin: 4px 0; }
-  #compareSection summary { cursor: pointer; color: #bbb; font-size: 12px; padding: 2px 0; }
-  #compareSection[open] summary { margin-bottom: 4px; }
   #right.noList #info { flex: 1 1 auto; max-height: none; border-bottom: 0; }
   #right.noList #tabs, #right.noList #listFilter, #right.noList #list { display: none; }
-  #layerBtns button { padding: 2px 6px; }
-  #layerBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  #layerBtns .split { display: flex; }
-  #layerBtns .split button:first-child { flex: 1; text-align: left; }
-  #layerBtns .split button:first-child { border-radius: 3px 0 0 3px; }
-  #layerBtns .split .caret { border-radius: 0 3px 3px 0; border-left: 1px solid #2a2a2a; padding: 0 7px; color: #ccc; font-size: 15px; line-height: 1; }
-  #layerBtns > button { text-align: left; }
-  #layerBtns .split .caret[aria-expanded=true] { background: #505050; color: #fff; }
-  .headBtns { display: inline-flex; gap: 4px; }
-  .headBtns button + #btnColors { margin-left: 6px; }
-  .panelHead button.on { background: #0e639c; border-color: #1177bb; color: #fff; }
   #presetMenu { position: fixed; z-index: 20; min-width: 170px; padding: 4px 0; background: #2d2d30; border: 1px solid #555; border-radius: 4px; box-shadow: 0 4px 14px rgba(0, 0, 0, .5); }
   #presetMenu[hidden] { display: none; }
   #presetMenu button { display: flex; width: 100%; gap: 6px; align-items: baseline; padding: 4px 10px 4px 6px; background: none; border: 0; color: #ddd; font: inherit; text-align: left; cursor: pointer; }
@@ -248,7 +201,7 @@ body.loading, body.loading * { cursor: progress !important; }
 /* 3D view: the board drawn in the canvas area, its settings in the right column's 3D tab */
 #view3d { position: absolute; inset: 0; display: none; background: radial-gradient(ellipse at 50% 38%, #4a4f57 0%, #2b2e33 55%, #17181b 100%); }
 body.mode3d #view3d { display: block; }
-body.mode3d #cv, body.mode3d #glcv, body.mode3d #measureBar { visibility: hidden; }
+body.mode3d #cv, body.mode3d #glcv { visibility: hidden; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #labels[hidden] { display: none; }
@@ -317,7 +270,6 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #stackTable td.mat { color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
 #stackTable input { width: 64px; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 2px; padding: 1px 3px; text-align: right; }
 #stackTable tr.copper td:nth-child(2) { color: #e0a070; }
-#toolbar button:disabled { opacity: .5; cursor: default; }
 
 /* ---- panel mode ---- */
 #panelTab { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }

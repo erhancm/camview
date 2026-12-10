@@ -6,7 +6,7 @@
 // on first use and reads the primary design through window.CAMView3D.
 const BOARD3D_VERSION = '20261210i';
 let tabBefore3d = 'parts', model3d = null;
-const CONTROLS_2D = ['btnMeasure', 'btnFill', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim'];
+const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', ...document.querySelectorAll('[data-fill], [data-meas]')];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
 // kept aside while 3D is on (vis2d) and the 3D one while it is off (vis3d).
 // The first time, the 3D set is what a finished board shows.
@@ -160,7 +160,7 @@ async function set3D(on) {
   $('btn3d').setAttribute('aria-pressed', String(on));
   // the 2D view's own controls do nothing here; remember which were already off
   for (const id of CONTROLS_2D) {
-    const el = $(id);
+    const el = typeof id === 'string' ? $(id) : id;
     if (on) { el.dataset.off3d = el.disabled ? '' : '1'; el.disabled = true; }
     else { if (el.dataset.off3d) el.disabled = false; delete el.dataset.off3d; }
   }
