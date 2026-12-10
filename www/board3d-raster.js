@@ -200,3 +200,74 @@ export function rasterSide(snap, sideInfo, tex) {
   ]);
   return { canvas: r.canvas, stats: { copper: r.used[0], mask: r.used[1], silk: r.used[2] } };
 }
+
+// ---------------------------------------------------------------- vectors (STEP export)
+// The same objects the paint functions above draw, as primitives in design mm
+// for board3d-step-layers.js (see there for the forms), in drawing order.
+// perModel(M, add) hands each model's objects to add.item(it) / add.op(op):
+// the panel's own model, then the board once per copy through its transform.
+// Texts drawn with a font have no outline here and are counted in `skipped`.
+export function vectorLayer(snap, k, perModel) {
+  const prims = [];
+  let skipped = 0;
+  const walk = (M, m, clip) => {
+    const det = m ? m[0] * m[3] - m[1] * m[2] : 1, sc = Math.sqrt(Math.abs(det)) * k;
+    const P = m ? q => { const o = new Array(q.length); for (let i = 0; i + 1 < q.length; i += 2) { const x = q[i], y = q[i + 1]; o[i] = (m[0] * x + m[2] * y + m[4]) * k; o[i + 1] = (m[1] * x + m[3] * y + m[5]) * k; } return o; }
+      : q => q.map(v => v * k);
+    const off = (it, rings) => { if (!clip) return false; const b = bbOf(it, rings); return b[2] < clip[0] || b[0] > clip[2] || b[3] < clip[1] || b[1] > clip[3]; };
+    perModel(M, {
+      item(it) {
+        if (off(it)) return;
+        const neg = !!it.neg, w = (it.w || 0) * sc;
+        if (it.t === 'text') { skipped++; return; }
+        if (it.t === 'circ') {
+          const c = P([it.cx, it.cy]), r = it.r * sc;
+          if (it.fill) prims.push({ c: [c[0], c[1], r + (w > 0 ? w / 2 : 0)], neg });
+          else if (w > 0) prims.push({ cs: [c[0], c[1], r], w, neg });
+          return;
+        }
+        if (!it.pts || it.pts.length < 2) return;
+        if (it.fill) prims.push({ f: [P(it.pts), ...(it.holes || []).map(P)], w, neg });
+        else if (w > 0) prims.push({ s: P(it.pts), w, closed: !!it.closed, cap: 'round', neg });
+        else skipped++;
+      },
+      op(op) {
+        const rings = op.rings || [op.pts];
+        if (off(op, rings)) return;
+        if (op.rings) prims.push({ f: op.rings.map(P), w: 0, neg: !!op.neg });
+        else if (op.pts && op.w > 0) prims.push({ s: P(op.pts), w: op.w * sc, closed: false, cap: op.cap || 'round', neg: !!op.neg });
+      },
+    });
+  };
+  if (!snap.source) walk(snap.model, null, null);
+  else {
+    walk(snap.model, null, null);
+    for (const m of snap.copies) walk(snap.source, m, snap.keepOff ? null : snap.srcBB);
+  }
+  return { prims, skipped };
+}
+// One copper layer's objects, as drawCopper picks them.
+export function copperObjects(snap, L) {
+  return (M, add) => {
+    const odbMode = M.odbDesign ? 'odb' : snap.odbMode;
+    const ol = odbMode !== 'asc' && M.odb && M.odb.layers[L];
+    const replace = ol && odbMode === 'odb';
+    if (ol) for (const op of ol.ops) add.op(op);
+    for (const it of (M.byLayer || {})[L] || []) if (D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot))) add.item(it);
+  };
+}
+// The soldermask openings of a side, as rasterSide's green channel.
+export function maskObjects(sideInfo) {
+  return (M, add) => {
+    const byLayer = M.byLayer || {};
+    if (sideInfo.mask.length) { for (const n of sideInfo.mask) for (const it of byLayer[n] || []) add.item(it); }
+    else if (sideInfo.copper != null) for (const it of byLayer[sideInfo.copper] || []) if (D3.isPad(it)) add.item(it);
+  };
+}
+// The silkscreen of a side, as rasterSide's blue channel.
+export function silkObjects(sideInfo) {
+  return (M, add) => {
+    if (sideInfo.silkFrom === 'parts') { for (const it of D3.silkPartItems(M, sideInfo.side)) add.item(it); }
+    else for (const n of sideInfo.silk) for (const it of (M.byLayer || {})[n] || []) add.item(it);
+  };
+}

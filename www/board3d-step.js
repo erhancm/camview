@@ -116,6 +116,48 @@
     return segs;
   }
 
+  // Runs of lines in a segment list thinned to within tol (Douglas-Peucker);
+  // arcs and circles are kept as they are.
+  function simplifyLines(segs, tol) {
+    const dp = p => {
+      const n = p.length / 2, keep = new Uint8Array(n), st = [[0, n - 1]];
+      keep[0] = keep[n - 1] = 1;
+      while (st.length) {
+        const [a, b] = st.pop(), ax = p[2 * a], ay = p[2 * a + 1], dx = p[2 * b] - ax, dy = p[2 * b + 1] - ay, L = Math.hypot(dx, dy);
+        let m = -1, dm = tol;
+        for (let i = a + 1; i < b; i++) {
+          const d = L > 1e-12 ? Math.abs((p[2 * i] - ax) * dy - (p[2 * i + 1] - ay) * dx) / L : Math.hypot(p[2 * i] - ax, p[2 * i + 1] - ay);
+          if (d > dm) { dm = d; m = i; }
+        }
+        if (m >= 0) { keep[m] = 1; st.push([a, m], [m, b]); }
+      }
+      const o = [];
+      for (let i = 0; i < n; i++) if (keep[i]) o.push(p[2 * i], p[2 * i + 1]);
+      return o;
+    };
+    const out = [];
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      // a closed ring of lines only: split at its farthest point so both ends are kept
+      let q;
+      const closed = run.length > 4 && run[0] === run[run.length - 2] && run[1] === run[run.length - 1];
+      if (closed) {
+        let f = 2, fd = -1;
+        for (let i = 2; i < run.length - 2; i += 2) { const d = Math.hypot(run[i] - run[0], run[i + 1] - run[1]); if (d > fd) { fd = d; f = i; } }
+        q = dp(run.slice(0, f + 2)).concat(dp(run.slice(f)).slice(2));
+      } else q = dp(run);
+      for (let i = 0; i + 3 < q.length; i += 2) out.push(['L', q[i], q[i + 1], q[i + 2], q[i + 3]]);
+      run = null;
+    };
+    for (const s of segs) {
+      if (s[0] === 'L') { if (!run) run = [s[1], s[2]]; run.push(s[3], s[4]); }
+      else { flush(); out.push(s); }
+    }
+    flush();
+    return out.length >= 2 || out.some(s => s[0] !== 'L') ? out : segs;
+  }
+
   // ------------------------------------------------------------ holes
   function segDist(px, py, ax, ay, bx, by) {
     const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
@@ -208,6 +250,10 @@
   //            them that join end to end are cut as one path (paths: { segs, r })
   //   grooves: V-scores { axis, at, from, to }, with vcut { angle, web }
   //   thickness, plating (barrel wall, mm; 0 = none), name, colors { board, plating }
+  //   bodyZ:   [bottom, top] of the board solid (default [0, thickness]: less
+  //            where outer copper is exported as solids of its own)
+  //   layers:  [{ name, kind, z0, t, color, prims, open }] copper, soldermask and
+  //            silkscreen (board3d-step-layers.js merges them into `polys`)
   function stepPlan(o) {
     const T = o.thickness, pl = o.plating > 0 ? o.plating : 0;
     const tol = o.arcTol || 0.005; // 5 µm: CAD coordinates are rounded to ~2.5 µm
@@ -244,7 +290,10 @@
       if (depth > 1e-4) for (const g of o.grooves) grooves.push({ axis: g.axis, at: g.at, from: g.from, to: g.to, depth, tan });
     }
     const barrels = pl ? (o.holes || []).filter(h => h.plated).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r, t: pl })) : [];
-    return { name: o.name || 'PCB', thickness: T, bodies, cuts, paths, grooves, barrels, colors: o.colors || {} };
+    const layers = (o.layers || []).filter(l => l.t > 0);
+    // what the layers are clipped to and cut by: the outline, and the holes at their finished size
+    const mergeBoard = layers.length ? { regions: o.regions, caps: (o.holes || []).concat(o.routes || []).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r })) } : null;
+    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {} };
   }
 
   // ------------------------------------------------------------ OpenCascade
@@ -404,8 +453,9 @@
     // each piece is extruded and scored on its own: one cut over the whole
     // panel's solids leaves material in some of them
     const grooveBoxes = grooves.map(box);
+    const [bz0, bz1] = plan.bodyZ || [0, T];
     const solids = flat.map(f => {
-      const s = prism(f, T), bb = box(f), mine = grooves.filter((g, k) => meets(bb, grooveBoxes[k]));
+      const s = prism(f, bz1 - bz0, bz0), bb = box(f), mine = grooves.filter((g, k) => meets(bb, grooveBoxes[k]));
       return mine.length ? cutAll([s], mine, 'V-scores') : s;
     });
     const body = solids.length === 1 ? solids[0] : compound(solids);
@@ -420,8 +470,39 @@
       }));
     }
 
-    if (inspect) inspect({ body, plating });
-    progress(0.65, 'Writing the STEP file…');
+    // copper, soldermask and silkscreen: each polygon a flat solid, one compound per layer
+    const layerShapes = [];
+    const nPoly = (plan.layers || []).reduce((n, l) => n + (l.polys ? l.polys.length : 0), 0);
+    let done = 0, said = 0;
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const linesOf = r => { const s = []; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; if (r[i] !== r[j] || r[i + 1] !== r[j + 1]) s.push(['L', r[i], r[i + 1], r[j], r[j + 1]]); } return s; };
+    // the straight runs of a merged outline thinned to within 2 µm (Douglas-Peucker): a
+    // pour filled with strokes leaves a staircase of tiny edges, each a face in the file
+    const thin = segs => simplifyLines(segs, 0.002);
+    const polyFace = (q, z, arcs) => {
+      const o = arcs ? thin(fitArcs(q.outer, 0.005)) : linesOf(q.outer);
+      const mf = new oc.BRepBuilderAPI_MakeFace(segWire(isCcw(o) ? o : reversed(o), z), true);
+      for (const h of q.holes) { const g = arcs ? thin(fitArcs(h, 0.005)) : linesOf(h); if (g.length) mf.Add(segWire(isCcw(g) ? reversed(g) : g, z)); }
+      if (!mf.IsDone()) throw new Error('no face');
+      return mf.Face();
+    };
+    let skipped = 0;
+    for (const l of plan.layers || []) {
+      if (!l.polys || !l.polys.length) continue;
+      const parts = [];
+      for (const q of l.polys) {
+        let f = null;
+        try { f = polyFace(q, l.z0, true); } catch (e) { try { f = polyFace(q, l.z0, false); } catch (e2) { f = null; } }
+        if (f) parts.push(new oc.BRepPrimAPI_MakePrism(f, new oc.gp_Vec(0, 0, l.t), false, true).Shape()); else skipped++;
+        done++;
+        const t = now();
+        if (t - said > 150) { said = t; progress(0.55 + 0.1 * done / nPoly, `${l.name}: ${done.toLocaleString('en')} of ${nPoly.toLocaleString('en')} shapes made solid…`); }
+      }
+      if (parts.length) layerShapes.push({ name: l.name, color: l.color, shape: parts.length === 1 ? parts[0] : compound(parts), count: parts.length });
+    }
+
+    if (inspect) inspect({ body, plating, layers: layerShapes, skipped });
+    progress(0.66, 'Writing the STEP file' + (layerShapes.length ? ` (${layerShapes.reduce((n, L) => n + L.count, 0).toLocaleString('en')} layer solids)` : '') + '…');
     const str = s => new oc.TCollection_ExtendedString(s, true);
     const rgb = hex => { const v = parseInt(String(hex || '#0d5a26').replace('#', ''), 16); return new oc.Quantity_ColorRGBA(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, 1); };
     const doc = new oc.TDocStd_Document(str('XmlOcaf'));
@@ -435,10 +516,14 @@
     };
     put(body, plan.name, plan.colors.board);
     if (plating) put(plating, plan.name + ' plating', plan.colors.plating || '#d98b5f');
+    for (const L of layerShapes) put(L.shape, plan.name + ' ' + L.name, L.color);
     shapes.UpdateAssemblies();
     oc.Interface_Static.SetCVal('write.step.unit', 'MM');
     oc.Interface_Static.SetIVal('write.step.schema', 5); // AP214
+    // the schema is read when the writer is made; write.surfacecurve.mode only exists after
     const writer = new oc.STEPCAFControl_Writer(new oc.XSControl_WorkSession(), false);
+    // no 2D copies of every edge on its faces (PCURVE): CAD rebuilds them, and they are half the file
+    oc.Interface_Static.SetIVal('write.surfacecurve.mode', 0);
     writer.SetColorMode(true); writer.SetNameMode(true);
     const file = '/board.step';
     if (!writer.Perform(doc, file, pr())) throw new Error('writing the STEP file failed');
@@ -448,5 +533,5 @@
     return bytes;
   }
 
-  return { fitArcs, placeHoles, stepPlan, buildStep, circle3 };
+  return { fitArcs, simplifyLines, placeHoles, stepPlan, buildStep, circle3 };
 });

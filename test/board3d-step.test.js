@@ -143,3 +143,72 @@ test('buildStep: a router path and a row of touching holes are cut whole', { tim
   const holesIn = (3 * Math.PI - 2 * two) / 2;
   assert.ok(Math.abs(100 * 80 * 1.6 - vol - 1.6 * (capsIn + holesIn)) < 0.05, `${100 * 80 * 1.6 - vol} vs ${1.6 * (capsIn + holesIn)}`);
 });
+
+// ---------------------------------------------------------------- layers
+const SL = require('../www/board3d-step-layers.js');
+const area = polys => polys.reduce((a, q) => a + [q.outer, ...q.holes].reduce((b, r, i) => { let s = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length; s += r[k] * r[j + 1] - r[j] * r[k + 1]; } return b + (i ? -1 : 1) * Math.abs(s) / 2; }, 0), 0);
+
+test('layers: copper is painted in order, clipped to the board and drilled', () => {
+  const board = { regions: [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [] }], caps: [{ x1: 5, y1: 5, x2: 5, y2: 5, r: 0.3 }] };
+  const prims = [
+    { f: [[2, 2, 8, 2, 8, 8, 2, 8]], w: 0 },            // 36 mm² pad
+    { c: [5, 5, 1], neg: true },                         // a clear disc in it, r 1
+    { c: [5, 5, 0.5] },                                  // a positive disc back in the clear one
+    { s: [15, -5, 15, 15], w: 1, cap: 'butt' },          // a line off both edges: 10 mm² on the board
+    { s: [12, 5, 12, 5], w: 2, cap: 'square' },          // a square flash, 4 mm²
+  ];
+  const polys = SL.merge({ kind: 'copper', prims }, board);
+  const want = 36 - Math.PI + Math.PI * (0.25 - 0.09) + 10 + 4;
+  assert.ok(Math.abs(area(polys) - want) < 0.02, `${area(polys)} vs ${want}`);
+});
+
+test('layers: soldermask is the board less its openings; silk is cut at them', () => {
+  const board = { regions: [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [[14, 4, 14, 6, 16, 6, 16, 4]] }], caps: [] };
+  const open = [{ c: [5, 5, 1] }];
+  const mask = SL.merge({ kind: 'mask', prims: open }, board);
+  assert.ok(Math.abs(area(mask) - (200 - 4 - Math.PI)) < 0.02, 'mask ' + area(mask));
+  const silk = SL.merge({ kind: 'silk', prims: [{ s: [0, 5, 10, 5], w: 0.2, cap: 'butt' }], open }, board);
+  assert.ok(Math.abs(area(silk) - 0.2 * 8) < 2e-3, 'silk ' + area(silk));
+});
+
+test('buildStep: copper, mask and silk layers come out as named solids at their heights', { timeout: 120000 }, async () => {
+  await occt();
+  const T = 1.6, cu = 0.035;
+  const regions = [{ outer: [0, 0, 30, 0, 30, 20, 0, 20], holes: [] }];
+  const holes = [{ x1: 10, y1: 10, x2: 10, y2: 10, r: 0.4, plated: true }];
+  const layers = [
+    { name: 'top copper', kind: 'copper', z0: T - cu, t: cu, color: '#f0c46e', prims: [{ c: [10, 10, 1] }, { s: [10, 10, 25, 10], w: 0.3 }] },
+    { name: 'top soldermask', kind: 'mask', z0: T, t: 0.02, color: '#0d5a26', prims: [{ c: [10, 10, 1.1] }] },
+    { name: 'top silkscreen', kind: 'silk', z0: T + 0.02, t: 0.012, color: '#ffffff', prims: [{ s: [2, 2, 28, 2], w: 0.15 }], open: [{ c: [10, 10, 1.1] }] },
+  ];
+  const plan = S.stepPlan({ name: 'lay', thickness: T, plating: 0, bodyZ: [0, T - cu], regions, holes, layers });
+  for (const l of plan.layers) l.polys = SL.merge(l, plan.mergeBoard);
+  let got = null;
+  const bytes = S.buildStep(oc, plan, () => {}, s => { got = s; });
+  assert.deepStrictEqual(got.layers.map(l => l.name), ['top copper', 'top soldermask', 'top silkscreen']);
+  assert.strictEqual(got.skipped, 0);
+  // the pad, the line beyond it and its far round end, less the drill
+  const cuArea = Math.PI + 0.3 * 15 - (0.15 * Math.sqrt(1 - 0.0225) + Math.asin(0.15)) + Math.PI * 0.0225 / 2 - Math.PI * 0.16;
+  const v = volume(got.layers[0].shape);
+  assert.ok(Math.abs(v / cu - cuArea) < 0.02, `copper area ${v / cu} vs ${cuArea}`);
+  assert.ok(Math.abs(volume(got.body) - (600 - Math.PI * 0.16) * (T - cu)) < 0.05, 'body ' + volume(got.body));
+  const box = s => { const b = new oc.Bnd_Box(); oc.BRepBndLib.Add(s, b, false); return [b.CornerMin().Z(), b.CornerMax().Z()]; };
+  const [z0, z1] = box(got.layers[2].shape);
+  assert.ok(Math.abs(z0 - (T + 0.02)) < 1e-4 && Math.abs(z1 - (T + 0.032)) < 1e-4, `silk z ${z0}..${z1}`);
+  const text = Buffer.from(bytes).toString('latin1');
+  assert.match(text, /'lay top copper'/);
+  assert.match(text, /'lay top soldermask'/);
+  assert.match(text, /'lay top silkscreen'/);
+});
+
+test('simplifyLines: a staircase of tiny lines thins to its corners, arcs stay', () => {
+  const { simplifyLines } = require('../www/board3d-step.js');
+  const segs = [];
+  for (let i = 0; i < 10; i++) segs.push(['L', i, 0.0005 * (i % 2), i + 1, 0.0005 * ((i + 1) % 2)]);
+  segs.push(['A', 10, 0, 12.5, 2.5, 10, 5]);
+  for (let i = 0; i < 4; i++) segs.push(['L', 10 - 2.5 * i, 5, 7.5 - 2.5 * i, 5]);
+  const out = simplifyLines(segs, 0.002);
+  assert.deepEqual(out.map(s => s[0]), ['L', 'A', 'L']);
+  assert.deepEqual(out[0].slice(1), [0, 0, 10, 0]);
+  assert.deepEqual(out[2].slice(1), [10, 5, 0, 5]);
+});

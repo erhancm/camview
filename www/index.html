@@ -6,7 +6,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261210a">
+<link rel="stylesheet" href="assets/styles.css?v=20261210b">
 </head>
 <body>
 <div id="toolbar">
@@ -126,6 +126,11 @@
         <button id="g_roll" title="Turn the view 90° clockwise about the line of sight (Shift: anticlockwise)" aria-label="Turn the view 90 degrees"><svg viewBox="0 0 16 16"><path d="M4 14V7.5A3.5 3.5 0 0 1 7.5 4H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10 1.2 13.4 4 10 6.8z"/></svg></button>
         <canvas id="gizmo" width="120" height="120" title="Board axes: click an axis to look along it (click again for the other side), drag to turn the view" aria-label="Axis selector"></canvas>
       </div>
+      <div id="stepJob" hidden role="status" aria-live="polite">
+        <div class="sjHead"><span id="sjTitle">STEP export</span><span id="sjTime"></span><button id="sjCancel" class="mini" title="Stop the export">Cancel</button></div>
+        <div class="sjBar"><div id="sjFill"></div></div>
+        <div id="sjMsg"></div>
+      </div>
       <div id="overlay" hidden>
         <div id="overlayMsg"></div>
         <div id="overlayBar" hidden><div id="overlayBarFill"></div></div>
@@ -203,8 +208,7 @@
           <button id="btnShot" class="mini" title="Save the current 3D view as a PNG">Screenshot</button>
         </div>
         <div class="checks">
-          <button id="btnStep" class="mini" title="Save the bare board as a solid for mechanical CAD (STEP AP214, mm): the outline with true arcs, cutouts, drill holes and slots, router slots and V-scores, at the stackup's thickness, coloured as the soldermask. No copper, parts or silkscreen. Built in the browser; nothing is uploaded">Export STEP</button>
-          <label title="Add the holes' copper plating as thin barrels (25 µm), a second solid in the finish colour; the plated holes are cut that much larger"><input type="checkbox" id="chkStepPlating">With hole plating</label>
+          <button id="btnStep" class="mini" title="Save the board as solids for mechanical CAD (STEP AP214, mm): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen you choose, at the stackup's thicknesses. Built in the browser; nothing is uploaded">Export STEP…</button>
         </div>
         <p class="note">The layer list on the left chooses what is on the board; click the board to select as in 2D (exploded: click copper on any layer to highlight its net), double-click to zoom to the selection.</p>
         <button id="btnRealistic" class="mini" title="Check the layers a finished board shows: outer copper, soldermask, silkscreen, drills; hide documentation, assembly and paste">Realistic layers</button>
@@ -292,6 +296,15 @@
   </div>
   <div class="db" id="dpBody"></div>
 </div>
+<dialog id="stepDialog" aria-labelledby="stepTitle">
+  <form method="dialog">
+    <h2 id="stepTitle">Export STEP</h2>
+    <p class="note">Solids for mechanical CAD (STEP AP214, mm), one named and coloured part per layer, at the stackup's thicknesses. Built in this browser; nothing is uploaded.</p>
+    <div id="stepRows"></div>
+    <p class="note" id="stepNote"></p>
+    <div class="stepButtons"><button value="" id="stepCancel">Cancel</button><button value="export" id="stepGo">Export</button></div>
+  </form>
+</dialog>
 <dialog id="loadDialog" aria-labelledby="loadTitle">
   <form method="dialog">
     <h2 id="loadTitle">Open another design</h2>
@@ -333,7 +346,7 @@
 <script src="board3d-data.js?v=20261210a"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
 <script src="board3d-trace.js?v=20261207h"></script>
-<script src="board3d-step.js?v=20261210b"></script>
+<script src="board3d-step.js?v=20261210d"></script>
 <script src="archive.js?v=20261210c"></script>
 <script src="panel-profiles.js?v=20261208m"></script>
 <script src="panel-mill.js?v=20261208m"></script>
@@ -364,7 +377,7 @@
 <script src="app-layers.js?v=20261210c"></script>
 <script src="app-ui.js?v=20261210f"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261210h"></script>
+<script src="app-3d.js?v=20261210j"></script>
 <script src="app-panel.js?v=20261210g"></script>
 <script src="app-panel-ui.js?v=20261210d"></script>
 <script src="app-boot.js?v=20261210c"></script>

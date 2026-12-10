@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261210c';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, rasterChannels, rasterSide, source } from './board3d-raster.js?v=20261210c';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261210d';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace;
@@ -2240,7 +2240,7 @@ $('rngExplode').addEventListener('input', e => {
   setExplode(v, true);
 });
 $('btnShot').addEventListener('click', screenshot);
-$('btnStep').addEventListener('click', exportStep);
+$('btnStep').addEventListener('click', openStepDialog);
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -2396,53 +2396,186 @@ function screenshot() {
   }, 'image/png');
 }
 
-// STEP export: the bare board as a solid for mechanical CAD. board3d-step.js
-// plans it here (lines, arcs, holes, slots, V-scores, in the design's own mm
-// frame, bottom face at z = 0) and step-worker.js builds it with OpenCascade.
-let stepBusy = false;
-function exportStep() {
+// STEP export: the board as solids for mechanical CAD. board3d-step.js plans
+// it here (lines, arcs, holes, slots, V-scores, in the design's own mm frame,
+// laminate bottom at z = 0), the layers the dialog picks are collected as
+// vector primitives (board3d-raster.js vectorLayer), and step-worker.js
+// merges them and builds the solids with OpenCascade.
+// Options: board (always), plating, copper top / inner / bottom, soldermask
+// and silkscreen per side.
+const STEP_DEFAULTS = { plating: true, cuTop: true, cuInner: false, cuBottom: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
+const stepOpts = () => Object.assign({}, STEP_DEFAULTS, settings.step || {});
+// what the design has for each option (false: greyed out), and a detail line
+function stepAvail() {
+  const d = board.data, inner = Math.max(0, board.maxLayer - 2), plated = board.holes.some(h => h.plated);
+  const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
+  const hasSilk = s => d[s].silk.length > 0 || d[s].silkFrom === 'parts';
+  const cu = s => (stackCopper(s) || {}).t;
+  return {
+    plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
+    cuTop: [d.top.copper != null, d.top.copper != null ? `traces, pads and pours, ${fmtT(cu('top'))}` : 'no top copper layer'],
+    cuInner: [inner > 0, inner ? `${inner} layer${inner > 1 ? 's' : ''} inside the board, ${fmtT((stackCopper('inner') || {}).t)}` : 'a two-layer board'],
+    cuBottom: [d.bottom.copper != null, d.bottom.copper != null ? `traces, pads and pours, ${fmtT(cu('bottom'))}` : 'no bottom copper layer'],
+    maskTop: [hasMask('top'), hasMask('top') ? (d.top.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
+    maskBottom: [hasMask('bottom'), hasMask('bottom') ? (d.bottom.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
+    silkTop: [hasSilk('top'), hasSilk('top') ? (d.top.silkFrom === 'parts' ? 'the parts\' outlines' : 'the print, cut at mask openings') : 'no silkscreen'],
+    silkBottom: [hasSilk('bottom'), hasSilk('bottom') ? (d.bottom.silkFrom === 'parts' ? 'the parts\' outlines' : 'the print, cut at mask openings') : 'no silkscreen'],
+  };
+}
+const fmtT = t => t ? (t * 1000).toFixed(0) + ' µm' : '';
+// a stackup copper layer: the outer one of a side, or the first inner one, with its z range (laminate bottom = 0)
+function stackCopper(which, designL) {
+  const T = stackTotal(), nStack = board.stack.copper;
+  let z = T;
+  for (const l of board.stack.layers) {
+    const r = { t: l.t, z0: z - l.t, L: l.kind === 'copper' ? designLayerFor(l.index, nStack, board.maxLayer) : null };
+    z -= l.t;
+    if (l.kind !== 'copper') continue;
+    if (which === 'top' && l.index === 1) return r;
+    if (which === 'bottom' && l.index === nStack && nStack > 1) return r;
+    if (which === 'inner' && l.index > 1 && l.index < nStack && (designL == null || r.L === designL)) return r;
+  }
+  return null;
+}
+function openStepDialog() {
   if (!board || stepBusy) return;
-  const ST = window.Board3DStep;
+  const dlg = $('stepDialog'), o = stepOpts(), av = stepAvail();
+  const row = (id, label) => {
+    const [ok, det] = av[id];
+    return `<label class="${ok ? '' : 'off'}"><input type="checkbox" data-step="${id}"${ok && o[id] ? ' checked' : ''}${ok ? '' : ' disabled'}>${label}</label><span class="det">${escStep(det)}</span>`;
+  };
+  $('stepRows').innerHTML =
+    '<div class="grp">Board</div>' +
+    `<label><input type="checkbox" checked disabled>Board body</label><span class="det">outline with true arcs, holes, slots${board.grooves.length ? ', V-scores' : ''}</span>` +
+    row('plating', 'Hole plating') +
+    '<div class="grp">Copper</div>' + row('cuTop', 'Top') + row('cuInner', 'Inner layers') + row('cuBottom', 'Bottom') +
+    '<div class="grp">Soldermask</div>' + row('maskTop', 'Top') + row('maskBottom', 'Bottom') +
+    '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom');
+  $('stepNote').textContent = 'Parts are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+  dlg.onclose = () => {
+    if (dlg.returnValue !== 'export') return;
+    const pick = {};
+    for (const c of $('stepRows').querySelectorAll('input[data-step]')) pick[c.dataset.step] = c.checked || (c.disabled && o[c.dataset.step]);
+    settings.step = pick; saveSettings();
+    exportStep(pick);
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+  $('stepGo').focus();
+}
+const escStep = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// The progress panel in the 3D view's corner: stage, bar, seconds so far, Cancel.
+// The bottom-left export panel. A step can be one long call in the worker (OCCT
+// writing the file) that sends nothing; so when a message has stood for a few
+// seconds, its own time is shown after it and the bar creeps on towards the end.
+const stepJob = {
+  t0: 0, timer: 0, hideTimer: 0, msg: '', p: 0, since: 0,
+  show(msg, p, cls = '') {
+    clearTimeout(this.hideTimer);
+    const el = $('stepJob');
+    el.hidden = false; el.className = cls;
+    if (msg != null && msg !== this.msg) { this.msg = msg; this.since = performance.now(); $('sjMsg').textContent = msg; }
+    if (p != null) { this.p = p; $('sjFill').style.width = Math.round(p * 100) + '%'; }
+    $('sjCancel').textContent = cls === 'busy' ? 'Cancel' : 'Close';
+  },
+  start() {
+    this.t0 = performance.now(); this.msg = ''; this.p = 0;
+    $('sjTitle').textContent = 'STEP export';
+    this.show('Starting…', 0, 'busy');
+    const tick = () => {
+      const now = performance.now(), quiet = (now - this.since) / 1000;
+      $('sjTime').textContent = Math.floor((now - this.t0) / 1000) + ' s';
+      if (quiet < 3) return;
+      $('sjMsg').textContent = `${this.msg} (${Math.floor(quiet)} s on this step)`;
+      const f = this.p + 0.9 * (1 - this.p) * (1 - Math.exp(-(quiet - 3) / 30));
+      $('sjFill').style.width = (f * 100).toFixed(1) + '%';
+    };
+    tick(); clearInterval(this.timer); this.timer = setInterval(tick, 500);
+  },
+  end(msg, ok) {
+    clearInterval(this.timer);
+    this.show(msg, ok ? 1 : null, ok ? 'done' : 'error');
+    if (ok) this.hideTimer = setTimeout(() => { $('stepJob').hidden = true; }, 8000);
+  },
+  hide() { clearInterval(this.timer); clearTimeout(this.hideTimer); $('stepJob').hidden = true; },
+};
+let stepBusy = false, stepWorker = null, stepCancel = null;
+$('sjCancel').addEventListener('click', () => { if (stepCancel) stepCancel(); else stepJob.hide(); });
+
+function exportStep(pick = stepOpts()) {
+  if (!board || stepBusy) return;
+  const ST = window.Board3DStep, av = stepAvail(), want = id => !!pick[id] && av[id][0];
   const ox = board.cx * board.k, oy = board.cy * board.k;
   const sh = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = r[i] + ox; o[i + 1] = r[i + 1] + oy; } return o; };
   const cap = h => ({ x1: h.x1 + ox, y1: h.y1 + oy, x2: h.x2 + ox, y2: h.y2 + oy, r: h.r, plated: h.plated });
   const grooves = (board.grooves || []).map(g => g.axis === 'x' ? { axis: 'x', at: g.at + ox, from: g.from + oy, to: g.to + oy } : { axis: 'y', at: g.at + oy, from: g.from + ox, to: g.to + ox });
   const base = (board.snap.name || 'board').replace(/\.[^.]+$/, '');
   const mk = MASKS[settings.mask] || MASKS.green, fin = FINISHES[settings.finish] || FINISHES.enig;
+  const T = stackTotal(), snap = board.snap, k = board.k, d = board.data;
+
+  // the layers, as vector primitives in design mm, with their place in the stackup
+  const layers = [];
+  let skipped = 0;
+  const add = (name, kind, z0, t, color, objects, open) => {
+    const v = vectorLayer(snap, k, objects);
+    skipped += v.skipped;
+    if (!v.prims.length && kind !== 'mask') return;
+    layers.push({ name, kind, z0, t, color, prims: v.prims, open: open ? vectorLayer(snap, k, open).prims : null });
+  };
+  const cuTop = want('cuTop') && stackCopper('top'), cuBot = want('cuBottom') && stackCopper('bottom');
+  if (cuTop) add('top copper', 'copper', cuTop.z0, cuTop.t, fin.c, copperObjects(snap, d.top.copper));
+  if (want('cuInner')) for (let L = 2; L < board.maxLayer; L++) {
+    const s = stackCopper('inner', L);
+    if (s) add(`inner copper L${L}`, 'copper', s.z0, s.t, COPPER, copperObjects(snap, L));
+  }
+  if (cuBot) add('bottom copper', 'copper', cuBot.z0, cuBot.t, fin.c, copperObjects(snap, d.bottom.copper));
+  const maskC = mk.c || MASKS.green.c, silkC = silkColor() || SILK_COLORS.white;
+  const mTop = want('maskTop'), mBot = want('maskBottom');
+  if (mTop) add('top soldermask', 'mask', T, H_MASK, maskC, maskObjects(d.top));
+  if (mBot) add('bottom soldermask', 'mask', -H_MASK, H_MASK, maskC, maskObjects(d.bottom));
+  const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
+  if (want('silkTop')) add('top silkscreen', 'silk', T + (mTop ? H_MASK : 0), H_SILK, silkC, silkObjects(d.top), hasMask('top') && maskObjects(d.top));
+  if (want('silkBottom')) add('bottom silkscreen', 'silk', -(mBot ? H_MASK : 0) - H_SILK, H_SILK, silkC, silkObjects(d.bottom), hasMask('bottom') && maskObjects(d.bottom));
+
   const plan = ST.stepPlan({
-    name: base, thickness: stackTotal(), plating: $('chkStepPlating').checked ? 0.025 : 0,
+    name: base, thickness: T, plating: want('plating') ? 0.025 : 0,
+    // the body stops at the outer copper where that is a solid of its own
+    bodyZ: [cuBot ? cuBot.t : 0, cuTop ? T - cuTop.t : T],
     regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
     holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
-    colors: { board: mk.c || FR4.face, plating: fin.c },
+    colors: { board: mk.c || FR4.face, plating: fin.c }, layers,
   });
   const tag = document.querySelector('script[src^="board3d-step.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
   let w;
   try { w = new Worker('step-worker.js' + (q ? '?' + q : ''), { type: 'module' }); }
-  catch (e) { showOverlay('STEP export is not available in this browser: ' + e.message, true); return; }
-  stepBusy = true; $('btnStep').disabled = true;
+  catch (e) { stepJob.start(); stepJob.end('STEP export is not available in this browser: ' + e.message, false); return; }
+  stepBusy = true; stepWorker = w; $('btnStep').disabled = true;
   const t0 = performance.now();
-  const end = msg => {
-    w.terminate(); stepBusy = false; $('btnStep').disabled = false;
-    if (msg) { showOverlay(msg, true); setTimeout(() => { if ($('overlayMsg').textContent === msg) showOverlay(null); }, 8000); }
-    else showOverlay(null);
+  const end = (msg, ok) => {
+    w.terminate(); stepBusy = false; stepWorker = stepCancel = null; $('btnStep').disabled = false;
+    stepJob.end(msg, ok);
   };
+  stepCancel = () => end('Export cancelled.', false);
+  stepJob.start();
   w.onmessage = e => {
-    const d = e.data;
-    if (d.error) { console.error('STEP export:', d.error); end('STEP export failed: ' + d.error); return; }
-    if (d.msg) { showOverlay(d.msg, false, d.progress); return; }
+    const m = e.data;
+    if (m.error) { console.error('STEP export:', m.error); end('STEP export failed: ' + m.error, false); return; }
+    if (m.msg) { stepJob.show(m.msg, m.progress, 'busy'); return; }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([d.bytes], { type: 'model/step' }));
-    a.download = base.replace(/[^\w.-]+/g, '_') + '.step';
+    const file = base.replace(/[^\w.-]+/g, '_') + '.step';
+    a.href = URL.createObjectURL(new Blob([m.bytes], { type: 'model/step' }));
+    a.download = file;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const secs = (performance.now() - t0) / 1000;
     console.log(`STEP export: ${base}: ${plan.bodies.length} bodies, ${plan.bodies.reduce((n, b) => n + b.holes.length, 0)} holes in the faces, ${plan.cuts.length} cut, ${plan.paths.length} router paths, ` +
-      `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels; ${(d.bytes.length / 1e6).toFixed(1)} MB in ${((performance.now() - t0) / 1000).toFixed(1)} s (modeller ${(d.ms / 1000).toFixed(1)} s)`);
+      `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels, layers ${(m.solids || []).map(s => s.name + ' ' + s.n).join(', ') || 'none'}; ${(m.bytes.length / 1e6).toFixed(1)} MB in ${secs.toFixed(1)} s (modeller ${(m.ms / 1000).toFixed(1)} s)`);
     const curves = segs => segs.filter(x => x[0] !== 'L').length;
-    lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((m, h) => m + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: d.bytes.length, ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, head: new TextDecoder().decode(d.bytes.subarray(0, 4000)) };
-    end(null);
+    lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((c, h) => c + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: m.bytes.length, ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, layers: m.solids || [], skipped, head: new TextDecoder().decode(m.bytes.subarray(0, 4000)) };
+    end(`Saved ${file}: ${(m.bytes.length / 1e6).toFixed(1)} MB in ${secs.toFixed(0)} s` + (skipped ? ` (${skipped} font texts or hairlines left out)` : '') + '.', true);
   };
-  w.onerror = e => { e.preventDefault(); console.error('STEP export worker:', e.message); end('STEP export failed: ' + (e.message || 'the worker could not start')); };
-  showOverlay('Starting the solid modeller…', false, 0);
+  w.onerror = e => { e.preventDefault(); console.error('STEP export worker:', e.message); end('STEP export failed: ' + (e.message || 'the worker could not start'), false); };
   w.postMessage({ plan });
 }
 let lastStep = null;

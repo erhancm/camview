@@ -1,0 +1,10 @@
+Clipper 6.4.2 (Angus Johnson), JavaScript port by Timo (npm clipper-lib@6.4.2),
+Boost Software License 1.0 (see LICENSE). Polygon union, difference and
+offsetting on integer coordinates.
+
+Copied unchanged from the package. Imported only by step-worker.js, where it
+sets self.ClipperLib for board3d-step-layers.js (the STEP export's copper,
+soldermask and silkscreen outlines); Node tests require it directly.
+
+sha256
+  a650c6946682edc1a64016f6553eeb5c32ce45eb7ca0ad5d8221961af011d97c  clipper.js
