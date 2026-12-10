@@ -157,7 +157,8 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
     const odbL = odbMode !== 'asc' && T.odb[l.num];
     const showOdb = odbL && state.typeVis.copper && l.oc.copper;
     const replace = odbL && odbMode === 'odb';
-    glr.beginLayer(dimA < 1 || !!(showOdb && odbL.hasNeg));
+    // outline mode erases inside strokes (glr.draw), so every layer is drawn on its own
+    glr.beginLayer(dimA < 1 || !!(showOdb && odbL.hasNeg) || mode === 1);
     if (showOdb) {
       const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
       each(() => { for (const run of odbL.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : copper, erase(run)); });
@@ -169,10 +170,11 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
     glr.endLayer(dimA);
     const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
     if (BL) {
-      glr.beginLayer(false);
+      glr.beginLayer(mode === 1);
       const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
       each(() => { for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false); });
       glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, insts, minW);
+      glr.endLayer(1);
     }
   }
   if (!cache) glr.endTarget(opacity);

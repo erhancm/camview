@@ -212,6 +212,10 @@ layout(location=2) in vec4 prm;
 uniform vec2 uS, uR, uT, uInv;
 uniform float uPpw, uMinHw;
 uniform int uMode;
+// uPass (outline mode): 0 everything but plain strokes, 1 / 2 plain strokes
+// widened / shrunk by half a line, painted then erased so that only the edge
+// of their union shows (a polyline's joints merge, as in filled mode)
+uniform int uPass;
 uniform vec4 uCol[9];
 out vec2 vP;
 flat out vec4 vSeg;
@@ -222,6 +226,8 @@ void main() {
   int f = int(prm.z + 0.5);
   // filled mode hides fill boundaries; the outline modes hide the outlines of fills
   if ((uMode == 0 && (f & 8) != 0) || (uMode != 0 && (f & 16) != 0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  bool plain = (f & 28) == 0 && prm.y <= 0.0;
+  if (uPass != 0 ? !plain : uMode == 1 && plain) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   // centerline: strokes collapse to their centre line (flashes keep their outline)
   bool centre = (f & 8) != 0 || (uMode == 2 && (f & 4) == 0);
   float hw = centre ? 0.0 : (f & 4) != 0 ? prm.x : max(prm.x, uMinHw), R = prm.y;
@@ -244,7 +250,7 @@ flat in vec4 vSeg;
 flat in vec3 vPrm;
 flat in vec4 vCol;
 uniform float uPpw, uMinHw;
-uniform highp int uMode; // highp: must match the vertex shader's default
+uniform highp int uMode, uPass; // highp: must match the vertex shader's default
 out vec4 o;
 void main() {
   if (vCol.a <= 0.0) discard; // object type hidden
@@ -260,7 +266,8 @@ void main() {
     else if (t < 0.0) dist = (f & 1) != 0 ? max(s - hw, -t - hw) : length(pa) - hw;
     else if (t > L) dist = (f & 2) != 0 ? max(s - hw, t - L - hw) : length(vP - b) - hw;
     else dist = s - hw;
-    dist = abs(dist) - uMinHw;
+    if (uPass == 2) { float e = clamp(0.5 - (dist + uMinHw) * uPpw, 0.0, 1.0); if (e <= 0.0) discard; o = vec4(e); return; }
+    dist = uPass == 1 ? dist - uMinHw : abs(dist) - uMinHw;
   }
   else if (vPrm.y > 0.0) dist = abs(length(pa) - vPrm.y) - hw;
   else {
@@ -540,6 +547,17 @@ void main() {
           gl.bindBuffer(gl.ARRAY_BUFFER, h.cb);
           gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE * 4, r.c0 * STRIDE * 4);
           gl.vertexAttribPointer(2, 4, gl.FLOAT, false, STRIDE * 4, r.c0 * STRIDE * 4 + 16);
+          // outline mode: plain strokes as the edge of their union (the caller isolates the layer,
+          // since the erase pass clears what lies under the strokes), then everything else
+          if (view.mode === 1 && !neg) {
+            gl.uniform1i(capP.u.uPass, 1);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r.cn);
+            gl.uniform1i(capP.u.uPass, 2);
+            gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r.cn);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          }
+          gl.uniform1i(capP.u.uPass, 0);
           gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r.cn);
         }
         gl.bindVertexArray(null);
