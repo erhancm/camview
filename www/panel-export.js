@@ -325,9 +325,12 @@
       report.written.push([nm, (s.plated ? 'plated' : 'non-plated') + ' drill' + (mine && whatFor(s.plated) ? ' + ' + whatFor(s.plated) : '')]);
       jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
     }
+    // no design file of that plating: a file of the panel's own (opts.own.pth / .npth: the export
+    // window's name; null: unticked there, not written)
     for (const pl of [true, false]) {
-      if (target[pl] || !extraFor(pl).length) continue;
-      const nm = fileName(base + (pl ? '-PTH.drl' : '-NPTH.drl')), fn = pl ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
+      const mine = opts.own && opts.own[pl ? 'pth' : 'npth'];
+      if (target[pl] || !extraFor(pl).length || mine === null) continue;
+      const nm = fileName((mine && mine.name) || base + (pl ? '-PTH.drl' : '-NPTH.drl')), fn = pl ? 'Plated,1,' + Math.max(1, copper.length) + ',PTH' : 'NonPlated,1,' + Math.max(1, copper.length) + ',NPTH';
       files.push({ name: dir + nm, data: writeExcellon([], [], { fn, plated: pl, extra: extraFor(pl) }).text });
       report.written.push([nm, whatFor(pl)]); jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
     }

@@ -201,11 +201,22 @@ function expPartHas(part, o) {
     case 'fidpad': case 'fidmask': return K.fids.some(f => !o || side === 'inner' || f.side === side);
     case 'text': return K.texts.some(t => !t.missing && (!o || (t.side || 'top') === side));
     case 'holepad': case 'holemask': return !!((K.params.tool.plated && K.tools.length) || (P.holes || []).some(h => h.plated));
-    case 'hole': return !!(K.tools.length || (P.holes || []).length || (mill && P.mill && P.mill.bites.length));
+    // Gerber: a drill file takes the holes of its plating only (ODB++: one drill layer, typed per tool)
+    case 'hole': return expHoleKinds().some(pl => !o || o.kind !== 'drill' || exportSettings().format === 'odb' || pl === (o.plated !== false));
     case 'vcut': return P.vscores.some(v => !v.off);
     case 'mill': return !mill && !!(P.routes && P.routes.slots.some(q => !q.off && q.pts.length >= 4));
   }
   return false;
+}
+// The platings the panel's own holes have: [true] plated, [false] non-plated (tooling holes as set,
+// mouse bites non-plated, drilled cut-outs as the board had them).
+function expHoleKinds() {
+  const P = panelP; if (!P) return [];
+  const K = P.marks, pl = new Set();
+  if (K.tools.length) pl.add(!!K.params.tool.plated);
+  if (P.settings.method === 'milling' && P.mill && P.mill.bites.length) pl.add(false);
+  for (const h of P.holes || []) pl.add(!!h.plated);
+  return [...pl];
 }
 function expPanelLayer(g, row, k, minW, only) {
   if (!row) return;
@@ -275,9 +286,19 @@ function expPanelMarks(g, F) {
 }
 // ---- the layer map: design layers (inputs) to output files ----
 const expMap = d => { const sel = exportSettings()[d.format]; return ExportMap.resolve(d.rows, sel.map, sel.off); };
-// The panel's own Gerber files the panel has something for (V-scores, router slots): output rows
-// with no design layer in them, named and ticked like the others, not removable.
-const expOwnKinds = d => (d.format === 'gerber' && expScope() === 'panel' ? Object.keys(ExportMap.OWN).filter(k => expPartHas(k)) : []);
+// The panel's own Gerber files the panel has something for (V-scores, router slots, and a plated /
+// non-plated drill file when the panel has holes of a plating no design drill output has): output
+// rows with no design layer in them, named and ticked like the others, not removable.
+function expOwnKinds(d) {
+  if (d.format !== 'gerber' || expScope() !== 'panel') return [];
+  const drills = ExportMap.outputs(d.rows, expMap(d)).filter(o => o.kind === 'drill' && o.ins.length);
+  const holes = expHoleKinds();
+  return Object.keys(ExportMap.OWN).filter(k => {
+    const W = ExportMap.OWN[k];
+    if (W.kind !== 'drill') return expPartHas(k);
+    return holes.includes(W.plated) && !drills.some(o => (o.plated !== false) === W.plated);
+  });
+}
 // An output that is written: one with design layers, or one of the panel's own.
 const expLive = o => !!(o.ins.length || o.own);
 // The outputs with their inputs, preview layers and the names they are written under.
@@ -285,7 +306,7 @@ function expOutputs(d) {
   const S = exportSettings(), sel = S[d.format], O = ExportMap.outputs(d.rows, expMap(d)).concat(ExportMap.ownOutputs(expOwnKinds(d)));
   for (const o of O) { o.nums = [...new Set(o.ins.flatMap(r => r.nums))]; o.color = o.ins.length ? o.ins[0].color : '#555'; }
   // the own files have no layer of the design: the preview draws just their panel parts
-  for (const o of O) if (o.own) { o.nums = ['PANEL:' + o.kind]; o.color = expPartColor(o.kind); }
+  for (const o of O) if (o.own) { o.nums = ['PANEL:' + o.own]; o.color = expPartColor(ExportMap.OWN[o.own].part); }
   const names = d.format === 'gerber' ? ExportMap.gerberNamesFor(O, { names: sel.names, base: expBase(), scheme: S.scheme }) : ExportMap.odbNamesFor(O, sel.names);
   for (const o of O) o.file = names[o.id] || '';
   // a panel: the parts the panel adds to each file (ODB++: layer), as the export writes them

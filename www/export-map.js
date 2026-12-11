@@ -60,7 +60,8 @@
     if (o.kind === 'doc') return 'Fabrication notes' + (o.name && !/^fab/i.test(o.name) ? ' (' + o.name + ')' : '');
     if (o.kind === 'file') return o.name || 'File';
     if (o.kind === 'copper' && o.side === 'inner' && !o.idx) return 'Inner copper';
-    if (OWN[o.kind]) return OWN[o.kind].label;
+    const own = OWN[o.own] || OWN[o.kind];
+    if (own) return own.label;
     return EF.label(o);
   }
 
@@ -182,10 +183,19 @@
   // A drawing layer takes nothing by default; a V-score or router-slot file holds just its own.
   const partDefault = (o, part) => OWN[o.kind] ? part === o.kind : DRAWING.includes(o.kind) ? false : !(part === 'fidpad' && o.kind === 'copper' && !outer(o));
   // The panel's own output files (Gerber): written from the panel, with no design layer in them.
-  const OWN = { vcut: { label: 'V-scores', suffix: '-Vcut.gbr' }, mill: { label: 'Router slots', suffix: '-Mill.gbr' } };
-  const ownId = kind => 'panel:' + kind;
-  // kinds ['vcut', 'mill'] (those the panel has) -> outputs as outputs() gives them, flagged own
-  const ownOutputs = kinds => (kinds || []).filter(k => OWN[k]).map(k => ({ id: ownId(k), kind: k, side: '', ins: [], own: true, label: OWN[k].label, out: '' }));
+  // pth / npth: a drill file for the panel holes of a plating the design has no drill output for
+  // (a board with one plated drill file still gets its non-plated tooling holes and mouse bites
+  // in a file of their own, never in the plated one). part: the panel layer that fills the file.
+  const OWN = {
+    vcut: { label: 'V-scores', suffix: '-Vcut.gbr', part: 'vcut' },
+    mill: { label: 'Router slots', suffix: '-Mill.gbr', part: 'mill' },
+    pth: { label: 'Drill, plated', suffix: '-PTH.drl', part: 'hole', kind: 'drill', plated: true },
+    npth: { label: 'Drill, non-plated', suffix: '-NPTH.drl', part: 'hole', kind: 'drill', plated: false },
+  };
+  const ownId = key => 'panel:' + key;
+  // keys ['vcut', 'mill', 'pth', 'npth'] (those the panel has) -> outputs as outputs() gives them;
+  // o.own is the key (o.kind the file's kind: 'drill' for pth / npth)
+  const ownOutputs = keys => (keys || []).filter(k => OWN[k]).map(k => Object.assign({ id: ownId(k), kind: OWN[k].kind || k, side: '', ins: [], own: k, label: OWN[k].label, out: '' }, OWN[k].kind === 'drill' && { plated: OWN[k].plated }));
   // O: outputs(); set: { outputId: { part: bool } } (the parts switched away from their default) ->
   // { outputId: [{ part, on }] }
   function panelParts(O, set, fmt) {
@@ -303,7 +313,7 @@
   function gerberNamesFor(O, opts = {}) {
     O = O.filter(o => o.ins.length || o.own);
     const auto = EF.autoNames(O.filter(o => !o.own), opts.base || 'board', opts.scheme || 'protel');
-    for (const o of O) if (!o.out) o.out = o.own ? EF.prefix(opts.base || 'board') + OWN[o.kind].suffix : auto[o.id];
+    for (const o of O) if (!o.out) o.out = o.own ? EF.prefix(opts.base || 'board') + OWN[o.own].suffix : auto[o.id];
     const names = {}; for (const [k, v] of Object.entries(opts.names || {})) names[k] = EF.expandName(v, opts.base || 'board');
     return EF.outNames(O, { names });
   }
@@ -312,7 +322,7 @@
   function applyGerber(entries, map, opts = {}) {
     const { rows, jobs } = EF.gerberRows(entries), by = new Map(entries.map(e => [e.name, e]));
     const O = outputs(rows, map).filter(o => o.ins.length);
-    // opts.own: the panel's own files (['vcut', 'mill']), named and ticked like the others
+    // opts.own: the panel's own files (['vcut', 'mill', 'pth', 'npth']), named and ticked like the others
     const own = ownOutputs(opts.own);
     const parts = panelParts(O.concat(own), opts.panelOff);
     const names = gerberNamesFor(O.concat(own), opts);
@@ -355,11 +365,11 @@
       out.push({ name: baseName(j.name), text: JSON.stringify(J, null, 2) + '\n' });
     }
     const used = new Set(map.links.filter(l => O.some(o => o.id === l[1])).map(l => l[0]));
-    // the panel's own files: { vcut | mill: { name, outline } }, or null when unticked there (not written)
+    // the panel's own files: { vcut | mill | pth | npth: { name, outline } }, or null when unticked there (not written)
     const ownSet = {};
     for (const o of own) {
       const on = p => (parts[o.id] || []).some(q => q.part === p && q.on);
-      ownSet[o.kind] = on(o.kind) ? { name: names[o.id], outline: on('outline') } : null;
+      ownSet[o.own] = on(OWN[o.own].part) ? { name: names[o.id], outline: on('outline') } : null;
     }
     return { entries: out, names, notes, own: ownSet, unused: rows.filter(r => !used.has(r.id)).map(r => r.id) };
   }
