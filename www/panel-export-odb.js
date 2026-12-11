@@ -465,7 +465,8 @@
       outside: b => b[2] < sb[0] - ctol || b[0] > sb[2] + ctol || b[3] < sb[1] - ctol || b[1] > sb[3] + ctol,
       inside: (x, y) => x >= sb[0] - ctol && x <= sb[2] + ctol && y >= sb[1] - ctol && y <= sb[3] + ctol,
     };
-    const imageLayers = mx.layers.filter(l => (l.CONTEXT === 'BOARD' && /^(SIGNAL|MIXED|POWER_GROUND|SOLDER_MASK|SILK_SCREEN|SOLDER_PASTE)$/.test(l.TYPE)) || odbDocRole(l));
+    // every drawn layer, documentation too; not the drill, rout and component layers
+    const imageLayers = mx.layers.filter(l => !/^(DRILL|ROUT|COMPONENT)/.test(l.TYPE || ''));
     const symText = name => { const t = get('symbols/' + name + '/features'); return typeof t === 'string' ? t : undefined; };
     const cutFiles = new Map(), fidMaps = new Map(), cutCount = { cut: 0, gone: 0, uncut: 0 }, cutWhere = [];
     for (const l of imageLayers) {
