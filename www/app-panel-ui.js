@@ -76,8 +76,8 @@ function syncPanelUI() {
       ? `An ODB++ job of the board (step PCB) with a panel step that repeats it, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts.` + conv
       : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file' + (P.routes && P.routes.slots.some(q => !q.off) ? ', the router slots in their own file' : '')}, fiducials, tooling holes and texts.` + conv) || (st.out === 'odb'
       ? `The ODB++ job with a panel step that repeats the board step, plus ${s.method === 'milling' ? 'the routed contour as its profile, mouse bites' : 'a V-score layer' + (P.routes && P.routes.slots.some(q => !q.off) ? ', a router-slot layer' : '')}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`
-      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file' + (P.routes && P.routes.slots.some(q => !q.off) ? ', the router slots in their own file' : '')}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.` +
-      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline ${off === 1 ? 'is' : 'are'} left out of the preview and the export.` : ''))) : st.why;
+      : `Gerber and Excellon, one copy per board, with ${s.method === 'milling' ? 'the routed contour on the outline, mouse bites' : 'the V-score file' + (P.routes && P.routes.slots.some(q => !q.off) ? ', the router slots in their own file' : '')}, fiducials, tooling holes and texts. The Output tab in Advanced settings lists what goes in.`) +
+      (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline ${off === 1 ? 'is' : 'are'} left out of the preview and the export.` : '')) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }

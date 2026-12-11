@@ -132,14 +132,42 @@
     const edgeOff = []; // the layers the panel edge was switched off for
     // milled: the routed contour from the outline's true lines and arcs; the
     // outline objects that make up the board's edge are replaced by it
-    let millOut = null, edgeOps = new Set(), boardLoops = [];
+    let millOut = null, edgeOps = new Set(), boardLoops = [], edgeUsed = new Set();
     const os = src.find(s => s.kind === 'outline');
     if (os) {
       const prims = [];
       let inReg = false;
       for (const o of os.R.ops) { if (o.k === 'rs') inReg = true; else if (o.k === 're') inReg = false; else if (!inReg && (o.k === 'ln' || o.k === 'arc')) prims.push(Object.assign({}, o, { src: o })); }
-      boardLoops = edgeLoops(prims, P.srcBB).loops;
+      const E = edgeLoops(prims, P.srcBB);
+      boardLoops = E.loops; edgeUsed = E.used;
     }
+    // an outline stroke that is no part of the board edge (an open line, such as a connector
+    // overhang drawn there) and reaches more than 0.05 mm past the cut line: it would be routed
+    // through the rails or the copy beside it, so the panel leaves it out
+    const pastCut = (x, y) => {
+      const t = 0.05, L = cutP().cut;
+      if (cutRect) return x < sb[0] - t || x > sb[2] + t || y < sb[1] - t || y > sb[3] + t;
+      let c = false, d = Infinity;
+      for (const pl of L) for (let i = 0, n = pl.length >> 1; i < n; i++) {
+        const j = (i + 1) % n, x0 = pl[2 * i], y0 = pl[2 * i + 1], x1 = pl[2 * j], y1 = pl[2 * j + 1];
+        if ((y0 > y) !== (y1 > y) && x < x0 + (x1 - x0) * (y - y0) / (y1 - y0)) c = !c;
+        const dx = x1 - x0, dy = y1 - y0, u = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy || 1)));
+        d = Math.min(d, Math.hypot(x - x0 - u * dx, y - y0 - u * dy));
+      }
+      return !c && d > t;
+    };
+    const strayPast = o => {
+      if (o.k !== 'draw' || edgeUsed.has(o.op)) return false;
+      const q = o.op, pts = [[q.x0, q.y0], [q.x, q.y]];
+      if (q.k === 'arc') {
+        const r = Math.hypot(q.x0 - q.cx, q.y0 - q.cy), a0 = Math.atan2(q.y0 - q.cy, q.x0 - q.cx);
+        let sw = Math.atan2(q.y - q.cy, q.x - q.cx) - a0;
+        if (q.cw) { while (sw >= -1e-9) sw -= 2 * Math.PI; } else { while (sw <= 1e-9) sw += 2 * Math.PI; }
+        for (let i = 1; i < 32; i++) pts.push([q.cx + r * Math.cos(a0 + sw * i / 32), q.cy + r * Math.sin(a0 + sw * i / 32)]);
+      } else pts.push([(q.x0 + q.x) / 2, (q.y0 + q.y) / 2]);
+      return pts.some(p => pastCut(p[0], p[1]));
+    };
+    let strayOut = 0;
     if (mill) {
       let loops = [];
       if (os) {
@@ -152,8 +180,7 @@
         const before = loops.length;
         loops = loops.filter(l => !Panel.loopDrilled(P, l));
         if (loops.length < before) report.notes.push((before - loops.length) + ' round cut-out loop(s) per copy are drilled, not routed, and are left out of the routed contour.');
-        const stray = prims.filter(p => !edgeOps.has(p.src) && (p.k === 'arc' || Math.hypot(p.x - p.x0, p.y - p.y0) > 1e-9)).length;
-        if (stray && loops.length) report.notes.push(stray + ' outline object(s) per copy are not part of the board edge (open lines, such as a connector overhang) and are kept as drawn: on a milled panel they cross the routed slots; check that the fab does not rout them.');
+
         if (E.bridges.length) report.notes.push('The board outline has ' + E.bridges.length + ' gap(s), largest ' + (Math.round(Math.max(...E.bridges) * 100) / 100) + ' mm: the routed contour closes them with straight lines.');
       }
       if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('No closed board outline in the outline file: the routed contour follows the board\'s bounding box.'); }
@@ -215,15 +242,15 @@
         // panel edge (or routed contour) goes into a profile file of its own
         const own = has(s, 'outline');
         if (mill && !own) {
-          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && cOps.has(o.op));
+          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && cOps.has(o.op)) && !strayPast(o);
         } else if (mill) {
-          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && (edgeOps.has(o.op) || cOps.has(o.op)));
+          keep = o => !(o.k === 'region' && regionOnCircle(o.op, P.circles)) && !(o.k === 'draw' && (edgeOps.has(o.op) || cOps.has(o.op))) && !strayPast(o);
           extra.push({ prims: { w: 0.1, list: millOut.list, fn: 'Profile' } });
         } else {
           // just the outlines: every board's full outline (also where a score
           // cuts it) and the panel edge; V-scores and router slots have their own files
           keep = (o, c) => !(o.k === 'region' && regionOnCircle(o.op, P.circles))
-            && !(o.k === 'draw' && (cOps.has(o.op) || (edgeDropByCopy.get(c.idx) && edgeDropByCopy.get(c.idx).has(o.op))));
+            && !(o.k === 'draw' && (cOps.has(o.op) || (edgeDropByCopy.get(c.idx) && edgeDropByCopy.get(c.idx).has(o.op)))) && !strayPast(o);
           if (own) extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
         }
         // a straight chord on the board edge replaces each drilled notch; the
@@ -240,6 +267,8 @@
           extra.push({ lines: { w: 0.1, polys: chords, fn: 'Profile' } });
         }
         const edgeDropped = edgeHits.reduce((n, h) => n + (edgeArcOps[h.edge] ? edgeArcOps[h.edge].size : 0), 0);
+        { let reg = false; strayOut = 0; for (const o of s.R.ops) { if (o.k === 'rs') reg = true; else if (o.k === 're') reg = false; else if (!reg && (o.k === 'ln' || o.k === 'arc') && strayPast({ k: 'draw', op: o })) strayOut++; } }
+        if (strayOut) report.notes.push(nm + ': ' + strayOut + ' outline object(s) per copy are no part of the board edge (open lines, such as a connector overhang) and reach past the ' + (mill ? 'board edge' : 'V-score line') + ': left out, so they are not routed through the rails or the copy beside them.');
         if (cOps.size) report.notes.push(cOps.size + ' outline object(s) per copy are the board\'s round cut-outs: drilled with a new tool, not routed.');
         if (edgeDropped) report.notes.push(edgeDropped + ' outline arc(s) for ' + edgeHits.length + ' edge half-hole placement(s): drilled, with a straight chord on the outline.');
         s._circleOps = cOps.size;

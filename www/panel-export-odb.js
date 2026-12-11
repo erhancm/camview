@@ -10,15 +10,17 @@
     root.PanelMill || req('./panel-mill.js'),
     root.PanelExportRead || req('./panel-export-read.js'),
     root.PanelExportWrite || req('./panel-export-write.js'),
-    root.PanelPdf || req('./panel-pdf.js')
+    root.PanelPdf || req('./panel-pdf.js'),
+    root.OdbFeatures || req('./odb-features.js'),
+    root.PanelClip || req('./panel-clip.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelExportOdb = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PP, PM, PanelExportRead, PanelExportWrite, PanelPdf) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PP, PM, PanelExportRead, PanelExportWrite, PanelPdf, OdbFeatures, PanelClip) {
   'use strict';
   const { MM, circleSummary, circleToolText, num, opOnCircle } = PanelExportRead;
   const {
-    addAssembly, drawingSvg, edgeLoops, millBits, millContourOf, millSummary, routSlots, routSummary
+    addAssembly, bbInside, capsule, drawingSvg, edgeLoops, hull, millBits, millContourOf, millSummary, routSlots, routSummary
   } = PanelExportWrite;
 
   // ---------- route B: ODB++ in, ODB++ out ----------
@@ -236,6 +238,101 @@
     return { text: odbFeatures(feats), removed, failed: false, matched, edges: edgeMatched };
   }
 
+  // ---------- the board step cut at its cut line ----------
+  // Every copy repeats the board step, so cutting it once cuts them all: on the
+  // image layers a feature that crosses the cut line (Panel.cutLoops; the
+  // step's own coordinates are the board frame) becomes one surface of what is
+  // left of it inside, and one wholly outside goes. Feature numbers then
+  // change, so the step's eda/data FID records are renumbered.
+  // Returns { text, map (old feature number -> new, -1 when gone), cut, gone, uncut } or null when nothing changes.
+  function cutFeatures(text, sym, cut) {
+    if (typeof text !== 'string') return null;
+    const k = /^\s*(?:U\s+|UNITS\s*=\s*)MM\b/im.test(text) ? 1 : MM;
+    const ops = OdbFeatures.parseOdbFeatures(text, sym, {});
+    const byFi = new Map();
+    for (const op of ops) (byFi.get(op.fi) || byFi.set(op.fi, []).get(op.fi)).push(op);
+    // each feature's lines
+    const lines = text.split(/\r?\n/), recs = [];
+    let cur = null;
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i], semi = raw.indexOf(';'), t = (semi < 0 ? raw : raw.slice(0, semi)).trim();
+      if (cur && cur.f[0] === 'S') { if (/^SE\b/.test(t)) { cur.end = i; cur = null; } continue; }
+      const f = t.split(/\s+/);
+      if (/^[LAPTBS]$/.test(f[0])) { cur = { f, start: i, end: i, attrs: semi < 0 ? '' : raw.slice(semi) }; recs.push(cur); if (f[0] !== 'S') cur = null; }
+    }
+    const bbOf = list => { const b = [Infinity, Infinity, -Infinity, -Infinity]; const add = (p, e) => { for (let i = 0; i + 1 < p.length; i += 2) { b[0] = Math.min(b[0], p[i] - e); b[1] = Math.min(b[1], p[i + 1] - e); b[2] = Math.max(b[2], p[i] + e); b[3] = Math.max(b[3], p[i + 1] + e); } }; for (const op of list) { if (op.rings) for (const r of op.rings) add(r, 0); else add(op.pts, op.w / 2); } return b; };
+    const negOf = f => (f[0] === 'L' ? f[6] : f[0] === 'A' ? f[8] : f[0] === 'S' ? f[1] : f[0] === 'P' ? (f[3] === '-1' ? f[6] : f[4]) : f[0] === 'T' ? f[4] : f[3]) === 'N';
+    const stroke = op => {
+      const out = [], p = op.pts, r = op.w / 2;
+      if (p.length === 2) return [op.cap === 'square' ? [p[0] - r, p[1] - r, p[0] + r, p[1] - r, p[0] + r, p[1] + r, p[0] - r, p[1] + r] : capsule(p[0], p[1], p[0], p[1], r)];
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const [ax, ay, bx, by] = [p[i], p[i + 1], p[i + 2], p[i + 3]];
+        out.push(op.cap === 'square' ? hull([ax - r, ay - r, ax + r, ay - r, ax + r, ay + r, ax - r, ay + r, bx - r, by - r, bx + r, by - r, bx + r, by + r, bx - r, by + r]) : capsule(ax, ay, bx, by, r));
+      }
+      return out;
+    };
+    const area = q => { let a = 0; for (let i = 0; i < q.length; i += 2) { const j = (i + 2) % q.length; a += q[i] * q[j + 1] - q[j] * q[i + 1]; } return a / 2; };
+    const ring = (q, hole) => {
+      const p = []; for (let i = 0; i + 1 < q.length; i += 2) p.push([q[i], q[i + 1]]);
+      if ((area(q) > 0) !== hole) p.reverse(); // islands clockwise, holes counter-clockwise
+      const c = v => num(v / k);
+      return ['OB ' + c(p[0][0]) + ' ' + c(p[0][1]) + (hole ? ' H' : ' I'), ...p.slice(1).map(q => 'OS ' + c(q[0]) + ' ' + c(q[1])), 'OS ' + c(p[0][0]) + ' ' + c(p[0][1]), 'OE'];
+    };
+    const repl = new Map(); // record index -> replacement lines ([] when gone)
+    let n = 0, gone = 0, uncut = 0;
+    recs.forEach((rec, fi) => {
+      const list = byFi.get(fi);
+      if (!list) {
+        // text, barcode, an unknown symbol: by where it is anchored
+        const x = +rec.f[1] * k, y = +rec.f[2] * k;
+        if (/^[TBP]$/.test(rec.f[0]) && isFinite(x) && isFinite(y) && !cut.inside(x, y)) { repl.set(fi, []); gone++; }
+        return;
+      }
+      const bb = bbOf(list);
+      if (!cut.crosses(bb)) return;
+      if (cut.outside(bb)) { repl.set(fi, []); gone++; return; }
+      const neg = negOf(rec.f), parts = [];
+      for (const op of list) {
+        const flip = op.neg !== neg;
+        if (op.rings) {
+          const holes = op.holes || op.rings.map((_, i) => i > 0);
+          parts.push({ neg: flip, polys: op.rings.filter((_, i) => !holes[i]) });
+          if (holes.some(Boolean)) parts.push({ neg: !flip, polys: op.rings.filter((_, i) => holes[i]) });
+        } else parts.push({ neg: flip, polys: stroke(op) });
+      }
+      const shapes = PanelClip.cut(parts, cut.loops);
+      if (!shapes) { uncut++; return; }
+      if (!shapes.length) { repl.set(fi, []); gone++; return; }
+      repl.set(fi, ['S ' + (neg ? 'N' : 'P') + ' 0' + rec.attrs, ...shapes.flatMap(sh => [...ring(sh.outer, false), ...sh.holes.flatMap(h => ring(h, true))]), 'SE']);
+      n++;
+    });
+    if (!repl.size) return uncut ? { text, map: null, cut: 0, gone: 0, uncut } : null;
+    const out = [], map = new Map();
+    let li = 0, next = 0;
+    recs.forEach((rec, fi) => {
+      for (; li < rec.start; li++) out.push(lines[li]);
+      const r = repl.get(fi);
+      if (r) out.push(...r); else for (let i = rec.start; i <= rec.end; i++) out.push(lines[i]);
+      li = rec.end + 1;
+      map.set(fi, r && !r.length ? -1 : next++);
+    });
+    for (; li < lines.length; li++) out.push(lines[li]);
+    return { text: out.join('\n'), map, cut: n, gone, uncut };
+  }
+  // eda/data with the FID records of the renumbered layers changed (maps: layer name -> map)
+  function renumberFids(text, maps) {
+    let lyr = [];
+    return text.split(/\r?\n/).map(raw => {
+      const t = raw.split(';')[0].trim(), f = t.split(/\s+/);
+      if (f[0] === 'LYR') lyr = f.slice(1).map(s => s.toLowerCase());
+      if (f[0] !== 'FID') return raw;
+      const m = maps.get(lyr[+f[2]]);
+      if (!m || !m.has(+f[3])) return raw;
+      const v = m.get(+f[3]);
+      return v < 0 ? null : raw.replace(/^(\s*FID\s+\S+\s+\S+\s+)\d+/, '$1' + v);
+    }).filter(l => l !== null).join('\n');
+  }
+
   function exportOdb(src, P, opts = {}) {
     const mill = P.settings.method === 'milling';
     if (mill && !P.mill) throw new Error('The milled panel has no tabs computed.');
@@ -358,6 +455,34 @@
     if (rLayer) for (const q of rSlots) for (let j = 2; j < q.pts.length; j += 2) push(rLayer, { rec: 'L', x0: q.pts[j - 2], y0: q.pts[j - 1], x1: q.pts[j], y1: q.pts[j + 1], d: Number(q.bit) || P.routes.params.bit });
     if (vLayer) for (const s of scores) push(vLayer, s.axis === 'x' ? { rec: 'L', x0: s.at, y0: s.from, x1: s.at, y1: s.to, d: 0.1, attrs: { '.vcut': true } } : { rec: 'L', x0: s.from, y0: s.at, x1: s.to, y1: s.at, d: 0.1, attrs: { '.vcut': true } });
 
+    // the board step's image layers cut at the cut line (copper, mask, silkscreen, paste and their
+    // plots filed as documents): no copy reaches the rails, the gaps or the copy beside it
+    const sb = P.srcBB, ctol = 1e-3, cutLoops = P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]];
+    const cutRect = cutLoops.length === 1 && cutLoops[0].length === 8 && cutLoops[0][0] === sb[0] && cutLoops[0][1] === sb[1] && cutLoops[0][4] === sb[2] && cutLoops[0][5] === sb[3];
+    const cut = {
+      loops: cutLoops,
+      crosses: b => cutRect ? b[0] < sb[0] - ctol || b[1] < sb[1] - ctol || b[2] > sb[2] + ctol || b[3] > sb[3] + ctol : !bbInside(b, cutLoops),
+      outside: b => b[2] < sb[0] - ctol || b[0] > sb[2] + ctol || b[3] < sb[1] - ctol || b[1] > sb[3] + ctol,
+      inside: (x, y) => x >= sb[0] - ctol && x <= sb[2] + ctol && y >= sb[1] - ctol && y <= sb[3] + ctol,
+    };
+    const imageLayers = mx.layers.filter(l => (l.CONTEXT === 'BOARD' && /^(SIGNAL|MIXED|POWER_GROUND|SOLDER_MASK|SILK_SCREEN|SOLDER_PASTE)$/.test(l.TYPE)) || odbDocRole(l));
+    const symText = name => { const t = get('symbols/' + name + '/features'); return typeof t === 'string' ? t : undefined; };
+    const cutFiles = new Map(), fidMaps = new Map(), cutCount = { cut: 0, gone: 0, uncut: 0 }, cutWhere = [];
+    for (const l of imageLayers) {
+      const n = l.NAME.toLowerCase(), rel = 'steps/' + boardStepName + '/layers/' + n + '/features';
+      const r = cutFeatures(get(rel), symText, cut);
+      if (!r) continue;
+      cutCount.uncut += r.uncut;
+      if (!r.map) continue;
+      cutFiles.set(rel, r.text); fidMaps.set(n, r.map);
+      cutCount.cut += r.cut; cutCount.gone += r.gone;
+      cutWhere.push(n + ' ' + (r.cut + r.gone));
+    }
+    const edaRel = 'steps/' + boardStepName + '/eda/data';
+    if (fidMaps.size && typeof get(edaRel) === 'string') cutFiles.set(edaRel, renumberFids(get(edaRel), fidMaps));
+    if (cutCount.cut || cutCount.gone) report.notes.push('Step ' + boardStep.NAME.toUpperCase() + ' cut at the ' + (mill ? 'board edge' : 'V-score line') + ': ' + (cutCount.cut ? cutCount.cut + ' object' + (cutCount.cut === 1 ? '' : 's') + ' crossing it cut there' : '') + (cutCount.cut && cutCount.gone ? ', ' : '') + (cutCount.gone ? cutCount.gone + ' outside it left out' : '') + ' (' + cutWhere.join(', ') + '), so no copy reaches the rails or the copy beside it.');
+    if (cutCount.uncut) report.notes.push(cutCount.uncut + ' object' + (cutCount.uncut === 1 ? '' : 's') + ' crossing the cut line of step ' + boardStep.NAME.toUpperCase() + ' could not be cut and stay whole.');
+
     // copy the job (the matrix and info are rewritten); stale checksums go
     const files = [];
     const rewritten = new Set(['matrix/matrix', 'misc/info']), stale = new Set(['matrix/.matrix.sum', 'misc/.info.sum']);
@@ -366,6 +491,7 @@
       const rel = p.slice(root.length);
       if (rewritten.has(rel) || stale.has(rel) || rel.startsWith('steps/' + stepName + '/')) continue;
       if (rel === profRel && (stripped.removed || stripped.edges) && !stripped.failed) { files.push({ name: out + rel, data: latin1(stripped.text) }); continue; }
+      if (cutFiles.has(rel)) { files.push({ name: out + rel, data: latin1(cutFiles.get(rel)) }); continue; }
       files.push({ name: out + rel, data: typeof text === 'string' ? latin1(text) : text });
     }
     const copied = files.length;
@@ -431,7 +557,9 @@
     if (stripped.edges) report.notes.push(stripped.edges + ' edge half-hole(s) replaced by a straight chord in the profile of step ' + boardStep.NAME.toUpperCase() + ': drilled on the panel drill layer.');
     if (stripped.failed && (P.circles || []).length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt without its round cut-outs: they stay routed there and no drill hits were added for them.');
     if (stripped.failed && globalEdges.length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt for its edge half-holes: they stay routed there and no drill hits were added for them.');
-    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + ((stripped.removed || stripped.edges) && !stripped.failed ? ', step ' + boardStep.NAME.toUpperCase() + ' profile without the drilled round cut-outs / edge half-holes' : ' unchanged')]);
+    const profChanged = (stripped.removed || stripped.edges) && !stripped.failed, layersCut = cutCount.cut || cutCount.gone;
+    const changes = [profChanged ? 'profile without the drilled round cut-outs / edge half-holes' : '', layersCut ? 'image layers cut at the ' + (mill ? 'board edge' : 'V-score line') : ''].filter(Boolean);
+    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (changes.length ? ', step ' + boardStep.NAME.toUpperCase() + ': ' + changes.join('; ') : ' unchanged')]);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
@@ -442,7 +570,7 @@
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...sum, '',
-      ((stripped.removed || stripped.edges) && !stripped.failed ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; step ' + boardStep.NAME.toUpperCase() + '\'s profile no longer draws the drilled round cut-outs and edge half-holes.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
+      (changes.length ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; in step ' + boardStep.NAME.toUpperCase() + (profChanged ? ' the profile no longer draws the drilled round cut-outs and edge half-holes' : '') + (profChanged && layersCut ? ', and' : '') + (layersCut ? ' nothing on the copper, mask, silkscreen or paste layers reaches past the ' + (mill ? 'board edge' : 'V-score line') + ' (crossing objects cut there, objects outside left out)' : '') + '.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (drillHoles.length) rd.push('', 'Round holes: ' + P.circles.length + ' exact circular cut-out' + (P.circles.length === 1 ? '' : 's') + ' and ' + (edgeHitsOut ? edgeHitsOut.length : 0) + ' semicircular edge half-hole' + ((edgeHitsOut ? edgeHitsOut.length : 0) === 1 ? '' : 's') + ' from the board outline were drilled: ' + circleToolText(circleTools) + '. Each diameter is a new tool on drill layer ' + String(drillLayer).toUpperCase() + '; the board step\'s profile draws a straight chord where a notch was.');
     if (P.edgeHolesSkipped && P.edgeHolesSkipped.size) rd.push('', P.edgeHolesSkippedCount + ' edge half-hole' + (P.edgeHolesSkippedCount === 1 ? '' : 's') + ' on a section that is routed anyway ' + (P.edgeHolesSkippedCount === 1 ? 'was' : 'were') + ' skipped as a drill: no drill tool, no extra operation.');
@@ -450,8 +578,7 @@
     if (rLayer) rd.push('', 'Router slots are on the ROUT layer ' + rLayer.toUpperCase() + ': where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs), the cutter\'s centre line as lines of the bit in use (' + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm; each line carries its section\'s bit), so the drawn area is the material removed.');
     if (mill) rd.push('', 'Milled panel: the profile of step ' + stepName.toUpperCase() + ' is the routed contour (boards, tabs and frame as one island; the routed slots and the other cut-outs as holes; board edges as lines and arcs from the board step\'s profile). Mouse-bite holes are non-plated holes on drill layer ' + String(drillLayer).toUpperCase() + '.');
     const dk = Object.entries(opts.dropped || {});
-    if (opts.dropped) { if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c)); }
-    else rd.push('', 'Objects outside the board outline are part of the board step and so appear in every copy.');
+    if (opts.dropped && dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c));
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));

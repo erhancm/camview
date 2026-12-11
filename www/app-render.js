@@ -211,7 +211,7 @@ function panelOnBoardBox(scale = 1) {
 // Layers cut at each copy's cut line in the panel (Panel.cutLoops): the image layers.
 const panelCutLayer = l => !!l && !l.pseudo && (!!l.copper || /^(SOLDER_MASK|PASTE_MASK|SILK_SCREEN)$/.test(l.type || ''));
 // The preview cuts them as the Gerber writers do; an ODB++ panel repeats the board step as it is.
-const panelCutOn = () => !!(panelOn && panelP && panelP.cut && panelExportState().out !== 'odb');
+const panelCutOn = () => !!(panelOn && panelP && panelP.cut);
 // A layer the preview cuts: on a V-score panel (cut line = the board box) only one holding objects that
 // cross the box, since a cut layer is drawn isolated (WebGL); with a milled outline every image layer.
 const panelCutsLayer = l => panelCutLayer(l) && (panelP.settings.method === 'milling' || panelBoardData().crossLayers.has(String(l.num)));
