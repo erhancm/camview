@@ -102,7 +102,7 @@
         const R = readGerber(e.text), attrs = Object.assign({}, R.inner);
         for (const [k, v] of R.tf) attrs[k] = v;
         const b = String(e.name).replace(/\\/g, '/').split('/').pop().toLowerCase();
-        let info = G.classifyFile(e.name, attrs, jobMap[b] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()]);
+        let info = G.classifyFile(e.name, attrs, jobMap[b] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()], e.text);
         if (info.kind === 'other' && Object.values(R.aps).some(a => /^profile/i.test(a.ta.AperFunction || ''))) info = Object.assign({}, info, { kind: 'outline' });
         if (e.role) info = Object.assign({}, info, e.role, { side: e.role.side || info.side });
         src.push({ e, kind: info.kind, info, R, attrs });

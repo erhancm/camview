@@ -373,6 +373,26 @@ test('a renamed file is classified by the layer name written inside it', () => {
   assert.equal(G.classifyFile('export_7.gbr', g.attrs, null).name, 'Fabrication_Notes');
 });
 
+test('a drill drawing is documentation, not drill holes', () => {
+  const ger = (lines, head = []) => [...head, '%FSLAX45Y45*%', '%MOMM*%', '%ADD27C,0.2032*%', 'D27*', ...lines, 'M02*'].join('\n');
+  // Proteus "Drill.GBR": a cross at each hole and a legend, strokes only
+  const drawing = ger(['X-2095500Y-2032000D02*', 'X-2095500Y-2159000D01*', 'X-2159000Y-2095500D02*', 'X-2032000Y-2095500D01*']);
+  const holes = ger(['X100000Y100000D03*', 'X200000Y100000D03*']);
+  const cls = (name, text) => G.classifyFile(name, G.parseGerber(text, name).attrs, null, text);
+  assert.deepEqual([cls('B - CADCAM Drill.GBR', drawing).kind, cls('B - CADCAM Drill.GBR', drawing).name], ['other', 'Drill drawing']);
+  // a Gerber drill file flashes its holes; without the text the name decides, as before
+  assert.equal(cls('B - CADCAM Drill.GBR', holes).kind, 'drill');
+  assert.equal(G.classifyFile('B - CADCAM Drill.GBR', null, null).kind, 'drill');
+  // X2 Drillmap is a drawing whatever it draws; Plated stays drill even with strokes only (a routed slot)
+  assert.equal(cls('x-drl_map.gbr', ger(['X0Y0D02*', 'X1000Y0D01*'], ['%TF.FileFunction,Drillmap*%'])).kind, 'other');
+  assert.equal(cls('x-PTH-drl.gbr', ger(['X0Y0D02*', 'X1000Y0D01*'], ['%TF.FileFunction,Plated,1,2,PTH*%'])).kind, 'drill');
+  // buildDesign: the drawing is its own document layer, the Excellon file alone makes the drill holes
+  const exc = 'M48\nMETRIC,TZ\nT01C0.8\n%\nT01\nX1000Y1000\nM30\n';
+  const d = G.buildDesign([{ name: 'B Top Copper.GBR', text: holes }, { name: 'B Drill.DRL', text: exc }, { name: 'B Drill.GBR', text: drawing }]);
+  assert.deepEqual(d.layerSources.DRILL, ['B Drill.DRL']);
+  assert.ok(Object.values(d.layers).some(L => L.type === 'DOCUMENT' && /Drill drawing/.test(L.name)), JSON.stringify(Object.values(d.layers).map(L => L.name)));
+});
+
 test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () => {
   const flash = (x) => [
     '%FSLAX33Y33*%', '%MOMM*%', '%SFA1.000B1.000*%', '%MIA0B0*%',

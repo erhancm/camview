@@ -92,7 +92,7 @@
         const g = parseGerber(f.text, f.name);
         if (!g.items.length) { warn(f.name + ': no drawable objects.'); continue; }
         const base = f.name.replace(/\\/g, '/').split('/').pop().toLowerCase();
-        let info = classifyFile(f.name, g.attrs, job.map[base] || job.map[f.name.replace(/\\/g, '/').toLowerCase()]);
+        let info = classifyFile(f.name, g.attrs, job.map[base] || job.map[f.name.replace(/\\/g, '/').toLowerCase()], f.text);
         // Some X2 files only carry the layer role on the aperture (TA), not on
         // the file (TF). The Profile aperture function is an outline.
         if (info.kind === 'other' && g.aperFunctions.some(fn => /^profile/i.test(fn))) info = Object.assign({}, info, { kind: 'outline' });

@@ -53,7 +53,7 @@
       const r = { id: e.name, src: e.name, out: baseName(e.name) };
       if (kind === 'excellon') Object.assign(r, { kind: 'drill', plated: G.classifyFile(e.name, null, null).plated !== false });
       else if (kind === 'gerber') {
-        const info = G.classifyFile(e.name, tfAttrs(e.text), jobMap[baseName(e.name).toLowerCase()] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()]);
+        const info = G.classifyFile(e.name, tfAttrs(e.text), jobMap[baseName(e.name).toLowerCase()] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()], e.text);
         Object.assign(r, { kind: info.kind || 'other', side: info.side || '', order: info.order, name: info.kind === 'other' ? String(info.name || baseName(e.name)) : '' });
         if (r.kind === 'drill') r.plated = info.plated !== false;
       } else Object.assign(r, { kind: 'file', name: baseName(e.name) });
