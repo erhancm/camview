@@ -187,6 +187,8 @@ const EXP_PART = {
   holepad: { name: 'Panel-hole pads', sym: '◉', cfg: 'drill', base: 'drill', what: 'the copper pads of the panel\'s plated holes', to: 'outer copper files' },
   holemask: { name: 'Panel-hole openings', sym: '◌', cfg: 'drill', base: 'drill', what: 'the solder-mask openings over the plated panel holes', to: 'solder-mask files' },
   text: { name: 'Panel texts', sym: 'T', cfg: 'text', base: 'text', what: 'the panel texts on silkscreen', to: 'silkscreen files', color: '#c9a0ff' },
+  vcut: { name: 'V-scores', sym: 'V', cfg: 'vcut', base: 'vcut', what: 'the V-score lines, edge to edge', to: 'the V-score file and drawing files (assembly, custom)' },
+  mill: { name: 'Router slots', sym: '▬', cfg: 'mill', base: 'mill', what: 'the router slots, drawn at the bit width', to: 'the router-slot file and drawing files (assembly, custom)' },
 };
 const expPartColor = part => (EXP_PART[part] && EXP_PART[part].color) || panelLayerConfig()[(EXP_PART[part] || {}).cfg || part].color;
 const expPartsOn = row => (row.panel || ExportMap.panelPartsOf(row, exportSettings().format).map(part => ({ part, on: true }))).filter(p => p.on).map(p => p.part);
@@ -201,7 +203,7 @@ function expPartHas(part, o) {
     case 'holepad': case 'holemask': return !!((K.params.tool.plated && K.tools.length) || (P.holes || []).some(h => h.plated));
     case 'hole': return !!(K.tools.length || (P.holes || []).length || (mill && P.mill && P.mill.bites.length));
     case 'vcut': return P.vscores.some(v => !v.off);
-    case 'mill': return mill ? !!P.mill : !!(P.routes && P.routes.slots.some(q => !q.off && q.pts.length >= 4));
+    case 'mill': return !mill && !!(P.routes && P.routes.slots.some(q => !q.off && q.pts.length >= 4));
   }
   return false;
 }
@@ -241,12 +243,16 @@ function expPanelPart(g, part, row, k, minW) {
       for (const h of P.holes || []) if (h.plated) disc(h.x, h.y, h.d + grow);
     }
     g.fill();
+  } else if (part === 'vcut') {
+    g.lineWidth = Math.max(0.5 / k, minW);
+    for (const v of P.vscores) if (!v.off) { const l = v.axis === 'x' ? [v.at, v.from, v.at, v.to] : [v.from, v.at, v.to, v.at]; poly(l); }
+    g.stroke();
+  } else if (part === 'mill' && P.routes) {
+    for (const q of P.routes.slots) if (!q.off && q.pts.length >= 4) { g.beginPath(); g.lineWidth = Math.max((Number(q.bit) || P.routes.params.bit) / k, minW); poly(q.pts); g.stroke(); }
   }
 }
 // One panel part on its own, for hovering it in the Panel group: on every side it goes to.
-// V-scores and milling (files of their own) show as the panel guide.
 function expPanelPartAll(g, part, F) {
-  if (part === 'vcut' || part === 'mill') { expPanelMarks(g, F); return; }
   const kind = ExportMap.PART_KIND[part];
   const rows = !kind || kind === 'drill' ? [{ kind: kind || 'outline' }] : [{ kind, side: 'top' }, { kind, side: 'bottom' }];
   g.save(); g.setTransform(...F.xf); g.globalAlpha = 1; g.lineCap = g.lineJoin = 'round';
@@ -269,10 +275,17 @@ function expPanelMarks(g, F) {
 }
 // ---- the layer map: design layers (inputs) to output files ----
 const expMap = d => { const sel = exportSettings()[d.format]; return ExportMap.resolve(d.rows, sel.map, sel.off); };
+// The panel's own Gerber files the panel has something for (V-scores, router slots): output rows
+// with no design layer in them, named and ticked like the others, not removable.
+const expOwnKinds = d => (d.format === 'gerber' && expScope() === 'panel' ? Object.keys(ExportMap.OWN).filter(k => expPartHas(k)) : []);
+// An output that is written: one with design layers, or one of the panel's own.
+const expLive = o => !!(o.ins.length || o.own);
 // The outputs with their inputs, preview layers and the names they are written under.
 function expOutputs(d) {
-  const S = exportSettings(), sel = S[d.format], O = ExportMap.outputs(d.rows, expMap(d));
+  const S = exportSettings(), sel = S[d.format], O = ExportMap.outputs(d.rows, expMap(d)).concat(ExportMap.ownOutputs(expOwnKinds(d)));
   for (const o of O) { o.nums = [...new Set(o.ins.flatMap(r => r.nums))]; o.color = o.ins.length ? o.ins[0].color : '#555'; }
+  // the own files have no layer of the design: the preview draws just their panel parts
+  for (const o of O) if (o.own) { o.nums = ['PANEL:' + o.kind]; o.color = expPartColor(o.kind); }
   const names = d.format === 'gerber' ? ExportMap.gerberNamesFor(O, { names: sel.names, base: expBase(), scheme: S.scheme }) : ExportMap.odbNamesFor(O, sel.names);
   for (const o of O) o.file = names[o.id] || '';
   // a panel: the parts the panel adds to each file (ODB++: layer), as the export writes them
@@ -317,7 +330,7 @@ function expPartWarnings(O) {
 // The name typed for an output, in full ('*rest' stands for the name prefix + rest).
 const expTyped = (d, id) => { const n = exportSettings()[d.format].names[id]; return n && d.format === 'gerber' ? ExportFiles.expandName(n, expBase()) : n; };
 // A name typed for an output that another output already has (it is written with a suffix).
-const expClash = (d, o, sel) => !!(o.ins.length && sel.names[o.id] && o.file && (d.format === 'odb' ? ExportFiles.odbName(sel.names[o.id]) : expTyped(d, o.id)).toLowerCase() !== String(o.file).toLowerCase());
+const expClash = (d, o, sel) => !!(expLive(o) && sel.names[o.id] && o.file && (d.format === 'odb' ? ExportFiles.odbName(sel.names[o.id]) : expTyped(d, o.id)).toLowerCase() !== String(o.file).toLowerCase());
 // Change the map: fn(map, d) edits it; it is stored from then on (the automatic one is no longer followed).
 function expEditMap(fn) {
   const d = exportData(); if (!d) return;
@@ -328,6 +341,7 @@ function expEditMap(fn) {
 function expLink(inId, outId) {
   expEditMap((m, d) => {
     const r = d.rows.find(q => q.id === inId), o = m.outs.find(q => q.id === outId);
+    if (r && !o && String(outId).startsWith('panel:')) { expMsg = 'The ' + ExportMap.label({ kind: outId.slice(6) }) + ' file is written from the panel: design layers do not go into it. Tick the panel\'s own layers in it instead.'; renderExportDialog(); return false; }
     if (!r || !o) return false;
     if (m.links.some(l => l[0] === inId && l[1] === outId)) return false;
     if (!ExportMap.canLink(d.format, r, o)) { expMsg = 'ODB++ copper, drill, rout and component layers stay as they are in the job: ' + r.label + ' cannot go to ' + ExportMap.label(o) + '.'; renderExportDialog(); return false; }
@@ -379,7 +393,7 @@ function drawExportPreview(moving) {
     // one layer on its own
     g.globalAlpha = 1;
     for (const n of solo.nums) put(expLayerBitmap(n, solo.ins ? solo : (used[0] || null)));
-    note = (solo.ins ? solo.label + (solo.ins.length ? '' : ' (no layer assigned: not written)') : solo.label + (used.length ? '' : ' (not exported)')) + (solo.nums.length ? '' : ': no preview (no matching layer in the view)') + '.';
+    note = (solo.ins ? solo.label + (expLive(solo) ? '' : ' (no layer assigned: not written)') : solo.label + (used.length ? '' : ' (not exported)')) + (solo.nums.length ? '' : ': no preview (no matching layer in the view)') + '.';
   } else {
     // stacking: bottom side first, top side last, holes and outline on top
     const z = q => (q.kind === 'drill' || q.kind === 'outline' ? 3 : q.side === 'bottom' ? 0 : q.side === 'inner' ? 1 : 2);
@@ -395,7 +409,7 @@ function drawExportPreview(moving) {
       put(expLayerBitmap(n, q));
     }
     if (hin && !used.length) { g.globalAlpha = 0.6; for (const n of hin.nums) put(expLayerBitmap(n, null)); }
-    const without = O.filter(q => q.ins.length && !q.nums.length).length, empty = O.filter(q => !q.ins.length).length;
+    const without = O.filter(q => q.ins.length && !q.nums.length).length, empty = O.filter(q => !expLive(q)).length;
     note = ((hout || hin) && !(hout || hin).nums.length ? (hout || hin).label + ': no preview. ' : hin && !used.length ? hin.label + ': not exported (no output). ' : '') +
       (without ? without + ' output' + (without === 1 ? '' : 's') + ' not drawn here (no matching layer in the view). ' : '') +
       (empty ? empty + ' output' + (empty === 1 ? ' has' : 's have') + ' no layer assigned and ' + (empty === 1 ? 'is' : 'are') + ' not written.' : '');
@@ -422,9 +436,9 @@ function expPanelGroup(d, O) {
   // ODB++: the panel edge (milled: the routed contour) is the panel step's profile, V-scores and router slots layers of their own
   const own = odb
     ? { outline: { name: mill ? 'Routed contour' : 'Panel outline', file: 'profile of the panel step', sub: 'step profile' }, vcut: { name: 'V-scores', file: 'ROUT layer' }, mill: { name: 'Router slots', file: 'ROUT layer' } }
-    : { vcut: { name: 'V-scores', file: 'V-cut file' }, mill: { name: mill ? 'Routed contour' : 'Router slots', file: mill ? 'outline file' : 'mill file' } };
-  const rows = [...Object.keys(EXP_PART), 'vcut', 'mill'].filter(k => expPartHas(k) && !(mill && k === 'mill')).map(k => {
-    const n = own[k] ? 0 : O.filter(o => o.ins.length && o.panel.some(p => p.part === k && p.on && expPartHas(k, o))).length;
+    : {};
+  const rows = Object.keys(EXP_PART).filter(k => expPartHas(k)).map(k => {
+    const n = own[k] ? 0 : O.filter(o => expLive(o) && o.panel.some(p => p.part === k && p.on && expPartHas(k, o))).length;
     const name = own[k] ? own[k].name : EXP_PART[k].name, color = own[k] ? (L[k] || {}).color || expPartColor(k) : expPartColor(k);
     const unit = odb ? ' layer' : ' file';
     const sub = own[k] ? own[k].sub || 'own' + unit : n + unit + (n === 1 ? '' : 's');
@@ -475,11 +489,11 @@ function renderExportDialog() {
       `<span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
   }).join('') + expPanelGroup(d, O);
   // the panel's layers as tick columns: one box per panel layer and output it can go to
-  const cols = Object.keys(EXP_PART).filter(k => O.some(o => o.ins.length && o.panel && o.panel.some(p => p.part === k)));
+  const cols = Object.keys(EXP_PART).filter(k => expPartHas(k) && O.some(o => expLive(o) && o.panel && o.panel.some(p => p.part === k)));
   const unit = gerber ? 'file' : 'layer';
   $('expOuts').style.gridTemplateColumns = '10px 10px minmax(min-content, 1fr)' + (cols.length ? ' repeat(' + cols.length + ', 14px)' : '') + ' minmax(0, max-content) 18px';
   const ticks = o => cols.map(k => {
-    const p = o.ins.length && o.panel && o.panel.find(q => q.part === k);
+    const p = expLive(o) && o.panel && o.panel.find(q => q.part === k);
     if (!p) return '<span class="tk0"></span>';
     const E = EXP_PART[k], c = escHtml(expPartColor(k));
     if (!expPartHas(k, o)) return `<span class="tk0 none" title="${escHtml(E.name + ': the panel has none for ' + o.label)}">·</span>`;
@@ -492,15 +506,15 @@ function renderExportDialog() {
   $('expOuts').innerHTML = head + O.map(o => {
     const fixed = d.format === 'odb' && o.ins.length === 1 && o.ins[0].fixed && o.ins[0].id === o.id;
     const ro = d.format === 'odb' && o.ins.length === 1 && o.ins[0].keepName && o.ins[0].id === o.id;
-    const nm = o.ins.length ? (sel.names[o.id] && !ro ? expTyped(d, o.id) : o.file) : '';
+    const nm = expLive(o) ? (sel.names[o.id] && !ro ? expTyped(d, o.id) : o.file) : '';
     // a Gerber name that starts with the prefix: only the rest is shown and edited
     const cut = gerber && nm.length > pre.length && nm.slice(0, pre.length).toLowerCase() === pre.toLowerCase();
     const bad = expClash(d, o, sel);
-    return `<div class="expRow expOut${o.ins.length ? '' : ' empty'}${bad ? ' bad' : ''}${o.id === expSolo ? ' solo' : ''}${pend('out', o.id)}" data-id="${escHtml(o.id)}">` +
+    return `<div class="expRow expOut${expLive(o) ? '' : ' empty'}${o.own ? ' own' : ''}${bad ? ' bad' : ''}${o.id === expSolo ? ' solo' : ''}${pend('out', o.id)}" data-id="${escHtml(o.id)}">` +
       `<span class="port"></span><span class="sw" style="background:${escHtml(o.color)}"></span>` +
-      `<span class="lbl" title="${escHtml(o.label)}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` + ticks(o) +
-      `<span class="nmw">${cut ? `<span class="pre" title="${escHtml(pre)}">…</span>` : ''}<input class="nm" spellcheck="false" value="${escHtml(cut ? nm.slice(pre.length) : nm)}"${cut ? ' data-pre="1"' : ''}${o.ins.length ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ` title="${escHtml((cut ? 'File name after the prefix; written as ' : 'Output file name: ') + o.file)}"` : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}></span>` +
-      (fixed ? '<span class="rm"></span>' : '<button type="button" class="rm" title="Remove this output (its layers are no longer exported through it)" aria-label="Remove output">×</button>') + '</div>';
+      `<span class="lbl" title="${escHtml(o.label)}${o.own ? ' (panel): written from the panel, no design layer in it. Tick what goes in it' : ''}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` + ticks(o) +
+      `<span class="nmw">${cut ? `<span class="pre" title="${escHtml(pre)}">…</span>` : ''}<input class="nm" spellcheck="false" value="${escHtml(cut ? nm.slice(pre.length) : nm)}"${cut ? ' data-pre="1"' : ''}${expLive(o) ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ` title="${escHtml((cut ? 'File name after the prefix; written as ' : 'Output file name: ') + o.file)}"` : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}></span>` +
+      (fixed || o.own ? '<span class="rm"></span>' : '<button type="button" class="rm" title="Remove this output (its layers are no longer exported through it)" aria-label="Remove output">×</button>') + '</div>';
   }).join('') || '<p class="note">No output files. Add one with “Add output…”, then drag layers onto it.</p>';
   // the add-output menu: the usual roles, those missing first
   const cat = ExportMap.catalog(S.format, O);
@@ -594,7 +608,7 @@ async function runExport() {
     let files, outName, report = null;
     // the layer map applied: the files (Gerber) or job (ODB++) as the outputs say
     const map = expMap(d);
-    const R = gerber ? ExportMap.applyGerber(d.entries, map, { names: sel.names, base: expBase(), scheme: S.scheme, panelOff: scope === 'panel' ? sel.panelOff : null }) : ExportMap.applyOdb(d.files, map, { names: sel.names, panelOff: scope === 'panel' ? sel.panelOff : null });
+    const R = gerber ? ExportMap.applyGerber(d.entries, map, { names: sel.names, base: expBase(), scheme: S.scheme, panelOff: scope === 'panel' ? sel.panelOff : null, own: expOwnKinds(d) }) : ExportMap.applyOdb(d.files, map, { names: sel.names, panelOff: scope === 'panel' ? sel.panelOff : null });
     const left = R.unused.map(id => [String(id).split('/').pop(), 'not assigned to an output in the export window']);
     if (scope === 'panel') {
       const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = panelParts();
@@ -602,7 +616,7 @@ async function runExport() {
       const warn = expPartWarnings(expOutputs(d).filter(o => o.ins.length));
       const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface: 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).' } : { notes: R.notes.concat(warn), skipped: left };
       let x;
-      if (gerber) x = PanelExport.exportGerber(R.entries, panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts }, pre));
+      if (gerber) x = PanelExport.exportGerber(R.entries, panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own }, pre));
       else x = PanelExport.exportOdb(R.files, panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel }, pre));
       files = x.files; report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
@@ -656,6 +670,8 @@ async function runExport() {
     for (const o of O) o.out = '';
     const A = ExportFiles.autoNames(O, expBase(), exportSettings().scheme), pre = ExportFiles.prefix(expBase());
     for (const k in A) if (A[k].startsWith(pre)) A[k] = '*' + A[k].slice(pre.length);
+    // the panel's own files keep what was typed for them
+    for (const k in sel().names) if (k.startsWith('panel:')) A[k] = sel().names[k];
     sel().names = A;
     changed();
   };

@@ -527,3 +527,30 @@ test('an outline line past the board edge (a connector overhang) is left out of 
     assert.match(x.report.notes.join('\n'), /connector overhang\) and reach past/);
   }
 });
+
+test('export window: V-score / router-slot files named, with the panel edge or left out; a drawing layer takes them when ticked', () => {
+  const ring = [0, 0, 30, 0, 30, 17, 27, 20, 0, 20]; ring.closed = true;
+  const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, frame: 'tb' }, { copper: [], outline: [ring] });
+  assert.ok(P.routes.slots.some(q => !q.off));
+  const ents = entries.map(e => e.name === 'b-Fab.gbr' ? Object.assign({}, e, { role: { kind: 'assembly', side: 'top' }, panel: { vcut: true, outline: true } }) : e);
+  let x = PE.exportGerber(ents, P, { name: 'b', source: 'b', own: { vcut: { name: 'b-SCORE.gbr', outline: true }, mill: null } });
+  const byName = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  assert.ok(byName['b-SCORE.gbr'] && !byName['b-Vcut.gbr'], 'the typed name');
+  const v = G.parseGerber(byName['b-SCORE.gbr'], 'v').items;
+  assert.equal(v.length, P.vscores.filter(s => !s.off).length + 4, 'score lines + the panel edge');
+  assert.ok(!byName['b-Mill.gbr'], 'mill file switched off');
+  assert.ok(x.report.notes.some(n => /router-slot file is switched off.*\(nowhere\)/.test(n)));
+  const fab = byName['b-Fab.gbr'];
+  assert.ok(fab, 'the ticked assembly drawing is a panel layer now');
+  const fi = G.parseGerber(fab, 'f').items.filter(it => Math.abs(it.w - 0.5) < 1e-9);
+  assert.equal(fi.length, P.vscores.filter(s => !s.off).length, 'with the score lines, edge to edge, not cut');
+  assert.ok(!x.report.skipped.some(s => s[0] === 'b-Fab.gbr'));
+  // the slots on the drawing, at the bit width, and the mill file with the edge
+  x = PE.exportGerber(ents.map(e => e.panel ? Object.assign({}, e, { panel: { mill: true } }) : e), P, { name: 'b', source: 'b', own: { mill: { name: 'b-R.gbr', outline: true } } });
+  const f2 = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  assert.ok(f2['b-Vcut.gbr'] && f2['b-R.gbr']);
+  assert.match(f2['b-R.gbr'], /AperFunction,Profile/);
+  assert.ok(G.parseGerber(f2['b-Fab.gbr'], 'f').items.some(it => Math.abs(it.w - P.routes.params.bit) < 1e-9), 'slots at the bit width');
+  x = PE.exportGerber(entries, P, { name: 'b', source: 'b' });
+  assert.ok(x.files.some(f => /b-Vcut\.gbr$/.test(f.name)) && x.report.skipped.some(s => s[0] === 'b-Fab.gbr'), 'without the window: as before');
+});

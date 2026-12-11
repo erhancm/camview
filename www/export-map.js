@@ -60,6 +60,7 @@
     if (o.kind === 'doc') return 'Fabrication notes' + (o.name && !/^fab/i.test(o.name) ? ' (' + o.name + ')' : '');
     if (o.kind === 'file') return o.name || 'File';
     if (o.kind === 'copper' && o.side === 'inner' && !o.idx) return 'Inner copper';
+    if (OWN[o.kind]) return OWN[o.kind].label;
     return EF.label(o);
   }
 
@@ -142,20 +143,25 @@
   // panel); fidpad: the fiducials' copper pads; fidmask: their solder-mask openings; hole: the panel's
   // own holes in the drill files (tooling holes, mouse bites, drilled cut-outs); holepad: the copper
   // pads of its plated holes (outer copper); holemask: their mask openings; text: the panel texts on
-  // silkscreen. V-scores and router slots are files of their own.
+  // silkscreen; vcut: the V-score lines; mill: the router slots of a V-cut panel.
+  // V-scores and router slots have files of their own (ownOutputs), and drawing layers (assembly,
+  // custom) may take them and the panel outline too, never pads, openings or holes (unlinked by default).
   // A pad and its opening are separate layers, as Gerber and ODB++ keep them: unlinking one never
   // unlinks the other. Inner copper may take the fiducial pads (lamination / X-ray registration),
   // unlinked by default.
   // fmt 'odb': the panel edge is the panel step's profile, not a feature of any layer, so no outline.
-  const PANEL_PARTS = ['outline', 'fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'text'];
+  const PANEL_PARTS = ['outline', 'fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'text', 'vcut', 'mill'];
   // What the exporters call each part (exportGerber entry.panel, exportOdb opts.panel): they know
   // the file's role, so a pad and an opening are both its 'fid' / 'drill'.
-  const EXPORT_PART = { outline: 'outline', fidpad: 'fid', fidmask: 'fid', hole: 'drill', holepad: 'drill', holemask: 'drill', text: 'text' };
+  const EXPORT_PART = { outline: 'outline', fidpad: 'fid', fidmask: 'fid', hole: 'drill', holepad: 'drill', holemask: 'drill', text: 'text', vcut: 'vcut', mill: 'mill' };
   // The kind of file each part goes to (outline: any fabrication file).
   const PART_KIND = { fidpad: 'copper', fidmask: 'mask', hole: 'drill', holepad: 'copper', holemask: 'mask', text: 'silk' };
   const outer = o => o.side === 'top' || o.side === 'bottom';
+  // Drawing layers: no fabrication role, so they take only what is drawn (edge, scores, slots).
+  const DRAWING = ['assembly', 'other'];
+  // ODB++ keeps V-scores and router slots on ROUT layers of their own, and the edge in the step profile.
   function panelPartsOf(o, fmt) {
-    return fmt === 'odb' ? gerberPanelParts(o).filter(p => p !== 'outline') : gerberPanelParts(o);
+    return fmt === 'odb' ? gerberPanelParts(o).filter(p => !['outline', 'vcut', 'mill'].includes(p)) : gerberPanelParts(o);
   }
   function gerberPanelParts(o) {
     switch (o.kind) {
@@ -164,13 +170,22 @@
       case 'silk': return ['outline', 'text'];
       case 'paste': case 'outline': return ['outline'];
       case 'drill': return ['hole'];
+      case 'vcut': return ['vcut', 'outline'];
+      case 'mill': return ['mill', 'outline'];
+      case 'assembly': case 'other': return o.doc ? [] : ['outline', 'vcut', 'mill'];
       default: return [];
     }
   }
   // Whether a panel part may be linked to an output (a file of its kind).
   const partFits = (o, part, fmt) => panelPartsOf(o, fmt).includes(part);
   // Whether a part is in a file when nobody switched it: everything but the inner-copper fiducials.
-  const partDefault = (o, part) => !(part === 'fidpad' && o.kind === 'copper' && !outer(o));
+  // A drawing layer takes nothing by default; a V-score or router-slot file holds just its own.
+  const partDefault = (o, part) => OWN[o.kind] ? part === o.kind : DRAWING.includes(o.kind) ? false : !(part === 'fidpad' && o.kind === 'copper' && !outer(o));
+  // The panel's own output files (Gerber): written from the panel, with no design layer in them.
+  const OWN = { vcut: { label: 'V-scores', suffix: '-Vcut.gbr' }, mill: { label: 'Router slots', suffix: '-Mill.gbr' } };
+  const ownId = kind => 'panel:' + kind;
+  // kinds ['vcut', 'mill'] (those the panel has) -> outputs as outputs() gives them, flagged own
+  const ownOutputs = kinds => (kinds || []).filter(k => OWN[k]).map(k => ({ id: ownId(k), kind: k, side: '', ins: [], own: true, label: OWN[k].label, out: '' }));
   // O: outputs(); set: { outputId: { part: bool } } (the parts switched away from their default) ->
   // { outputId: [{ part, on }] }
   function panelParts(O, set, fmt) {
@@ -286,9 +301,9 @@
 
   // The Gerber file names of outputs (those with inputs): { outputId: name }; outputs without a name of their own get the scheme's.
   function gerberNamesFor(O, opts = {}) {
-    O = O.filter(o => o.ins.length);
-    const auto = EF.autoNames(O, opts.base || 'board', opts.scheme || 'protel');
-    for (const o of O) if (!o.out) o.out = auto[o.id];
+    O = O.filter(o => o.ins.length || o.own);
+    const auto = EF.autoNames(O.filter(o => !o.own), opts.base || 'board', opts.scheme || 'protel');
+    for (const o of O) if (!o.out) o.out = o.own ? EF.prefix(opts.base || 'board') + OWN[o.kind].suffix : auto[o.id];
     const names = {}; for (const [k, v] of Object.entries(opts.names || {})) names[k] = EF.expandName(v, opts.base || 'board');
     return EF.outNames(O, { names });
   }
@@ -297,8 +312,10 @@
   function applyGerber(entries, map, opts = {}) {
     const { rows, jobs } = EF.gerberRows(entries), by = new Map(entries.map(e => [e.name, e]));
     const O = outputs(rows, map).filter(o => o.ins.length);
-    const parts = panelParts(O, opts.panelOff);
-    const names = gerberNamesFor(O, opts);
+    // opts.own: the panel's own files (['vcut', 'mill']), named and ticked like the others
+    const own = ownOutputs(opts.own);
+    const parts = panelParts(O.concat(own), opts.panelOff);
+    const names = gerberNamesFor(O.concat(own), opts);
     const B = PC.newBoard('map'), notes = [], out = [];
     for (const o of O) {
       const name = names[o.id], fn = fileFunction(o), one = o.ins.length === 1 ? by.get(o.ins[0].id) : null;
@@ -338,7 +355,13 @@
       out.push({ name: baseName(j.name), text: JSON.stringify(J, null, 2) + '\n' });
     }
     const used = new Set(map.links.filter(l => O.some(o => o.id === l[1])).map(l => l[0]));
-    return { entries: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id) };
+    // the panel's own files: { vcut | mill: { name, outline } }, or null when unticked there (not written)
+    const ownSet = {};
+    for (const o of own) {
+      const on = p => (parts[o.id] || []).some(q => q.part === p && q.on);
+      ownSet[o.kind] = on(o.kind) ? { name: names[o.id], outline: on('outline') } : null;
+    }
+    return { entries: out, names, notes, own: ownSet, unused: rows.filter(r => !used.has(r.id)).map(r => r.id) };
   }
 
   // ---------- ODB++ ----------
@@ -460,5 +483,5 @@
     return { files: out, names, notes, unused: rows.filter(r => !used.has(r.id)).map(r => r.id), panel };
   }
 
-  return { PANEL_PARTS, PART_KIND, panelPartsOf, partFits, panelParts, panelSetOf, panelOffOf, migratePanelSet, panelMismatch, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
+  return { PANEL_PARTS, PART_KIND, OWN, ownOutputs, panelPartsOf, partFits, panelParts, panelSetOf, panelOffOf, migratePanelSet, panelMismatch, roleOf, sameRole, roleKey, label, catalog, defaultMap, resolve, outputs, canLink, fileFunction, setGerberFn, setDrillFn, applyGerber, applyOdb, odbOutNames, odbDefault, odbNamesFor, gerberNamesFor };
 });

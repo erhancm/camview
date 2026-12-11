@@ -431,11 +431,14 @@
   const VCUT_W = 0.5;
   // The score lines in use, edge to edge: [[x0, y0, x1, y1]] in panel mm.
   const vcutLines = P => P.vscores.filter(s => !s.off).map(s => (s.axis === 'x' ? [s.at, s.from, s.at, s.to] : [s.from, s.at, s.to, s.at]));
-  // The score lines, edge to edge, in a file of their own (FileFunction Vcut).
-  function writeVcut(P) {
+  // The panel edge as a profile stroke with aperture D<n>, for a V-score or mill file that shows it too.
+  const edgeLines = (P, n) => ['%TA.AperFunction,Profile*%%ADD' + n + 'C,0.100000*%%TD*%', 'D' + n + '*', 'X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'];
+  // The score lines, edge to edge, in a file of their own (FileFunction Vcut); opts.outline: with the panel edge.
+  function writeVcut(P, opts = {}) {
     const lines = ['%TA.AperFunction,Other,V-score*%%ADD10C,' + VCUT_W.toFixed(6) + '*%%TD*%', 'D10*'];
     for (const l of vcutLines(P)) lines.push(seg(...l));
-    return gerberFile('Vcut', lines, 'V-score lines, ' + VCUT_W + ' mm wide');
+    if (opts.outline) lines.push(...edgeLines(P, 11));
+    return gerberFile('Vcut', lines, 'V-score lines, ' + VCUT_W + ' mm wide' + (opts.outline ? ', with the panel edge' : ''));
   }
   // V-cut panels: the router slots in use (cutter centre lines, panel mm).
   const routSlots = P => (P.routes ? P.routes.slots.filter(q => !q.off && q.pts.length >= 4) : []);
@@ -446,7 +449,13 @@
     const slots = routSlots(P), def = P.routes.params.bit;
     return [...new Set(slots.map(q => Number(q.bit) || def))].sort((a, b) => a - b);
   }
-  function writeMill(P, layers) {
+  // The router slots as polylines per bit: [{ bit, polys: [[x0, y0, …]] }] (panel mm).
+  function slotLines(P) {
+    const slots = routSlots(P); if (!slots.length) return [];
+    const def = P.routes.params.bit;
+    return millBits(P).map(bit => ({ bit, polys: slots.filter(q => (Number(q.bit) || def) === bit).map(q => q.pts.slice()) }));
+  }
+  function writeMill(P, layers, opts = {}) {
     const slots = routSlots(P), bits = millBits(P), def = P.routes.params.bit;
     const ap = new Map(bits.map((bit, i) => [bit, 'D' + (10 + i)]));
     const lines = bits.map((bit, i) => '%ADD' + (10 + i) + 'C,' + bit.toFixed(6) + '*%');
@@ -457,7 +466,8 @@
       lines.push('X' + ci(q.pts[0]) + 'Y' + ci(q.pts[1]) + 'D02*');
       for (let i = 2; i < q.pts.length; i += 2) lines.push('X' + ci(q.pts[i]) + 'Y' + ci(q.pts[i + 1]) + 'D01*');
     }
-    return gerberFile(millFn(layers), lines, 'Router slots, cutter centre lines drawn at the bit diameters ' + bits.join(' / ') + ' mm');
+    if (opts.outline) lines.push(...edgeLines(P, 10 + bits.length));
+    return gerberFile(millFn(layers), lines, 'Router slots, cutter centre lines drawn at the bit diameters ' + bits.join(' / ') + ' mm' + (opts.outline ? ', with the panel edge' : ''));
   }
   // The boundary of a router slot (its cutter centre line widened by the bit):
   // the two offset sides and a half-circle cap at each end, as one closed polyline.
@@ -584,6 +594,6 @@
 
   return {
     addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
-    bbInside, capsule, hull, primLines, rectPoly, routSlots, routSummary, slotBoundary, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
+    bbInside, capsule, hull, primLines, rectPoly, routSlots, routSummary, slotBoundary, slotLines, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
   };
 });

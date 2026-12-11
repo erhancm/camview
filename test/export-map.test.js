@@ -156,7 +156,7 @@ test('panel parts: one panel layer per kind of thing, each linked to its files o
   assert.deepEqual(parts(R, 's'), ['outline', 'text']);
   assert.deepEqual(parts(R, 'e'), ['outline']);
   assert.deepEqual(parts(R, 'd'), ['hole']);
-  assert.deepEqual(parts(R, 'a'), []);
+  assert.deepEqual(parts(R, 'a'), ['outline-off', 'vcut-off', 'mill-off'], 'a drawing layer may take the edge, scores and slots, none by default');
   // each part fits the files of its kind only
   for (const [part, kind] of Object.entries(EM.PART_KIND)) for (const q of O) assert.equal(EM.partFits(q, part), q.kind === kind && !(part === 'holepad' && q.side === 'inner'), part + ' -> ' + q.id);
   R = EM.panelParts(O, { t: { fidpad: false }, tm: { outline: false }, bm: { fidmask: false }, i: { fidpad: true } });
@@ -215,4 +215,33 @@ test('applyGerber hands the switched panel parts on with each entry, the mask ap
   assert.deepEqual(by('x/board-F_Cu.gbr').panel, { fid: false });
   assert.equal(by('x/board-F_Mask.gbr').panel, undefined);
   assert.equal(by('x/board-B_Cu.gbr').panel, undefined);
+});
+
+test('panel parts: V-scores and router slots are output files of their own; drawing layers may take them, never holes or pads', () => {
+  const o = (id, kind, side) => ({ id, kind, side, ins: [{}] });
+  const own = EM.ownOutputs(['vcut', 'mill']);
+  assert.deepEqual(own.map(q => q.id + ' ' + q.label), ['panel:vcut V-scores', 'panel:mill Router slots']);
+  const O = [o('a', 'assembly', 'top'), o('c', 'other', ''), o('n', 'doc', ''), o('t', 'copper', 'top'), o('d', 'drill', '')].concat(own);
+  const R = EM.panelParts(O, { a: { vcut: true }, 'panel:vcut': { outline: true } });
+  const parts = id => R[id].map(p => p.part + (p.on ? '' : '-off'));
+  assert.deepEqual(parts('a'), ['outline-off', 'vcut', 'mill-off']);
+  assert.deepEqual(parts('c'), ['outline-off', 'vcut-off', 'mill-off'], 'a custom layer too');
+  assert.deepEqual(parts('n'), [], 'fabrication notes are copied as they are');
+  assert.deepEqual(parts('panel:vcut'), ['vcut', 'outline']);
+  assert.deepEqual(parts('panel:mill'), ['mill', 'outline-off']);
+  for (const part of ['fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'text']) assert.equal(EM.partFits(O[0], part), false, part + ' on a drawing');
+  for (const part of ['vcut', 'mill']) for (const q of O.slice(3, 5)) assert.equal(EM.partFits(q, part), false, part + ' on ' + q.kind);
+  assert.deepEqual(EM.panelSetOf(O[0], R.a), { vcut: true });
+  // ODB++ keeps them on ROUT layers of their own
+  assert.deepEqual(EM.panelPartsOf(O[0], 'odb'), []);
+});
+
+test('applyGerber: the own V-score / router-slot files get their names (typed, or the default) and ticks', () => {
+  const { rows } = EF.gerberRows(SET);
+  const map = EM.defaultMap(rows);
+  let R = EM.applyGerber(SET, map, { base: 'b', own: ['vcut', 'mill'] });
+  assert.deepEqual(R.own, { vcut: { name: 'b-Vcut.gbr', outline: false }, mill: { name: 'b-Mill.gbr', outline: false } });
+  R = EM.applyGerber(SET, map, { base: 'b', own: ['vcut', 'mill'], names: { 'panel:vcut': '*-SCORE.GBR' }, panelOff: { 'panel:vcut': { outline: true }, 'panel:mill': { mill: false } } });
+  assert.deepEqual(R.own, { vcut: { name: 'b-SCORE.GBR', outline: true }, mill: null });
+  assert.equal(EM.applyGerber(SET, map, { base: 'b' }).own.vcut, undefined, 'board export: none');
 });
