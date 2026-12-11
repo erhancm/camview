@@ -37,7 +37,7 @@ test('a cut line with a slanted edge and a cut-out: even-odd area', () => {
   assert.ok(Math.abs(total - ((P.w + 2 * M) * (P.h + 2 * M) - 2 * inside)) < 1e-6, 'area ' + total);
 });
 
-test('Gerber copies: objects crossing the cut line are counted and the outside is cleared', () => {
+test('Gerber copies without inside trapezoids: crossing objects are counted and the outside is cleared', () => {
   const t = `%FSLAX46Y46*%%MOMM*%%ADD10C,0.5*%D10*
 X1000000Y5000000D02*X12000000Y5000000D01*
 X5000000Y5000000D03*
@@ -58,4 +58,53 @@ M02*`;
   assert.doesNotMatch(inside.text, /%LPC\*%/);
   const always = PE.writeGerber(PE.readGerber(t.replace('X12000000', 'X9000000')), copies, { clip: { traps: Panel.outsideCut(P), crosses, always: true } });
   assert.match(always.text, /%LPC\*%/);
+});
+
+// copies side by side (no gap, as with V-score): what crosses into the copy beside it is cut at the line
+const W = `%FSLAX46Y46*%%MOMM*%%ADD10C,0.5*%%ADD11R,2X1*%%AMDONUT*1,1,1.6,0,0*%%ADD12DONUT*%D10*
+X1000000Y5000000D02*X12000000Y5000000D01*
+G75*G03X10000000Y2000000I0J1500000D01*
+D11*X10000000Y8000000D03*
+D12*X-200000Y8000000D03*
+G36*X8000000Y-1000000D02*X11000000Y-1000000D01*X11000000Y1000000D01*X8000000Y1000000D01*X8000000Y-1000000D01*G37*
+D10*X5000000Y5000000D03*
+M02*`;
+function sideBySide(cut, method) {
+  const bb = [0, 0, 10, 10];
+  const copies = [0, 1].map(i => ({ rot: 0, m: Panel.transformOf(bb, 0, 5 + i * 10, 5) }));
+  const P = { w: 20, h: 10, boards: copies, cut, srcBB: bb, settings: { method } };
+  const clip = { traps: Panel.outsideCut(P), inside: Panel.insideCut(P), loops: cut, crosses: b => b[0] < 0 || b[1] < 0 || b[2] > 10 || b[3] > 10, always: method === 'milling' };
+  return PE.writeGerber(PE.readGerber(W), copies, { clip });
+}
+const polyHas = (pl, x, y) => { let c = false; for (let i = 0, n = pl.length >> 1; i < n; i++) { const j = (i + 1) % n, yi = pl[2 * i + 1], yj = pl[2 * j + 1]; if ((yi > y) !== (yj > y) && x < pl[2 * i] + (pl[2 * j] - pl[2 * i]) * (y - yi) / (yj - yi)) c = !c; } return c; };
+
+test('V-score copies side by side: a crossing object is clipped to its own copy', () => {
+  const w = sideBySide([[0, 0, 10, 0, 10, 10, 0, 10]], 'vcut');
+  assert.ok(w.crossed >= 4, 'stroke, arc, flash and region cross: ' + w.crossed);
+  assert.equal(w.unclipped, 0);
+  assert.doesNotMatch(w.text, /%LPC\*%/, 'no clear needed');
+  const items = G.parseGerber(w.text, 'x').items;
+  // nothing straddles the line between the copies (x = 10) or leaves the panel
+  for (const it of items) {
+    assert.ok(!(it.bb[0] < 10 - 1e-4 && it.bb[2] > 10 + 1e-4), 'straddles the cut: ' + JSON.stringify(it.bb));
+    assert.ok(it.bb[0] > -1e-4 && it.bb[2] < 20 + 1e-4 && it.bb[1] > -1e-4 && it.bb[3] < 10 + 1e-4, 'past the panel: ' + JSON.stringify(it.bb));
+  }
+  // the stroke still reaches its own edge: copy 1 has dark at x 9.9, y 5; copy 2 at x 10.1 only its own stroke start (x 11)
+  const has = (x, y) => items.some(it => !it.neg && (it.t === 'poly' && it.fill && it.closed ? polyHas(it.pts, x, y) : it.t === 'circ' && Math.hypot(x - it.cx, y - it.cy) < it.r));
+  assert.ok(has(9.95, 5), 'copy 1 stroke up to its edge');
+  assert.ok(!has(10.5, 5), 'copy 1 stroke does not enter copy 2 (copy 2 starts its own at 11)');
+  assert.ok(has(11.5, 5), 'copy 2 stroke');
+});
+
+test('milled outline: crossing objects are clipped to the outline loop', () => {
+  // a cut corner: the outline is not the box
+  const cut = [[0, 0, 8, 0, 10, 2, 10, 10, 0, 10]];
+  const w = sideBySide(cut, 'milling');
+  assert.ok(w.crossed >= 4, 'crossing: ' + w.crossed);
+  assert.equal(w.unclipped, 0);
+  const items = G.parseGerber(w.text, 'x').items;
+  for (const it of items) if (!it.neg && it.t === 'poly' && it.fill && it.closed) for (let i = 0; i + 1 < it.pts.length; i += 2) {
+    const x = it.pts[i] % 10 === 0 && it.pts[i] > 0 ? 10 : it.pts[i] % 10, y = it.pts[i + 1];
+    assert.ok(x + 1e-3 >= 0 && y >= -1e-3 && y <= 10 + 1e-3 && x - 8 <= y + 1e-3, 'outside the outline: ' + it.pts[i] + ',' + y);
+  }
 });

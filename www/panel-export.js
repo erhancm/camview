@@ -70,15 +70,18 @@
     const onBoard = o => o.bb[2] >= sb[0] - tol && o.bb[0] <= sb[2] + tol && o.bb[3] >= sb[1] - tol && o.bb[1] <= sb[3] + tol;
     const scores = P.vscores.filter(s => !s.off);
     // nothing of a board past its cut line on the image layers (Panel.cutLoops): a rectangle
-    // cut is crossed by what leaves the board's box; a milled outline is cleared whatever it holds
+    // cut is crossed by what leaves the board's box; with a milled outline, by what is not inside it
     const cutRect = !P.cut || (P.cut.length === 1 && P.cut[0].length === 8 && P.cut[0][0] === sb[0] && P.cut[0][1] === sb[1] && P.cut[0][4] === sb[2] && P.cut[0][5] === sb[3]);
-    let traps = null;
+    let traps = null, inside = null;
+    const cutP = () => Object.assign({}, P, { cut: P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] });
     const clipFor = () => ({
-      traps: traps || (traps = Panel.outsideCut(Object.assign({}, P, { cut: P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] }))),
+      traps: traps || (traps = Panel.outsideCut(cutP())),
+      inside: inside || (inside = Panel.insideCut(cutP())),
+      loops: cutP().cut,
       always: !cutRect,
       crosses: b => b[0] < sb[0] - tol || b[1] < sb[1] - tol || b[2] > sb[2] + tol || b[3] > sb[3] + tol,
     });
-    const cutNotes = [];
+    const cutNotes = [], uncutNotes = [];
     // classify like the viewer
     const jobMap = {};
     for (const e of entries) if (G.fileKind(e.name, e.text) === 'job') Object.assign(jobMap, G.parseJob(e.text).map);
@@ -247,6 +250,7 @@
       const image = ['copper', 'mask', 'silk', 'paste'].includes(s.kind);
       const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name, clip: image ? clipFor() : null });
       if (w.crossed) cutNotes.push(nm + ' ' + w.crossed);
+      if (w.unclipped) uncutNotes.push(nm + ' ' + w.unclipped / copies.length);
       files.push({ name: dir + nm, data: w.text });
       // the board-edge strokes a milled outline replaces by the contour (the
       // drilled circles are already in edgeOps there) are not "left out"
@@ -258,7 +262,8 @@
       report.written.push([nm, s.kind + (s.side && s.kind !== 'outline' && s.kind !== 'drill' ? ' ' + s.side : '')]);
       jobFiles.push({ Path: nm, FileFunction: tf.FileFunction || s.attrs.FileFunction || FN_DEFAULT(s.kind, s.side, s.layer) || 'Other,Unknown', FilePolarity: s.attrs.FilePolarity || 'Positive' });
     }
-    if (cutNotes.length) report.notes.push('Board objects that cross the ' + (mill ? 'routed edge' : 'V-score line') + ' are cut there, so nothing of a board reaches the rails or the gaps (objects per copy: ' + cutNotes.join(', ') + ').');
+    if (cutNotes.length) report.notes.push('Board objects that cross the ' + (mill ? 'routed edge' : 'V-score line') + ' are cut there, so nothing of a board reaches the rails, the gaps or the copy beside it (objects per copy: ' + cutNotes.join(', ') + ').');
+    if (uncutNotes.length) report.notes.push('Some crossing objects have a shape that cannot be cut exactly (an aperture with a hole, a macro with clear parts): they are cut only at the rails and the gaps and may still reach into the copy beside them (' + uncutNotes.join(', ') + ').');
     if (!profileDone) {
       const nm = fileName(base + '-Profile.gbr');
       const body = mill ? primLines(millOut.list) : ['X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'];

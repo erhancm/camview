@@ -215,19 +215,34 @@ const panelCutOn = () => !!(panelOn && panelP && panelP.cut && panelExportState(
 // A layer the preview cuts: on a V-score panel (cut line = the board box) only one holding objects that
 // cross the box, since a cut layer is drawn isolated (WebGL); with a milled outline every image layer.
 const panelCutsLayer = l => panelCutLayer(l) && (panelP.settings.method === 'milling' || panelBoardData().crossLayers.has(String(l.num)));
-// The area outside every copy's cut line: Panel.outsideCut trapezoids in panel mm, kept per layout.
-function panelCutTraps() {
-  if (panelP._cutTraps) return panelP._cutTraps;
-  return (panelP._cutTraps = Panel.outsideCut(panelP));
+// Copies drawn together on a cut layer (Panel.cutGroups): none reaches into another's box, so erasing
+// outside the group's cut lines leaves each copy only its own image. One group when the layer stays
+// inside the board's box. Kept per layout and layer extent.
+function panelCutGroups(l) {
+  const e = panelBoardData().cutExt[String(l.num)], b = panelP.srcBB, t = 1e-3;
+  if (!e || (e[0] >= b[0] - t && e[1] >= b[1] - t && e[2] <= b[2] + t && e[3] <= b[3] + t)) return [panelP.boards.map((_, i) => i)];
+  const key = e.join(), C = panelP._cutGroups || (panelP._cutGroups = new Map());
+  if (!C.has(key)) C.set(key, Panel.cutGroups(panelP, e));
+  return C.get(key);
 }
-// Erase the area outside every copy's cut line from a layer's scratch canvas g (Canvas2D). A clip
-// would do the same, but a clip path that is not a rectangle makes every draw slow (seconds per frame).
-function panelCutErase(g) {
-  const p = panelP._cutPath || (panelP._cutPath = (() => {
+// The area outside the cut lines of the copies in group g (all copies when g is not given):
+// Panel.outsideCut trapezoids in panel mm, kept per layout.
+function panelCutTraps(g) {
+  const k = g ? g.join() : '', C = panelP._cutTraps || (panelP._cutTraps = new Map());
+  if (!C.has(k)) C.set(k, Panel.outsideCut(g ? Object.assign({}, panelP, { boards: g.map(i => panelP.boards[i]) }) : panelP));
+  return C.get(k);
+}
+// Erase the area outside the cut lines of group g's copies from a layer's scratch canvas
+// (Canvas2D). A clip would do the same, but a clip path that is not a rectangle makes every draw
+// slow (seconds per frame).
+function panelCutErase(g, grp) {
+  const C = panelP._cutPath || (panelP._cutPath = new Map()), key = grp ? grp.join() : '';
+  if (!C.has(key)) {
     const k = 1 / panelUnit(), p = new Path2D();
-    for (const q of panelCutTraps()) { p.moveTo(q[0] * k, q[1] * k); for (let i = 2; i < 8; i += 2) p.lineTo(q[i] * k, q[i + 1] * k); p.closePath(); }
-    return p;
-  })());
+    for (const q of panelCutTraps(grp)) { p.moveTo(q[0] * k, q[1] * k); for (let i = 2; i < 8; i += 2) p.lineTo(q[i] * k, q[i + 1] * k); p.closePath(); }
+    C.set(key, p);
+  }
+  const p = C.get(key);
   const d = view.dpr;
   g.save(); g.setTransform((view.flip ? -view.s : view.s) * d, 0, 0, -view.s * d, view.ox * d, view.oy * d);
   g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fill(p); g.restore();
@@ -361,86 +376,95 @@ function drawModel(model, opacity, insts = [null]) {
   // each copy: its transform on ctx and the part of the design in view
   const boxes = insts.map(I => { curInst = I; return viewBoxLocal(scale); });
   curInst = null;
-  const forCopies = f => { for (let k = 0; k < insts.length; k++) { curInst = insts[k]; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; f(boxes[k], insts[k]); } curInst = null; };
   // the copies' image layers lose what lies past their cut line (panelCutOn): drawn on a layer buffer, then erased
   const cutOn = !!insts[0] && panelCutOn();
   const far = view.side === 'bottom' ? 'top' : 'bottom';
   const hi = model === D && state.hiNets.size > 0;
   if (lcv.width !== cv.width || lcv.height !== cv.height) { lcv.width = cv.width; lcv.height = cv.height; }
-  for (const l of layerOrder(model)) {
-    if (!l.vis) continue;
-    const cut = cutOn && panelCutsLayer(l);
-    const baseA = state.dimFar && l.side === far ? 0.45 : 1;
-    const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
-    const list = model.byLayer[l.num];
-    const bright = [];
-    let used = false;
-    // Gerber clear polarity (LPC) is compositing, not painting: isolate the
-    // layer, erase with destination-out, then composite the result.
-    if (list.some(it => it.neg)) for (const lit of hi && l.num !== 'DRILL' ? [false, true] : [false]) {
-      // second pass: the lit net's copper with the clears after it, drawn bright over the dimmed layer
-      if (lit && !list.some(it => !it.neg && isLit(it))) break;
-      if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
-      ctx = gctx;
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
-      outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1]) => {
+  // one layer for the copies ins (their view boxes bx); a cut layer erases outside the cut lines
+  // of group grp's copies (all copies without one)
+  const drawLayer = (l, cut, ins, bx, grp) => {
+    const forCopies = f => { for (let k = 0; k < ins.length; k++) { curInst = ins[k]; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; f(bx[k], ins[k]); } curInst = null; };
+      const baseA = state.dimFar && l.side === far ? 0.45 : 1;
+      const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
+      const list = model.byLayer[l.num];
+      const bright = [];
+      let used = false;
+      // Gerber clear polarity (LPC) is compositing, not painting: isolate the
+      // layer, erase with destination-out, then composite the result.
+      if (list.some(it => it.neg)) for (const lit of hi && l.num !== 'DRILL' ? [false, true] : [false]) {
+        // second pass: the lit net's copper with the clears after it, drawn bright over the dimmed layer
+        if (lit && !list.some(it => !it.neg && isLit(it))) break;
+        if (gcv.width !== cv.width || gcv.height !== cv.height) { gcv.width = cv.width; gcv.height = cv.height; }
+        ctx = gctx;
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, gcv.width, gcv.height);
+        outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1]) => {
+          for (const it of list) {
+            const b = it.bb;
+            if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+            if (it.t === 'text') continue;
+            if (lit && !it.neg && !isLit(it)) continue;
+            const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
+            if (!c0) continue;
+            ctx.globalCompositeOperation = it.neg && !state.fillMode ? 'destination-out' : 'source-over';
+            drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
+          }
+          if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)
+            const p = new Path2D();
+            for (const q of unlitIslands(list)) p.rect(q.bb[0], q.bb[1], q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]);
+            ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
+          }
+          ctx.globalCompositeOperation = 'source-over';
+        }));
+        if (cut) panelCutErase(gctx, grp);
+        ctx = targetCtx;
+        // octx is composited later with the comparison opacity; main needs the
+        // dim-far alpha here.
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = targetCtx === octx || lit ? 1 : dimA; ctx.drawImage(gcv, 0, 0); ctx.restore();
+        ctx.globalAlpha = 1;
+      }
+      if (list.some(it => it.neg)) return;
+      if (dimA < 1 || cut) {
+        ctx = lctx;
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
+        ctx.globalAlpha = 1;
+      }
+      // ODB++ copper is the copper exactly as exported for fabrication; in 'odb' mode it replaces the ASCII copper objects
+      const odbMode = model.odbDesign ? 'odb' : state.odbMode;
+      const odbL = odbMode !== 'asc' && model.odb && model.odb.layers[l.num];
+      const replace = odbL && odbMode === 'odb';
+      if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, ins, minW); used = true; }
+      outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1], I) => {
         for (const it of list) {
           const b = it.bb;
           if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-          if (it.t === 'text') continue;
-          if (lit && !it.neg && !isLit(it)) continue;
-          const c0 = it.neg ? (l.oc.copper || l.color) : itemColor(it, model);
+          const c0 = itemColor(it, model);
           if (!c0) continue;
-          ctx.globalCompositeOperation = it.neg && !state.fillMode ? 'destination-out' : 'source-over';
-          drawItem(it, lit && !it.neg ? lighten(c0) : c0, minW, scale);
+          if (hi && l.num !== 'DRILL' && it.net && state.hiNets.has(it.net)) { bright.push([it, lighten(c0), I]); continue; }
+          if (replace && ODB_REPLACES.has(it.ot)) continue;
+          drawItem(it, c0, minW, scale); used = true;
         }
-        if (lit) { // the unlit islands of lit split pours, erased as one path (no seams between rectangles)
-          const p = new Path2D();
-          for (const q of unlitIslands(list)) p.rect(q.bb[0], q.bb[1], q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]);
-          ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(p);
-        }
-        ctx.globalCompositeOperation = 'source-over';
       }));
-      if (cut) panelCutErase(gctx);
-      ctx = targetCtx;
-      // octx is composited later with the comparison opacity; main needs the
-      // dim-far alpha here.
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = targetCtx === octx || lit ? 1 : dimA; ctx.drawImage(gcv, 0, 0); ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-    if (list.some(it => it.neg)) continue;
-    if (dimA < 1 || cut) {
-      ctx = lctx;
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
-      ctx.globalAlpha = 1;
-    }
-    // ODB++ copper is the copper exactly as exported for fabrication; in 'odb' mode it replaces the ASCII copper objects
-    const odbMode = model.odbDesign ? 'odb' : state.odbMode;
-    const odbL = odbMode !== 'asc' && model.odb && model.odb.layers[l.num];
-    const replace = odbL && odbMode === 'odb';
-    if (odbL && state.typeVis.copper && l.oc.copper) { drawOdbLayer(odbL, l.oc.copper, scale, insts, minW); used = true; }
-    outlinePass(minW, () => forCopies(([vx0, vy0, vx1, vy1], I) => {
-      for (const it of list) {
-        const b = it.bb;
-        if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-        const c0 = itemColor(it, model);
-        if (!c0) continue;
-        if (hi && l.num !== 'DRILL' && it.net && state.hiNets.has(it.net)) { bright.push([it, lighten(c0), I]); continue; }
-        if (replace && ODB_REPLACES.has(it.ot)) continue;
-        drawItem(it, c0, minW, scale); used = true;
+      if (ctx === lctx) {
+        if (cut && used) panelCutErase(lctx, grp);
+        ctx = targetCtx;
+        if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
       }
-    }));
-    if (ctx === lctx) {
-      if (cut && used) panelCutErase(lctx);
-      ctx = targetCtx;
-      if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
-    }
-    ctx.globalAlpha = 1;
-    // the outline pass composites its scratch canvas, so the bright items need no layer buffer of their own
-    if (cut && bright.length) { ctx = lctx; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height); }
-    outlinePass(minW, () => { for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); } });
-    if (ctx === lctx) { panelCutErase(lctx); ctx = targetCtx; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(lcv, 0, 0); ctx.restore(); }
+      ctx.globalAlpha = 1;
+      // the outline pass composites its scratch canvas, so the bright items need no layer buffer of their own
+      if (cut && bright.length) { ctx = lctx; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height); }
+      outlinePass(minW, () => { for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); } });
+      if (ctx === lctx) { panelCutErase(lctx, grp); ctx = targetCtx; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(lcv, 0, 0); ctx.restore(); }
     curInst = null;
+  };
+  for (const l of layerOrder(model)) {
+    if (!l.vis) continue;
+    const cut = cutOn && panelCutsLayer(l);
+    if (!cut) { drawLayer(l, false, insts, boxes, null); continue; }
+    // copies whose image reaches into another copy are drawn in separate passes
+    const groups = panelCutGroups(l);
+    if (groups.length === 1) { drawLayer(l, true, insts, boxes, null); continue; }
+    for (const g of groups) drawLayer(l, true, g.map(i => insts[i]), g.map(i => boxes[i]), g);
   }
   ctx.globalAlpha = 1;
   ctx = mainCtx;

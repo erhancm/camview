@@ -70,21 +70,27 @@ function glBright(model, g) {
   const t = GLR.tessellate({ layers, odb: null, origin: g.t.origin, outline: g.outline, extra: glIsExtra, edges: state.fillMode > 0 });
   return (g.bright = { key, t, h: glr.upload(t) });
 }
-// The area outside every panel copy's cut line (panelCutTraps), in world units: erased from each
-// image layer of the copies before the layer is composited. One geometry per panel layout.
+// The area outside the cut lines of a group of panel copies (panelCutTraps; all copies without
+// one), in world units: erased from each image layer of those copies before the layer is
+// composited. One geometry per panel layout and group.
 let glCut = null;
-function glCutErase() {
+function glCutErase(grp) {
   if (!glCut || glCut.P !== panelP) {
-    if (glCut) glr.free(glCut.h);
+    if (glCut) for (const c of glCut.m.values()) glr.free(c.h);
+    glCut = { P: panelP, m: new Map() };
+  }
+  const key = grp ? grp.join() : '';
+  let c = glCut.m.get(key);
+  if (!c) {
     const k = 1 / panelUnit();
-    const items = panelCutTraps().map(q => ({ t: 'poly', fill: true, pts: q.map(v => v * k) }));
+    const items = panelCutTraps(grp).map(q => ({ t: 'poly', fill: true, pts: q.map(v => v * k) }));
     const t = GLR.tessellate({ layers: { cut: items }, odb: null, origin: [0, 0], outline: () => false, extra: () => false, edges: false });
-    glCut = { P: panelP, h: glr.upload(t), runs: t.layers.cut ? t.layers.cut.runs : [] };
+    glCut.m.set(key, (c = { h: glr.upload(t), runs: t.layers.cut ? t.layers.cut.runs : [] }));
   }
   const d = view.dpr, s = view.s * d;
   // mode 0: the outline modes would draw only the fills' edges
   glr.setView({ sx: view.flip ? -s : s, sy: -s, rx: 0, ry: 0, tx: view.ox * d, ty: view.oy * d, ppw: s, minHw: 0, mode: 0 });
-  for (const run of glCut.runs) glr.draw(glCut.h, run, GL_ERASE, true);
+  for (const run of c.runs) glr.draw(c.h, run, GL_ERASE, true);
 }
 function glFreeGeo(g) {
   glr.free(g.h);
@@ -138,8 +144,6 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
   // the outline modes draw clear-polarity shapes as outlines too, instead of erasing
   const erase = run => run.neg && !mode;
   const views = insts.map(viewOf);
-  // draw a run list once per copy
-  const each = f => { for (const v of views) { glr.setView(v); f(); } };
   const far = view.side === 'bottom' ? 'top' : 'bottom';
   const hi = model === D && state.hiNets.size > 0;
   const B = hi ? glBright(model, g) : null;
@@ -148,57 +152,66 @@ function glDrawModel(model, opacity, cache = false, cssS = view.s) {
   // the copies' image layers lose what lies past their cut line (drawn isolated, then erased)
   const cutOn = !!insts[0] && panelCutOn();
   if (!cache) glr.beginTarget(opacity < 1);
+  // one layer for the copies ins (their views vs); a cut layer erases outside the cut lines of
+  // group grp's copies (all copies without one)
+  const drawLayer = (l, L, cut, vs, ins, grp) => {
+    const each = f => { for (const v of vs) { glr.setView(v); f(); } };
+      const baseA = state.dimFar && l.side === far ? 0.45 : 1;
+      const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
+      const css = ot => (l.pseudo ? l.color : state.typeVis[ot] ? l.oc[ot] || null : null);
+      if (L.lpc) {
+        // clear polarity: paint order matters, erase inside the isolated layer
+        glr.beginLayer(true);
+        const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
+        each(() => { for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : dark, erase(run)); });
+        glExtras(L.extras, itemCol, scale, ins, minW);
+        if (cut) glCutErase(grp);
+        glr.endLayer(opacity < 1 ? 1 : dimA);
+        const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
+        if (BL) {
+          glr.beginLayer(true);
+          const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
+          each(() => { for (const run of BL.runs) glr.draw(B.h, run, erase(run) ? GL_ERASE : bright, erase(run)); });
+          if (cut) glCutErase(grp);
+          glr.endLayer(1);
+        }
+        return;
+      }
+      // ODB++ copper replaces the ASCII copper in 'odb' mode; its negatives erase only itself
+      const odbL = odbMode !== 'asc' && T.odb[l.num];
+      const showOdb = odbL && state.typeVis.copper && l.oc.copper;
+      const replace = odbL && odbMode === 'odb';
+      // outline mode erases inside strokes (glr.draw), so every layer is drawn on its own
+      glr.beginLayer(cut || dimA < 1 || !!(showOdb && odbL.hasNeg) || mode === 1);
+      if (showOdb) {
+        const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
+        each(() => { for (const run of odbL.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : copper, erase(run)); });
+      }
+      const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
+      const oneColour = glOneColour(l, ot => !(replace && ODB_REPLACES.has(ot)) && css(ot));
+      each(() => { for (const run of oneColour ? L.merged : L.runs) glr.draw(g.h, run, tbl, false); });
+      glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, ins, minW);
+      if (cut) glCutErase(grp);
+      glr.endLayer(dimA);
+      const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
+      if (BL) {
+        glr.beginLayer(cut || mode === 1);
+        const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
+        each(() => { for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false); });
+        glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, ins, minW);
+        if (cut) glCutErase(grp);
+        glr.endLayer(1);
+      }
+  };
   for (const l of layerOrder(model)) {
     if (!l.vis) continue;
     const L = T.layers[l.num];
     if (!L) continue;
     const cut = cutOn && panelCutsLayer(l);
-    const baseA = state.dimFar && l.side === far ? 0.45 : 1;
-    const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
-    const css = ot => (l.pseudo ? l.color : state.typeVis[ot] ? l.oc[ot] || null : null);
-    if (L.lpc) {
-      // clear polarity: paint order matters, erase inside the isolated layer
-      glr.beginLayer(true);
-      const dark = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(c); });
-      each(() => { for (const run of glOneColour(l, css) ? L.merged : L.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : dark, erase(run)); });
-      glExtras(L.extras, itemCol, scale, insts, minW);
-      if (cut) glCutErase();
-      glr.endLayer(opacity < 1 ? 1 : dimA);
-      const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
-      if (BL) {
-        glr.beginLayer(true);
-        const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-        each(() => { for (const run of BL.runs) glr.draw(B.h, run, erase(run) ? GL_ERASE : bright, erase(run)); });
-        if (cut) glCutErase();
-        glr.endLayer(1);
-      }
-      continue;
-    }
-    // ODB++ copper replaces the ASCII copper in 'odb' mode; its negatives erase only itself
-    const odbL = odbMode !== 'asc' && T.odb[l.num];
-    const showOdb = odbL && state.typeVis.copper && l.oc.copper;
-    const replace = odbL && odbMode === 'odb';
-    // outline mode erases inside strokes (glr.draw), so every layer is drawn on its own
-    glr.beginLayer(cut || dimA < 1 || !!(showOdb && odbL.hasNeg) || mode === 1);
-    if (showOdb) {
-      const copper = GLR.colorTable(ot => ot === 'odb' && glr.color(l.oc.copper));
-      each(() => { for (const run of odbL.runs) glr.draw(g.h, run, erase(run) ? GL_ERASE : copper, erase(run)); });
-    }
-    const tbl = GLR.colorTable(ot => { if (replace && ODB_REPLACES.has(ot)) return null; const c = css(ot); return c && glr.color(c); });
-    const oneColour = glOneColour(l, ot => !(replace && ODB_REPLACES.has(ot)) && css(ot));
-    each(() => { for (const run of oneColour ? L.merged : L.runs) glr.draw(g.h, run, tbl, false); });
-    glExtras(replace ? L.extras.filter(it => !ODB_REPLACES.has(it.ot)) : L.extras, itemCol, scale, insts, minW);
-    if (cut) glCutErase();
-    glr.endLayer(dimA);
-    const BL = B && l.num !== 'DRILL' && B.t.layers[l.num];
-    if (BL) {
-      glr.beginLayer(cut || mode === 1);
-      const bright = GLR.colorTable(ot => { const c = css(ot); return c && glr.color(lighten(c)); });
-      each(() => { for (const run of oneColour ? BL.merged : BL.runs) glr.draw(B.h, run, bright, false); });
-      glExtras(BL.extras, it => { const c = itemCol(it); return c && lighten(c); }, scale, insts, minW);
-      if (cut) glCutErase();
-      glr.endLayer(1);
-    }
+    // copies whose image reaches into another copy are drawn in separate passes
+    const groups = cut ? panelCutGroups(l) : null;
+    if (!groups || groups.length === 1) { drawLayer(l, L, cut, views, insts, null); continue; }
+    for (const g of groups) drawLayer(l, L, true, g.map(i => views[i]), g.map(i => insts[i]), g);
   }
   if (!cache) glr.endTarget(opacity);
 }
