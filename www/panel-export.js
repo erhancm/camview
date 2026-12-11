@@ -276,7 +276,8 @@
         s._contour = mill && own;
         if (own) { profileDone = true; outlineName = nm; } else report.notes.push(nm + ': the panel outline is switched off for this file, so the ' + (mill ? 'routed contour' : 'panel edge') + ' is in a profile file of its own.');
       }
-      const image = ['copper', 'mask', 'silk', 'paste'].includes(s.kind);
+      // every drawn layer is cut at the cut line, documentation (assembly, drill drawing) too
+      const image = !['outline', 'drill', 'component'].includes(s.kind);
       const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name, clip: image ? clipFor() : null });
       if (w.crossed) cutNotes.push(nm + ' ' + w.crossed);
       if (w.unclipped) uncutNotes.push(nm + ' ' + w.unclipped / copies.length);

@@ -208,8 +208,10 @@ function panelOnBoardBox(scale = 1) {
   const k = panelUnit(), t = 1e-3;
   return [(panelP.srcBB[0] - t) / k / scale, (panelP.srcBB[1] - t) / k / scale, (panelP.srcBB[2] + t) / k / scale, (panelP.srcBB[3] + t) / k / scale];
 }
-// Layers cut at each copy's cut line in the panel (Panel.cutLoops): the image layers.
-const panelCutLayer = l => !!l && !l.pseudo && (!!l.copper || /^(SOLDER_MASK|PASTE_MASK|SILK_SCREEN)$/.test(l.type || ''));
+// Layers cut at each copy's cut line in the panel (Panel.cutLoops).
+// Every drawn layer is cut, documentation too (an assembly drawing's connector outline): once panelized,
+// nothing of a copy shows past its cut line. Not the outline, drill and rout layers or component layers.
+const panelCutLayer = l => !!l && !l.pseudo && !/^(DRILL|ROUT|COMPONENT|KEEPOUT)/.test(l.type || '');
 // The preview cuts them as the Gerber writers do; an ODB++ panel repeats the board step as it is.
 const panelCutOn = () => !!(panelOn && panelP && panelP.cut);
 // A layer the preview cuts: on a V-score panel (cut line = the board box) only one holding objects that
