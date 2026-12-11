@@ -483,3 +483,47 @@ test('manufacturer information: copied unchanged into board-docs/, not panelized
   assert.ok(!job.FilesAttributes.some(f => /Manufacturer/.test(f.Path)), 'not a panel layer in the job');
   assert.match(x.files.find(f => /README/.test(f.name)).data, /board-docs\/b-Manufacturer_Notes\.gbr/);
 });
+
+test('ODB++ export: the board step is cut at its cut line, FIDs renumbered', () => {
+  const src = odbJob();
+  // top: a pad inside (0), a line crossing the right edge (1), a pad outside (2), a donut pad on the edge (3), a pad inside (4)
+  src.set('job/steps/pcb/layers/top/features', 'U MM\n$0 r500\n$1 donut_r2000x1000\n@0 .smd\nP 5 5 0 P 0 0\nL 30 10 45 10 0 P 0\nP 60 10 0 P 0 0;0\nP 39.2 20 1 P 0 0\nP 6 6 0 P 0 0\n');
+  src.set('job/steps/pcb/layers/sst/features', 'U MM\n$0 r200\nT 50 5 standard P 0 1 1 1 \'HELLO\' 0\nL 1 1 2 2 0 P 0\n');
+  src.set('job/steps/pcb/eda/data', 'HDR x\nLYR top sst\nNET A\nSNT TRC\nFID C 0 1\nFID C 0 2\nFID C 0 4\nNET B\nSNT TRC\nFID C 1 1\n');
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2 });
+  const x = PE.exportOdb(src, P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const top = f.get('demo-panel/steps/pcb/layers/top/features');
+  const O = require('../www/odb-features.js');
+  const ops = O.parseOdbFeatures(top, () => undefined);
+  // four features left: the outside pad went; the line and the donut are surfaces now, nothing past x = 40
+  assert.equal(new Set(ops.map(o => o.fi)).size, 4);
+  for (const o of ops) for (const r of o.rings || [o.pts]) for (let i = 0; i < r.length; i += 2) assert.ok(r[i] <= 40 + 1e-6 + (o.rings ? 0 : o.w / 2), 'past the edge: ' + r[i]);
+  assert.match(top, /^S P 0\n/m);
+  const donut = ops.find(o => o.rec === 'S' && o.holes && o.holes.some(Boolean));
+  assert.ok(donut, 'the donut keeps its hole');
+  // silk: the text outside went, the line stays
+  assert.doesNotMatch(f.get('demo-panel/steps/pcb/layers/sst/features'), /HELLO/);
+  // FIDs: top 1 -> 1, top 2 gone, top 4 -> 3; sst 1 -> 0
+  const eda = f.get('demo-panel/steps/pcb/eda/data');
+  assert.match(eda, /FID C 0 1\n(?!FID C 0 2)FID C 0 3\n/);
+  assert.match(eda, /FID C 1 0\n?$/);
+  assert.match(x.report.notes.join('\n'), /cut at the V-score line/);
+});
+
+test('an outline line past the board edge (a connector overhang) is left out of the panel', () => {
+  // the outline plus an open line from (10, 20) up to (10, 24) and an inside slot line
+  const kit = Object.assign({}, KIT, { 'b-Edge_Cuts.gbr': KIT['b-Edge_Cuts.gbr'].replace('M02*', 'X10000000Y20000000D02*X10000000Y24000000D01*X12000000Y5000000D02*X18000000Y5000000D01*M02*') });
+  for (const method of ['vcut', 'milling']) {
+    const outline = [Object.assign([0, 0, 30, 0, 30, 17, 27, 20, 0, 20], { closed: true })];
+    const P = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method, rows: 2, cols: 1, frame: 'frame' }, { outline, copper: [] });
+    assert.ok(method !== 'milling' || P.mill, 'milled panel');
+    const x = PE.exportGerber(Object.entries(kit).map(([name, text]) => ({ name, text })), P, { name: 'b', source: 'b' });
+    const edge = G.parseGerber(x.files.find(f => /Edge_Cuts/.test(f.name)).data, 'e').items;
+    const vertical = edge.filter(it => it.pts && it.pts.length === 4 && Math.abs(it.pts[0] - it.pts[2]) < 1e-6 && Math.abs(it.pts[1] - it.pts[3] - 4) < 1e-6 || it.pts && it.pts.length === 4 && Math.abs(it.pts[3] - it.pts[1] - 4) < 1e-6 && Math.abs(it.pts[0] - it.pts[2]) < 1e-6);
+    assert.equal(vertical.length, 0, method + ': the 4 mm overhang line is gone');
+    const slots = edge.filter(it => it.pts && it.pts.length === 4 && Math.abs(Math.abs(it.pts[2] - it.pts[0]) - 6) < 1e-6 && Math.abs(it.pts[1] - it.pts[3]) < 1e-6);
+    assert.equal(slots.length, 2, method + ': the inside line stays, once per copy');
+    assert.match(x.report.notes.join('\n'), /connector overhang\) and reach past/);
+  }
+});

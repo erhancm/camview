@@ -8,11 +8,12 @@
     root.Gerber || req('./gerber.js'),
     root.Panel || req('./panel.js'),
     root.PanelMill || req('./panel-mill.js'),
-    root.PanelExportRead || req('./panel-export-read.js')
+    root.PanelExportRead || req('./panel-export-read.js'),
+    root.PanelClip || req('./panel-clip.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelExportWrite = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PM, PanelExportRead) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PM, PanelExportRead, PanelClip) {
   'use strict';
   const { apRadius, ci, macroBody, nowIso, num, tagAttr, turned } = PanelExportRead;
 
@@ -82,11 +83,11 @@
   }
   const capsule = (ax, ay, bx, by, r) => hull(ngon(ax, ay, r).concat(ngon(bx, by, r)));
   const STD_PARAMS = { C: 1, R: 2, O: 2, P: 3 };
-  // One source object (an op, or a region contour) as filled polygons in the
-  // board frame, mm. The viewer's parser draws it from a small Gerber file.
-  // null when that is not exact enough to clip: an aperture with a hole, a
-  // macro with clear parts, a rectangle drawn along an arc.
-  function objPolys(R, o, contour) {
+  // One source object (an op, or a region contour) as the viewer's parser
+  // draws it from a small Gerber file (items, board frame, mm), or { hull }
+  // for a rectangle drawn along a line; null when that is not exact enough:
+  // a rectangle drawn along an arc, and (without holes) an aperture with a hole.
+  function objItems(R, o, contour, holes) {
     const c = v => ci(v), xy = (x, y) => 'X' + c(x) + 'Y' + c(y);
     const segTxt = s => s.k === 'arc' ? 'G0' + (s.cw ? 2 : 3) + '*' + xy(s.x, s.y) + 'I' + c(s.cx - s.x0) + 'J' + c(s.cy - s.y0) + 'D01*' : 'G01*' + xy(s.x, s.y) + 'D01*';
     let ad = '', body;
@@ -98,33 +99,62 @@
         if (!R.macros[ap.macro]) return null;
         ad = '%AMM*' + macroBody(R.macros[ap.macro], 0, ap.k).join('*') + '*%%ADD10M' + (ap.params.length ? ',' + ap.params.join('X') : '') + '*%';
       } else {
-        if (!(ap.type in STD_PARAMS) || ap.params.length > STD_PARAMS[ap.type]) return null;
+        if (!(ap.type in STD_PARAMS) || ap.params.length > STD_PARAMS[ap.type] + (holes ? 2 : 0)) return null;
         if (o.k !== 'fl' && ap.type !== 'C') {
           // a rectangle drawn along a line: the hull of its corners at both ends
           if (o.k !== 'ln' || ap.type !== 'R') return null;
           const w = ap.params[0] / 2, h = (ap.params[1] ?? ap.params[0]) / 2;
-          return [hull([o.x0 - w, o.y0 - h, o.x0 + w, o.y0 - h, o.x0 + w, o.y0 + h, o.x0 - w, o.y0 + h, o.x - w, o.y - h, o.x + w, o.y - h, o.x + w, o.y + h, o.x - w, o.y + h])];
+          return { hull: hull([o.x0 - w, o.y0 - h, o.x0 + w, o.y0 - h, o.x0 + w, o.y0 + h, o.x0 - w, o.y0 + h, o.x - w, o.y - h, o.x + w, o.y - h, o.x + w, o.y + h, o.x - w, o.y + h]) };
         }
         ad = '%ADD10' + ap.type + (ap.params.length ? ',' + ap.params.map(num).join('X') : '') + '*%';
       }
       body = 'D10*' + (o.k === 'fl' ? xy(o.x, o.y) + 'D03*' : xy(o.x0, o.y0) + 'D02*' + segTxt(o));
     }
-    let items;
-    try { items = G.parseGerber('%FSLAX46Y46*%%MOMM*%' + ad + 'G75*' + body + 'M02*', 'clip').items; } catch (e) { return null; }
+    try { return { items: G.parseGerber('%FSLAX46Y46*%%MOMM*%' + ad + 'G75*' + body + 'M02*', 'clip').items }; } catch (e) { return null; }
+  }
+  // one parsed item as filled polygons (non-zero), its holes left out; null if it is not a shape
+  function itemPolys(it) {
+    if (it.t === 'circ') return it.fill ? [ngon(it.cx, it.cy, it.r + (it.w || 0) / 2)] : null;
+    if (it.t === 'poly' && it.closed && it.fill) {
+      const polys = [it.pts];
+      if (it.w > 0) for (let i = 0, n = it.pts.length >> 1; i < n; i++) { const j = (i + 1) % n; polys.push(capsule(it.pts[2 * i], it.pts[2 * i + 1], it.pts[2 * j], it.pts[2 * j + 1], it.w / 2)); }
+      return polys;
+    }
+    if (it.t === 'poly' && !it.closed && it.w > 0) {
+      const polys = [];
+      for (let i = 0; i + 3 < it.pts.length; i += 2) polys.push(capsule(it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3], it.w / 2));
+      return polys;
+    }
+    return null;
+  }
+  // The object as filled polygons in the board frame, mm, for the trapezoid
+  // clip; null when it has clear parts or holes (objParts takes those).
+  function objPolys(R, o, contour) {
+    const r = objItems(R, o, contour, false);
+    if (!r) return null;
+    if (r.hull) return [r.hull];
     const polys = [];
-    for (const it of items) {
-      if (it.neg) return null;
-      if (it.t === 'circ') {
-        if (!it.fill) return null;
-        polys.push(ngon(it.cx, it.cy, it.r + (it.w || 0) / 2));
-      } else if (it.t === 'poly' && it.closed && it.fill) {
-        polys.push(it.pts);
-        if (it.w > 0) for (let i = 0, n = it.pts.length >> 1; i < n; i++) { const j = (i + 1) % n; polys.push(capsule(it.pts[2 * i], it.pts[2 * i + 1], it.pts[2 * j], it.pts[2 * j + 1], it.w / 2)); }
-      } else if (it.t === 'poly' && !it.closed && it.w > 0) {
-        for (let i = 0; i + 3 < it.pts.length; i += 2) polys.push(capsule(it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3], it.w / 2));
-      } else return null;
+    for (const it of r.items) {
+      if (it.neg || (it.holes && it.holes.length)) return null;
+      const p = itemPolys(it);
+      if (!p) return null;
+      polys.push(...p);
     }
     return polys;
+  }
+  // The object as parts painted in order ([{ neg, polys }], PanelClip.cut): holes and clear parts too
+  function objParts(R, o, contour) {
+    const r = objItems(R, o, contour, true);
+    if (!r) return null;
+    if (r.hull) return [{ neg: false, polys: [r.hull] }];
+    const parts = [];
+    for (const it of r.items) {
+      const p = itemPolys(it);
+      if (!p) return null;
+      parts.push({ neg: !!it.neg, polys: p });
+      if (it.holes && it.holes.length) parts.push({ neg: !it.neg, polys: it.holes });
+    }
+    return parts;
   }
   // Sutherland–Hodgman: polygon pl clipped to the convex trapezoid q (counter-clockwise).
   function clipToTrap(pl, q) {
@@ -214,11 +244,17 @@
     const clipped = (bb, T, o, contour, inRegion) => {
       if (!clip || !clip.inside || !needsCut(bb)) return false;
       const polys = objPolys(R, o, contour);
-      if (!polys) { unclipped++; return false; }
+      // with clear parts or holes: painted and cut exactly, each piece one contour (holes as cut-ins)
+      let pieces = null;
+      if (!polys) {
+        const parts = objParts(R, o, contour), shapes = parts && PanelClip && PanelClip.cut(parts, clip.loops);
+        pieces = shapes && shapes.map(s => PanelClip.keyhole(s.outer, s.holes));
+        if (!pieces || pieces.some(q => !q)) { unclipped++; return false; }
+      }
       if (!inRegion) out.push('G36*');
       setG(1);
-      for (const pl of polys) for (const q of clip.inside) {
-        const c = clipToTrap(pl, q);
+      const rings = pieces ? pieces.map(c => [c]) : polys.map(pl => clip.inside.map(q => clipToTrap(pl, q)));
+      for (const list of rings) for (const c of list) {
         if (!c) continue;
         const p = [];
         for (let i = 0; i + 1 < c.length; i += 2) { const t = T(c[i], c[i + 1]); if (!p.length || t[0] !== p[p.length - 1][0] || t[1] !== p[p.length - 1][1]) p.push(t); }
@@ -548,6 +584,6 @@
 
   return {
     addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
-    primLines, rectPoly, routSlots, routSummary, slotBoundary, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
+    bbInside, capsule, hull, primLines, rectPoly, routSlots, routSummary, slotBoundary, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
   };
 });

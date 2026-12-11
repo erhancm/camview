@@ -108,3 +108,26 @@ test('milled outline: crossing objects are clipped to the outline loop', () => {
     assert.ok(x + 1e-3 >= 0 && y >= -1e-3 && y <= 10 + 1e-3 && x - 8 <= y + 1e-3, 'outside the outline: ' + it.pts[i] + ',' + y);
   }
 });
+
+test('an aperture with a hole and a macro with clear parts are cut exactly too, the hole kept open', () => {
+  const t = `%FSLAX46Y46*%%MOMM*%%ADD10C,1.2X0.5*%%AMTH*1,1,1.6,0,0*1,0,0.8,0,0*%%ADD11TH*%
+D10*X9800000Y5000000D03*
+D11*X200000Y2000000D03*
+M02*`;
+  const bb = [0, 0, 10, 10], cut = [[0, 0, 10, 0, 10, 10, 0, 10]];
+  const copies = [0, 1].map(i => ({ rot: 0, m: Panel.transformOf(bb, 0, 5 + i * 10, 5) }));
+  const P = { w: 20, h: 10, boards: copies, cut, srcBB: bb, settings: { method: 'vcut' } };
+  const clip = { traps: Panel.outsideCut(P), inside: Panel.insideCut(P), loops: cut, crosses: b => b[0] < 0 || b[1] < 0 || b[2] > 10 || b[3] > 10 };
+  const w = PE.writeGerber(PE.readGerber(t), copies, { clip });
+  assert.equal(w.crossed, 2);
+  assert.equal(w.unclipped, 0);
+  assert.doesNotMatch(w.text, /%LPC\*%/, 'no clear needed');
+  const items = G.parseGerber(w.text, 'x').items;
+  for (const it of items) assert.ok(!(it.bb[0] < 10 - 1e-4 && it.bb[2] > 10 + 1e-4), 'straddles the cut: ' + JSON.stringify(it.bb));
+  const has = (x, y) => items.some(it => !it.neg && it.t === 'poly' && it.fill && it.closed && polyHas(it.pts, x, y));
+  assert.ok(has(9.3, 5) && has(9.95, 5.4), 'ring of copy 1 up to its edge');
+  assert.ok(!has(9.8, 5), 'its hole stays open');
+  assert.ok(!has(10.1, 5), 'nothing of copy 1 in copy 2');
+  assert.ok(has(10.9, 2) && !has(10.2, 2), 'copy 2 macro ring, its clear centre open');
+  assert.ok(!has(9.9, 2), 'copy 2 macro does not reach into copy 1');
+});

@@ -168,6 +168,33 @@ const panelUnit = () => unitMM(variants.primary.model.units);
 // out) and its outline as point lists. Cached on the model.
 // Strokes this thin are drawings (an outline traced on a copper layer), not copper.
 const HAIRLINE_MM = 0.01;
+// A thin stroke that runs along the board edge is the edge drawn on that layer
+// (Proteus draws its board edge on every layer, copper too), not copper.
+const EDGE_DRAWING_MM = 0.5;
+// pts (model units) all lie on the edge: every vertex and segment midpoint is
+// within w/2 + 0.05 mm of it. edge: polylines in mm, or a box in mm.
+function panelOnEdge(pts, w, k, edge) {
+  if (!pts || pts.length < 4 || w * k > EDGE_DRAWING_MM) return false;
+  const tol = w * k / 2 + 0.05;
+  const near = (x, y) => {
+    if (!Array.isArray(edge[0])) {
+      const b = edge;
+      if (x < b[0] - tol || x > b[2] + tol || y < b[1] - tol || y > b[3] + tol) return false;
+      return Math.min(Math.abs(x - b[0]), Math.abs(x - b[2]), Math.abs(y - b[1]), Math.abs(y - b[3])) <= tol;
+    }
+    for (const pl of edge) {
+      for (let i = 0; i + 3 < pl.length; i += 2) if (distSeg(x, y, pl[i], pl[i + 1], pl[i + 2], pl[i + 3]) <= tol) return true;
+      if (pl.closed && pl.length >= 4 && distSeg(x, y, pl[pl.length - 2], pl[pl.length - 1], pl[0], pl[1]) <= tol) return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < pts.length; i += 2) {
+    const x = pts[i] * k, y = pts[i + 1] * k;
+    if (!near(x, y)) return false;
+    if (i + 3 < pts.length && !near((x + pts[i + 2] * k) / 2, (y + pts[i + 3] * k) / 2)) return false;
+  }
+  return true;
+}
 function panelBoardData() {
   const M = variants.primary.model, k = panelUnit();
   if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
@@ -183,10 +210,14 @@ function panelBoardData() {
       if (it.t === 'circ') { pl = []; for (let i = 0; i < 64; i++) { const a = i / 64 * 2 * Math.PI; pl.push((it.cx + it.r * Math.cos(a)) * k, (it.cy + it.r * Math.sin(a)) * k); } pl.closed = true; }
       else if (it.pts && it.pts.length >= 4) { pl = it.pts.map(v => v * k); pl.closed = !!it.closed; }
       if (pl) outline.push(pl);
-    } else if (it.bb && !it.neg && isCu(it.L) && !/^(pourout|void|keepout)$/.test(it.cls || '') && !(!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) copper.push(it.bb.map(v => v * k));
+    }
   }
+  const edge = outline.length ? outline : M.bb.map(n => n * k);
+  // copper that is not copper: clear polarity, pour cut-outs, hairlines, the edge drawn on a copper layer
+  const notCu = it => it.neg || /^(pourout|void|keepout)$/.test(it.cls || '') || (!it.fill && ((it.w || 0) * k <= HAIRLINE_MM || panelOnEdge(it.pts, it.w || 0, k, edge)));
+  for (const it of M.items) if (it.bb && it.L !== 'BOARD' && isCu(it.L) && !notCu(it)) copper.push(it.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isMarking(num)) for (const op of ol.ops) if (op.bb) marking.push(op.bb.map(v => v * k));
-  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && (op.w || 0) * k <= HAIRLINE_MM)) copper.push(op.bb.map(v => v * k));
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && ((op.w || 0) * k <= HAIRLINE_MM || panelOnEdge(op.pts, op.w || 0, k, edge)))) copper.push(op.bb.map(v => v * k));
   // the board's edge is the outline's centreline, not the outside of its line width
   const O = outline.length ? Panel.outlineSides(outline) : null;
   const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
@@ -217,7 +248,7 @@ function panelBoardData() {
     if (!cuGrid) {
       cuGrid = new Map();
       for (const it of M.items) {
-        if (!it.bb || it.neg || it.L === 'BOARD' || !isCu(it.L) || /^(pourout|void|keepout)$/.test(it.cls || '') || (!it.fill && (it.w || 0) * k <= HAIRLINE_MM)) continue;
+        if (!it.bb || it.L === 'BOARD' || !isCu(it.L) || notCu(it)) continue;
         for (let i = Math.floor(it.bb[0] / cell); i <= Math.floor(it.bb[2] / cell); i++) for (let j = Math.floor(it.bb[1] / cell); j <= Math.floor(it.bb[3] / cell); j++) { const kk = i + ',' + j; (cuGrid.get(kk) || cuGrid.set(kk, []).get(kk)).push(it); }
       }
     }
@@ -889,16 +920,10 @@ for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick 
     e.preventDefault();
   });
 }
-// With an ODB++ panel the board step is repeated as it is: what crosses the board edge on the image
-// layers is not cut there (the Gerber writers cut it). A finding, refreshed with the export format.
+// Both panel writers now cut what crosses the cut line (the ODB++ one in the board step), so the
+// old ODB++ finding about it goes; kept as a hook for the callers that refresh it.
 function panelCutFinding() {
-  if (!panelP) return;
-  panelP.findings = panelP.findings.filter(f => !f.cut);
-  const bd = panelBoardData();
-  if (!bd.crossing || panelExportState().out !== 'odb') return;
-  const n = bd.crossing, line = panelP.settings.method === 'milling' ? 'routed edge' : 'V-score line';
-  panelP.findings.push({ level: 'warn', cut: true, bb: Panel.mapBB(panelP.boards[0].m, bd.crossBB),
-    text: `${n} object${n === 1 ? '' : 's'} on copper, mask, silkscreen or paste cross${n === 1 ? 'es' : ''} the board edge. An ODB++ panel repeats the board step as it is, so they are not cut at the ${line} and reach onto the rails or gaps. Export Gerber to have them cut there, or keep them inside the board in the design.` });
+  if (panelP) panelP.findings = panelP.findings.filter(f => !f.cut);
 }
 function findingsHtml(list) {
   if (!list.length) return '<li class="ok">No problems found for this profile.</li>';

@@ -568,6 +568,17 @@ function downloadBlob(u8, name, type) {
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+// vendor/clipper, loaded on first use (the panel writers fall back without it)
+let clipperLoad = null;
+function loadClipper() {
+  if (window.ClipperLib) return Promise.resolve();
+  return clipperLoad || (clipperLoad = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'vendor/clipper/clipper.js?v=6.4.2';
+    s.onload = res; s.onerror = () => { clipperLoad = null; rej(new Error('Clipper did not load')); };
+    document.head.appendChild(s);
+  }));
+}
 async function runExport() {
   const d = exportData(), S = exportSettings(), scope = expScope();
   if (!d || expBusy) return;
@@ -576,6 +587,8 @@ async function runExport() {
   expBusy = true; expMsg = 'Writing the files…'; renderExportDialog();
   if (scope === 'panel') { panelExporting = true; syncPanelUI(); }
   await new Promise(r => setTimeout(r, 30)); // let the note paint before the work
+  // the panel writers cut objects with holes or clear parts (and the ODB++ board step) with Clipper
+  if (scope === 'panel') await loadClipper().catch(() => {});
   const t0 = performance.now();
   try {
     let files, outName, report = null;
