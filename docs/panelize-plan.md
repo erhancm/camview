@@ -1062,6 +1062,19 @@ P7 completes every input → output pair.
   antialias fringes slightly; milling cuts every image layer. The WebGL
   overview cache covers only the panel area, so overhang past the panel edge
   is not drawn there in either format. Harness: `camview-panel/clip-ui.mjs`.
+- **Overhang into the copy beside it** (2026-12-11): clearing the area outside
+  *every* copy left a copy's overhang (Arduino jack silk) printed on its
+  neighbour. Gerber out now clips each crossing object to its own copy:
+  `objPolys` turns it into filled polygons (the viewer's parser on a small
+  Gerber file; rect strokes as hulls), `clipToTrap` clips them to the convex
+  trapezoids tiling the inside of the cut line (`Panel.insideCut`), written as
+  dark regions. Objects it cannot clip exactly (aperture with a hole, macro
+  with clear parts, rect along an arc) stay whole, and only then the old
+  outside clear runs (report note). The preview draws a cut layer in copy
+  groups (`Panel.cutGroups`: no copy's layer extent reaches another copy's
+  box in its group) and erases outside each group's cut lines
+  (`panelCutGroups`, `panelCutTraps(g)`, `glCutErase(g)`); a layer that stays
+  inside the box is one group.
 - **3D memory on large panels**: the 3D view no longer receives a full copy of
   the board per copy. `PanelFlat.flatten(..., { instanced: true })` copies only
   the drill holes. `board3d.js` draws the board through each copy's transform

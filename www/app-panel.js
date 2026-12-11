@@ -232,10 +232,15 @@ function panelBoardData() {
   };
   // image-layer objects that cross the board's box (they are cut at the cut line, or with an ODB++ panel not)
   // (crossLayers: the layers holding them, which the preview cuts on a V-score panel)
-  D.crossing = 0; D.crossBB = null; D.crossLayers = new Set();
+  // (cutExt: each image layer's extent, board mm: the preview's copy groups, panelCutGroups)
+  D.crossing = 0; D.crossBB = null; D.crossLayers = new Set(); D.cutExt = {};
   const ib = D.bb, it2 = 1e-3;
   const crosses = q => !(q[2] < ib[0] - it2 || q[0] > ib[2] + it2 || q[3] < ib[1] - it2 || q[1] > ib[3] + it2) && (q[0] < ib[0] - it2 || q[1] < ib[1] - it2 || q[2] > ib[2] + it2 || q[3] > ib[3] + it2);
-  const cross = (q, L) => { if (crosses(q)) { D.crossing++; D.crossLayers.add(String(L)); if (!D.crossBB) D.crossBB = q; } };
+  const cross = (q, L) => {
+    const e = D.cutExt[L];
+    D.cutExt[L] = e ? [Math.min(e[0], q[0]), Math.min(e[1], q[1]), Math.max(e[2], q[2]), Math.max(e[3], q[3])] : q.slice();
+    if (crosses(q)) { D.crossing++; D.crossLayers.add(String(L)); if (!D.crossBB) D.crossBB = q; }
+  };
   for (const it of M.items) if (it.bb && !it.neg && panelCutLayer(M.layers[it.L])) cross(it.bb.map(v => v * k), it.L);
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (panelCutLayer(M.layers[num])) for (const op of ol.ops) if (op.bb && !op.neg) cross(op.bb.map(v => v * k), num);
   D.fids = panelFindFiducials(M, k);

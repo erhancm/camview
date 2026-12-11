@@ -57,6 +57,108 @@
   //   tf: { key: value } replacing/adding file attributes (FileFunction, …)
   //   extra: [{ flash: { d, pts: [[x, y]], fn } } | { lines: { w, polys: [[x0, y0, …]], fn } }] in panel mm
   // Returns { text, dropped }.
+  // ---------- clipping at the cut line ----------
+  // A copy's objects that cross its cut line are cut there exactly, so nothing
+  // reaches the rails, the gaps or the copy beside it: each is turned into
+  // filled polygons and clipped to the convex trapezoids that tile the inside
+  // of the cut line (Panel.insideCut).
+  const EPS_SAG = 0.002; // mm: largest gap between a circle and its polygon
+  function ngon(cx, cy, r) {
+    const n = Math.min(128, Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - EPS_SAG / Math.max(r, 1e-6))))));
+    const R = r / Math.cos(Math.PI / n), pts = []; // circumscribed: the polygon covers the circle
+    for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; pts.push(cx + R * Math.cos(a), cy + R * Math.sin(a)); }
+    return pts;
+  }
+  function hull(pts) { // flat [x, y, …] -> convex hull, counter-clockwise
+    const p = [];
+    for (let i = 0; i + 1 < pts.length; i += 2) p.push([pts[i], pts[i + 1]]);
+    p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (p.length < 3) return p.flat();
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+    for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+    return lo.slice(0, -1).concat(up.slice(0, -1)).flat();
+  }
+  const capsule = (ax, ay, bx, by, r) => hull(ngon(ax, ay, r).concat(ngon(bx, by, r)));
+  const STD_PARAMS = { C: 1, R: 2, O: 2, P: 3 };
+  // One source object (an op, or a region contour) as filled polygons in the
+  // board frame, mm. The viewer's parser draws it from a small Gerber file.
+  // null when that is not exact enough to clip: an aperture with a hole, a
+  // macro with clear parts, a rectangle drawn along an arc.
+  function objPolys(R, o, contour) {
+    const c = v => ci(v), xy = (x, y) => 'X' + c(x) + 'Y' + c(y);
+    const segTxt = s => s.k === 'arc' ? 'G0' + (s.cw ? 2 : 3) + '*' + xy(s.x, s.y) + 'I' + c(s.cx - s.x0) + 'J' + c(s.cy - s.y0) + 'D01*' : 'G01*' + xy(s.x, s.y) + 'D01*';
+    let ad = '', body;
+    if (contour) body = 'G36*' + xy(contour.start[0], contour.start[1]) + 'D02*' + contour.segs.map(segTxt).join('') + 'G37*';
+    else {
+      const ap = R.aps[o.a];
+      if (!ap) return null;
+      if (ap.macro) {
+        if (!R.macros[ap.macro]) return null;
+        ad = '%AMM*' + macroBody(R.macros[ap.macro], 0, ap.k).join('*') + '*%%ADD10M' + (ap.params.length ? ',' + ap.params.join('X') : '') + '*%';
+      } else {
+        if (!(ap.type in STD_PARAMS) || ap.params.length > STD_PARAMS[ap.type]) return null;
+        if (o.k !== 'fl' && ap.type !== 'C') {
+          // a rectangle drawn along a line: the hull of its corners at both ends
+          if (o.k !== 'ln' || ap.type !== 'R') return null;
+          const w = ap.params[0] / 2, h = (ap.params[1] ?? ap.params[0]) / 2;
+          return [hull([o.x0 - w, o.y0 - h, o.x0 + w, o.y0 - h, o.x0 + w, o.y0 + h, o.x0 - w, o.y0 + h, o.x - w, o.y - h, o.x + w, o.y - h, o.x + w, o.y + h, o.x - w, o.y + h])];
+        }
+        ad = '%ADD10' + ap.type + (ap.params.length ? ',' + ap.params.map(num).join('X') : '') + '*%';
+      }
+      body = 'D10*' + (o.k === 'fl' ? xy(o.x, o.y) + 'D03*' : xy(o.x0, o.y0) + 'D02*' + segTxt(o));
+    }
+    let items;
+    try { items = G.parseGerber('%FSLAX46Y46*%%MOMM*%' + ad + 'G75*' + body + 'M02*', 'clip').items; } catch (e) { return null; }
+    const polys = [];
+    for (const it of items) {
+      if (it.neg) return null;
+      if (it.t === 'circ') {
+        if (!it.fill) return null;
+        polys.push(ngon(it.cx, it.cy, it.r + (it.w || 0) / 2));
+      } else if (it.t === 'poly' && it.closed && it.fill) {
+        polys.push(it.pts);
+        if (it.w > 0) for (let i = 0, n = it.pts.length >> 1; i < n; i++) { const j = (i + 1) % n; polys.push(capsule(it.pts[2 * i], it.pts[2 * i + 1], it.pts[2 * j], it.pts[2 * j + 1], it.w / 2)); }
+      } else if (it.t === 'poly' && !it.closed && it.w > 0) {
+        for (let i = 0; i + 3 < it.pts.length; i += 2) polys.push(capsule(it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3], it.w / 2));
+      } else return null;
+    }
+    return polys;
+  }
+  // Sutherland–Hodgman: polygon pl clipped to the convex trapezoid q (counter-clockwise).
+  function clipToTrap(pl, q) {
+    let cur = [];
+    for (let i = 0; i + 1 < pl.length; i += 2) cur.push([pl[i], pl[i + 1]]);
+    for (let e = 0; e < 4 && cur.length; e++) {
+      const ax = q[2 * e], ay = q[2 * e + 1], bx = q[(2 * e + 2) % 8], by = q[(2 * e + 3) % 8];
+      if (Math.hypot(bx - ax, by - ay) < 1e-12) continue;
+      const side = p => (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax);
+      const next = [];
+      for (let i = 0; i < cur.length; i++) {
+        const P0 = cur[i], P1 = cur[(i + 1) % cur.length], s0 = side(P0), s1 = side(P1);
+        if (s0 >= 0) next.push(P0);
+        if ((s0 >= 0) !== (s1 >= 0)) { const t = s0 / (s0 - s1); next.push([P0[0] + (P1[0] - P0[0]) * t, P0[1] + (P1[1] - P0[1]) * t]); }
+      }
+      cur = next;
+    }
+    return cur.length >= 3 ? cur.flat() : null;
+  }
+  // bb wholly inside the cut loops (even-odd), no loop edge through it
+  function bbInside(bb, loops) {
+    const corners = [[bb[0], bb[1]], [bb[2], bb[1]], [bb[2], bb[3]], [bb[0], bb[3]]];
+    const inside = (x, y) => { let c = false; for (const pl of loops) for (let i = 0, n = pl.length >> 1; i < n; i++) { const j = (i + 1) % n, yi = pl[2 * i + 1], yj = pl[2 * j + 1]; if ((yi > y) !== (yj > y) && x < pl[2 * i] + (pl[2 * j] - pl[2 * i]) * (y - yi) / (yj - yi)) c = !c; } return c; };
+    if (!corners.every(p => inside(p[0], p[1]))) return false;
+    for (const pl of loops) for (let i = 0, n = pl.length >> 1; i < n; i++) {
+      const j = (i + 1) % n, x0 = pl[2 * i], y0 = pl[2 * i + 1], x1 = pl[2 * j], y1 = pl[2 * j + 1];
+      if (Math.max(x0, x1) < bb[0] || Math.min(x0, x1) > bb[2] || Math.max(y0, y1) < bb[1] || Math.min(y0, y1) > bb[3]) continue;
+      // the edge's line separates the corners: it passes through the box
+      const sd = corners.map(p => (x1 - x0) * (p[1] - y0) - (y1 - y0) * (p[0] - x0));
+      if (Math.min(...sd) < 0 && Math.max(...sd) > 0) return false;
+    }
+    return true;
+  }
+
   function writeGerber(R, copies, opts = {}) {
     const out = [], keep = opts.keep || (() => true);
     const tf = R.tf.filter(([k]) => !/^(Part|MD5|GenerationSoftware|CreationDate)$/.test(k) && !(opts.tf && k in opts.tf));
@@ -99,12 +201,35 @@
       return [Math.min(o.x0, o.x) - r, Math.min(o.y0, o.y) - r, Math.max(o.x0, o.x) + r, Math.max(o.y0, o.y) + r];
     };
     const rcache = {};
-    // opts.clip: { traps (panel mm, Panel.outsideCut), crosses(bb in board mm) }: objects of the first
-    // copy that cross its cut line are counted, and when any do (or clip.always), the area outside every
-    // copy is cleared after the copies, before the panel's own objects
+    // opts.clip: { traps (panel mm, Panel.outsideCut), inside (board mm, Panel.insideCut), loops (the cut
+    // line, board mm), crosses(bb in board mm), always (the cut line is not the box) }: objects that cross
+    // their copy's cut line are clipped to it (counted on the first copy); one that cannot be stays whole,
+    // and then the area outside every copy is cleared after the copies, before the panel's own objects
     const clip = opts.clip || null;
-    let crossed = 0;
-    const cross = (bb, copy) => { if (clip && copy === copies[0] && clip.crosses(bb)) crossed++; };
+    let crossed = 0, unclipped = 0;
+    const needsCut = bb => !!clip && (clip.always ? !clip.loops || !bbInside(bb, clip.loops) : clip.crosses(bb));
+    const cross = (bb, copy) => { if (copy === copies[0] && needsCut(bb)) crossed++; };
+    // the object clipped to the inside of its copy's cut line, written as regions (inside an open
+    // G36 when inRegion); false when it does not cross or cannot be clipped (then written as it is)
+    const clipped = (bb, T, o, contour, inRegion) => {
+      if (!clip || !clip.inside || !needsCut(bb)) return false;
+      const polys = objPolys(R, o, contour);
+      if (!polys) { unclipped++; return false; }
+      if (!inRegion) out.push('G36*');
+      setG(1);
+      for (const pl of polys) for (const q of clip.inside) {
+        const c = clipToTrap(pl, q);
+        if (!c) continue;
+        const p = [];
+        for (let i = 0; i + 1 < c.length; i += 2) { const t = T(c[i], c[i + 1]); if (!p.length || t[0] !== p[p.length - 1][0] || t[1] !== p[p.length - 1][1]) p.push(t); }
+        while (p.length > 1 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1]) p.pop();
+        if (p.length < 3) continue;
+        moveTo(p[0], true);
+        for (const t of [...p.slice(1), p[0]]) { out.push(XY(t[0], t[1]) + 'D01*'); pos = t; }
+      }
+      if (!inRegion) out.push('G37*');
+      return true;
+    };
     for (const copy of copies) {
       const m = copy.m, rot = ((copy.rot % 360) + 360) % 360;
       const T = (x, y) => [ci(m[0] * x + m[2] * y + m[4]), ci(m[1] * x + m[3] * y + m[5])];
@@ -126,8 +251,10 @@
         if (keep({ k: 'region', bb, op: contour }, copy)) {
           cross(bb, copy);
           if (!open) { out.push('G36*'); open = true; }
-          moveTo(T(contour.start[0], contour.start[1]), true);
-          for (const s of contour.segs) draw(s);
+          if (!clipped(bb, T, null, contour, true)) {
+            moveTo(T(contour.start[0], contour.start[1]), true);
+            for (const s of contour.segs) draw(s);
+          }
         } else dropped.region++;
         contour = null;
       };
@@ -143,7 +270,8 @@
             if (!(o.a in R.aps) || use[o.a + '@' + rot] === undefined) break;
             { const bb = segBB(o, apRadius(R, o.a, rcache));
               if (!keep({ k: 'draw', bb, op: o }, copy)) { dropped.draw++; break; }
-              cross(bb, copy); }
+              cross(bb, copy);
+              if (clipped(bb, T, o, null, false)) break; }
             setD(use[o.a + '@' + rot]); draw(o);
             break;
           case 'fl': {
@@ -152,6 +280,7 @@
             const fb = [o.x - r, o.y - r, o.x + r, o.y + r];
             if (!keep({ k: 'flash', bb: fb, op: o }, copy)) { dropped.flash++; break; }
             cross(fb, copy);
+            if (clipped(fb, T, o, null, false)) break;
             setD(use[o.a + '@' + rot]);
             const p = T(o.x, o.y);
             out.push(XY(p[0], p[1]) + 'D03*'); pos = p;
@@ -163,7 +292,8 @@
       if (hasTO) { out.push('%TD*%'); hasTO = false; }
     }
     // nothing of a board past its cut line (V-score or routed edge): cleared, one region per trapezoid
-    if (clip && clip.traps.length && (crossed || clip.always)) {
+    // (an object left whole is cut only where no other copy is: at the rails and the gaps)
+    if (clip && clip.traps.length && (unclipped || !clip.inside && (crossed || clip.always))) {
       if (hasTO) { out.push('%TD*%'); hasTO = false; }
       setLP('C');
       out.push('G04 Board content past the cut line cleared*');
@@ -211,7 +341,7 @@
     }
     setLP('D');
     out.push('M02*');
-    return { text: out.join('\n') + '\n', dropped, crossed };
+    return { text: out.join('\n') + '\n', dropped, crossed, unclipped };
   }
 
   // ---------- Excellon ----------

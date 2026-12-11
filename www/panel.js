@@ -203,21 +203,51 @@
   // The panel area outside every copy's cut line (even-odd: a cut-out counts
   // as outside), split into trapezoids [x0, y0, x1, y0, x2, y1, x3, y1] in
   // panel mm, each a simple region a Gerber clear can draw. The area reaches
-  // `margin` mm past the panel edge. Horizontal slabs between every vertex
-  // height; a trapezoid grows upward while the same two edges bound it.
+  // `margin` mm past the panel edge.
   function outsideCut(P, margin) {
     const M = margin == null ? Math.max(P.w, P.h) + 10 : margin;
     const W = [-M, -M, P.w + M, P.h + M];
-    const edges = [], ys = new Set([W[1], W[3]]);
+    const polys = [[W[0], W[1], W[2], W[1], W[2], W[3], W[0], W[3]]];
+    for (const b of P.boards) for (const pl of P.cut || []) {
+      const q = [];
+      for (let i = 0; i + 1 < pl.length; i += 2) { const [x, y] = apply(b.m, pl[i], pl[i + 1]); q.push(x, Math.min(W[3], Math.max(W[1], y))); }
+      polys.push(q);
+    }
+    return trapezoids(polys);
+  }
+  // The area inside one copy's cut line, in the board's own frame: convex
+  // trapezoids that tile it (the Gerber writer clips crossing objects to them).
+  function insideCut(P) {
+    const b = P.srcBB;
+    return trapezoids(P.cut || [[b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]]]);
+  }
+  // Copies drawn together in the preview: no copy's image (ext, board frame,
+  // the cut layers' extent) reaches into another copy's box in the same group,
+  // so erasing outside the group's cut lines leaves each copy only its own.
+  // Returns lists of indices into P.boards; one list when nothing reaches over.
+  function cutGroups(P, ext) {
+    const n = P.boards.length, t = 1e-3;
+    const box = P.boards.map(b => mapBB(b.m, P.srcBB)), img = P.boards.map(b => mapBB(b.m, ext || P.srcBB));
+    const hit = (a, c) => a[0] < c[2] - t && a[2] > c[0] + t && a[1] < c[3] - t && a[3] > c[1] + t;
+    const groups = [];
+    for (let i = 0; i < n; i++) {
+      const g = groups.find(g => g.every(j => !hit(img[i], box[j]) && !hit(img[j], box[i])));
+      if (g) g.push(i); else groups.push([i]);
+    }
+    return groups;
+  }
+  // Even-odd interior of closed polygons (flat [x, y, …]) as trapezoids:
+  // horizontal slabs between every vertex height; a trapezoid grows upward
+  // while the same two edges bound it.
+  function trapezoids(polys) {
+    const edges = [], ys = new Set();
     const addEdge = (ax, ay, bx, by) => {
       if (Math.abs(ay - by) < 1e-9) return;
       if (ay > by) [ax, ay, bx, by] = [bx, by, ax, ay];
       edges.push({ ax, ay, bx, by, id: edges.length });
     };
-    addEdge(W[0], W[1], W[0], W[3]); addEdge(W[2], W[1], W[2], W[3]);
-    for (const b of P.boards) for (const pl of P.cut || []) {
-      const n = pl.length >> 1, q = [];
-      for (let i = 0; i < n; i++) { const [x, y] = apply(b.m, pl[2 * i], pl[2 * i + 1]); q.push(x, Math.min(W[3], Math.max(W[1], y))); }
+    for (const q of polys) {
+      const n = q.length >> 1;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
         ys.add(q[2 * i + 1]);
@@ -391,5 +421,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { cutLoops, outsideCut, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });
