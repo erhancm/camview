@@ -20,9 +20,11 @@
   const { boardGeom } = PanelTabs;
 
   // Router bit in effect: the settings, else the profile's routing width.
+  // overrun: how far an automatic slot runs on past the end of its board edge.
+  const OVERRUN = 0.5;
   function routParams(P) {
     const s = P.settings, r = P.rules;
-    return { bit: s.rout.bit ?? r.millGap, profileBit: r.millGap, min: r.millGapMin || 0, custom: s.rout.bit != null };
+    return { bit: s.rout.bit ?? r.millGap, profileBit: r.millGap, min: r.millGapMin || 0, custom: s.rout.bit != null, overrun: s.rout.overrun ?? OVERRUN };
   }
   // Half the width of a live V-score's groove at the face. Material this close
   // to a score is taken away by the scoring saw, so a router bit may run into
@@ -246,7 +248,33 @@
       else joined.push(pc);
     }
     // a slot that cuts less than 1 mm of the edge frees nothing (a sliver beside a corner)
-    return joined.filter(pc => polyLen(pc) >= 0.3 && sec.samples.reduce((a, q) => a + (nearPath(pc, q[0], q[1], rad + 0.05) ? q[2] : 0), 0) >= 1).map(pc => simplify(pc, 0.002));
+    const kept = joined.filter(pc => polyLen(pc) >= 0.3 && sec.samples.reduce((a, q) => a + (nearPath(pc, q[0], q[1], rad + 0.05) ? q[2] : 0), 0) >= 1);
+    // overrun: an open slot runs on straight past each end, so the bit's round
+    // end clears the corner where the edge stops instead of just touching it.
+    // It goes only as far as the bit stays clear of every copy (into the rail,
+    // the score's groove or past the panel edge); an end the clearance already
+    // trimmed stays where it is.
+    const over = routParams(P).overrun;
+    if (over > 0) for (const pc of kept) {
+      const n = pc.length;
+      if (n < 4 || Math.hypot(pc[0] - pc[n - 2], pc[1] - pc[n - 1]) < 1e-6) continue;
+      const run = (ex, ey, px, py) => {
+        const l = Math.hypot(ex - px, ey - py);
+        if (l < 1e-9) return null;
+        const ux = (ex - px) / l, uy = (ey - py) / l, st = 0.05;
+        let t = 0;
+        while (t + st <= over + 1e-9 && ok(ex + ux * (t + st), ey + uy * (t + st))) t += st;
+        if (t < over && ok(ex + ux * over, ey + uy * over) && t + st > over) t = over;
+        return t > 1e-6 ? [ex + ux * t, ey + uy * t] : null;
+      };
+      // the direction at each end, from a point at least 0.1 mm back along the path
+      const back = (i0, di) => { let i = i0 + di; while (i + di >= 0 && i + di < n && Math.hypot(pc[i] - pc[i0], pc[i + 1] - pc[i0 + 1]) < 0.1) i += di; return i; };
+      const a = run(pc[0], pc[1], pc[back(0, 2)], pc[back(0, 2) + 1]);
+      const b = run(pc[n - 2], pc[n - 1], pc[back(n - 2, -2)], pc[back(n - 2, -2) + 1]);
+      if (b) pc.push(b[0], b[1]);
+      if (a) pc.unshift(a[0], a[1]);
+    }
+    return kept.map(pc => simplify(pc, 0.002));
   }
   // The length of a section's edge no path of that section reaches. A stretch
   // inside a live V-score's groove is the score's own: it is not left unmilled.
@@ -326,7 +354,7 @@
   function vcutRoutes(P, board) {
     const s = P.settings, RP = routParams(P), rad = RP.bit / 2, G = boardGeom(P, board);
     const live = P.vscores.filter(v => !v.off), sectBits = s.rout.sectBits || {};
-    const key = JSON.stringify([rad, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d]), (P.edgeHits || []).map(h => [h.x, h.y, h.d])]);
+    const key = JSON.stringify([rad, RP.overrun, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d]), (P.edgeHits || []).map(h => [h.x, h.y, h.d])]);
     let A = G._routCache && G._routCache.key === key ? G._routCache.A : null;
     if (!A) {
       A = autoRoutes(P, G, live, rad, board && board.drills, sectBits);

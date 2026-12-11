@@ -52,8 +52,9 @@
       tedit: {},
       // V-cut router slots: bit diameter (null = the profile's routing width);
       // hand edits of the automatic slots by id (s<row>_<col>_<n>): 'off';
-      // the operator's own straight slots { x0, y0, x1, y1 } (cutter centre line, panel mm)
-      rout: { bit: null, tools: [1.2, 1.5, 2], sectBits: {} }, redit: {}, routEnds: {}, routAdd: [],
+      // the operator's own straight slots { x0, y0, x1, y1 } (cutter centre line, panel mm);
+      // overrun: how far an automatic slot runs on past the end of its board edge (null = 0.5 mm)
+      rout: { bit: null, tools: [1.2, 1.5, 2], sectBits: {}, overrun: null }, redit: {}, routEnds: {}, routAdd: [],
       // output format: 'gerber' | 'odb'; null = the source's own (Gerber for PADS)
       out: null,
     };
@@ -127,8 +128,9 @@
     o.tedit = {};
     for (const [k, v] of Object.entries(te)) if (/^[RTLB]\d+_\d+_\d+$/.test(k) && (v === 'off' || (v !== null && v !== '' && Number.isFinite(+v)))) o.tedit[k] = v === 'off' ? 'off' : +v;
     const rr = (s && s.rout) || {};
-    o.rout = { bit: num(rr.bit), tools: d.rout.tools.slice(), sectBits: {} };
+    o.rout = { bit: num(rr.bit), tools: d.rout.tools.slice(), sectBits: {}, overrun: num(rr.overrun) };
     if (o.rout.bit !== null && o.rout.bit < 0.1) o.rout.bit = null;
+    if (o.rout.overrun !== null) o.rout.overrun = Math.min(5, Math.max(0, o.rout.overrun));
     if (Array.isArray(rr.tools)) {
       const t = [...new Set(rr.tools.map(Number).filter(v => Number.isFinite(v) && v >= 0.1 && v <= 10))].sort((a, b) => a - b);
       if (t.length) o.rout.tools = t;
@@ -156,7 +158,7 @@
     return normalize({
       profile: o.profile, method: o.method, frame: o.frame, rail: o.rail,
       vcut: Object.assign({}, o.vcut, { thickness: null }),
-      fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill, rout: { bit: o.rout.bit, tools: o.rout.tools.slice() },
+      fid: Object.assign({}, o.fid, { pick: 0 }), tool: o.tool, mill: o.mill, rout: { bit: o.rout.bit, tools: o.rout.tools.slice(), overrun: o.rout.overrun },
       texts: o.texts, out: o.out,
       rows: d.rows, cols: d.cols, rot: d.rot, pattern: d.pattern, rowRot: d.rowRot, colRot: d.colRot, cellRot: d.cellRot, gapX: d.gapX, gapY: d.gapY,
     });

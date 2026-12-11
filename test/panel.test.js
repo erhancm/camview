@@ -452,8 +452,17 @@ test('router slots: hand-edited ends and hand slots clear the unmilled warnings'
   const B = { copper: [], outline: [ring] };
   const S = { profile: 'generic', method: 'vcut', rows: 1, cols: 1, frame: 'none', rout: { bit: 2 } };
   const P = Panel.layout(BB, S, B), q = P.routes.slots[0];
-  assert.deepStrictEqual(q.pts.map(v => +v.toFixed(6)), [11, 0, 11, 4, 14, 4, 14, 0]);
+  // the slot runs on 0.5 mm past the panel edge at both ends (the default overrun)
+  assert.deepStrictEqual(q.pts.map(v => +v.toFixed(6)), [11, -0.5, 11, 4, 14, 4, 14, -0.5]);
   assert.strictEqual(P.routes.gaps.length, 0, 'the automatic slot reaches the whole notch');
+  const P0 = Panel.layout(BB, Object.assign({}, S, { rout: { bit: 2, overrun: 0 } }), B);
+  assert.deepStrictEqual(P0.routes.slots[0].pts.map(v => +v.toFixed(6)), [11, 0, 11, 4, 14, 4, 14, 0], 'overrun 0: the slot stops at the edge');
+  const P2 = Panel.layout(BB, Object.assign({}, S, { rout: { bit: 2, overrun: 0.8 } }), B);
+  assert.deepStrictEqual(P2.routes.slots[0].pts.map(v => +v.toFixed(6)), [11, -0.8, 11, 4, 14, 4, 14, -0.8]);
+  // a notch on the score between two copies: the overrun stops where the bit would touch the copy below
+  const R2 = Panel.layout(BB, Object.assign({}, S, { rows: 2 }), B).routes.slots.find(x => x.copy === 1);
+  const R20 = Panel.layout(BB, Object.assign({}, S, { rows: 2, rout: { bit: 2, overrun: 0 } }), B).routes.slots.find(x => x.copy === 1);
+  assert.deepStrictEqual(R2.pts, R20.pts);
   // drag the first end up 3 mm: the slot is trimmed and the edge it no longer reaches is a warning
   const trim = Panel.editRoute(S, q.id, { a: [11, 3], b: [14, 0] });
   assert.deepStrictEqual(trim.routEnds[q.id], [11, 3, 14, 0]);

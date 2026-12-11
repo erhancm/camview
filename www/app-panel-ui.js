@@ -155,6 +155,7 @@ function panelRoutesHtml(s, P) {
     bits.map(b => `<option value="${b}"${Math.abs((s.rout.bit ?? 0) - b) < 1e-9 ? ' selected' : ''}>Ø${b} mm</option>`).join('') + '</select><span class="dflt">mm</span>';
   h += `<span>Tools for auto-route</span><span class="toolChips">` +
     bits.map(b => `<label title="${b < RP.min ? 'Below ' + escHtml(PanelProfiles.byId(s.profile).name) + '\'s smallest router bit (' + fmtMM(RP.min) + ' mm)' : ''}"><input type="checkbox" data-rtool="${b}" value="${b}"${tools.includes(b) ? ' checked' : ''}>Ø${b}</label>`).join('') + '</span><span></span>';
+  h += numRow('dpROver', 'Overrun past the edge', s.rout.overrun, RP.overrun, 'mm', 'How far an automatic slot runs on past the end of its board edge, so the bit clears the corner. Stops short where the bit would touch another copy. Empty: 0.5 mm', 'default, mm');
   h += '</div>';
   h += '<p><button id="dpRAuto" title="Use the largest tool that routes each section; a section with up to 1 mm left keeps its larger bit">Auto-route (most efficient)</button> ' +
     '<button id="dpRAll" title="Use the default bit for every section">Default for all sections</button> ' +
@@ -431,6 +432,7 @@ function renderPanelDialog() {
   for (const [id, key] of [['dpVAngle', 'angle'], ['dpVThick', 'thickness'], ['dpVWeb', 'web'], ['dpVExt', 'ext']]) numIn(id, v => setPanelSetting({ vcut: Object.assign({}, panelSettings.vcut, { [key]: v }) }));
   on('dpVReset', 'click', () => setPanelSetting({ vedit: {} }));
   numIn('dpRBit', v => setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { bit: v }) }));
+  numIn('dpROver', v => setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { overrun: v }) }));
   for (const el of body.querySelectorAll('input[data-rtool]')) el.addEventListener('change', () => {
     const tools = [...body.querySelectorAll('input[data-rtool]:checked')].map(x => +x.value);
     panelAutoReport = null;
