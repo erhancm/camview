@@ -33,6 +33,12 @@ test('Gerber rows: classified, copper numbered top to bottom, job files apart', 
   assert.deepEqual(rows.filter(r => r.kind === 'copper').map(r => r.idx), [1, 2, 3, 4]);
 });
 
+test('Gerber rows: a drill drawing named Drill.GBR is a document row, not a second drill', () => {
+  const drawing = '%FSLAX45Y45*%\n%MOMM*%\n%ADD27C,0.2032*%\nD27*\nX0Y0D02*\nX100000Y0D01*\nM02*\n';
+  const { rows } = EF.gerberRows([{ name: 'B Drill.DRL', text: 'M48\nMETRIC,TZ\nT01C0.8\n%\nT01\nX1000Y1000\nM30\n' }, { name: 'B Drill.GBR', text: drawing }]);
+  assert.deepEqual(rows.map(r => r.kind), ['drill', 'other']);
+});
+
 test('autoNames: each scheme, unique names, files without a role keep theirs', () => {
   const { rows } = EF.gerberRows(SET);
   const p = EF.autoNames(rows, 'my board', 'protel');

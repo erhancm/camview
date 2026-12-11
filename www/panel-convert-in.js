@@ -142,7 +142,7 @@
         const R = PE.readGerber(e.text), attrs = Object.assign({}, R.inner);
         for (const [k, v] of R.tf) attrs[k] = v;
         const b = String(e.name).replace(/\\/g, '/').split('/').pop();
-        let info = G.classifyFile(e.name, attrs, jobMap[b.toLowerCase()] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()]);
+        let info = G.classifyFile(e.name, attrs, jobMap[b.toLowerCase()] || jobMap[String(e.name).replace(/\\/g, '/').toLowerCase()], e.text);
         if (info.kind === 'other' && Object.values(R.aps).some(a => /^profile/i.test(a.ta.AperFunction || ''))) info = Object.assign({}, info, { kind: 'outline' });
         for (const n of R.notes) noteOnce(B, b + ': ' + n);
         src.push({ e, b, R, info, attrs });

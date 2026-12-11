@@ -266,6 +266,8 @@
     if (head === 'profile') return { kind: 'outline', side: '' };
     if (head === 'assembly' || head === 'assemblydrawing') return { kind: 'assembly', side };
     if (head === 'component') return { kind: 'component', side };
+    // a drill map is a drawing of the holes (symbols, a legend), not the holes
+    if (head === 'drillmap') return { kind: 'other', side: '', name: 'Drill map' };
     if (/^(plated|nonplated|non-plated)$/.test(head)) return { kind: 'drill', side: '', plated: head === 'plated' };
     if (/drill|route/.test(fn || '')) return { kind: 'drill', side: '' };
     return null;
@@ -279,7 +281,10 @@
     return list.map(v => String(v).trim().replace(/\\/g, '/').replace(/\s+/g, '_'));
   }
 
-  function classifyFile(name, attrs, jobFn) {
+  // text (optional): the Gerber file's text. A file only its name calls a
+  // drill file that flashes nothing is a drill drawing (Proteus "Drill.GBR":
+  // a symbol at each hole and a legend), not the holes.
+  function classifyFile(name, attrs, jobFn, text) {
     const fn = jobFn || (attrs && attrs.FileFunction) || '';
     let info = layerFromFunction(fn);
     let fromName = layerFromFilename(name);
@@ -299,6 +304,7 @@
     // Documentation layers have no role of their own: keep the filename so the
     // Display Colors list says "Fabrication_Notes", not ten times "Other".
     if (info.kind === 'other' && !info.name) info.name = String(info.innerName || name || '').split('/').pop().replace(/\.[^.]+$/, '');
+    if (info === fromName && info.kind === 'drill' && typeof text === 'string' && !/D0*3\*/.test(text)) info = { kind: 'other', side: '', name: 'Drill drawing' };
     if (info.kind === 'drill' && info.plated === undefined) info.plated = !/npth|non.?plated/i.test(name);
     if (info.kind === 'copper') {
       if (info.order === undefined) info.order = fromName && fromName.order !== undefined ? fromName.order : (info.side === 'top' ? 0 : info.side === 'bottom' ? 1e6 : 500);
