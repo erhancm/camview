@@ -208,6 +208,30 @@ function panelOnBoardBox(scale = 1) {
   const k = panelUnit(), t = 1e-3;
   return [(panelP.srcBB[0] - t) / k / scale, (panelP.srcBB[1] - t) / k / scale, (panelP.srcBB[2] + t) / k / scale, (panelP.srcBB[3] + t) / k / scale];
 }
+// Layers cut at each copy's cut line in the panel (Panel.cutLoops): the image layers.
+const panelCutLayer = l => !!l && !l.pseudo && (!!l.copper || /^(SOLDER_MASK|PASTE_MASK|SILK_SCREEN)$/.test(l.type || ''));
+// The preview cuts them as the Gerber writers do; an ODB++ panel repeats the board step as it is.
+const panelCutOn = () => !!(panelOn && panelP && panelP.cut && panelExportState().out !== 'odb');
+// A layer the preview cuts: on a V-score panel (cut line = the board box) only one holding objects that
+// cross the box, since a cut layer is drawn isolated (WebGL); with a milled outline every image layer.
+const panelCutsLayer = l => panelCutLayer(l) && (panelP.settings.method === 'milling' || panelBoardData().crossLayers.has(String(l.num)));
+// The area outside every copy's cut line: Panel.outsideCut trapezoids in panel mm, kept per layout.
+function panelCutTraps() {
+  if (panelP._cutTraps) return panelP._cutTraps;
+  return (panelP._cutTraps = Panel.outsideCut(panelP));
+}
+// Erase the area outside every copy's cut line from a layer's scratch canvas g (Canvas2D). A clip
+// would do the same, but a clip path that is not a rectangle makes every draw slow (seconds per frame).
+function panelCutErase(g) {
+  const p = panelP._cutPath || (panelP._cutPath = (() => {
+    const k = 1 / panelUnit(), p = new Path2D();
+    for (const q of panelCutTraps()) { p.moveTo(q[0] * k, q[1] * k); for (let i = 2; i < 8; i += 2) p.lineTo(q[i] * k, q[i + 1] * k); p.closePath(); }
+    return p;
+  })());
+  const d = view.dpr;
+  g.save(); g.setTransform((view.flip ? -view.s : view.s) * d, 0, 0, -view.s * d, view.ox * d, view.oy * d);
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fill(p); g.restore();
+}
 // Copies a design is drawn as: every panel copy for the primary design in panel mode.
 const instsOf = model => (panelOn && panelInsts && model === variants.primary.model ? panelInsts : [null]);
 // Designs drawn: panel mode shows only the primary design.
@@ -338,11 +362,14 @@ function drawModel(model, opacity, insts = [null]) {
   const boxes = insts.map(I => { curInst = I; return viewBoxLocal(scale); });
   curInst = null;
   const forCopies = f => { for (let k = 0; k < insts.length; k++) { curInst = insts[k]; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; f(boxes[k], insts[k]); } curInst = null; };
+  // the copies' image layers lose what lies past their cut line (panelCutOn): drawn on a layer buffer, then erased
+  const cutOn = !!insts[0] && panelCutOn();
   const far = view.side === 'bottom' ? 'top' : 'bottom';
   const hi = model === D && state.hiNets.size > 0;
   if (lcv.width !== cv.width || lcv.height !== cv.height) { lcv.width = cv.width; lcv.height = cv.height; }
   for (const l of layerOrder(model)) {
     if (!l.vis) continue;
+    const cut = cutOn && panelCutsLayer(l);
     const baseA = state.dimFar && l.side === far ? 0.45 : 1;
     const dimA = hi && l.num !== 'DRILL' ? baseA * 0.22 : baseA;
     const list = model.byLayer[l.num];
@@ -374,6 +401,7 @@ function drawModel(model, opacity, insts = [null]) {
         }
         ctx.globalCompositeOperation = 'source-over';
       }));
+      if (cut) panelCutErase(gctx);
       ctx = targetCtx;
       // octx is composited later with the comparison opacity; main needs the
       // dim-far alpha here.
@@ -381,7 +409,7 @@ function drawModel(model, opacity, insts = [null]) {
       ctx.globalAlpha = 1;
     }
     if (list.some(it => it.neg)) continue;
-    if (dimA < 1) {
+    if (dimA < 1 || cut) {
       ctx = lctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height);
       ctx.globalAlpha = 1;
@@ -403,12 +431,15 @@ function drawModel(model, opacity, insts = [null]) {
       }
     }));
     if (ctx === lctx) {
+      if (cut && used) panelCutErase(lctx);
       ctx = targetCtx;
       if (used) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = dimA; ctx.drawImage(lcv, 0, 0); ctx.restore(); }
     }
     ctx.globalAlpha = 1;
     // the outline pass composites its scratch canvas, so the bright items need no layer buffer of their own
+    if (cut && bright.length) { ctx = lctx; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lcv.width, lcv.height); }
     outlinePass(minW, () => { for (const [it, col, I] of bright) { curInst = I; baseTransform(scale); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; drawItem(it, col, minW, scale); } });
+    if (ctx === lctx) { panelCutErase(lctx); ctx = targetCtx; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(lcv, 0, 0); ctx.restore(); }
     curInst = null;
   }
   ctx.globalAlpha = 1;

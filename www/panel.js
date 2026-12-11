@@ -147,6 +147,7 @@
     P.marks = marks(P, (board && board.fiducial) || null);
     P.mill = s.method === 'milling' && !(opts && opts.lite) ? millTabs(P, board || null) : null;
     P.routes = s.method === 'vcut' && !(opts && opts.lite) ? vcutRoutes(P, board || null) : null;
+    P.cut = cutLoops(P, board || null);
     // an edge half-hole that sits on a section the router still has to cut is
     // routed with it: drop it from the drill hits, keep its arc, and let the
     // router do the notch. Only holes with no connected route are drilled.
@@ -175,6 +176,80 @@
       for (const f of vcutDrc(P, board || null)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
     }
     return P;
+  }
+
+  // ---- the cut line ----
+
+  // Nothing of a board reaches past the line it is cut out along: the V-score
+  // (the board's box) or, when milled, the routed edge (its outline). The
+  // panel writers and the preview erase every image layer (copper, mask,
+  // silkscreen, paste) outside it. Returns that line as closed polygons in
+  // the board's own frame (flat [x, y, …], mm); inner loops are cut-outs.
+  function cutLoops(P, board) {
+    const b = P.srcBB, rect = [b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]];
+    if (P.settings.method !== 'milling') return [rect];
+    const G = boardGeom(P, board);
+    if (G.rect) return [rect];
+    // arcs as chords of at most 1°: inside a 50 mm radius by under 2 µm
+    const loops = G.loops.map(l => PM.sample(l, Math.PI / 180)).filter(pl => pl.length >= 6);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const pl of loops) for (let i = 0; i + 1 < pl.length; i += 2) { x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]); }
+    // the loops have to make up the whole board, or the box stands in for them
+    const tol = 0.05;
+    if (!loops.length || Math.abs(x0 - b[0]) > tol || Math.abs(y0 - b[1]) > tol || Math.abs(x1 - b[2]) > tol || Math.abs(y1 - b[3]) > tol) return [rect];
+    return loops;
+  }
+
+  // The panel area outside every copy's cut line (even-odd: a cut-out counts
+  // as outside), split into trapezoids [x0, y0, x1, y0, x2, y1, x3, y1] in
+  // panel mm, each a simple region a Gerber clear can draw. The area reaches
+  // `margin` mm past the panel edge. Horizontal slabs between every vertex
+  // height; a trapezoid grows upward while the same two edges bound it.
+  function outsideCut(P, margin) {
+    const M = margin == null ? Math.max(P.w, P.h) + 10 : margin;
+    const W = [-M, -M, P.w + M, P.h + M];
+    const edges = [], ys = new Set([W[1], W[3]]);
+    const addEdge = (ax, ay, bx, by) => {
+      if (Math.abs(ay - by) < 1e-9) return;
+      if (ay > by) [ax, ay, bx, by] = [bx, by, ax, ay];
+      edges.push({ ax, ay, bx, by, id: edges.length });
+    };
+    addEdge(W[0], W[1], W[0], W[3]); addEdge(W[2], W[1], W[2], W[3]);
+    for (const b of P.boards) for (const pl of P.cut || []) {
+      const n = pl.length >> 1, q = [];
+      for (let i = 0; i < n; i++) { const [x, y] = apply(b.m, pl[2 * i], pl[2 * i + 1]); q.push(x, Math.min(W[3], Math.max(W[1], y))); }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        ys.add(q[2 * i + 1]);
+        addEdge(q[2 * i], q[2 * i + 1], q[2 * j], q[2 * j + 1]);
+      }
+    }
+    const Y = [...ys].sort((a, b) => a - b);
+    edges.sort((a, b) => a.ay - b.ay);
+    const xAt = (e, y) => e.ax + (e.bx - e.ax) * (y - e.ay) / (e.by - e.ay);
+    const out = [];
+    let active = [], next = 0, open = new Map();
+    for (let s = 0; s + 1 < Y.length; s++) {
+      const ya = Y[s], yb = Y[s + 1];
+      if (yb - ya < 1e-12) continue;
+      while (next < edges.length && edges[next].ay <= ya + 1e-12) active.push(edges[next++]);
+      active = active.filter(e => e.by >= yb - 1e-12);
+      const ym = (ya + yb) / 2;
+      const xs = active.map(e => ({ e, x: xAt(e, ym) })).sort((a, b) => a.x - b.x);
+      const now = new Map();
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const l = xs[i].e, r = xs[i + 1].e;
+        const la = xAt(l, ya), lb = xAt(l, yb), ra = xAt(r, ya), rb = xAt(r, yb);
+        if (ra - la < 1e-9 && rb - lb < 1e-9) continue; // two copies' edges on one line
+        const key = l.id + ',' + r.id, t = open.get(key);
+        if (t) { t.y1 = yb; t.lb = lb; t.rb = rb; now.set(key, t); open.delete(key); }
+        else now.set(key, { y0: ya, y1: yb, la, ra, lb, rb });
+      }
+      for (const t of open.values()) out.push(t);
+      open = now;
+    }
+    for (const t of open.values()) out.push(t);
+    return out.map(t => [t.la, t.y0, t.ra, t.y0, t.rb, t.y1, t.lb, t.y1]);
   }
 
   // ---- overhang ----
@@ -316,5 +391,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { cutLoops, outsideCut, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

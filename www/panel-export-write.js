@@ -99,6 +99,12 @@
       return [Math.min(o.x0, o.x) - r, Math.min(o.y0, o.y) - r, Math.max(o.x0, o.x) + r, Math.max(o.y0, o.y) + r];
     };
     const rcache = {};
+    // opts.clip: { traps (panel mm, Panel.outsideCut), crosses(bb in board mm) }: objects of the first
+    // copy that cross its cut line are counted, and when any do (or clip.always), the area outside every
+    // copy is cleared after the copies, before the panel's own objects
+    const clip = opts.clip || null;
+    let crossed = 0;
+    const cross = (bb, copy) => { if (clip && copy === copies[0] && clip.crosses(bb)) crossed++; };
     for (const copy of copies) {
       const m = copy.m, rot = ((copy.rot % 360) + 360) % 360;
       const T = (x, y) => [ci(m[0] * x + m[2] * y + m[4]), ci(m[1] * x + m[3] * y + m[5])];
@@ -118,6 +124,7 @@
         let bb = null;
         for (const s of contour.segs) { const q = segBB(s, 0); bb = bb ? [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])] : q; }
         if (keep({ k: 'region', bb, op: contour }, copy)) {
+          cross(bb, copy);
           if (!open) { out.push('G36*'); open = true; }
           moveTo(T(contour.start[0], contour.start[1]), true);
           for (const s of contour.segs) draw(s);
@@ -134,13 +141,17 @@
           case 'ln': case 'arc':
             if (inReg) { if (!contour) contour = { start: [o.x0, o.y0], segs: [] }; contour.segs.push(o); break; }
             if (!(o.a in R.aps) || use[o.a + '@' + rot] === undefined) break;
-            if (!keep({ k: 'draw', bb: segBB(o, apRadius(R, o.a, rcache)), op: o }, copy)) { dropped.draw++; break; }
+            { const bb = segBB(o, apRadius(R, o.a, rcache));
+              if (!keep({ k: 'draw', bb, op: o }, copy)) { dropped.draw++; break; }
+              cross(bb, copy); }
             setD(use[o.a + '@' + rot]); draw(o);
             break;
           case 'fl': {
             if (use[o.a + '@' + rot] === undefined) break;
             const r = apRadius(R, o.a, rcache);
-            if (!keep({ k: 'flash', bb: [o.x - r, o.y - r, o.x + r, o.y + r], op: o }, copy)) { dropped.flash++; break; }
+            const fb = [o.x - r, o.y - r, o.x + r, o.y + r];
+            if (!keep({ k: 'flash', bb: fb, op: o }, copy)) { dropped.flash++; break; }
+            cross(fb, copy);
             setD(use[o.a + '@' + rot]);
             const p = T(o.x, o.y);
             out.push(XY(p[0], p[1]) + 'D03*'); pos = p;
@@ -150,6 +161,22 @@
       }
       if (inReg) { flush(); if (open) out.push('G37*'); }
       if (hasTO) { out.push('%TD*%'); hasTO = false; }
+    }
+    // nothing of a board past its cut line (V-score or routed edge): cleared, one region per trapezoid
+    if (clip && clip.traps.length && (crossed || clip.always)) {
+      if (hasTO) { out.push('%TD*%'); hasTO = false; }
+      setLP('C');
+      out.push('G04 Board content past the cut line cleared*');
+      setG(1);
+      for (const q of clip.traps) {
+        const p = [];
+        for (let i = 0; i < 8; i += 2) { const c = [ci(q[i]), ci(q[i + 1])]; if (!p.length || c[0] !== p[p.length - 1][0] || c[1] !== p[p.length - 1][1]) p.push(c); }
+        while (p.length > 1 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1]) p.pop();
+        if (p.length < 3) continue;
+        out.push('G36*'); moveTo(p[0], true);
+        for (const c of [...p.slice(1), p[0]]) { out.push(XY(c[0], c[1]) + 'D01*'); pos = c; }
+        out.push('G37*');
+      }
     }
     // the panel's own objects
     if (opts.extra && opts.extra.length) {
@@ -182,8 +209,9 @@
         }
       }
     }
+    setLP('D');
     out.push('M02*');
-    return { text: out.join('\n') + '\n', dropped };
+    return { text: out.join('\n') + '\n', dropped, crossed };
   }
 
   // ---------- Excellon ----------

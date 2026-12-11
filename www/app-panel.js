@@ -230,6 +230,14 @@ function panelBoardData() {
     }
     return best * k > 3 ? Infinity : best * k;
   };
+  // image-layer objects that cross the board's box (they are cut at the cut line, or with an ODB++ panel not)
+  // (crossLayers: the layers holding them, which the preview cuts on a V-score panel)
+  D.crossing = 0; D.crossBB = null; D.crossLayers = new Set();
+  const ib = D.bb, it2 = 1e-3;
+  const crosses = q => !(q[2] < ib[0] - it2 || q[0] > ib[2] + it2 || q[3] < ib[1] - it2 || q[1] > ib[3] + it2) && (q[0] < ib[0] - it2 || q[1] < ib[1] - it2 || q[2] > ib[2] + it2 || q[3] > ib[3] + it2);
+  const cross = (q, L) => { if (crosses(q)) { D.crossing++; D.crossLayers.add(String(L)); if (!D.crossBB) D.crossBB = q; } };
+  for (const it of M.items) if (it.bb && !it.neg && panelCutLayer(M.layers[it.L])) cross(it.bb.map(v => v * k), it.L);
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (panelCutLayer(M.layers[num])) for (const op of ol.ops) if (op.bb && !op.neg) cross(op.bb.map(v => v * k), num);
   D.fids = panelFindFiducials(M, k);
   // round holes, for the router: a cut-out drawn on the outline that a drill already makes is not routed
   D.drills = (M.byLayer.DRILL || []).filter(it => it.t === 'circ').map(it => ({ x: it.cx * k, y: it.cy * k, d: 2 * it.r * k }));
@@ -875,6 +883,17 @@ for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick 
     window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
     e.preventDefault();
   });
+}
+// With an ODB++ panel the board step is repeated as it is: what crosses the board edge on the image
+// layers is not cut there (the Gerber writers cut it). A finding, refreshed with the export format.
+function panelCutFinding() {
+  if (!panelP) return;
+  panelP.findings = panelP.findings.filter(f => !f.cut);
+  const bd = panelBoardData();
+  if (!bd.crossing || panelExportState().out !== 'odb') return;
+  const n = bd.crossing, line = panelP.settings.method === 'milling' ? 'routed edge' : 'V-score line';
+  panelP.findings.push({ level: 'warn', cut: true, bb: Panel.mapBB(panelP.boards[0].m, bd.crossBB),
+    text: `${n} object${n === 1 ? '' : 's'} on copper, mask, silkscreen or paste cross${n === 1 ? 'es' : ''} the board edge. An ODB++ panel repeats the board step as it is, so they are not cut at the ${line} and reach onto the rails or gaps. Export Gerber to have them cut there, or keep them inside the board in the design.` });
 }
 function findingsHtml(list) {
   if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
