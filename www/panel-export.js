@@ -34,7 +34,7 @@
   } = PanelExportRead;
   const {
     addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
-    primLines, rectPoly, routSlots, routSummary, VCUT_W, writeExcellon, writeGerber, writeMill, writeVcut
+    primLines, rectPoly, routSlots, routSummary, slotLines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
   } = PanelExportWrite;
   const { crc32, gzip, tar, tgz, zip } = PanelExportPack;
   // points [[x, y]] with the repeats (within 1 µm) left out
@@ -197,7 +197,10 @@
         report.written.push([dn, 'manufacturer information for one board, in its own coordinates (not a panel layer)']);
         used.delete(nm.toLowerCase()); continue;
       }
-      if (!['copper', 'mask', 'silk', 'paste', 'outline', 'drill'].includes(s.kind)) { report.skipped.push([s.e.name, (s.kind === 'other' ? 'documentation' : s.kind) + ' layer: not part of a fabrication panel']); used.delete(nm.toLowerCase()); continue; }
+      // a drawing layer (assembly, custom) is a panel layer when the export window gave it a panel
+      // part (edge, V-scores, router slots); otherwise it stays out, as before
+      const drawn = ['assembly', 'other'].includes(s.kind) && s.e.panel && ['outline', 'vcut', 'mill'].some(p => s.e.panel[p] === true);
+      if (!drawn && !['copper', 'mask', 'silk', 'paste', 'outline', 'drill'].includes(s.kind)) { report.skipped.push([s.e.name, (s.kind === 'other' ? 'documentation' : s.kind) + ' layer: not part of a fabrication panel']); used.delete(nm.toLowerCase()); continue; }
       const extra = [], tf = {};
       if (!s.attrs.FileFunction) { const fn = FN_DEFAULT(s.kind, s.side, s.layer, copper.length); if (fn) tf.FileFunction = fn; }
       let keep = (o, c) => onBoard(o, c);
@@ -218,6 +221,10 @@
           if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring + 2 * maskGrow, pts: tools.map(t => [t.x, t.y]) } });
           for (const e of holesOn(2 * ring + 2 * maskGrow)) extra.push({ flash: { d: e.d, pts: e.pts } });
         }
+      } else if (drawn) {
+        if (s.e.panel.outline === true) extra.push({ lines: { w: 0.1, polys: [rectPoly(P.w, P.h)], fn: 'Profile' } });
+        if (s.e.panel.vcut === true && scores.length) extra.push({ lines: { w: VCUT_W, polys: vcutLines(P) } });
+        if (s.e.panel.mill === true && !mill) for (const b of slotLines(P)) extra.push({ lines: { w: b.bit, polys: b.polys } });
       } else if (s.kind === 'silk' && has(s, 'text')) {
         const polys = [];
         let w = 0;
@@ -325,17 +332,21 @@
       report.written.push([nm, whatFor(pl)]); jobFiles.push({ Path: nm, FileFunction: fn, FilePolarity: 'Positive' });
     }
     // V-scores
+    // opts.own: the export window's V-score and router-slot files ({ name, outline }), null when not written
+    const own = opts.own || {};
     let vcutName = null;
-    if (scores.length) {
-      vcutName = fileName(base + '-Vcut.gbr');
-      files.push({ name: dir + vcutName, data: writeVcut(P) });
+    if (scores.length && own.vcut !== null) {
+      vcutName = fileName((own.vcut && own.vcut.name) || base + '-Vcut.gbr');
+      files.push({ name: dir + vcutName, data: writeVcut(P, own.vcut || {}) });
       report.written.push([vcutName, 'V-score lines']); jobFiles.push({ Path: vcutName, FileFunction: 'Vcut', FilePolarity: 'Positive' });
     }
     // router slots (V-cut)
+    if (scores.length && !vcutName) report.notes.push('The V-score file is switched off in the export window: the score lines are only where they were ticked' + (entries.some(e => e.panel && e.panel.vcut === true) ? '' : ' (nowhere)') + '.');
+    if (routSlots(P).length && own.mill === null) report.notes.push('The router-slot file is switched off in the export window: the slots are only where they were ticked' + (entries.some(e => e.panel && e.panel.mill === true) ? '' : ' (nowhere)') + '.');
     let millName = null;
-    if (routSlots(P).length) {
-      millName = fileName(base + '-Mill.gbr');
-      files.push({ name: dir + millName, data: writeMill(P, copper.length) });
+    if (routSlots(P).length && own.mill !== null) {
+      millName = fileName((own.mill && own.mill.name) || base + '-Mill.gbr');
+      files.push({ name: dir + millName, data: writeMill(P, copper.length, own.mill || {}) });
       report.written.push([millName, 'router slots (' + routSlots(P).length + ', bit' + (millBits(P).length > 1 ? 's ' : ' ') + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm)']); jobFiles.push({ Path: millName, FileFunction: millFn(copper.length), FilePolarity: 'Positive' });
     }
     // job, drawing, settings, readme
