@@ -69,6 +69,16 @@
     // off-board objects (a disclaimer below the board, a title block) stay out of the panel
     const onBoard = o => o.bb[2] >= sb[0] - tol && o.bb[0] <= sb[2] + tol && o.bb[3] >= sb[1] - tol && o.bb[1] <= sb[3] + tol;
     const scores = P.vscores.filter(s => !s.off);
+    // nothing of a board past its cut line on the image layers (Panel.cutLoops): a rectangle
+    // cut is crossed by what leaves the board's box; a milled outline is cleared whatever it holds
+    const cutRect = !P.cut || (P.cut.length === 1 && P.cut[0].length === 8 && P.cut[0][0] === sb[0] && P.cut[0][1] === sb[1] && P.cut[0][4] === sb[2] && P.cut[0][5] === sb[3]);
+    let traps = null;
+    const clipFor = () => ({
+      traps: traps || (traps = Panel.outsideCut(Object.assign({}, P, { cut: P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] }))),
+      always: !cutRect,
+      crosses: b => b[0] < sb[0] - tol || b[1] < sb[1] - tol || b[2] > sb[2] + tol || b[3] > sb[3] + tol,
+    });
+    const cutNotes = [];
     // classify like the viewer
     const jobMap = {};
     for (const e of entries) if (G.fileKind(e.name, e.text) === 'job') Object.assign(jobMap, G.parseJob(e.text).map);
@@ -234,7 +244,9 @@
         s._contour = mill && own;
         if (own) { profileDone = true; outlineName = nm; } else report.notes.push(nm + ': the panel outline is switched off for this file, so the ' + (mill ? 'routed contour' : 'panel edge') + ' is in a profile file of its own.');
       }
-      const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name });
+      const image = ['copper', 'mask', 'silk', 'paste'].includes(s.kind);
+      const w = writeGerber(s.R, copies, { keep, tf, extra, source: s.e.name, clip: image ? clipFor() : null });
+      if (w.crossed) cutNotes.push(nm + ' ' + w.crossed);
       files.push({ name: dir + nm, data: w.text });
       // the board-edge strokes a milled outline replaces by the contour (the
       // drilled circles are already in edgeOps there) are not "left out"
@@ -246,6 +258,7 @@
       report.written.push([nm, s.kind + (s.side && s.kind !== 'outline' && s.kind !== 'drill' ? ' ' + s.side : '')]);
       jobFiles.push({ Path: nm, FileFunction: tf.FileFunction || s.attrs.FileFunction || FN_DEFAULT(s.kind, s.side, s.layer) || 'Other,Unknown', FilePolarity: s.attrs.FilePolarity || 'Positive' });
     }
+    if (cutNotes.length) report.notes.push('Board objects that cross the ' + (mill ? 'routed edge' : 'V-score line') + ' are cut there, so nothing of a board reaches the rails or the gaps (objects per copy: ' + cutNotes.join(', ') + ').');
     if (!profileDone) {
       const nm = fileName(base + '-Profile.gbr');
       const body = mill ? primLines(millOut.list) : ['X0Y0D02*', 'X' + ci(P.w) + 'Y0D01*', 'X' + ci(P.w) + 'Y' + ci(P.h) + 'D01*', 'X0Y' + ci(P.h) + 'D01*', 'X0Y0D01*'];

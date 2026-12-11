@@ -25,6 +25,7 @@ function panelParts() {
 }
 function syncPanelUI() {
   if (!panelP) return;
+  panelCutFinding();
   renderPanelLayers();
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
   const setIf = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };

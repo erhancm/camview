@@ -1043,6 +1043,25 @@ P7 completes every input → output pair.
   Canvas2D culls per copy; WebGL tessellates a separate, clipped geometry
   (`_glPanel`, freed with the other GPU geometry). Route B (ODB++ to ODB++,
   which repeats the board step whole) still shows them.
+- **Nothing past the cut line** (2026-12-11): on the image layers (copper,
+  mask, silkscreen, paste) a copy ends at its cut line: the board box with
+  V-score, the routed outline with milling (`Panel.cutLoops`, `P.cut`; the box
+  when the outline loops do not span it). `Panel.outsideCut` splits the panel
+  area outside every copy into trapezoids. Gerber out (routes A and C→Gerber):
+  `writeGerber` `opts.clip` clears those trapezoids (LPC regions) after the
+  copies, before the panel's own objects, when a first-copy object crosses
+  the box (always with a milled outline); the report names the files and
+  counts. ODB++ out repeats the step as it is, so nothing is cut: a Checks
+  warning (`panelCutFinding`) counts the crossing objects. The preview follows
+  the export format (no cut for ODB++). Cut layers are drawn on their own
+  buffer and the trapezoids erased before compositing: Canvas2D with
+  `destination-out` (`panelCutErase`; a non-rectangular `clip()` made a
+  milled-panel frame take over a minute), WebGL with `glCutErase`. A V-score
+  panel cuts only the layers that hold crossing objects (`panelCutsLayer`,
+  `crossLayers`), because drawing a layer isolated shifts its 1-px
+  antialias fringes slightly; milling cuts every image layer. The WebGL
+  overview cache covers only the panel area, so overhang past the panel edge
+  is not drawn there in either format. Harness: `camview-panel/clip-ui.mjs`.
 - **3D memory on large panels**: the 3D view no longer receives a full copy of
   the board per copy. `PanelFlat.flatten(..., { instanced: true })` copies only
   the drill holes. `board3d.js` draws the board through each copy's transform
