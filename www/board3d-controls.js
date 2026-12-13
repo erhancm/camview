@@ -20,6 +20,7 @@ export class TrackControls extends THREE.EventDispatcher {
     this.rotateSpeed = 3.4; // radians for a drag across the canvas height
     this.autoRotate = false; this.autoRotateSpeed = 1.2; // as OrbitControls: 30 s a turn at 2
     this.inertia = 0.9;
+    this.rotLocked = false; // stop gesturing from turning the board
     this._ptrs = new Map(); this._mode = null; this._spin = null; this._lastStep = null; this._ray = new THREE.Raycaster();
     dom.addEventListener('pointerdown', e => this._down(e));
     dom.addEventListener('pointermove', e => this._move(e));
@@ -37,6 +38,7 @@ export class TrackControls extends THREE.EventDispatcher {
     this._changed();
   }
   rotate(dx, dy) {
+    if (this.rotLocked) return;
     const len = Math.hypot(dx, dy);
     if (!len) return;
     const axis = new THREE.Vector3(dy / len, dx / len, 0).applyQuaternion(this.object.quaternion);
@@ -100,7 +102,7 @@ export class TrackControls extends THREE.EventDispatcher {
     try { this.dom.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
     this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this._spin = null;
-    if (this._ptrs.size === 1) this._mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
+    if (this._ptrs.size === 1) this._mode = this.rotLocked || e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
     else { this._mode = 'two'; this._two = this._pair(); }
   }
   _pair() {
@@ -127,7 +129,7 @@ export class TrackControls extends THREE.EventDispatcher {
       let da = n.a - o.a;
       while (da > Math.PI) da -= 2 * Math.PI;
       while (da < -Math.PI) da += 2 * Math.PI;
-      if (Math.abs(da) > 1e-4) this.turn(new THREE.Vector3(0, 0, -1).applyQuaternion(this.object.quaternion), -da);
+      if (!this.rotLocked && Math.abs(da) > 1e-4) this.turn(new THREE.Vector3(0, 0, -1).applyQuaternion(this.object.quaternion), -da);
       this._two = n;
     }
   }
@@ -153,13 +155,13 @@ export class TrackControls extends THREE.EventDispatcher {
   // inertia and auto-rotation; true when the view moved
   update() {
     let moved = false;
-    if (this._spin && !this._mode) {
+    if (this._spin && !this._mode && !this.rotLocked) {
       this.turn(this._spin.axis, this._spin.angle);
       this._spin.angle *= this.inertia;
       if (Math.abs(this._spin.angle) < 2e-4) this._spin = null;
       moved = true;
     }
-    if (this.autoRotate && !this._mode) { this.turn(new THREE.Vector3(0, 0, 1), -2 * Math.PI / 3600 * this.autoRotateSpeed); moved = true; }
+    if (this.autoRotate && !this._mode && !this.rotLocked) { this.turn(new THREE.Vector3(0, 0, 1), -2 * Math.PI / 3600 * this.autoRotateSpeed); moved = true; }
     return moved;
   }
 }

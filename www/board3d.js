@@ -23,7 +23,7 @@
 //     first use, three to a texture) and each prepreg and core as a slab,
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
-import { TrackControls } from './board3d-controls.js?v=20261213tl';
+import { TrackControls } from './board3d-controls.js?v=20261213tr';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261213b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
@@ -1805,7 +1805,7 @@ function loop(now) {
       dirty = true;
     }
   }
-  controls.autoRotate = settings.spin && !tween;
+  controls.autoRotate = settings.spin && !tween && !controls.rotLocked;
   if (!tween && controls.update()) dirty = true;
   if (controls.autoRotate) dirty = true;
   detailTick(now);
@@ -2672,6 +2672,7 @@ window.CAMView3DView = {
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
+  setRotLock: on => { controls.rotLocked = !!on; if (on) controls.stop(); },
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   // a V-cut panel's router slots in the board's shape: capsules, wall pieces, which set of cut textures is live
   routes: () => board && { caps: (board.routeCaps || []).length, off: board.off ? board.off.area : 0, offBox: board.off ? [board.off.nx, board.off.ny] : null, walls: (board.routeWalls || []).length, wallPts: (board.routeWalls || []).reduce((a, r) => a + r.length / 2, 0), mode: board.holeMode, tex: !!board.routeTex, cut: U.pcbHoleCount.value, layers: board.panelLayers, grooves: U.pcbGrooveN.value,
