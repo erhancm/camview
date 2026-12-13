@@ -584,7 +584,10 @@ P7 completes every input → output pair.
   when the clear area still fits, else the rail centre. Sides default to **as
   on the board** (private-odb: both). Size from the chosen board fiducial
   (template) or custom; clear area from the profile (≥ the mask opening).
-  Rail texts with `{date} {boards} {panel_w} {panel_h} {source}`.
+  Rail texts with `{date} {boards} {panel_w} {panel_h} {source}`, in one of
+  four stroke faces (Plotter, Condensed, Wide, Bold — the silkscreen is
+  strokes, so a face sets width and weight, not outlines), and nudged off the
+  rail by a hand offset (`ox`, `oy`, mm) in steps of the operator's own.
 - **Editing**: drag a fiducial/tooling hole (0.05 mm grid), right-click
   removes, "Add a fiducial", restore buttons; edits in `settings.medit` by id.
 - **Checks** (`marksDrc`): fewer than 3 per side; pattern the same turned 180°

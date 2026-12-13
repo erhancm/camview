@@ -121,10 +121,13 @@
       if (!t.text) continue;
       const rw = g[t.rail];
       if (!(rw > 0)) { out.texts.push(Object.assign({}, t, { x: null, y: null, missing: true })); continue; }
-      const len = 0.6 * t.size * t.text.length, alongLen = t.rail === 'b' || t.rail === 't' ? P.w : P.h;
+      const F = FACES[t.face] || FACES.plotter, adv = F.adv / 6 * t.size;
+      const len = adv * t.text.length, alongLen = t.rail === 'b' || t.rail === 't' ? P.w : P.h, ox = t.ox || 0, oy = t.oy || 0;
       const start = t.align === 'l' ? fa + M.fid.clear / 2 + 2 : t.align === 'r' ? alongLen - fa - M.fid.clear / 2 - 2 - len : (alongLen - len) / 2;
       const c = t.rail === 'b' ? rw / 2 : t.rail === 't' ? P.h - rw / 2 : t.rail === 'l' ? rw / 2 : P.w - rw / 2;
-      const r = t.rail === 'b' || t.rail === 't' ? { x: start, y: c - t.size / 2, rot: 0, bb: [start, c - t.size / 2, start + len, c + t.size / 2] } : { x: c + t.size / 2, y: start, rot: 90, bb: [c - t.size / 2, start, c + t.size / 2, start + len] };
+      const r = t.rail === 'b' || t.rail === 't'
+        ? { x: start + ox, y: c - t.size / 2 + oy, rot: 0, bb: [start + ox, c - t.size / 2 + oy, start + ox + len, c + t.size / 2 + oy] }
+        : { x: c + t.size / 2 + ox, y: start + oy, rot: 90, bb: [c - t.size / 2 + ox, start + oy, c + t.size / 2 + ox, start + oy + len] };
       out.texts.push(Object.assign({}, t, r));
     }
     return out;
@@ -173,20 +176,30 @@
   const GLYPH = {};
   for (const [c, s] of Object.entries(FONT)) GLYPH[c] = s ? s.split('|').map(l => l.split(' ').flatMap(p => p.split(',').map(Number))) : [];
   const textWidth = size => Math.max(0.15, size * 0.12);
+  // Rail text faces. All of them draw the strokes above: a silkscreen is made of
+  // strokes, so a face is how wide and how heavy those strokes are, not an
+  // outline font. xs scales the glyphs across, adv is the advance per character
+  // (grid units, cap height 6) and w multiplies the stroke width.
+  const FACES = {
+    plotter: { label: 'Plotter', xs: 1, adv: 3.6, w: 1 },
+    condensed: { label: 'Condensed', xs: 0.78, adv: 3.0, w: 0.85 },
+    wide: { label: 'Wide', xs: 1.1, adv: 4.3, w: 1 },
+    bold: { label: 'Bold', xs: 0.9, adv: 4.4, w: 1.8 },
+  };
   // The strokes of a rail text (marks().texts entry) in panel mm:
   // { w, lines: [[x0, y0, x1, y1, …], …] }. Bottom texts are mirrored, as a
   // bottom layer is drawn seen from the top.
   function textStrokes(t, P, source) {
     if (t.missing || t.x == null) return { w: 0, lines: [] };
-    const str = expandText(t.text, P, source), u = t.size / 6, lines = [];
+    const str = expandText(t.text, P, source), F = FACES[t.face] || FACES.plotter, u = t.size / 6, lines = [];
     // mirror about the middle of the text as written ({boards} → 4)
-    const cx = t.rot ? (t.bb[0] + t.bb[2]) / 2 : t.x + 0.3 * t.size * [...str].length, mirror = t.side === 'bottom';
+    const cx = t.rot ? (t.bb[0] + t.bb[2]) / 2 : t.x + F.adv * u * [...str].length / 2, mirror = t.side === 'bottom';
     [...str].forEach((ch, i) => {
       const g = GLYPH[ch] ?? GLYPH[ch.toUpperCase()] ?? GLYPH['?'];
       for (const l of g) {
         const out = [];
         for (let k = 0; k < l.length; k += 2) {
-          const a = (i * 3.6 + l[k]) * u, b = l[k + 1] * u;
+          const a = (i * F.adv + l[k] * F.xs) * u, b = l[k + 1] * u;
           let x = t.rot ? t.x - b : t.x + a, y = t.rot ? t.y + a : t.y + b;
           if (mirror) x = 2 * cx - x;
           out.push(x, y);
@@ -194,7 +207,7 @@
         lines.push(out);
       }
     });
-    return { w: textWidth(t.size), lines };
+    return { w: textWidth(t.size) * F.w, lines };
   }
 
   // Is a point set its own image under a turn of 180° or a mirror about the panel centre?
@@ -311,7 +324,7 @@
   }
 
   return {
-    GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
+    FACES, GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
     textStrokes, textWidth
   };
 });
