@@ -278,6 +278,12 @@ function syncSideControls() {
     : 'Applies to the bottom view only: choose Bottom to use it.';
 }
 function toggleFlip() { setSide(view.side === 'bottom' ? 'top' : 'bottom'); }
+// The view you get on opening a board: upright, fitted, same side.
+function resetView() {
+  if (mode3d) { if (view3d && view3d.goTo) view3d.goTo('home'); return; }
+  view.rot = 0;
+  fit();
+}
 // ---------- measuring ----------
 const MEAS_UNITS = { mm: [1, 'mm', 4], mil: [0.0254, 'mil', 2], in: [25.4, 'in', 5] };
 const measUnit = () => MEAS_UNITS[meas.unit === 'layout' ? (D && D.unit) : meas.unit] || MEAS_UNITS.mm;
@@ -522,6 +528,7 @@ function removeComparison() {
 }
 $('btnRemoveComparison').onclick = removeComparison;
 $('btnFit').onclick = () => (mode3d && view3d ? view3d.goTo('angled') : fit());
+$('btnResetView').onclick = resetView;
 // Draw mode (F): filled, outline (shape edges only) or centerline (strokes as their centre line)
 function setFillMode(m) {
   state.fillMode = m;
@@ -875,12 +882,14 @@ window.addEventListener('keydown', e => {
   if (e.altKey || e.metaKey) return; // modified keys belong to the menu/browser, not to fit/flip/...
   const k = e.key.toLowerCase();
   if (mode3d) { // board3d.js has the 3D keys; Esc clears the selection, then leaves 3D
+    if (k === '0') { resetView(); return; }
     if (k === 'escape' && !e.target.closest?.('dialog')) { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
     return;
   }
   if (k === 'f' && !e.ctrlKey) cycleFillMode();
   else if (k === 'h' || k === 'home') fit();
   else if (k === 'b') toggleFlip();
+  else if (k === '0') resetView();
   else if (k === 'm') toggleMeasure();
   else if (k === 'l') { $('chkLabels').click(); }
   else if (k === 'c' && !e.ctrlKey) { $('btnColors').click(); }

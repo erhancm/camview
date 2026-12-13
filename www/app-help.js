@@ -31,6 +31,9 @@ const HELP = {
   // --- navigation and view
   fit: { t: 'Fit board', i: 'fit', cat: 'Viewing', tab: 'home', anim: 'fit', k: 'H',
     d: 'Zooms and pans so the whole board fits the view. In the 3D view it returns to the angled overview.', how: ['Click Fit board or press H (or Home).', 'Mouse wheel zooms around the cursor; drag with any button to pan.'], words: 'zoom extents home reset view' },
+  resetView: { t: 'Reset view', i: 'reset', cat: 'Viewing', tab: 'home', anim: 'fit', k: '0',
+    d: 'Puts the view back to how a board starts: upright, fitted in the window, on the same side. In 3D it returns to the angled overview. Use it after rotating, panning or zooming away.',
+    how: ['Click Reset view or press 0.', 'On a touch screen, a two-finger tap or a double-tap on empty space does the same in 2D.'], words: 'restore default home orientation upright reset rotation' },
   zoom: { t: 'Zoom in / out', i: 'zoomIn', cat: 'Viewing', tab: 'home', anim: 'zoom', k: '+ / −',
     d: 'Zooms on the middle of the view. The mouse wheel zooms around the cursor instead.', how: ['Click Zoom in or Zoom out, or press + and −.', 'Double-click an item to zoom to it.'], words: 'magnify scale' },
   side: { t: 'Top / bottom side', i: 'bottom', cat: 'Viewing', tab: 'home', anim: 'side', k: 'B',
