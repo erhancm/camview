@@ -95,7 +95,8 @@ $('rbZoomOut').onclick = () => zoomStep(1 / 1.4);
 
 function setPane(side, show) {
   const pane = $(side), split = $(side === 'left' ? 'splitLeft' : 'splitRight'), btn = $(side === 'left' ? 'rbPaneLeft' : 'rbPaneRight');
-  pane.style.display = split.style.display = show ? '' : 'none';
+  pane.style.display = show ? '' : 'none';
+  split.style.display = show && !pane.classList.contains('collapsed') ? '' : 'none';
   document.body.classList.toggle('no-' + side, !show);
   btn.classList.toggle('on', show); btn.setAttribute('aria-pressed', show);
   rbPrefs['hide_' + side] = !show; rbSave();
@@ -103,6 +104,29 @@ function setPane(side, show) {
 }
 $('rbPaneLeft').onclick = () => setPane('left', $('left').style.display === 'none');
 $('rbPaneRight').onclick = () => setPane('right', $('right').style.display === 'none');
+
+// Fold a pane to a slim rail (its chevron button), or unfold it to the width it
+// had before. Hiding it from the ribbon still removes it completely.
+function paneCollapse(side, on, save = true) {
+  const pane = $(side), split = $(side === 'left' ? 'splitLeft' : 'splitRight'), btn = $(side === 'left' ? 'paneToggleLeft' : 'paneToggleRight');
+  const name = side === 'left' ? 'left pane' : 'right pane';
+  if (on) {
+    if (pane.style.display !== 'none' && !pane.classList.contains('collapsed')) {
+      pane.dataset.w0 = pane.style.width || Math.round(pane.getBoundingClientRect().width) + 'px';
+    }
+    pane.classList.add('collapsed'); pane.style.width = '26px'; split.style.display = 'none';
+  } else {
+    pane.classList.remove('collapsed'); pane.style.width = pane.dataset.w0 || '';
+    split.style.display = pane.style.display === 'none' ? 'none' : '';
+  }
+  const verb = on ? 'Expand' : 'Collapse';
+  btn.title = verb + ' the ' + name; btn.setAttribute('aria-label', verb + ' the ' + name);
+  btn.setAttribute('aria-expanded', String(!on));
+  if (save) { rbPrefs['collapse_' + side] = on; rbSave(); }
+  resize();
+}
+$('paneToggleLeft').onclick = () => paneCollapse('left', !$('left').classList.contains('collapsed'));
+$('paneToggleRight').onclick = () => paneCollapse('right', !$('right').classList.contains('collapsed'));
 $('rbFullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('rbFullscreen').classList.toggle('on', on); setLabel($('rbFullscreen'), on ? 'Exit full screen' : 'Full screen'); });
 
@@ -253,6 +277,8 @@ window.addEventListener('keydown', e => {
 if (rbPrefs.noTips) $('chkTips').checked = false;
 if (rbPrefs.hide_left) setPane('left', false);
 if (rbPrefs.hide_right) setPane('right', false);
+if (rbPrefs.collapse_left) paneCollapse('left', true, false);
+if (rbPrefs.collapse_right) paneCollapse('right', true, false);
 $('rbPaneLeft').classList.toggle('on', !rbPrefs.hide_left);
 $('rbPaneRight').classList.toggle('on', !rbPrefs.hide_right);
 ribbonSelectTab(rbTabs.some(t => t.dataset.rtab === rbPrefs.tab && !t.hidden) ? rbPrefs.tab : 'home');

@@ -44,7 +44,7 @@ const HELP = {
   dim: { t: 'Dim far side', i: 'dim', cat: 'Viewing', tab: 'view', anim: 'dim',
     d: 'Fades the layers and parts on the side facing away from you, so the near side stands out.', how: ['Toggle Dim far side.', 'Combine with Top / Bottom side.'] },
   panes: { t: 'Layers and properties panes', i: 'paneLeft', cat: 'Viewing', tab: 'view', anim: 'panes',
-    d: 'Hide the side panes for more room for the board, and bring them back. Drag a pane’s edge to resize it; double-click the edge to reset it.', how: ['Click Layers pane or Properties pane in View › Window.'], words: 'sidebar panel hide' },
+    d: 'Fold either side pane to a slim rail with its name, for more room for the board, and open it again. Hide them completely from the ribbon. Drag a pane’s edge to resize it; double-click the edge to reset it.', how: ['Click the chevron in a pane’s top corner to fold it away, or the rail to open it.', 'Click Layers pane or Properties pane in View › Window to hide a pane completely.'], words: 'sidebar panel hide collapse fold rail' },
   fullscreen: { t: 'Full screen', i: 'fullscreen', cat: 'Viewing', tab: 'view', anim: 'panes',
     d: 'Uses the whole screen for CAMView. Esc (or the button again) leaves full screen.', how: ['Click Full screen.'], words: 'maximize kiosk' },
   collapse: { t: 'Collapse the ribbon', i: 'chevronUp', cat: 'Viewing', anim: 'ribbon', k: 'Ctrl+F1',
