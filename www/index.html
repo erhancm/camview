@@ -69,7 +69,6 @@
         <div class="rb-col">
           <button id="rbZoomIn" class="rb-btn sm" data-help="zoom" title="Zoom in on the middle of the view (+)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomIn"/></svg><span class="lbl">Zoom in</span></button>
           <button id="rbZoomOut" class="rb-btn sm" data-help="zoom" title="Zoom out (−)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomOut"/></svg><span class="lbl">Zoom out</span></button>
-          <button id="btnResetView" class="rb-btn sm" data-help="resetView" title="Reset the view: fit the board upright (0)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-reset"/></svg><span class="lbl">Reset view</span></button>
         </div>
       </div><div class="rb-glabel">Navigate</div></div>
       <div class="rb-group" id="sideGroup" role="group" aria-label="Board side in front"><div class="rb-items"><div class="rb-col">
@@ -105,6 +104,10 @@
         <label class="rb-btn sm rb-check" data-help="labels" title="Show part labels: reference designators and values (L)"><input type="checkbox" id="chkLabels" checked><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-tag"/></svg><span class="lbl">Labels</span></label>
         <label class="rb-btn sm rb-check" data-help="dim" title="Dim the items on the far side of the board"><input type="checkbox" id="chkDim" autocomplete="off"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-dim"/></svg><span class="lbl">Dim far side</span></label>
       </div></div><div class="rb-glabel">Show</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <button id="btnResetView" class="rb-btn sm" data-help="resetView" title="Reset the view: fit the board upright (0)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-reset"/></svg><span class="lbl">Reset view</span></button>
+        <label class="rb-btn sm rb-check" data-help="lockRotation" title="Stop two-finger twisting from turning the 2D board. The current angle stays."><input type="checkbox" id="chkLockRot"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-lock"/></svg><span class="lbl">Lock 2D rotation</span></label>
+      </div></div><div class="rb-glabel">View</div></div>
       <div class="rb-group"><div class="rb-items">
         <button id="rbPaneLeft" class="rb-btn lg" data-help="panes" aria-pressed="true" title="Show or hide the layers pane on the left"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-paneLeft"/></svg><span class="lbl">Layers pane</span></button>
         <button id="rbPaneRight" class="rb-btn lg" data-help="panes" aria-pressed="true" title="Show or hide the properties pane on the right (parts, nets, 3D and panel settings)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-paneRight"/></svg><span class="lbl">Properties pane</span></button>
@@ -600,13 +603,13 @@
 <script src="app-import.js?v=20261213b"></script>
 <script src="app-testpoints.js?v=20261213to"></script>
 <script src="app-layers.js?v=20261213t1"></script>
-<script src="app-ui.js?v=20261213tp"></script>
+<script src="app-ui.js?v=20261213tq"></script>
 <script src="app-session.js?v=20261210c"></script>
 <script src="app-3d.js?v=20261213to"></script>
 <script src="app-panel.js?v=20261213a"></script>
 <script src="app-panel-ui.js?v=20261211ov"></script>
 <script src="app-export.js?v=20261213to"></script>
-<script src="app-help.js?v=20261213tp"></script>
+<script src="app-help.js?v=20261213tq"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
