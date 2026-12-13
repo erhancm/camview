@@ -6,7 +6,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261210to">
+<link rel="stylesheet" href="assets/styles.css?v=20261213a">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261210rb">
 </head>
 <body>
@@ -282,6 +282,7 @@
 </header>
 <div id="main" role="tabpanel" aria-label="Design workspace">
   <div id="left">
+    <button id="paneToggleLeft" class="paneToggle" data-help="panes" title="Collapse the left pane" aria-label="Collapse the left pane" aria-expanded="true"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronUp"/></svg><span class="ptxt">Layers</span></button>
     <div id="variantPanel">
       <h3>Layouts</h3>
       <label class="vrow"><input type="checkbox" id="showPrimary" checked disabled><span id="primaryName">Primary (not loaded)</span></label>
@@ -332,6 +333,7 @@
   </div>
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
+    <button id="paneToggleRight" class="paneToggle" data-help="panes" title="Collapse the right pane" aria-label="Collapse the right pane" aria-expanded="true"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronUp"/></svg><span class="ptxt">Properties</span></button>
     <div id="info"><i style="color:#777">Click an item to see its properties.</i></div>
     <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button><button data-tab="v3d" id="tab3d" hidden title="3D view settings">3D</button><button data-tab="panel" id="tabPanel" hidden title="Panel settings">Panel</button></div>
     <input id="listFilter" placeholder="Filter…">
@@ -562,8 +564,8 @@
 <script src="app-panel.js?v=20261211pc"></script>
 <script src="app-panel-ui.js?v=20261211ov"></script>
 <script src="app-export.js?v=20261211np"></script>
-<script src="app-help.js?v=20261210pl"></script>
-<script src="app-ribbon.js?v=20261210rb"></script>
+<script src="app-help.js?v=20261213a"></script>
+<script src="app-ribbon.js?v=20261213a"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
 </html>

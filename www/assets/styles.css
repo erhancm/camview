@@ -467,3 +467,23 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows .expPart.own { cursor: default; }
 #exportDialog .expBar label + label { margin-left: 8px; }
 #exportDialog .expBar label[hidden] { display: none; }
+
+/* Collapsible side panes: the chevron in a pane's top corner folds it to a
+   slim rail with its name; the same button brings it back. */
+#left, #right { position: relative; }
+.paneToggle { width: 20px; height: 20px; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 3px; color: #8a8a8a; font: inherit; cursor: pointer; }
+.paneToggle:hover, .paneToggle:focus-visible { background: #3c3c3c; color: #fff; outline: none; }
+.paneToggle .ic { width: 14px; height: 14px; transition: transform .15s ease; }
+#paneToggleLeft { position: sticky; top: 2px; float: right; margin: 0 -2px 0 4px; z-index: 3; }
+#paneToggleRight { position: absolute; top: 4px; right: 4px; z-index: 3; }
+#paneToggleLeft .ic { transform: rotate(-90deg); }
+#paneToggleRight .ic { transform: rotate(90deg); }
+.paneToggle .ptxt { display: none; }
+#right #info { padding-right: 30px; }
+#left.collapsed, #right.collapsed { width: 26px !important; padding: 0; overflow: hidden; }
+#left.collapsed > *:not(.paneToggle), #right.collapsed > *:not(.paneToggle) { display: none !important; }
+#left.collapsed #paneToggleLeft, #right.collapsed #paneToggleRight { position: absolute; inset: 0; float: none; margin: 0; width: auto; height: auto; padding-top: 6px; flex-direction: column; justify-content: flex-start; gap: 8px; border-radius: 0; }
+#left.collapsed #paneToggleLeft .ic, #right.collapsed #paneToggleRight .ic { width: 16px; height: 16px; }
+#left.collapsed #paneToggleLeft .ic { transform: rotate(90deg); }
+#right.collapsed #paneToggleRight .ic { transform: rotate(-90deg); }
+#left.collapsed .ptxt, #right.collapsed .ptxt { display: block; writing-mode: vertical-rl; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #9a9a9a; }
