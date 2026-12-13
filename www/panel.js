@@ -34,7 +34,7 @@
     sectionRuns, vcutRoutes
   } = PanelRoute;
   const {
-    GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
+    FACES, GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
     textStrokes, textWidth
   } = PanelMarks;
 
@@ -421,5 +421,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
 });

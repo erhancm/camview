@@ -376,6 +376,9 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #pnFindings li.spot:hover, #dpBody ul.findings li.spot:hover { color: #fff; text-decoration: underline dotted; }
 #pnSummary .hint { color: #9aa4ae; }
 #dpBody table.texts td { padding: 2px 3px; }
+#dpBody table.texts tr.txmove td { padding: 0 3px 8px; border-bottom: 1px solid #3a3a3a; color: #bbb; }
+#dpBody table.texts tr.txmove .dim { color: #9aa4ae; }
+#dpBody table.texts tr.txmove button { padding: 0 6px; min-width: 0; }
 #dpBody table.texts input:not([type]), #dpBody table.texts input[type=text] { width: 100%; min-width: 14em; box-sizing: border-box; }
 #dlgPanel table.fidxy td { vertical-align: middle; }
 #dlgPanel table.fidxy tr.off td { color: #888; }

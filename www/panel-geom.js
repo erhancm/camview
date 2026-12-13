@@ -62,6 +62,7 @@
   // Fill in anything missing or invalid (settings come from storage or a file).
   function normalize(s) {
     const d = defaults(), o = Object.assign({}, d, s || {});
+    const q3 = v => (Number.isFinite(+(v === '' ? NaN : v)) ? Math.max(-200, Math.min(200, Math.round(+v * 1000) / 1000)) : 0);
     o.rail = Object.assign({}, d.rail, (s && s.rail) || {});
     if (!PP.PROFILES.some(p => p.id === o.profile)) o.profile = d.profile;
     if (!METHODS[o.method]) o.method = d.method;
@@ -118,6 +119,9 @@
       text: String((t && t.text) || '').slice(0, 120), side: t && t.side === 'bottom' ? 'bottom' : 'top',
       size: Number.isFinite(+(t && t.size)) && +t.size > 0 ? Math.min(10, +t.size) : 1.5,
       rail: ['b', 't', 'l', 'r'].includes(t && t.rail) ? t.rail : 'b', align: ['l', 'c', 'r'].includes(t && t.align) ? t.align : 'c',
+      face: ['plotter', 'condensed', 'wide', 'bold'].includes(t && t.face) ? t.face : 'plotter',
+      // a hand nudge away from the rail position, mm on the panel
+      ox: q3(t && t.ox), oy: q3(t && t.oy),
     })) : [];
     o.mill = Object.assign({}, d.mill, (s && s.mill) || {});
     for (const k of ['tabW', 'd', 'spacing']) o.mill[k] = num(o.mill[k]);

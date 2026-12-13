@@ -388,6 +388,51 @@ test('board fiducial as template, bottom side mirrors the top spots, texts', () 
   assert.ok(N.findings.some(f => /go on the rails/.test(f.text)));
 });
 
+test('rail text faces: condensed is shorter, wide is longer, bold is heavier, and all stay strokes', () => {
+  const opts = (patch, text = 'AB12') => ({ profile: 'jlcpcb', frame: 'tb', rail: { t: 10, b: 10 }, fid: { sides: 'none' }, texts: [Object.assign({ text, rail: 'b', size: 2, align: 'l' }, patch)] });
+  const run = patch => { const P = Panel.layout(BB, opts(patch), { copper: [], outline: [] }); const t = P.marks.texts[0]; return { t, st: Panel.textStrokes(t, P, '') }; };
+  const pl = run({}), cn = run({ face: 'condensed' }), wd = run({ face: 'wide' }), bd = run({ face: 'bold' });
+  const len = r => r.t.bb[2] - r.t.bb[0];
+  assert.ok(len(cn) < len(pl) && len(pl) < len(wd), `lengths ${len(cn)} / ${len(pl)} / ${len(wd)}`);
+  assert.ok(bd.st.w > 1.5 * pl.st.w, 'bold draws a heavier stroke');
+  assert.ok(bd.st.lines.length === pl.st.lines.length, 'same strokes, only wider');
+  assert.ok(bd.st.w < 0.5 * bd.t.size && bd.st.w > 0, 'stroke width stays well under the cap height');
+  // an unknown face falls back to the plotter face rather than an empty text
+  assert.strictEqual(len(run({ face: 'nonsense' })), len(pl));
+});
+
+test('a rail text can be nudged off its rail by a set offset, and its box follows', () => {
+  const mk = patch => Panel.layout(BB, { profile: 'jlcpcb', frame: 'tb', rail: { t: 10, b: 10 }, fid: { sides: 'none' }, texts: [Object.assign({ text: 'AB', rail: 'b', size: 2, align: 'l' }, patch)] }, { copper: [], outline: [] }).marks.texts[0];
+  const a = mk({}), b = mk({ ox: 1.25, oy: -0.5 }), c = mk({ ox: 0.5, oy: 2 });
+  assert.ok(Math.abs(b.x - 1.25 - a.x) < 1e-9 && Math.abs(b.y + 0.5 - a.y) < 1e-9);
+  assert.deepStrictEqual(b.bb.map(v => +v.toFixed(3)), [a.bb[0] + 1.25, a.bb[1] - 0.5, a.bb[2] + 1.25, a.bb[3] - 0.5].map(v => +v.toFixed(3)));
+  // a rotated text (side rail) takes the same offsets in panel x/y
+  const rot = patch => Panel.layout(BB, { profile: 'jlcpcb', frame: 'frame', fid: { sides: 'none' }, texts: [Object.assign({ text: 'AB', rail: 'l', size: 2, align: 'l' }, patch)] }, { copper: [], outline: [] }).marks.texts[0];
+  const r = rot({ ox: 0.5, oy: 2 }), r0 = rot({});
+  assert.ok(Math.abs(r.x - 0.5 - r0.x) < 1e-9 && Math.abs(r.y - 2 - r0.y) < 1e-9);
+  // offsets survive normalisation, and are clamped to something sane
+  const n = Panel.normalize({ texts: [{ text: 'AB', ox: 12.3456789, oy: -999 }] });
+  assert.strictEqual(n.texts[0].ox, 12.346);
+  assert.strictEqual(n.texts[0].oy, -200);
+  assert.strictEqual(Panel.normalize({ texts: [{ text: 'AB' }] }).texts[0].ox, 0);
+});
+
+test('the rail text font draws the separators the app writes, and warns about what it cannot', () => {
+  const opts = txt => ({ profile: 'pcbway', frame: 'tb', rail: { t: 10, b: 10 }, fid: { sides: 'none' }, texts: [{ text: txt, rail: 'b', size: 1.5, align: 'l' }] });
+  // the default text the Text tab adds: {source} · {boards} boards · {date}
+  const P = Panel.layout(BB, opts('{source} · {boards} boards · {date}'), { copper: [], outline: [] });
+  assert.ok(!P.findings.some(f => /cannot draw/.test(f.text)), P.findings.map(f => f.text).join('\n'));
+  assert.ok(Panel.GLYPH['·'].length && Panel.GLYPH['°'].length && Panel.GLYPH['Ø'].length);
+  // a middle dot is its own glyph, not the '?' fallback
+  const t = P.marks.texts[0], dot = Panel.textStrokes(Object.assign({}, t, { text: '·' }), P, ''), q = Panel.textStrokes(Object.assign({}, t, { text: '?' }), P, '');
+  assert.notDeepStrictEqual(dot.lines, q.lines);
+  assert.ok(dot.lines.length < q.lines.length);
+  // anything else is named in a warning instead of silently becoming '?'
+  const W = Panel.layout(BB, opts('PRICE € {boards}'), { copper: [], outline: [] });
+  const w = W.findings.find(f => /cannot draw/.test(f.text));
+  assert.ok(w && /U\+20AC/.test(w.text), W.findings.map(f => f.text).join('\n'));
+});
+
 test('a wide opening with copper near its rim: a copper-free ring one pad wide is enough', () => {
   const base = { drills: [], pastes: [], parts: [], hasMask: { top: true } };
   const find = (mask, gap) => Panel.findFiducials(Object.assign({ pads: [{ x: 0, y: 0, d: 1.016, side: 'top', gap }], masks: [{ x: 0, y: 0, d: mask, side: 'top' }] }, base));

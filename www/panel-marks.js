@@ -121,10 +121,13 @@
       if (!t.text) continue;
       const rw = g[t.rail];
       if (!(rw > 0)) { out.texts.push(Object.assign({}, t, { x: null, y: null, missing: true })); continue; }
-      const len = 0.6 * t.size * t.text.length, alongLen = t.rail === 'b' || t.rail === 't' ? P.w : P.h;
+      const F = FACES[t.face] || FACES.plotter, adv = F.adv / 6 * t.size;
+      const len = adv * t.text.length, alongLen = t.rail === 'b' || t.rail === 't' ? P.w : P.h, ox = t.ox || 0, oy = t.oy || 0;
       const start = t.align === 'l' ? fa + M.fid.clear / 2 + 2 : t.align === 'r' ? alongLen - fa - M.fid.clear / 2 - 2 - len : (alongLen - len) / 2;
       const c = t.rail === 'b' ? rw / 2 : t.rail === 't' ? P.h - rw / 2 : t.rail === 'l' ? rw / 2 : P.w - rw / 2;
-      const r = t.rail === 'b' || t.rail === 't' ? { x: start, y: c - t.size / 2, rot: 0, bb: [start, c - t.size / 2, start + len, c + t.size / 2] } : { x: c + t.size / 2, y: start, rot: 90, bb: [c - t.size / 2, start, c + t.size / 2, start + len] };
+      const r = t.rail === 'b' || t.rail === 't'
+        ? { x: start + ox, y: c - t.size / 2 + oy, rot: 0, bb: [start + ox, c - t.size / 2 + oy, start + ox + len, c + t.size / 2 + oy] }
+        : { x: c + t.size / 2 + ox, y: start + oy, rot: 90, bb: [c - t.size / 2 + ox, start + oy, c + t.size / 2 + ox, start + oy + len] };
       out.texts.push(Object.assign({}, t, r));
     }
     return out;
@@ -140,7 +143,7 @@
   // One plotter-style font so the preview and the exported silkscreen are the
   // same strokes. Glyphs on a 3 × 6 grid (cap height 6), advance 3.6: a line
   // is 0.6 × size per character, the length marks() reserves. Lower case is
-  // drawn as upper case; anything else as '?'.
+  // drawn as upper case; anything else as '?', which marksDrc() warns about.
   const FONT = {
     '0': '0,0 3,0 3,6 0,6 0,0|0,1 3,5', '1': '0.5,5 1.5,6 1.5,0|0.5,0 2.5,0',
     '2': '0,5 1,6 2,6 3,5 3,4 0,0 3,0', '3': '0,6 3,6 1.5,3.6 2,3.6 3,2.6 3,1 2,0 1,0 0,1',
@@ -166,24 +169,37 @@
     '*': '0.5,1.5 2.5,4.5|0.5,4.5 2.5,1.5|1.5,1 1.5,5', '%': '0,0 3,6|0.3,5 0.8,5.5|2.2,0.5 2.7,1',
     '<': '3,5 0,3 3,1', '>': '0,5 3,3 0,1', "'": '1.5,6 1.5,4.5', '"': '1,6 1,4.5|2,6 2,4.5',
     '!': '1.5,6 1.5,2|1.5,0 1.5,0.3', '?': '0,5 1,6 2,6 3,5 3,4 1.5,3 1.5,2|1.5,0 1.5,0.3',
+    // The separators and diameter marks the app itself writes in its texts.
+    '·': '1.2,2.9 1.8,2.9', '°': '1,4.7 1.5,5.2 2,4.7 1.5,4.2 1,4.7',
+    'Ø': '1,0 0,1 0,5 1,6 2,6 3,5 3,1 2,0 1,0|-0.2,-0.5 3.2,6.5',
   };
   const GLYPH = {};
   for (const [c, s] of Object.entries(FONT)) GLYPH[c] = s ? s.split('|').map(l => l.split(' ').flatMap(p => p.split(',').map(Number))) : [];
   const textWidth = size => Math.max(0.15, size * 0.12);
+  // Rail text faces. All of them draw the strokes above: a silkscreen is made of
+  // strokes, so a face is how wide and how heavy those strokes are, not an
+  // outline font. xs scales the glyphs across, adv is the advance per character
+  // (grid units, cap height 6) and w multiplies the stroke width.
+  const FACES = {
+    plotter: { label: 'Plotter', xs: 1, adv: 3.6, w: 1 },
+    condensed: { label: 'Condensed', xs: 0.78, adv: 3.0, w: 0.85 },
+    wide: { label: 'Wide', xs: 1.1, adv: 4.3, w: 1 },
+    bold: { label: 'Bold', xs: 0.9, adv: 4.4, w: 1.8 },
+  };
   // The strokes of a rail text (marks().texts entry) in panel mm:
   // { w, lines: [[x0, y0, x1, y1, …], …] }. Bottom texts are mirrored, as a
   // bottom layer is drawn seen from the top.
   function textStrokes(t, P, source) {
     if (t.missing || t.x == null) return { w: 0, lines: [] };
-    const str = expandText(t.text, P, source), u = t.size / 6, lines = [];
+    const str = expandText(t.text, P, source), F = FACES[t.face] || FACES.plotter, u = t.size / 6, lines = [];
     // mirror about the middle of the text as written ({boards} → 4)
-    const cx = t.rot ? (t.bb[0] + t.bb[2]) / 2 : t.x + 0.3 * t.size * [...str].length, mirror = t.side === 'bottom';
+    const cx = t.rot ? (t.bb[0] + t.bb[2]) / 2 : t.x + F.adv * u * [...str].length / 2, mirror = t.side === 'bottom';
     [...str].forEach((ch, i) => {
       const g = GLYPH[ch] ?? GLYPH[ch.toUpperCase()] ?? GLYPH['?'];
       for (const l of g) {
         const out = [];
         for (let k = 0; k < l.length; k += 2) {
-          const a = (i * 3.6 + l[k]) * u, b = l[k + 1] * u;
+          const a = (i * F.adv + l[k] * F.xs) * u, b = l[k + 1] * u;
           let x = t.rot ? t.x - b : t.x + a, y = t.rot ? t.y + a : t.y + b;
           if (mirror) x = 2 * cx - x;
           out.push(x, y);
@@ -191,7 +207,7 @@
         lines.push(out);
       }
     });
-    return { w: textWidth(t.size), lines };
+    return { w: textWidth(t.size) * F.w, lines };
   }
 
   // Is a point set its own image under a turn of 180° or a mirror about the panel centre?
@@ -264,6 +280,11 @@
     if (K.tools.length >= 2) { const sym = symmetric(K.tools, P); if (sym) out.push({ level: 'info', text: `The tooling holes are symmetric (${sym}): fine for pinning, but they cannot key the orientation.` }); }
     for (const t of K.texts) {
       if (t.missing) { out.push({ level: 'warn', text: `Text "${t.text}" is set on the ${({ b: 'bottom', t: 'top', l: 'left', r: 'right' })[t.rail]} rail, which this frame does not have.` }); continue; }
+      // The stroke font is small: anything it lacks is drawn as '?' in the
+      // preview and in the exported silkscreen, so say which characters.
+      const drawn = ch => GLYPH[ch] !== undefined || GLYPH[ch.toUpperCase()] !== undefined;
+      const odd = [...new Set([...expandText(t.text, P, '')].filter(ch => !drawn(ch)))];
+      if (odd.length) out.push({ level: 'warn', text: `Text "${t.text}" uses ${odd.length === 1 ? 'a character' : 'characters'} the silkscreen font cannot draw (${odd.map(ch => /[\x20-\x7e]/.test(ch) ? `"${ch}"` : `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join(', ')}): ${odd.length === 1 ? 'it comes' : 'they come'} out as "?" in the preview and in the exported silkscreen. Use the letters, digits and punctuation the font has, or add the marked glyph to panel-marks.js.`, bb: t.bb });
       if (t.bb[0] < -EPS || t.bb[1] < -EPS || t.bb[2] > P.w + EPS || t.bb[3] > P.h + EPS) out.push({ level: 'warn', text: `Text "${t.text}" does not fit on its rail.`, bb: t.bb });
       const hit = P.boards.findIndex(b => boxHit(t.bb, b.bb));
       if (hit >= 0) out.push({ level: 'warn', text: `Text "${t.text}" overlaps copy ${hit + 1}.`, bb: t.bb });
@@ -303,7 +324,7 @@
   }
 
   return {
-    GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
+    FACES, GLYPH, editMark, expandText, findFiducials, markParams, marks, marksDrc, moveMark, symmetric,
     textStrokes, textWidth
   };
 });

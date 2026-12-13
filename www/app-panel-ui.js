@@ -4,6 +4,7 @@
 // route A: Gerber in, Gerber out; route B: ODB++ in, ODB++ out (both lossless, from the source files);
 // route C: any other pair, through PanelConvert's model of true geometry (PADS, Gerber -> ODB++, ODB++ -> Gerber)
 let panelExportReport = null, panelExportMsg = '', panelExporting = false;
+let textStep = 0.5; // nudge interval for rail texts (mm), as last typed
 const SRC_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
 function panelExportState() {
   const src = variants.primary.source;
@@ -363,15 +364,22 @@ function renderPanelDialog() {
       h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel; ${P.edgeHolesSkippedCount || 0} skipped because their section is routed anyway — no drill operation). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
     } else h += '<p class="note">No exact circular cut-outs found in the board outline. Rounded slots, ovals and other shapes are routed as before; a circle that the drill file already makes is not routed twice.</p>';
   } else if (panelTabShown === 'text') {
-    h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
-    h += '<table class="texts"><thead><tr><th>Text</th><th>Side</th><th>Size</th><th>Rail</th><th>Align</th><th></th></tr></thead><tbody>';
+    h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}. Capitals only; characters the silkscreen font lacks come out as "?" and are listed in Checks. All fonts are stroke fonts, because the silkscreen is drawn with strokes. Move a text off its rail with the arrows, in steps of your own.</p>';
+    h += '<table class="texts"><thead><tr><th>Text</th><th>Font</th><th>Side</th><th>Size</th><th>Rail</th><th>Align</th><th></th></tr></thead><tbody>';
     s.texts.forEach((t, i) => {
+      const faces = Object.entries(Panel.FACES).map(([k, f]) => `<option value="${k}"${(t.face || 'plotter') === k ? ' selected' : ''}>${f.label}</option>`).join('');
+      const ox = +t.ox || 0, oy = +t.oy || 0;
       h += `<tr><td><input id="dpTx${i}" value="${escHtml(t.text)}" maxlength="120"></td>` +
+        `<td><select id="dpTf${i}">${faces}</select></td>` +
         `<td><select id="dpTs${i}"><option value="top"${t.side === 'top' ? ' selected' : ''}>top</option><option value="bottom"${t.side === 'bottom' ? ' selected' : ''}>bottom</option></select></td>` +
         `<td><input type="number" id="dpTz${i}" min="0.5" max="10" step="0.1" value="${t.size}" style="width:4.5em"></td>` +
         `<td><select id="dpTr${i}">${[['b', 'bottom'], ['t', 'top'], ['l', 'left'], ['r', 'right']].map(([k, v]) => `<option value="${k}"${t.rail === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td>` +
         `<td><select id="dpTa${i}">${[['l', 'left'], ['c', 'centre'], ['r', 'right']].map(([k, v]) => `<option value="${k}"${t.align === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td>` +
-        `<td><button id="dpTdel${i}" title="Remove this text">✕</button></td></tr>`;
+        `<td><button id="dpTdel${i}" title="Remove this text">✕</button></td></tr>` +
+        `<tr class="txmove"><td colspan="7"><span class="dim">Nudge</span> <input type="number" id="dpTstep${i}" min="0.01" max="10" step="0.05" value="${textStep}" style="width:4em" title="Step, mm"> mm` +
+        ` <button id="dpTmL${i}" title="Move left">←</button><button id="dpTmR${i}" title="Move right">→</button><button id="dpTmU${i}" title="Move up">↑</button><button id="dpTmD${i}" title="Move down">↓</button>` +
+        ` <span class="dim">offset ${ox.toFixed(2)}, ${oy.toFixed(2)} mm</span>` +
+        (ox || oy ? ` <button id="dpTm0${i}" title="Put it back on its rail">reset</button>` : '') + '</td></tr>';
     });
     h += '</tbody></table><p><button id="dpTxAdd">Add a text</button></p>';
   } else if (panelTabShown === 'out') {
@@ -510,13 +518,30 @@ function renderPanelDialog() {
     toolSet({ tools });
   });
   const textSet = (i, patch) => { const t = panelSettings.texts.slice(); t[i] = Object.assign({}, t[i], patch); setPanelSetting({ texts: t }); };
+  // Nudge a text off its rail, mm on the panel (up = +y, right = +x).
+  const textStepNow = i => {
+    const el = $('dpTstep' + i), v = el ? +el.value : NaN;
+    return Number.isFinite(v) && v > 0 ? Math.min(10, v) : textStep;
+  };
+  const textMove = (i, dx, dy) => {
+    const t = panelSettings.texts[i], s2 = textStepNow(i);
+    const q = v => Math.round(v * 1000) / 1000;
+    textSet(i, { ox: q((+t.ox || 0) + dx * s2), oy: q((+t.oy || 0) + dy * s2) });
+  };
   panelSettings.texts.forEach((t, i) => {
     on('dpTx' + i, 'change', e => textSet(i, { text: e.target.value }));
+    on('dpTf' + i, 'change', e => textSet(i, { face: e.target.value }));
     on('dpTs' + i, 'change', e => textSet(i, { side: e.target.value }));
     on('dpTz' + i, 'change', e => textSet(i, { size: +e.target.value }));
     on('dpTr' + i, 'change', e => textSet(i, { rail: e.target.value }));
     on('dpTa' + i, 'change', e => textSet(i, { align: e.target.value }));
     on('dpTdel' + i, 'click', () => { const t = panelSettings.texts.slice(); t.splice(i, 1); setPanelSetting({ texts: t }); });
+    on('dpTstep' + i, 'input', e => { const v = +e.target.value; if (Number.isFinite(v) && v > 0) textStep = Math.min(10, v); });
+    on('dpTmL' + i, 'click', () => textMove(i, -1, 0));
+    on('dpTmR' + i, 'click', () => textMove(i, 1, 0));
+    on('dpTmU' + i, 'click', () => textMove(i, 0, 1));
+    on('dpTmD' + i, 'click', () => textMove(i, 0, -1));
+    on('dpTm0' + i, 'click', () => textSet(i, { ox: 0, oy: 0 }));
   });
   on('dpExport', 'click', () => openExportDialog('panel'));
   on('dpOut', 'change', e => setExportSetting({ format: e.target.value }));

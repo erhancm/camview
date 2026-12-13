@@ -286,6 +286,7 @@ test('ODB++ -> Gerber: rotated, rounded and chamfered pads, surfaces with holes,
   for (const s of ['rect2000x1000', 'rect2000x1200xr300', 'rect2000x1600xc400', 'di1600x1000', 'donut_r1600x600']) assert.ok(new RegExp('^\\$\\d+ ' + s + '$', 'm').test(feats), s);
   assert.ok(/^P 15 1 \d+ P 0 8 330$/m.test(feats), 'rotated pad: orientation 8, clockwise angle');
   assert.ok(/^OB [\d.]+ [\d.]+ H$/m.test(feats), 'hole loops');
+  assert.ok(!/[^\x00-\x7f]/.test(J.files.get('odbsyn/fonts/standard')), 'the ODB++ font stays plain ASCII (·, °, Ø are client-side only)');
   const B1 = PC.fromOdb(J.files);
   const files = PC.toGerber(B1, { name: 'odbsyn' });
   const g = files.find(f => /F_Cu/.test(f.name)).text;
