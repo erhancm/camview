@@ -18,6 +18,7 @@ const PANEL_LAYER_DEF = {
   outline: { name: 'Panel outline', color: '#ffd700' },
   vcut: { name: 'V-scores', color: '#ff5ad8' }, mill: { name: 'Milling', color: '#ff9f43' },
   drill: { name: 'Panel drills', color: '#59e0ff' }, fid: { name: 'Fiducials', color: '#e8b04a' }, fidhi: { name: 'Fiducial highlight', color: '#3fd0ff', off: true },
+  balance: { name: 'Copper balance', color: '#6fcf97' },
 };
 let panelLayerCfg = null;
 function panelLayerConfig() {
@@ -74,6 +75,11 @@ function panelLayerRows(P) {
     'The panel\'s fiducials: copper disc and soldermask opening. On export they go onto the outer copper and soldermask of their side with the board\'s layers. Canvas view; in 3D they stay on the copper']);
   const nb = panelBoardData().fids.length * P.boards.length;
   if (nf || nb) rows.push(['fidhi', `${nb + nf}`, 'Rings every fiducial: the board\'s own in every copy (solid: the one the panel fiducials take their size from) and the panel\'s fiducials']);
+  const B = P.balance;
+  if (B && B.on) {
+    const t = B.counts.top + B.counts.inner, b = B.counts.bottom;
+    rows.push(['balance', t === b ? (t ? `${t} × 2 sides` : '0') : `${t} / ${b}`,  'Copper balancing / thieving: the small copper features added to the rails and free panel area, on the copper (and, if asked, the solder-mask) files']);
+  }
   return rows;
 }
 function renderPanelLayers() {
@@ -507,6 +513,7 @@ function drawPanelOverlay(guide = panelGuideOn(), outline = true) {
     if (panelP.mill) drawPanelMill(k, minW);
   }
   drawPanelMarks(k, minW, guide);
+  drawPanelBalance(k, minW);
   // the spot a finding in the list points at
   if (panelSpot) {
     const q = panelSpot.map(n => n / k), pad = 4 * minW;
@@ -790,6 +797,27 @@ function drawPanelMarks(k, minW, guide = true) {
     ctx.beginPath();
     for (const l of st.lines) { ctx.moveTo(l[0] / k, l[1] / k); for (let i = 2; i < l.length; i += 2) ctx.lineTo(l[i] / k, l[i + 1] / k); }
     ctx.stroke();
+  }
+}
+// Copper balancing / thieving: the features the panel adds to the copper. The
+// side being looked at is solid, the other side faint (inner ones faintest).
+function drawPanelBalance(k, minW) {
+  const B = panelP.balance, PL = panelLayerConfig();
+  if (!B || !B.on || !B.features.length || !PL.balance.vis) return;
+  const bottomView = view.side === 'bottom', col = PL.balance.color;
+  ctx.lineJoin = 'round';
+  for (const f of B.features) {
+    const onView = f.side === 'inner' ? false : (f.side === 'bottom') === bottomView;
+    ctx.fillStyle = onView ? col : hexA(col, f.side === 'inner' ? 0.18 : 0.32);
+    ctx.beginPath();
+    if (f.shape === 'dot') ctx.arc(f.x / k, f.y / k, f.size / 2 / k, 0, 2 * Math.PI);
+    else {
+      const p = f.pts;
+      ctx.moveTo(p[0] / k, p[1] / k);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k);
+      ctx.closePath();
+    }
+    ctx.fill();
   }
 }
 // ---- dragging fiducials and tooling holes; right-click removes one ----

@@ -400,6 +400,8 @@
       if (mill) ops.push(['Milling', 'routed contour, cutter Ø ' + f2(P.mill.params.cutter) + ' mm, ' + plural(tabs.length, 'tab') + (bites.length ? ', ' + bites.length + ' mouse-bite holes' : ''), 'MILLING']);
       if (tools.length || holes.length) ops.push(['Drilling', [tools.length ? plural(tools.length, 'tooling hole') + ' Ø ' + f2(M.tool.d) : '', holes.length ? plural(holes.length, 'drilled cut-out') : ''].filter(Boolean).join(', '), 'DRILLING']);
       if (fidPos.length) ops.push(['Fiducials', plural(fidPos.length, 'fiducial') + ' Ø ' + f2(M.fid.d) + ' mm, mask opening Ø ' + f2(M.fid.mask) + ' mm', 'FIDUCIALS']);
+      const bal = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
+      if (bal) ops.push(['Copper balancing', plural(bal.features.length, 'thieving feature') + ' on the copper (' + bal.counts.top + ' top, ' + bal.counts.bottom + ' bottom' + (bal.counts.inner ? ', ' + bal.counts.inner + ' inner' : '') + ')', '']);
       pg._ops = y;
       // legend
       pg._legend = true;
@@ -592,6 +594,14 @@
     if (tools.length) instr.push('Drill the ' + plural(tools.length, 'tooling hole') + ' Ø ' + f2(M.tool.d) + ' mm ' + (M.tool.plated ? 'plated' : 'non-plated') + ' in the rails (drilling sheet).');
     if (holes.length) instr.push('The ' + plural(holes.length, 'round cut-out / edge half-hole', 'round cut-outs / edge half-holes') + ' of the drilling sheet are drilled, not routed: their tools are in the drill files.');
     if (fidPos.length) instr.push('Fiducials: ' + plural(fidPos.length, 'pad') + ' Ø ' + f2(M.fid.d) + ' mm with a Ø ' + f2(M.fid.mask) + ' mm solder-mask opening; keep them free of mask and silkscreen.');
+    {
+      const bal = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
+      if (bal) {
+        const pats = [...new Set(bal.features.map(f => f.shape))].join(', ');
+        const zm = (P.settings.balance.zones || []).filter(z => z.mask);
+        instr.push('Copper balancing: ' + plural(bal.features.length, 'disconnected copper feature') + ' (' + pats + ') is already in the copper files of its side, on the rails and the free panel area, ' + f2(bal.area.top + bal.area.bottom + bal.area.inner) + ' mm² in all' + (zm.length ? ', with a solder-mask opening 0.05 mm to each side' : ', covered by the solder mask') + '. Plate it as it is; do not connect it to any net and do not remove it.');
+      }
+    }
     if (/jlc/i.test(prof.id) && scores.length) instr.push('JLCPCB: state in the order remarks that the V-cut lines are in ' + (o.vcutFile || 'the V-cut file') + ' and on the outline layer.');
     instr.push('Rail texts and marks belong to the panel: leave them on.');
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');

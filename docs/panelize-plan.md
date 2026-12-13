@@ -1486,3 +1486,42 @@ makes the notch.
   the panel edge (plus the chords of drilled edge half-holes). V-scores stay
   in `-Vcut.gbr`, router slots in `-Mill.gbr`. README and fab-drawing text
   updated. Milled panels unchanged (the outline is the routed contour).
+
+### Copper balancing / thieving, its own tab (2026-12-13): done
+
+- Owner: work on copper balancing / thieving next, with several patterns and
+  customisation, in a tab of its own under the advanced panel settings.
+- **Balance tab** (Panel settings, between Text and Output): one switch and up
+  to four zones. A zone chooses where it goes (the rails, the gaps, the whole
+  free panel, or a rectangle typed in panel mm), which sides (top, bottom,
+  both, inner layers), the pattern (dots, squares, diamonds, crosses,
+  hexagons), its size, pitch across and along, the shape's turn, a half-pitch
+  stagger, the clearance, the margin, and whether the solder mask is opened
+  over each feature. Values are stored with the panel settings
+  (`balance: { on, zones }`, normalised in `panel-balance.js`; the zones are
+  carried to a new design like the other general choices).
+- **Placement** (`PanelBalance.generate`, called from `Panel.layout` unless a
+  light layout is asked for): a panel-wide lattice of the zone's pitch, filtered
+  by the zone's box, the panel edge (margin), every board at its cut line
+  (the score's box on V-cut, the true outline and cut-outs on a milled panel,
+  via `PanelGeom.copyDist`), every score line (profile copper-to-score
+  clearance), router slot, milled tab and mouse bite, panel fiducials (their
+  clear area), tooling holes, drilled cut-outs and rail texts. Earlier zones
+  keep their distance through a coarse grid. Features are capped at 30 000 per
+  zone, with a finding; no room at all is a warning.
+- **Layer list**: **Copper balance** (green, counts per side), shown above the
+  board; the side in view is solid, the other side faint, inner features
+  faintest. `panelP.balance` carries the features (`{ x, y, side, shape, size,
+  angle, pts?, zone, r, mask }`).
+- **Export**: two new panel layers in the export window, **Copper balance**
+  (▦, copper files) and **Balance openings** (▧, solder-mask files), each
+  switchable per file like the fiducials. Gerber writes dots as flashes
+  (ComponentPad) and the other patterns as filled G36 regions; ODB++ writes
+  round pads and filled surfaces. The mask openings are the same shapes grown
+  0.05 mm a side, for the zones that ask for them. README, fab drawing
+  operation list and instructions name the count, pattern, pitch and area.
+  `panel-flat` adds the outer-side features to the 3D view's copper.
+- **Tests**: `test/panel-balance.test.js` (normalisation, the rails grid,
+  clearances, the five patterns, rectangles, two zones apart, sides, the
+  milled outline) and a Gerber export check (flashes per side, mask openings
+  0.1 mm wider, per-file switch, G36 squares). 302 Node tests pass.
