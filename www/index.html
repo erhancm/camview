@@ -329,7 +329,20 @@
       <div class="bpBar" id="bpBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Restoring the saved designs"><div id="bpFill"></div></div>
       <div id="bpDetail" role="status" aria-live="polite"></div>
     </div>
-    <div id="drop"><div>Drop a design here: Gerber layers + drills (all files at once, or an archive: .zip, .7z, .rar, .tar.gz…), PADS layout ASCII (.asc), or ODB++ (an archive or its extracted folder)</div><div style="font-size:12px">A Gerber set is assembled into one board: copper, mask, silk, paste, outline and drill layers are typed from X2 attributes, .gbrjob or filenames</div><div style="font-size:12px">With a board open, dropping more Gerber layers or drills adds them to it; Import design... starts a new design</div><div style="font-size:12px">Drop a PADS layout together with its ODB++ export to see the layout with the copper as fabricated: flooded pours with clearances and thermals.</div><div style="font-size:12px">Drop two layouts together, or use Add comparison design... to overlay an earlier variant.</div></div>
+    <div id="drop">
+      <div class="welcome">
+        <h1>CAMView</h1>
+        <p class="wSub">Open a PCB design to get started. Files are read in your browser and never uploaded.</p>
+        <button type="button" id="welcomeImport" class="welcomeImport">Import design…</button>
+        <p class="wHint">Gerber layers + drills (or an archive), PADS ASCII, or ODB++ · or drop files anywhere on the window</p>
+        <div id="welcomeDemos" hidden>
+          <h2>Demo projects</h2>
+          <div id="welcomeDemoList" class="demoList"></div>
+          <p class="wLic">Open-source board designs bundled with CAMView. Each card links to its source and licence.</p>
+        </div>
+      </div>
+      <div class="dropHint">Drop the design to open it</div>
+    </div>
   </div>
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
@@ -496,6 +509,24 @@
     </div>
   </form>
 </dialog>
+<dialog id="importDialog" aria-labelledby="impTitle">
+  <form method="dialog">
+    <header><h2 id="impTitle">Import design</h2><button type="button" id="impClose" aria-label="Close" title="Close (Esc)">✕</button></header>
+    <section>
+      <h3>Your files</h3>
+      <p class="impNote">Gerber layers and drills — the whole set at once or an archive (.zip, .7z, .rar, .tar.gz…) — a PADS ASCII layout, or ODB++. Select files or a folder.</p>
+      <div class="impActions">
+        <button type="button" id="impFiles" class="impPrimary">Choose files…</button>
+        <button type="button" id="impFolder">Choose a folder…</button>
+      </div>
+    </section>
+    <section>
+      <h3>Demo projects</h3>
+      <div id="impDemos" class="demoList"></div>
+    </section>
+    <p class="impFoot">You can also drop files or a folder anywhere on the window.</p>
+  </form>
+</dialog>
 <dialog id="tpDialog" aria-labelledby="tpTitle">
   <header><h2 id="tpTitle">Testpoint comparison</h2><button id="tpClose" aria-label="Close testpoint comparison">Close</button></header>
   <div id="tpSources">
@@ -555,10 +586,11 @@
 <script src="app-odb.js?v=20261211pc"></script>
 <script src="app-render.js?v=20261211pd"></script>
 <script src="app-gl.js?v=20261211b"></script>
-<script src="app-open.js?v=20261210rb"></script>
+<script src="app-open.js?v=20261213a"></script>
+<script src="app-import.js?v=20261213a"></script>
 <script src="app-testpoints.js?v=20261210c"></script>
 <script src="app-layers.js?v=20261210rb"></script>
-<script src="app-ui.js?v=20261210fl"></script>
+<script src="app-ui.js?v=20261213a"></script>
 <script src="app-session.js?v=20261210c"></script>
 <script src="app-3d.js?v=20261210rb"></script>
 <script src="app-panel.js?v=20261211pc"></script>

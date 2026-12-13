@@ -557,7 +557,7 @@ async function openFilesImpl(files, target = 'primary', opts = {}) {
     const addToDesign = !opts.replace && !!(old.model && old.model.gerberDesign && Array.isArray(old.gerberSources));
     const all = addToDesign ? mergeGerberEntries(old.gerberSources, entries) : entries;
     // Keep the board's original name when data is added to it.
-    const label = addToDesign ? mergeSetLabel(old.files.layout, all) : (sourceName || gerberSetLabel(entries));
+    const label = addToDesign ? mergeSetLabel(old.files.layout, all) : (opts.label || sourceName || gerberSetLabel(entries));
     const load = loadGerberSet(all, label, target, { preserveView: addToDesign, keepStyling: addToDesign, priority: true });
     const busy = gerberBusy[target] = load.catch(() => {}).then(() => { if (gerberBusy[target] === busy) gerberBusy[target] = null; });
     try { await load; }

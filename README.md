@@ -20,6 +20,11 @@ a board off to the fab? Drag the files onto the page and the board appears,
 layers sorted and colored. CAMView works out which file is which by itself,
 so there's nothing to set up first.
 
+The page starts empty: **Import design…** opens a chooser with your own files
+and folders, or three open-source demo boards — an Arduino Uno, a Bus Pirate
+and Ucamco's 4-layer Gerber X2 example — so there is something to look at
+without hunting for a Gerber set first.
+
 ## A quick tour
 
 ### Zoom in all the way
@@ -250,8 +255,8 @@ These are reported as a warning when a file uses them:
 
 ## Credits
 
-Boards in the screenshots: Bus Pirate v3.6a by Dangerous Prototypes (public
-domain), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
+Boards in the screenshots and bundled demos: Bus Pirate v3.6a by Dangerous
+Prototypes (CC BY-SA 3.0), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
 published by Ucamco. The exploded board is the `video` demo from
 [KiCad](https://gitlab.com/kicad/code/kicad) (GPL). Triangulation by [earcut](https://github.com/mapbox/earcut)
 (ISC). 3D rendering by [three.js](https://threejs.org) (MIT).

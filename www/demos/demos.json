@@ -1,0 +1,58 @@
+{
+  "projects": [
+    {
+      "id": "arduino-uno",
+      "name": "Arduino Uno R3",
+      "meta": "Eagle Gerbers + Excellon · 2 copper layers",
+      "license": "CC BY-SA",
+      "source": "https://github.com/tracespace/tracespace/tree/master/packages/fixtures/boards/arduino-uno",
+      "files": [
+        "arduino-uno.cmp",
+        "arduino-uno.sol",
+        "arduino-uno.plc",
+        "arduino-uno.stc",
+        "arduino-uno.sts",
+        "arduino-uno.gko",
+        "arduino-uno.drd"
+      ]
+    },
+    {
+      "id": "bus-pirate",
+      "name": "Bus Pirate v3.6a",
+      "meta": "Eagle Gerbers + Excellon · both silkscreens · 2 copper layers",
+      "license": "CC BY-SA 3.0",
+      "source": "https://github.com/tracespace/tracespace/tree/master/packages/fixtures/boards/bus-pirate",
+      "files": [
+        "BusPirate-v3.6a-SSOP.cmp",
+        "BusPirate-v3.6a-SSOP.sol",
+        "BusPirate-v3.6a-SSOP.plc",
+        "BusPirate-v3.6a-SSOP.pls",
+        "BusPirate-v3.6a-SSOP.stc",
+        "BusPirate-v3.6a-SSOP.sts",
+        "BusPirate-v3.6a-SSOP.gko",
+        "BusPirate-v3.6a-SSOP.drd"
+      ]
+    },
+    {
+      "id": "ucamco-4layer",
+      "name": "Ucamco 4-layer example",
+      "meta": "Gerber X2 · 4 copper layers · plated + non-plated drills",
+      "license": "Ucamco example data",
+      "source": "https://www.ucamco.com/en/gerber/downloads",
+      "files": [
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Copper$L1.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Copper$L2.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Copper$L3.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Copper$L4.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Soldermask$Top.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Soldermask$Bot.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Legend$Top.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Legend$Bot.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Profile$NP.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_Plated$1$4$PTH$Drill.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_NonPlated$1$4$NPTH$Drill.gbr",
+        "PCB_Fabrication_Data_in_Gerber_Example_1_NonPlated$1$4$NPTH$Route.gbr"
+      ]
+    }
+  ]
+}
