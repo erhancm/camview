@@ -241,16 +241,19 @@ function panelBoardData() {
   // the milling check for copper near mouse-bite holes; real shapes, not boxes, so a plane counts where it is
   let cuGrid = null;
   const cuMemo = new Map(); // board-frame points repeat between relayouts (the same bites)
-  D.copperDist = (x, y) => {
-    const mk = Math.round(x * 1000) + ',' + Math.round(y * 1000);
+  // reach: how far to look for copper (mm); 3 by default, the balance placement
+  // asks for its own clearance + feature radius
+  D.copperDist = (x, y, reach) => {
+    const r = Math.max(0.5, Math.min(10, Number(reach) || 3));
+    const mk = Math.round(x * 1000) + ',' + Math.round(y * 1000) + '|' + r.toFixed(2);
     if (cuMemo.has(mk)) return cuMemo.get(mk);
-    const v = copperDistAt(x, y);
+    const v = copperDistAt(x, y, r);
     if (cuMemo.size > 20000) cuMemo.clear();
     cuMemo.set(mk, v);
     return v;
   };
-  const copperDistAt = (x, y) => {
-    const cell = 2 / k, R = 3 / k;
+  const copperDistAt = (x, y, reach = 3) => {
+    const cell = 2 / k, R = Math.max(3, reach) / k;
     if (!cuGrid) {
       cuGrid = new Map();
       for (const it of M.items) {
@@ -265,7 +268,7 @@ function panelBoardData() {
       if (it.bb[0] - xd > R || xd - it.bb[2] > R || it.bb[1] - yd > R || yd - it.bb[3] > R) continue;
       best = Math.min(best, pointItemDist(it, xd, yd));
     }
-    return best * k > 3 ? Infinity : best * k;
+    return best * k > reach ? Infinity : best * k;
   };
   // image-layer objects that cross the board's box (they are cut at the cut line, or with an ODB++ panel not)
   // (crossLayers: the layers holding them, which the preview cuts on a V-score panel)

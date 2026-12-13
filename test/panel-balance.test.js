@@ -119,3 +119,23 @@ test('a milled panel keeps the thieving clear of its true outline', () => {
   const inL = (x, y) => (x >= 0 && x <= 50 && y >= 0 && y <= 20) || (x >= 0 && x <= 20 && y >= 0 && y <= 30);
   for (const f of P.balance.features) { const [x, y] = inBoard(f); assert.ok(!inL(x, y), 'nothing on the L-shaped board'); }
 });
+
+test('boards: features go in the free areas of the board, clear of its copper and drills', () => {
+  // a 40 × 30 board with a copper disc of radius 8 at its centre and a drill at (8, 8)
+  const board = {
+    copper: [], drills: [{ x: 8, y: 8, d: 2 }],
+    copperDist: (x, y) => Math.max(0, Math.hypot(x - 20, y - 15) - 8),
+  };
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 1, frame: 'none', balance: { on: true, zones: [{ where: 'boards', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5, clearance: 0.5, margin: 0.5 }] } }, board);
+  assert.equal(P.balance.boardFree, true);
+  assert.ok(P.balance.features.length > 20, 'the free corners are used');
+  for (const f of P.balance.features) {
+    assert.ok(f.x > 0 && f.x < 40 && f.y > 0 && f.y < 30, 'inside the board');
+    assert.ok(Math.hypot(f.x - 20, f.y - 15) >= 8 + 0.5 + 0.5, 'clear of the copper disc');
+    assert.ok(Math.hypot(f.x - 8, f.y - 8) >= 1 + 0.5 + 0.5, 'clear of the drill');
+  }
+  // without board copper data the zone cannot place anything, and says so
+  const Q = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 1, frame: 'none', balance: { on: true, zones: [{ where: 'boards', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5 }] } }, { copper: [] });
+  assert.equal(Q.balance.features.length, 0);
+  assert.match(Q.balance.zones[0].why, /copper is not available/);
+});

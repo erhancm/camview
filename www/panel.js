@@ -153,7 +153,7 @@
     // keep clear of; skipped in the light layouts (typing, fill, auto-route)
     P.balance = !(opts && opts.lite) ? PanelBalance.generate(P, s, {
       geom: s.method === 'milling' && board ? boardGeom(P, board) : null,
-      sourceName: opts && opts.sourceName,
+      sourceName: opts && opts.sourceName, board: board || null,
     }) : { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] };
     // an edge half-hole that sits on a section the router still has to cut is
     // routed with it: drop it from the drill hits, keep its arc, and let the
