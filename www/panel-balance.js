@@ -165,6 +165,7 @@
       if (!z.on) continue;
       const R = radiusOf(z.pattern, z.size), clear = z.clearance, margin = z.margin;
       if (z.size >= Math.min(z.pitchX, z.pitchY) - 1e-9) {
+        zr.why = `The ${z.size} mm features would touch on a ${Math.min(z.pitchX, z.pitchY)} mm pitch: make them smaller or the pitch wider.`;
         out.findings.push({ level: 'error', text: `Copper balance zone ${zi + 1}: a ${z.size} mm feature on a ${Math.min(z.pitchX, z.pitchY)} mm pitch would touch its neighbours. Make the feature smaller or the pitch wider.` });
         continue;
       }
@@ -174,7 +175,11 @@
       if (z.where === 'rails') {
         const rs = P.rails;
         // the rails as boxes, and the box that holds them all for the loop
-        if (!rs.length) { out.findings.push({ level: 'info', text: `Copper balance zone ${zi + 1} is on the rails, but this panel has no rails.` }); continue; }
+        if (!rs.length) {
+          zr.why = 'This panel has no rails: Frame is None, or only rails on the other pair of sides. Pick the whole free panel or a rectangle here, or add rails on the Frame tab.';
+          out.findings.push({ level: 'info', text: `Copper balance zone ${zi + 1} is on the rails, but this panel has no rails.` });
+          continue;
+        }
         box = [Math.min(...rs.map(q => q[0])), Math.min(...rs.map(q => q[1])), Math.max(...rs.map(q => q[2])), Math.max(...rs.map(q => q[3]))];
       }
       // rail text strokes as boxes to keep out of
@@ -238,6 +243,8 @@
           }
         }
       }
+      if (!zr.count && !zr.why) zr.why = 'No spot fits a ' + z.size + ' mm ' + (z.pattern === 'dot' ? 'dot' : z.pattern) + ' with ' + z.clearance + ' mm clearance and ' + z.margin + ' mm margin here'
+        + (z.where === 'rails' ? ': the rails are too narrow or too full of fiducials, holes and slots. Try the whole free panel, a smaller feature or less margin.' : z.where === 'gaps' ? ': a V-cut panel without a gap has no gap area. Use the rails or the whole free panel.' : ': the zone is too small for the feature, clearance and margin.');
       zr.area = r3(zr.count * areaOf(z.pattern, z.size));
       zr.features = zr.count;
       if (n >= FEATURE_MAX) out.findings.push({ level: 'warn', text: `Copper balance zone ${zi + 1} has more than ${FEATURE_MAX} features: the rest of the area is left empty. Widen the pitch or make the zone smaller.` });

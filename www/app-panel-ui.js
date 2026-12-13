@@ -266,7 +266,8 @@ function panelBalanceHtml(s, P) {
       const q = z.rect, inp = (k, v) => `<input type="number" id="dpBalR${k}${i}" data-balrect="${i}" step="0.1" value="${+v.toFixed(2)}" style="width:6.5em" aria-label="Zone ${i + 1}: ${k} (mm)">`;
       h += '<div class="grid"><span>Rectangle</span><span class="balrect">' + inp('x0', q[0]) + ' … ' + inp('x1', q[2]) + ' X · ' + inp('y0', q[1]) + ' … ' + inp('y1', q[3]) + ' Y</span><span class="dflt">panel mm</span></div>';
     }
-    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : 'Nothing placed: the zone may be too small for the feature, its clearance and the margin, or it lies over a board.'}</p>`;
+    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : escHtml(zr.why || 'Nothing placed: the zone may be too small for the feature, its clearance and the margin, or it lies over a board.')}</p>`;
+    if (!n && z.where !== 'panel' && z.where !== 'area') h += `<p><button data-balfree="${i}" title="Put this zone over every free part of the panel instead: the rails, the gaps and any free strip">Use the whole free panel</button></p>`;
   });
   h += `<p><button id="dpBalAdd"${B.zones.length >= 4 ? ' disabled title="Four zones at most"' : ''}>Add a zone</button></p>`;
   h += '<p class="note">Features are added on export to the copper files of their side (and to the solder-mask files when the mask is opened), as flashes and filled shapes. The export window lists this panel layer with the others, so it can be switched off per file. Inner layers get them only for a zone set to inner sides. The rest of the panel, and every board, is left exactly as it is.</p>';
@@ -583,6 +584,7 @@ function renderPanelDialog() {
     const balSet = patch => setPanelSetting({ balance: Object.assign(bal(), patch) });
     const balZone = (i, patch) => { const b = bal(); b.zones[i] = Object.assign({}, b.zones[i], patch); setPanelSetting({ balance: b }); };
     on('dpBalOn', 'change', e => balSet({ on: e.target.checked }));
+    for (const el of body.querySelectorAll('button[data-balfree]')) el.addEventListener('click', () => balZone(+el.dataset.balfree, { where: 'panel' }));
     for (const el of body.querySelectorAll('button[data-balrm]')) el.addEventListener('click', () => { const b = bal(); b.zones.splice(+el.dataset.balrm, 1); if (!b.zones.length) b.zones = PanelBalance.normalize(null).zones; setPanelSetting({ balance: b }); });
     on('dpBalAdd', 'click', () => { const b = bal(); if (b.zones.length >= 4) return; b.zones.push(Object.assign(PanelBalance.zoneDefaults('area'), { id: 'z' + b.zones.length })); setPanelSetting({ balance: b }); });
     bal().zones.forEach((z, i) => {
