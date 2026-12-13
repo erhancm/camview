@@ -89,7 +89,7 @@ function glCutErase(grp) {
   }
   const d = view.dpr, s = view.s * d;
   // mode 0: the outline modes would draw only the fills' edges
-  glr.setView({ sx: view.flip ? -s : s, sy: -s, rx: 0, ry: 0, tx: view.ox * d, ty: view.oy * d, ppw: s, minHw: 0, mode: 0 });
+  glr.setView(Object.assign(glView(1, null), { ppw: s, minHw: 0, mode: 0 }));
   for (const run of c.runs) glr.draw(c.h, run, GL_ERASE, true);
 }
 function glFreeGeo(g) {
@@ -129,18 +129,32 @@ function glExtras(items, colorOf, scale, insts, minW) {
   ctx = prev; curInst = prevInst;
   if (n) glr.drawCanvas(ecv);
 }
+// The GL view matrix for one design or one panel copy: flip, scale, rotation,
+// then the copy transform. uS/uR are the four entries of the 2x2 matrix.
+function glView(scale, I, ox = 0, oy = 0) {
+  const d = view.dpr, s = view.s * scale, bsx = (view.flip ? -s : s) * d, bsy = -s * d;
+  const c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  if (!I) {
+    const tx0 = bsx * ox, ty0 = bsy * oy;
+    return { sx: c * bsx, sy: c * bsy, rx: -si * bsy, ry: si * bsx,
+      tx: c * tx0 - si * ty0 + view.ox * d, ty: si * tx0 + c * ty0 + view.oy * d };
+  }
+  const a0 = bsx * I[0], b0 = bsy * I[1], c0 = bsx * I[2], d0 = bsy * I[3];
+  const tx0 = bsx * (I[0] * ox + I[2] * oy) + bsx * I[4] / scale;
+  const ty0 = bsy * (I[1] * ox + I[3] * oy) + bsy * I[5] / scale;
+  return { sx: c * a0 - si * b0, sy: si * c0 + c * d0, rx: c * c0 - si * d0, ry: si * a0 + c * b0,
+    tx: c * tx0 - si * ty0 + view.ox * d, ty: si * tx0 + c * ty0 + view.oy * d };
+}
 // cssS: CSS px per primary unit that minimum widths refer to (differs from
 // view.s only while drawing the overview cache).
 function glDrawModel(model, opacity, cache = false, cssS = view.s) {
   const scale = modelScale(model), g = glGeo(model), T = g.t;
-  const d = view.dpr, s = view.s * scale, sx = (view.flip ? -s : s) * d, sy = -s * d;
+  const d = view.dpr, s = view.s * scale;
   const minW = 1 / (cssS * scale);
   // world = I(scale * (q + origin)) for tessellated q; device = view(world)
   const [ox, oy] = T.origin, insts = instsOf(model);
   const mode = state.fillMode;
-  const viewOf = I => !I
-    ? { sx, sy, rx: 0, ry: 0, tx: view.ox * d + sx * ox, ty: view.oy * d + sy * oy, ppw: s * d, minHw: minW / 2, mode }
-    : { sx: sx * I[0], sy: sy * I[3], rx: sx * I[2], ry: sy * I[1], tx: sx * (I[0] * ox + I[2] * oy) + sx * I[4] / scale + view.ox * d, ty: sy * (I[1] * ox + I[3] * oy) + sy * I[5] / scale + view.oy * d, ppw: s * d, minHw: minW / 2, mode };
+  const viewOf = I => Object.assign(glView(scale, I, ox, oy), { ppw: s * d, minHw: minW / 2, mode });
   // the outline modes draw clear-polarity shapes as outlines too, instead of erasing
   const erase = run => run.neg && !mode;
   const views = insts.map(viewOf);
@@ -236,14 +250,17 @@ function glBuildCache(model, g, s, key, opacity) {
   const cw = Math.ceil((x1 - x0) * s * scale + 2 * m), ch = Math.ceil((y1 - y0) * s * scale + 2 * m);
   const ox = view.flip ? m + x1 * s * scale : m - x0 * s * scale, oy = m + y1 * s * scale;
   const tex = glr.cacheBegin(g.cache && g.cache.tex, cw, ch);
-  const saved = { s: view.s, ox: view.ox, oy: view.oy, dpr: view.dpr, W: view.W, H: view.H };
-  Object.assign(view, { s, ox, oy, dpr: 1, W: cw, H: ch });
+  const saved = { s: view.s, ox: view.ox, oy: view.oy, rot: view.rot, dpr: view.dpr, W: view.W, H: view.H };
+  Object.assign(view, { s, ox, oy, dpr: 1, rot: 0, W: cw, H: ch });
   try { glDrawModel(model, opacity, true, saved.s); }
   finally { Object.assign(view, saved); glr.cacheEnd(tex); }
   return { tex, s, ox, oy, cw, ch, key, dpr: saved.dpr };
 }
 function glDrawModelCached(model, opacity) {
   const g = glGeo(model);
+  // the overview cache is a screen-aligned texture: use the direct path while
+  // the board is turned, so the cache never shows an unrotated copy
+  if (view.rot) return glDrawModel(model, opacity);
   if ((g.t.caps.length / GLR.STRIDE + g.t.tris.length / (3 * GLR.TSTRIDE)) * instsOf(model).length < GL_CACHE_MIN) return glDrawModel(model, opacity);
   const scale = modelScale(model), d = view.dpr, key = glStyleKey(model, opacity);
   const want = view.s * d * 2; // cache texels per primary unit: 2x supersampled
@@ -423,12 +440,14 @@ function unlitIslands(list) {
   return out;
 }
 const RANK = { via: 0, pad: 1, drill: 1, trace: 2, copper: 3, outline: 4, line: 5, board: 6, pour: 7, pourout: 8, void: 8 };
-// x, y are in active-layout units; the tested design may use other units
-function hitTest(x, y, id = activeVariant) {
+// x, y are in active-layout units; the tested design may use other units.
+// px is the pick radius in screen pixels: a finger needs a wider target than a
+// mouse pointer.
+function hitTest(x, y, id = activeVariant, px = 3) {
   if (!variantShown(id)) return null;
   const M = variants[id].model, sc = modelScale(M);
   x /= sc; y /= sc;
-  const tol = 3 / (view.s * sc);
+  const tol = px / (view.s * sc);
   let best = null, bestKey = null;
   for (const [it, li] of nearItems(M, x, y, tol, layerOrder(M))) {
     if (!itemColor(it, M) || !hitItem(it, x, y, tol)) continue;

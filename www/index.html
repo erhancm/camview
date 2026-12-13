@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261213t1">
+<link rel="stylesheet" href="assets/styles.css?v=20261213ti">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261213t1">
 </head>
 <body>
@@ -310,6 +310,10 @@
     <canvas id="cv"></canvas>
     <button type="button" id="mobLeft" class="mobPane" aria-label="Show the layers pane" title="Layers">Layers</button>
     <button type="button" id="mobRight" class="mobPane" aria-label="Show the properties pane" title="Properties">Properties</button>
+    <div id="touchHint" hidden role="note">
+      <span>Drag to pan · Pinch to zoom · Twist to turn · Two-finger tap to fit upright · Double-tap to fit or zoom · Long-press panel marks for actions</span>
+      <button type="button" id="touchHintX" aria-label="Dismiss the touch help">×</button>
+    </div>
     <div id="view3d">
       <canvas id="view" tabindex="0" aria-label="3D view of the board"></canvas>
       <div id="labels" aria-hidden="true"></div>
@@ -586,22 +590,22 @@
 <script src="panel-flat.js?v=20261213c"></script>
 <script src="pads.js?v=20261208s"></script>
 <script src="tabs.js?v=20261209d"></script>
-<script src="gestures.js?v=20261213t1"></script>
-<script src="app.js?v=20261210rb"></script>
+<script src="gestures.js?v=20261213tm"></script>
+<script src="app.js?v=20261213tm"></script>
 <script src="app-odb.js?v=20261211pc"></script>
-<script src="app-render.js?v=20261211pd"></script>
-<script src="app-gl.js?v=20261211b"></script>
-<script src="app-open.js?v=20261213b"></script>
+<script src="app-render.js?v=20261213tm"></script>
+<script src="app-gl.js?v=20261213to"></script>
+<script src="app-open.js?v=20261213to"></script>
 <script src="app-import.js?v=20261213b"></script>
-<script src="app-testpoints.js?v=20261213t1"></script>
+<script src="app-testpoints.js?v=20261213to"></script>
 <script src="app-layers.js?v=20261213t1"></script>
-<script src="app-ui.js?v=20261213t1"></script>
+<script src="app-ui.js?v=20261213to"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261213b"></script>
+<script src="app-3d.js?v=20261213to"></script>
 <script src="app-panel.js?v=20261213a"></script>
 <script src="app-panel-ui.js?v=20261211ov"></script>
-<script src="app-export.js?v=20261213t1"></script>
-<script src="app-help.js?v=20261213b"></script>
+<script src="app-export.js?v=20261213to"></script>
+<script src="app-help.js?v=20261213tm"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>

@@ -263,7 +263,9 @@ function tpMapInit(root) {
   const hit = (q, b, g) => q[0] < b[2] + g && q[2] + g > b[0] && q[1] < b[3] + g && q[3] + g > b[1];
   const pending = new Set();
   let raf = 0, pan = null, pinch = null;
+  let pinchTapOK = false, pinchAt = 0, pinchSvg = null;
   const ptrs = new Map(); // touch pointers on the map
+  const taps = new window.Gestures.TapTracker(450, 32);
   const frame = svg => {
     const rc = svg.getBoundingClientRect(), b = svg.viewBox.baseVal;
     if (!rc.width || !rc.height) return null;
@@ -475,16 +477,20 @@ function tpMapInit(root) {
     if (e.pointerType !== 'mouse') {
       e.preventDefault();
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 1) pinchTapOK = false;
       try { svg.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
       if (ptrs.size === 2) {
         const [a, b] = [...ptrs.values()];
-        pinch = { svg, d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        pinch = { svg, d, mx, my, d0: d, mx0: mx, my0: my };
+        pinchTapOK = true; pinchAt = performance.now(); pinchSvg = svg;
+        taps.reset();
         pan = null;
         return;
       }
     }
     home(svg);
-    pan = { svg, x: e.clientX, y: e.clientY, k: f.k };
+    pan = { svg, x: e.clientX, y: e.clientY, k: f.k, moved: false, x0: e.clientX, y0: e.clientY };
     svg.style.cursor = 'grabbing'; e.preventDefault();
   });
   window.addEventListener('pointermove', e => {
@@ -494,6 +500,7 @@ function tpMapInit(root) {
         const [a, b] = [...ptrs.values()], f = frame(pinch.svg);
         if (!f) return;
         const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        if (Math.abs(d - pinch.d0) > 8 || Math.hypot(mx - pinch.mx0, my - pinch.my0) > 8) pinchTapOK = false;
         const vb = pinch.svg.viewBox.baseVal, k = f.k;
         vb.x -= (mx - pinch.mx) * k; vb.y -= (my - pinch.my) * k;
         const px = vb.x + vb.width / 2 + (mx - f.rc.left - f.rc.width / 2) * k;
@@ -505,6 +512,7 @@ function tpMapInit(root) {
     }
     if (!pan) return;
     const b = pan.svg.viewBox.baseVal;
+    if (Math.hypot(e.clientX - pan.x0, e.clientY - pan.y0) > 8) pan.moved = true;
     b.x -= (e.clientX - pan.x) * pan.k; b.y -= (e.clientY - pan.y) * pan.k; pan.x = e.clientX; pan.y = e.clientY;
     schedule(pan.svg);
   });
@@ -513,19 +521,24 @@ function tpMapInit(root) {
     ptrs.delete(e.pointerId);
     if (ptrs.size === 1 && pinch) {
       const [p] = [...ptrs.values()];
-      pan = { svg: pinch.svg, x: p.x, y: p.y, k: (frame(pinch.svg) || { k: 1 }).k };
+      pan = { svg: pinch.svg, x: p.x, y: p.y, k: (frame(pinch.svg) || { k: 1 }).k, moved: true, x0: p.x, y0: p.y };
       pinch = null;
       return;
     }
     if (!ptrs.size) {
+      const twoTap = pinchTapOK && performance.now() - pinchAt < 600, twosvg = pinchSvg;
+      const one = pan;
       if (pan) pan.svg.style.cursor = '';
       pan = null; pinch = null;
+      pinchTapOK = false; pinchSvg = null;
+      if (twoTap && twosvg) setView(twosvg, 'board');
+      else if (one && !one.moved && taps.tap(e.clientX, e.clientY)) { setView(one.svg, 'board'); taps.reset(); }
     }
   });
   window.addEventListener('pointercancel', e => {
     if (e.pointerType === 'mouse') return;
     ptrs.delete(e.pointerId);
-    if (!ptrs.size) { if (pan) pan.svg.style.cursor = ''; pan = null; pinch = null; }
+    if (!ptrs.size) { if (pan) pan.svg.style.cursor = ''; pan = null; pinch = null; pinchTapOK = false; pinchSvg = null; }
   });
   root.addEventListener('dblclick', e => { const svg = map(e); if (svg && svg._tp) setView(svg, 'board'); });
   root.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('tp-show-all')) root.querySelectorAll('.tp-map').forEach(schedule); });

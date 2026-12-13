@@ -37,7 +37,7 @@ function outlinePass(minW, f) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(ucv, 0, 0); ctx.restore();
 }
 // side = which side of the board is in front; flip = mirrored drawing (bottom side seen from below)
-const view = { s: 5, ox: 0, oy: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
+const view = { s: 5, ox: 0, oy: 0, rot: 0, side: 'top', flip: false, W: 0, H: 0, dpr: 1 };
 // fillMode (F): 0 filled, 1 outline, 2 centerline
 const state = { fillMode: 0, odbMode: 'odb', hiNets: new Set(), selPart: null, selItem: null, measure: false, dimFar: false, mirrorBottom: true, comparisonOpacity: 0.55, typeVis: {}, bg: '#0b0b0f', selColor: '#ffffff' };
 // Measurement points are stored in mm so they survive switching the inspected design.
@@ -53,8 +53,21 @@ let mode3d = false, view3d = null;
 let panelOn = false, panelP = null, panelInsts = null, curInst = null;
 const requestDraw = () => { if (mode3d) { if (view3d) view3d.selectionChanged(); return; } if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } };
 
-const w2s = (x, y) => [(view.flip ? -x : x) * view.s + view.ox, -y * view.s + view.oy];
-const s2w = (sx, sy) => [((sx - view.ox) / view.s) * (view.flip ? -1 : 1), -(sy - view.oy) / view.s];
+const w2s = (x, y) => {
+  const u = (view.flip ? -x : x) * view.s, v = -y * view.s, c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  return [c * u - si * v + view.ox, si * u + c * v + view.oy];
+};
+const s2w = (sx, sy) => {
+  const dx = sx - view.ox, dy = sy - view.oy, c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  const u = c * dx + si * dy, v = -si * dx + c * dy;
+  return [(u / view.s) * (view.flip ? -1 : 1), -(v / view.s)];
+};
+// Put a world point at the middle of the screen, with the current zoom, rotation and flip.
+function setViewCenter(cx, cy) {
+  const u = (view.flip ? -cx : cx) * view.s, v = -cy * view.s, c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  view.ox = view.W / 2 - (c * u - si * v);
+  view.oy = view.H / 2 - (si * u + c * v);
+}
 const modelScale = model => unitMM(model.units) / unitMM(D.units);
 // The viewport uses active-layout units; fixed size thresholds stay in primary-layout units.
 const primaryUnitScale = () => modelScale(variants.primary.model);
@@ -73,13 +86,21 @@ function resize() {
 }
 
 function fit(bb) {
+  if (typeof stopGlide === 'function') stopGlide();
   bb = bb || (panelOn && panelP ? panelWorldBB() : D && unionBB(shownVariants().map(([, v]) => v.model.bb.map(n => n * modelScale(v.model)))));
   if (!bb) return;
   const bw = Math.max(bb[2] - bb[0], 1e-3), bh = Math.max(bb[3] - bb[1], 1e-3);
-  view.s = Math.min(view.W / bw, view.H / bh) * 0.92;
   const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
-  view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
-  view.oy = view.H / 2 + cy * view.s;
+  // the screen extent of the box after rotation, so a turned board still fits
+  const c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0), fx = view.flip ? -1 : 1;
+  let ex = 0, ey = 0;
+  for (const [dx, dy] of [[-bw / 2, -bh / 2], [bw / 2, -bh / 2], [-bw / 2, bh / 2], [bw / 2, bh / 2]]) {
+    const u = fx * dx, v = -dy;
+    ex = Math.max(ex, Math.abs(c * u - si * v));
+    ey = Math.max(ey, Math.abs(si * u + c * v));
+  }
+  view.s = Math.min(view.W / (2 * ex), view.H / (2 * ey)) * 0.92;
+  setViewCenter(cx, cy);
   $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
   requestDraw();
 }
@@ -182,8 +203,12 @@ function itemPath(it) {
 
 function baseTransform(scale = 1, I = curInst) {
   const d = view.dpr, s = view.s * scale, vx = (view.flip ? -s : s) * d, vy = -s * d;
-  if (!I) { ctx.setTransform(vx, 0, 0, vy, view.ox * d, view.oy * d); return; }
-  ctx.setTransform(vx * I[0], vy * I[1], vx * I[2], vy * I[3], vx * I[4] / scale + view.ox * d, vy * I[5] / scale + view.oy * d);
+  const c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  if (!I) { ctx.setTransform(c * vx, si * vx, -si * vy, c * vy, view.ox * d, view.oy * d); return; }
+  const a0 = vx * I[0], b0 = vy * I[1], c0 = vx * I[2], d0 = vy * I[3];
+  const tx = vx * I[4] / scale, ty = vy * I[5] / scale;
+  ctx.setTransform(c * a0 - si * b0, si * a0 + c * b0, c * c0 - si * d0, si * c0 + c * d0,
+    c * tx - si * ty + view.ox * d, si * tx + c * ty + view.oy * d);
 }
 // The part of a design in view, in its own units (inside the copy being drawn).
 function viewBoxLocal(scale) {
@@ -245,8 +270,9 @@ function panelCutErase(g, grp) {
     C.set(key, p);
   }
   const p = C.get(key);
-  const d = view.dpr;
-  g.save(); g.setTransform((view.flip ? -view.s : view.s) * d, 0, 0, -view.s * d, view.ox * d, view.oy * d);
+  const d = view.dpr, s = view.s, vx = (view.flip ? -s : s) * d, vy = -s * d;
+  const c = Math.cos(view.rot || 0), si = Math.sin(view.rot || 0);
+  g.save(); g.setTransform(c * vx, si * vx, -si * vy, c * vy, view.ox * d, view.oy * d);
   g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fill(p); g.restore();
 }
 // Copies a design is drawn as: every panel copy for the primary design in panel mode.

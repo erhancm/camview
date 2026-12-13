@@ -23,7 +23,7 @@
 //     first use, three to a texture) and each prepreg and core as a slab,
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
-import { TrackControls } from './board3d-controls.js?v=20261210c';
+import { TrackControls } from './board3d-controls.js?v=20261213tl';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261213b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
@@ -2172,14 +2172,48 @@ function focus(bb, side) {
 // A click on the board (not a drag) selects in CAMView, as a click in 2D does.
 const raycaster = new THREE.Raycaster(), _ndc = new THREE.Vector2();
 let downAt = null;
-canvas.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, t: performance.now(), b: e.button }; });
-canvas.addEventListener('pointerup', e => {
-  const d = downAt; downAt = null;
-  if (!d || d.b !== 0 || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || performance.now() - d.t > 800) return;
-  pickAt(e.clientX, e.clientY, e.ctrlKey || e.metaKey);
+const touchPts = new Map();
+let multiTouch = false, multiAt = 0, multiMoved = false;
+const touchTaps = window.Gestures ? new window.Gestures.TapTracker(450, 32) : null;
+canvas.addEventListener('pointerdown', e => {
+  downAt = { x: e.clientX, y: e.clientY, t: performance.now(), b: e.button };
+  if (e.pointerType === 'mouse') return;
+  touchPts.set(e.pointerId, { x0: e.clientX, y0: e.clientY });
+  if (touchPts.size === 2) { multiTouch = true; multiAt = performance.now(); multiMoved = false; }
 });
-canvas.addEventListener('dblclick', () => { const src = source(); if (src && src.focusSelection) src.focusSelection(); });
-function pickAt(clientX, clientY, add) {
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse' || !touchPts.has(e.pointerId)) return;
+  const p = touchPts.get(e.pointerId);
+  if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 10) multiMoved = true;
+});
+canvas.addEventListener('pointerup', e => {
+  const touch = e.pointerType !== 'mouse';
+  if (touch) {
+    touchPts.delete(e.pointerId);
+    if (touchPts.size) return; // the last finger up ends the gesture
+    const wasMulti = multiTouch;
+    const twoTap = wasMulti && !multiMoved && performance.now() - multiAt < 600;
+    multiTouch = false;
+    if (twoTap) { goTo('home'); return; }
+    if (wasMulti) return;
+  }
+  const d = downAt; downAt = null;
+  if (!d || d.b !== 0 || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > (touch ? 12 : 4) || performance.now() - d.t > 800) return;
+  pickAt(e.clientX, e.clientY, e.ctrlKey || e.metaKey, touch);
+  if (touch && touchTaps && touchTaps.tap(e.clientX, e.clientY)) { zoomOrHome(); touchTaps.reset(); }
+});
+canvas.addEventListener('pointercancel', e => {
+  if (e.pointerType === 'mouse') return;
+  touchPts.delete(e.pointerId);
+  if (!touchPts.size) multiTouch = false;
+});
+function zoomOrHome() {
+  const src = source(), sel = state.selItem || state.selPart;
+  if (src && src.focusSelection) src.focusSelection();
+  if (!sel) goTo('home'); // double-tap on empty space: back to the overview
+}
+canvas.addEventListener('dblclick', zoomOrHome);
+function pickAt(clientX, clientY, add, touch) {
   const src = source();
   if (!board || !src || !src.pick) return;
   const r = canvas.getBoundingClientRect();
@@ -2195,7 +2229,7 @@ function pickAt(clientX, clientY, add) {
       if (l.slab) break;
       if (l.kind !== 'copper' || !l.sheet || l.L == null) continue;
       const p = hit.object.worldToLocal(hit.point.clone());
-      if (src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, L: l.L, tol: 4 * pxAt(hit.distance) / board.k, add, miss: false })) return;
+      if (src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, L: l.L, tol: (touch ? 12 : 4) * pxAt(hit.distance) / board.k, add, miss: false })) return;
     }
     src.pick(null);
     return;
@@ -2204,7 +2238,7 @@ function pickAt(clientX, clientY, add) {
   if (!hit) { src.pick(null); return; }
   const p = hit.object.worldToLocal(hit.point.clone());
   const pxMM = pxAt(hit.distance);
-  src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, side: hit.object.userData.side, tol: 4 * pxMM / board.k, add });
+  src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, side: hit.object.userData.side, tol: (touch ? 12 : 4) * pxMM / board.k, add });
 }
 
 // ---------------------------------------------------------------- UI

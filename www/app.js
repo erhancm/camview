@@ -83,7 +83,7 @@ function captureTab(tab = tabSet.active) {
   tab.primary = variants.primary; tab.comparison = variants.comparison;
   tab.activeVariant = activeVariant;
   tab.viewCfg = {
-    active: activeVariant, s: view.s, center: s2w(view.W / 2, view.H / 2), side: view.side,
+    active: activeVariant, s: view.s, rot: view.rot || 0, center: s2w(view.W / 2, view.H / 2), side: view.side,
     mirrorBottom: state.mirrorBottom, opacity: state.comparisonOpacity,
     odbMode: state.odbMode, dimFar: state.dimFar, visible: {}, layers: {},
     mode3d: mode3d, panelOn: panelOn
@@ -128,8 +128,8 @@ function applyTabView(tab) {
   const vc = tab.viewCfg;
   if (vc && vc.s > 0 && Array.isArray(vc.center) && vc.center.every(Number.isFinite) && D) {
     view.s = vc.s;
-    view.ox = view.W / 2 - (view.flip ? -vc.center[0] : vc.center[0]) * view.s;
-    view.oy = view.H / 2 + vc.center[1] * view.s;
+    view.rot = Number(vc.rot) || 0;
+    setViewCenter(vc.center[0], vc.center[1]);
     $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
   } else if (D) fit();
   requestDraw();

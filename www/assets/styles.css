@@ -542,6 +542,11 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #mobLeft { left: 8px; }
 #mobRight { right: 8px; }
 .mobPane[aria-expanded=true] { background: #0e639c; border-color: #1177bb; color: #fff; }
+/* One-time gesture hint on a touch screen: the status line that lists them is
+   hidden on narrow screens. pointer-events: none so it never blocks the canvas. */
+#touchHint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 24px); padding: 7px 8px 7px 12px; background: rgba(30, 30, 34, .94); border: 1px solid #555; border-radius: 6px; color: #ddd; font-size: 12px; line-height: 1.35; box-shadow: 0 2px 10px rgba(0, 0, 0, .4); pointer-events: none; }
+#touchHint[hidden] { display: none; }
+#touchHint button { flex: 0 0 auto; width: 26px; height: 26px; padding: 0; background: none; border: 1px solid #666; border-radius: 4px; color: #ddd; font-size: 16px; line-height: 1; cursor: pointer; pointer-events: auto; }
 
 @media (pointer: coarse) {
   html, body { font-size: 13px; }
@@ -591,7 +596,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
   #left:not(.drawerOpen), #right:not(.drawerOpen) { display: none; }
   .splitter { display: none !important; }
   .mobPane { display: flex; }
-  #help { display: none; }
+  #help, #help3d, body.mode3d #help3d { display: none; }
   #status { gap: 12px; }
   #drop .welcome { padding: 20px 16px; }
   #drop .welcome h1 { font-size: 26px; }

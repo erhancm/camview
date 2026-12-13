@@ -15,7 +15,7 @@ function load() {
 const G = load();
 
 test('loads as a classic script and exposes the gesture helpers', () => {
-  for (const k of ['zoomAt', 'pinchView', 'distance', 'midpoint', 'TapTracker', 'onLongPress']) {
+  for (const k of ['zoomAt', 'pinchView', 'pinchViewRot', 'distance', 'midpoint', 'angleBetween', 'angleDelta', 'TapTracker', 'onLongPress']) {
     assert.strictEqual(typeof G[k], 'function', k);
   }
 });
@@ -81,4 +81,32 @@ test('distance and midpoint', () => {
   const mid = G.midpoint({ x: 0, y: 0 }, { x: 10, y: 6 });
   assert.equal(mid[0], 5);
   assert.equal(mid[1], 3);
+});
+
+test('pinchViewRot: a twist keeps the world point under the midpoint', () => {
+  const start = { s: 2, ox: 100, oy: 50, rot: 0 };
+  const mid = [200, 200];
+  const out = G.pinchViewRot(start, mid, mid, 100, 100, Math.PI / 2, 0.01, 1e6);
+  assert.equal(out.s, 2);
+  assert.equal(out.rot, Math.PI / 2);
+  // world (50, -75) was under the midpoint; after the turn it still is
+  const u = 50 * out.s, v = -(-75) * out.s;
+  assert.ok(Math.abs(out.ox + (0 * u - 1 * v) - 200) < 1e-9);
+  assert.ok(Math.abs(out.oy + (1 * u + 0 * v) - 200) < 1e-9);
+});
+
+test('pinchViewRot: scale and twist combine without moving the midpoint', () => {
+  const start = { s: 2, ox: 100, oy: 50, rot: 0 };
+  const mid = [200, 200];
+  const out = G.pinchViewRot(start, mid, mid, 100, 200, Math.PI / 2, 0.01, 1e6);
+  assert.equal(out.s, 4);
+  const u = 50 * out.s, v = -(-75) * out.s;
+  assert.ok(Math.abs(out.ox + (0 * u - 1 * v) - 200) < 1e-9);
+  assert.ok(Math.abs(out.oy + (1 * u + 0 * v) - 200) < 1e-9);
+});
+
+test('angleDelta wraps across the ±π seam', () => {
+  assert.ok(Math.abs(G.angleDelta(3, -3) - (2 * Math.PI - 6)) < 1e-12);
+  assert.ok(Math.abs(G.angleDelta(-3, 3) + (2 * Math.PI - 6)) < 1e-12);
+  assert.equal(G.angleDelta(0.2, 0.2), 0);
 });
