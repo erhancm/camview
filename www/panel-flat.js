@@ -222,7 +222,10 @@
     const flat = Object.assign({}, M, {
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
       panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) }, angle: v ? v.angle : 90, web: v ? v.web : 0,
-        solid: P.settings && P.settings.method === 'vcut' ? panelSolid(P, opts) : null },
+        solid: P.settings && P.settings.method === 'vcut' ? panelSolid(P, opts) : null,
+        // the cut line in the board's own frame (model units): a copy's image
+        // (copper, mask, silk) stops there instead of running onto its neighbour
+        clip: P.cut ? P.cut.map(r => r.map(u)) : null },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;
