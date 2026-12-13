@@ -300,27 +300,41 @@
     const W = Math.max(bb[2] - bb[0], 1e-9), H = Math.max(bb[3] - bb[1], 1e-9);
     // about perCell holes per cell on average (4), never more than maxCells across
     const target = Math.max(1, Math.sqrt(holes.length / (opts.perCell || 4)));
-    const nx = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(W / H))));
-    const ny = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(H / W))));
-    const cw = W / nx, ch = H / ny;
-    const cells = Array.from({ length: nx * ny }, () => []);
-    let overflow = 0;
-    holes.forEach((h, i) => {
-      const x0 = Math.min(h.x1, h.x2) - h.r, x1 = Math.max(h.x1, h.x2) + h.r;
-      const y0 = Math.min(h.y1, h.y2) - h.r, y1 = Math.max(h.y1, h.y2) + h.r;
-      const i0 = Math.max(0, Math.floor((x0 - bb[0]) / cw)), i1 = Math.min(nx - 1, Math.floor((x1 - bb[0]) / cw));
-      const j0 = Math.max(0, Math.floor((y0 - bb[1]) / ch)), j1 = Math.min(ny - 1, Math.floor((y1 - bb[1]) / ch));
-      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
-        const c = cells[j * nx + k];
-        if (c.length < maxPerCell) c.push(i); else overflow++;
-      }
-    });
-    const start = new Uint32Array(nx * ny), count = new Uint32Array(nx * ny);
-    let total = 0;
-    cells.forEach((c, k) => { start[k] = total; count[k] = c.length; total += c.length; });
-    const index = new Uint32Array(Math.max(total, 1));
-    cells.forEach((c, k) => index.set(c, start[k]));
-    return { nx, ny, x0: bb[0], y0: bb[1], cw, ch, start, count, index, overflow, maxPerCell };
+    const baseX = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(W / H))));
+    const baseY = Math.max(1, Math.min(maxCells, Math.ceil(target * Math.sqrt(H / W))));
+    // A uniform grid sized by the average hole density cannot hold a dense
+    // cluster (a header, four copies' mounting holes meeting at a panel's
+    // centre) within the shader's per-cell loop bound, and a hole that does
+    // not fit is simply not cut in 3D. Split the grid and try again until
+    // every hole fits, up to a size that still keeps the cell work sane.
+    const MAX_CELLS = 1 << 20;
+    for (let pass = 0; pass <= 12; pass++) {
+      const nx = baseX << pass, ny = baseY << pass;
+      if (nx * ny > MAX_CELLS) break;
+      const cw = W / nx, ch = H / ny;
+      const cells = Array.from({ length: nx * ny }, () => []);
+      let overflow = 0;
+      holes.forEach((h, i) => {
+        const x0 = Math.min(h.x1, h.x2) - h.r, x1 = Math.max(h.x1, h.x2) + h.r;
+        const y0 = Math.min(h.y1, h.y2) - h.r, y1 = Math.max(h.y1, h.y2) + h.r;
+        const i0 = Math.max(0, Math.floor((x0 - bb[0]) / cw)), i1 = Math.min(nx - 1, Math.floor((x1 - bb[0]) / cw));
+        const j0 = Math.max(0, Math.floor((y0 - bb[1]) / ch)), j1 = Math.min(ny - 1, Math.floor((y1 - bb[1]) / ch));
+        for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+          const c = cells[j * nx + k];
+          if (c.length < maxPerCell) c.push(i); else overflow++;
+        }
+      });
+      if (overflow && (baseX << (pass + 1)) * (baseY << (pass + 1)) <= MAX_CELLS) continue;
+      const start = new Uint32Array(nx * ny), count = new Uint32Array(nx * ny);
+      let total = 0;
+      cells.forEach((c, k) => { start[k] = total; count[k] = c.length; total += c.length; });
+      const index = new Uint32Array(Math.max(total, 1));
+      cells.forEach((c, k) => index.set(c, start[k]));
+      return { nx, ny, x0: bb[0], y0: bb[1], cw, ch, start, count, index, overflow, maxPerCell };
+    }
+    return { nx: baseX, ny: baseY, x0: bb[0], y0: bb[1], cw: W / baseX, ch: H / baseY,
+      start: new Uint32Array(baseX * baseY), count: new Uint32Array(baseX * baseY),
+      index: new Uint32Array(1), overflow: holes.length, maxPerCell };
   }
 
   // The part of the 3D panel that is not its PCB material: the panel is the
