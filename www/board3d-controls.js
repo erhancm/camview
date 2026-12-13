@@ -101,11 +101,13 @@ export class TrackControls extends THREE.EventDispatcher {
     this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this._spin = null;
     if (this._ptrs.size === 1) this._mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
-    else if (this._ptrs.size === 2) { this._mode = 'two'; this._two = this._pair(); }
+    else { this._mode = 'two'; this._two = this._pair(); }
   }
   _pair() {
-    const [a, b] = [...this._ptrs.values()];
-    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const e = [...this._ptrs.entries()].slice(0, 2);
+    const [ia, a] = e[0], [ib, b] = e[1];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
+      a: Math.atan2(b.y - a.y, b.x - a.x), ids: [ia, ib] };
   }
   _move(e) {
     const p = this._ptrs.get(e.pointerId);
@@ -114,18 +116,26 @@ export class TrackControls extends THREE.EventDispatcher {
     p.x = e.clientX; p.y = e.clientY;
     if (this._mode === 'rotate') this.rotate(dx, dy);
     else if (this._mode === 'pan') this.pan(dx, dy);
-    else if (this._mode === 'two' && this._ptrs.size === 2) {
+    else if (this._mode === 'two' && this._ptrs.size >= 2) {
+      const ids = [...this._ptrs.keys()].slice(0, 2);
+      if (!this._two || this._two.ids[0] !== ids[0] || this._two.ids[1] !== ids[1]) { this._two = this._pair(); return; }
       const n = this._pair(), o = this._two;
       this.zoomAt(o.d / n.d, n.x, n.y);
       this.pan(n.x - o.x, n.y - o.y);
+      // Two fingers turning together roll the view about the line of sight,
+      // so the board follows the fingers instead of only zooming.
+      let da = n.a - o.a;
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      if (Math.abs(da) > 1e-4) this.turn(new THREE.Vector3(0, 0, -1).applyQuaternion(this.object.quaternion), -da);
       this._two = n;
     }
   }
   _up(e) {
     if (!this._ptrs.delete(e.pointerId)) return;
     try { this.dom.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
-    if (this._ptrs.size === 1) { this._mode = 'rotate'; return; }
-    if (this._ptrs.size) return;
+    if (this._ptrs.size === 1) { this._mode = 'rotate'; this._two = null; return; }
+    if (this._ptrs.size) { this._mode = 'two'; this._two = this._pair(); return; }
     // a flick keeps turning and slows down
     const s = this._lastStep;
     if (this._mode === 'rotate' && s && performance.now() - s.t < 60 && Math.abs(s.angle) > 1e-3) this._spin = { axis: s.axis, angle: s.angle };

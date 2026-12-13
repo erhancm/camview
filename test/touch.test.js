@@ -38,6 +38,13 @@ test('finger-size rules exist for touch screens', () => {
   assert.match(css, /\.drawerOpen/);
 });
 
+test('the one-time gesture hint is in the canvas and can be dismissed', () => {
+  assert.match(html, /id="touchHint"[^>]*hidden/);
+  assert.match(html, /id="touchHintX"/);
+  assert.match(css, /#touchHint \{[^}]*pointer-events: none/);
+  assert.match(css, /#touchHint button \{[^}]*pointer-events: auto/);
+});
+
 test('onLongPress fires once, and a moving finger or a mouse cancels it', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const G = (() => {

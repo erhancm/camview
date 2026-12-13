@@ -18,8 +18,27 @@
     return { s, ox: mid1[0] - (mid0[0] - start.ox) * k, oy: mid1[1] - (mid0[1] - start.oy) * k };
   }
 
+  // Pinch, pan and twist in one step. Rotation is about the screen point, so
+  // the world point under the first midpoint lands under the current one.
+  function pinchViewRot(start, mid0, mid1, d0, d1, rot1, min, max) {
+    const s = clamp(start.s * (d1 / Math.max(d0, 1)), min, max), k = s / start.s;
+    let da = rot1 - (start.rot || 0);
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    const c = Math.cos(da), si = Math.sin(da);
+    const dx = mid0[0] - start.ox, dy = mid0[1] - start.oy;
+    return { s, rot: rot1, ox: mid1[0] - k * (c * dx - si * dy), oy: mid1[1] - k * (si * dx + c * dy) };
+  }
+
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const midpoint = (a, b) => [(a.x + b.x) / 2, (a.y + b.y) / 2];
+  const angleBetween = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+  function angleDelta(a, b) {
+    let d = b - a;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  }
 
   // Two taps close in time and place: the second one means "zoom to".
   class TapTracker {
@@ -54,5 +73,5 @@
     return clear;
   }
 
-  root.Gestures = { clamp, zoomAt, pinchView, distance, midpoint, TapTracker, onLongPress };
+  root.Gestures = { clamp, zoomAt, pinchView, pinchViewRot, distance, midpoint, angleBetween, angleDelta, TapTracker, onLongPress };
 })(window);

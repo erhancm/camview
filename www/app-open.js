@@ -106,7 +106,8 @@ function installModel(model, name, target, t0 = performance.now(), opts = {}) {
   $('drop').style.display = 'none';
   if (target === 'primary' || activeVariant === target || !D) setActiveVariant(target);
   else { updateFileNames(); updateVariantControls(); renderList(); }
-  if (opts.preserveView) requestDraw(); else fit();
+  if (opts.preserveView) requestDraw();
+  else { view.rot = 0; fit(); }
   if (target === 'primary') { if (panelKeyBefore) carryPanelSettings(panelKeyBefore); notify3D(); }
 }
 function loadSchematicText(text, name, target = 'primary') {

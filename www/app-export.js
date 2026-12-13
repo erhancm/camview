@@ -275,13 +275,13 @@ function expPanelPartAll(g, part, F) {
 // into the preview: the main view's context and transform are swapped for the preview's while it draws.
 function expPanelMarks(g, F) {
   if (!panelP) return;
-  const keep = { ctx, s: view.s, ox: view.ox, oy: view.oy, dpr: view.dpr, flip: view.flip, side: view.side, inst: curInst, spot: panelSpot };
+  const keep = { ctx, s: view.s, ox: view.ox, oy: view.oy, rot: view.rot, dpr: view.dpr, flip: view.flip, side: view.side, inst: curInst, spot: panelSpot };
   try {
-    ctx = g; Object.assign(view, { s: F.s, ox: F.tx, oy: F.ty, dpr: 1, flip: false, side: 'top' }); curInst = null; panelSpot = null;
+    ctx = g; Object.assign(view, { s: F.s, ox: F.tx, oy: F.ty, rot: 0, dpr: 1, flip: false, side: 'top' }); curInst = null; panelSpot = null;
     g.save(); drawPanelOverlay(true, false); g.restore();
   } catch (e) { console.error(e); }
   finally {
-    ctx = keep.ctx; Object.assign(view, { s: keep.s, ox: keep.ox, oy: keep.oy, dpr: keep.dpr, flip: keep.flip, side: keep.side }); curInst = keep.inst; panelSpot = keep.spot;
+    ctx = keep.ctx; Object.assign(view, { s: keep.s, ox: keep.ox, oy: keep.oy, rot: keep.rot, dpr: keep.dpr, flip: keep.flip, side: keep.side }); curInst = keep.inst; panelSpot = keep.spot;
   }
 }
 // ---- the layer map: design layers (inputs) to output files ----
@@ -712,16 +712,20 @@ async function runExport() {
   pv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = at(e); expZoom(Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), x, y); }, { passive: false });
   // Mouse: drag pans. Touch: one finger pans, two fingers pinch-zoom about
   // them, double-tap fits (the wheel and the buttons still work too).
-  let drag = null, epinch = null;
-  const eptrs = new Map(), etaps = new window.Gestures.TapTracker(350, 30);
+  let drag = null, epinch = null, epinchTapOK = false, epinchAt = 0;
+  const eptrs = new Map(), etaps = new window.Gestures.TapTracker(450, 32);
   pv.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'mouse') {
       e.preventDefault();
       eptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (eptrs.size === 1) epinchTapOK = false;
       try { pv.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
       if (eptrs.size === 2) {
         const [a, b] = [...eptrs.values()];
-        epinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        epinch = { d, mx, my, d0: d, mx0: mx, my0: my };
+        epinchTapOK = true; epinchAt = performance.now();
+        etaps.reset();
         drag = null;
         return;
       }
@@ -735,6 +739,7 @@ async function runExport() {
       if (epinch && eptrs.size >= 2) {
         const [a, b] = [...eptrs.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, k = dpr();
+        if (Math.abs(d - epinch.d0) > 8 || Math.hypot(mx - epinch.mx0, my - epinch.my0) > 8) epinchTapOK = false;
         const dx = (mx - epinch.mx) * k, dy = (my - epinch.my) * k;
         if (dx || dy) { const F = expPreviewFrame(true); expSetView(F.s, F.tx + dx, F.ty + dy); }
         expZoom(d / Math.max(epinch.d, 1), mx * k, my * k);
@@ -757,11 +762,13 @@ async function runExport() {
       return;
     }
     if (!eptrs.size) {
+      const twoTap = epinchTapOK && performance.now() - epinchAt < 600;
       endDrag(); epinch = null;
-      if (etaps.tap(e.clientX, e.clientY)) { expFitView(); etaps.reset(); }
+      epinchTapOK = false;
+      if (twoTap || etaps.tap(e.clientX, e.clientY)) { expFitView(); etaps.reset(); }
     }
   });
-  pv.addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse') eptrs.delete(e.pointerId); endDrag(); epinch = null; });
+  pv.addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse') eptrs.delete(e.pointerId); endDrag(); epinch = null; epinchTapOK = false; });
   pv.addEventListener('dblclick', expFitView);
   $('exportDialog').addEventListener('keydown', e => {
     if (e.target.matches('input:not([type=checkbox]), select') || e.ctrlKey || e.metaKey || e.altKey) return;

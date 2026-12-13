@@ -110,6 +110,7 @@ function highlightNet(name, zoom, add) {
 // side: the board side the box is on, for the 3D view (turns the board over if needed)
 function zoomTo(bb, minSize, side) {
   if (!bb) return;
+  stopGlide();
   minSize *= primaryUnitScale();
   const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
   const w = Math.max(bb[2] - bb[0], minSize), h = Math.max(bb[3] - bb[1], minSize);
@@ -259,10 +260,10 @@ $('search').addEventListener('change', e => doSearch(e.target.value));
 
 // ---------- toolbar ----------
 function setSide(side) {
-  const [cx] = s2w(view.W / 2, view.H / 2);
+  const [cx, cy] = s2w(view.W / 2, view.H / 2);
   view.side = side;
   view.flip = side === 'bottom' && state.mirrorBottom;
-  view.ox = view.W / 2 - (view.flip ? -cx : cx) * view.s;
+  setViewCenter(cx, cy);
   syncSideControls();
   if (D) updatePresetButtons();
   requestDraw();
@@ -548,10 +549,59 @@ const G = window.Gestures;
 const ptrs = new Map();       // touch pointers only: id -> {x, y}
 let pinchStart = null;        // {s, ox, oy, d, mx, my}
 let wasPinch = false;
+let pinchTapOK = false;       // a two-finger tap (no pinch, no pan) still pending
+let pinchAt = 0;
+let pinchIds = [];            // the two pointer ids that drive the pinch
 let longPress = null;         // {x, y, timer, fired}
 let touchDownAt = 0;
 const TOUCH_SLOP = 10, LONG_PRESS_MS = 550;
-const tapTracker = new G.TapTracker();
+const tapTracker = new G.TapTracker(450, 32);
+// A flick keeps the board moving for a moment (touch only).
+let glide = null;
+
+function stopGlide() {
+  if (glide) cancelAnimationFrame(glide.raf);
+  glide = null;
+}
+function startGlide(vx, vy) {
+  stopGlide();
+  if (Math.hypot(vx, vy) < 0.12) return;
+  let last = performance.now();
+  const token = { raf: 0 };
+  const step = t => {
+    if (glide !== token) return;
+    const dt = Math.min(48, Math.max(0, t - last));
+    last = t;
+    view.ox += vx * dt; view.oy += vy * dt;
+    const decay = Math.pow(0.9, dt / 16.7);
+    vx *= decay; vy *= decay;
+    requestDraw();
+    if (Math.hypot(vx, vy) < 0.02) { if (glide === token) glide = null; return; }
+    token.raf = requestAnimationFrame(step);
+  };
+  glide = token;
+  token.raf = requestAnimationFrame(step);
+}
+
+// The first two fingers down drive the pinch. A third finger is tracked (so
+// lifting any finger does not lose it) but does not add a command of its own.
+function pinchPair() {
+  const e = [...ptrs.entries()].slice(0, 2);
+  return e.length === 2 ? e : null;
+}
+function setPinchStart() {
+  const e = pinchPair();
+  if (!e) return;
+  const [a, b] = [e[0][1], e[1][1]];
+  pinchIds = [e[0][0], e[1][0]];
+  pinchStart = { s: view.s, ox: view.ox, oy: view.oy, rot: view.rot || 0,
+    d: G.distance(a, b), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, a: G.angleBetween(a, b) };
+}
+function pinchPairChanged() {
+  const e = pinchPair();
+  if (!e || pinchIds.length !== 2) return true;
+  return e[0][0] !== pinchIds[0] || e[1][0] !== pinchIds[1];
+}
 
 function zoomRange() {
   const u = primaryUnitScale();
@@ -575,6 +625,7 @@ function fireLongPress() {
 }
 
 function canvasDown(e) {
+  stopGlide();
   if (e.button === 0 && panelOn && D && !state.measure) {
     const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
     if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
@@ -591,7 +642,8 @@ function canvasDown(e) {
     const t = panelTabAt(...s2w(e.offsetX, e.offsetY));
     if (t) { tabDrag = { id: t.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
   }
-  drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button, touch: e.pointerType !== 'mouse' };
+  drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button, touch: e.pointerType !== 'mouse',
+    lastX: e.offsetX, lastY: e.offsetY, lastT: performance.now(), vx: 0, vy: 0 };
 }
 function canvasUp(e, inside) {
   if (routeDraw) { routeDrawEnd(); return; }
@@ -604,12 +656,13 @@ function canvasUp(e, inside) {
   if (d.moved || d.btn !== 0 || !D || !inside) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   if (state.measure) { measClick(e); return; }
-  if (panelOn) { const at = panelLocate(wx, wy); if (at) state.selInst = at.i; selectHit(at && hitTest(at.x, at.y, 'primary'), e.ctrlKey); return; }
+  const touch = e.pointerType !== 'mouse', px = touch ? 11 : 3;
+  if (panelOn) { const at = panelLocate(wx, wy); if (at) state.selInst = at.i; selectHit(at && hitTest(at.x, at.y, 'primary', px), e.ctrlKey); return; }
   // Prefer the inspected design; fall back to the other one. Alt+click prefers the other design.
   const other = otherVariant();
   const order = e.altKey && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
   let h = null, hitId = null;
-  for (const id of order) if ((h = hitTest(wx, wy, id))) { hitId = id; break; }
+  for (const id of order) if ((h = hitTest(wx, wy, id, px))) { hitId = id; break; }
   if (h && hitId !== activeVariant) setActiveVariant(hitId);
   selectHit(h, e.ctrlKey);
 }
@@ -679,7 +732,15 @@ function canvasMove(e) {
   }
   if (drag) {
     if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > (drag.touch ? TOUCH_SLOP : 3)) drag.moved = true;
-    if (drag.moved) { view.ox = drag.ox + e.offsetX - drag.x; view.oy = drag.oy + e.offsetY - drag.y; requestDraw(); }
+    if (drag.moved) {
+      const now = performance.now(), dt = now - drag.lastT;
+      if (dt > 0 && dt < 90) {
+        drag.vx = drag.vx * 0.65 + ((e.offsetX - drag.lastX) / dt) * 0.35;
+        drag.vy = drag.vy * 0.65 + ((e.offsetY - drag.lastY) / dt) * 0.35;
+      }
+      drag.lastX = e.offsetX; drag.lastY = e.offsetY; drag.lastT = now;
+      view.ox = drag.ox + e.offsetX - drag.x; view.oy = drag.oy + e.offsetY - drag.y; requestDraw();
+    }
     return;
   }
   if (state.measure) measMove(e);
@@ -688,10 +749,12 @@ function canvasDoubleClick() {
   if (!D || state.measure) return;
   if (state.selItem && state.selNet && D.nets[state.selNet]) zoomTo(D.nets[state.selNet].bb, 5);
   else if (state.selPart) zoomTo(D.parts[state.selPart].bb, 12);
+  else { view.rot = 0; fit(); }
 }
 cv.addEventListener('dblclick', () => canvasDoubleClick());
 cv.addEventListener('wheel', e => {
   e.preventDefault();
+  stopGlide();
   if (!D) return;
   const f = Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1));
   const unitScale = primaryUnitScale();
@@ -713,12 +776,14 @@ cv.addEventListener('pointerdown', e => {
     touchDownAt = performance.now();
     canvasDown(e);
     longPress = { x: e.offsetX, y: e.offsetY, fired: false, timer: setTimeout(fireLongPress, LONG_PRESS_MS) };
-  } else if (ptrs.size === 2) {
+  } else if (ptrs.size >= 2) {
     // a second finger turns the stroke into a pinch; drop any one-finger action
+    stopGlide();
     drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
     tapTracker.reset();
-    const [a, b] = [...ptrs.values()];
-    pinchStart = { s: view.s, ox: view.ox, oy: view.oy, d: G.distance(a, b), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    if (ptrs.size === 2) { pinchTapOK = true; pinchAt = performance.now(); }
+    else pinchTapOK = false; // a third finger is not a two-finger tap
+    if (!pinchStart || pinchPairChanged()) setPinchStart();
     wasPinch = true;
   }
 });
@@ -727,11 +792,18 @@ cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
   if (longPress && Math.hypot(e.offsetX - longPress.x, e.offsetY - longPress.y) > TOUCH_SLOP) cancelLongPress();
+  if (wasPinch && (!pinchStart || pinchPairChanged())) setPinchStart();
   if (ptrs.size >= 2 && pinchStart) {
     const [a, b] = [...ptrs.values()];
+    const d = G.distance(a, b), mid = G.midpoint(a, b);
+    const ang = G.angleBetween(a, b);
+    if (Math.abs(d - pinchStart.d) > 8 || Math.hypot(mid[0] - pinchStart.mx, mid[1] - pinchStart.my) > 8 ||
+        Math.abs(G.angleDelta(pinchStart.a, ang)) * Math.max(d, 1) / 2 > 8) pinchTapOK = false;
+    let rot = pinchStart.rot + G.angleDelta(pinchStart.a, ang);
+    rot = Math.atan2(Math.sin(rot), Math.cos(rot));
     const [min, max] = zoomRange();
-    const v = G.pinchView(pinchStart, [pinchStart.mx, pinchStart.my], G.midpoint(a, b), pinchStart.d, G.distance(a, b), min, max);
-    view.s = v.s; view.ox = v.ox; view.oy = v.oy;
+    const v = G.pinchViewRot(pinchStart, [pinchStart.mx, pinchStart.my], mid, pinchStart.d, d, rot, min, max);
+    view.s = v.s; view.rot = v.rot; view.ox = v.ox; view.oy = v.oy;
     if (D) $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
     requestDraw();
     return;
@@ -742,25 +814,34 @@ function endTouch(e) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
-  if (ptrs.size >= 2) return;
+  if (ptrs.size >= 2) {
+    // one of the first two fingers left while a third stayed down: rebase
+    if (wasPinch && (!pinchStart || pinchPairChanged())) setPinchStart();
+    return;
+  }
   if (ptrs.size === 1 && wasPinch) {
     // one finger stays down after a pinch: carry on as a pan, not as a tap
     const [p] = [...ptrs.values()];
-    pinchStart = null;
-    drag = { x: p.x, y: p.y, ox: view.ox, oy: view.oy, moved: true, btn: 0, touch: true };
+    pinchStart = null; pinchIds = [];
+    drag = { x: p.x, y: p.y, ox: view.ox, oy: view.oy, moved: true, btn: 0, touch: true,
+      lastX: p.x, lastY: p.y, lastT: performance.now(), vx: 0, vy: 0 };
     return;
   }
   if (ptrs.size) return;
   const lp = cancelLongPress();
   if (wasPinch) {
-    wasPinch = false; pinchStart = null;
+    const tap = pinchTapOK && performance.now() - pinchAt < 600;
+    wasPinch = false; pinchStart = null; pinchIds = [];
     drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+    if (tap) { view.rot = 0; fit(); }
     return;
   }
   if (lp && lp.fired) return; // the long press already did its work
-  const tap = !(drag && drag.moved) && performance.now() - touchDownAt < 800;
+  const d = drag;
+  const tap = !(d && d.moved) && performance.now() - touchDownAt < 800;
   canvasUp(e, true);
   if (tap && tapTracker.tap(e.offsetX, e.offsetY)) { canvasDoubleClick(); tapTracker.reset(); }
+  else if (d && d.moved && d.touch) startGlide(d.vx, d.vy);
 }
 window.addEventListener('pointerup', e => {
   if (e.pointerType === 'mouse') canvasUp(e, e.target === cv);
@@ -770,7 +851,21 @@ window.addEventListener('pointercancel', e => {
   if (e.pointerType === 'mouse') return;
   ptrs.delete(e.pointerId);
   cancelLongPress();
-  wasPinch = false; pinchStart = null;
+  if (ptrs.size >= 2) {
+    wasPinch = true;
+    if (!pinchStart || pinchPairChanged()) setPinchStart();
+    drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+    return;
+  }
+  if (ptrs.size === 1 && wasPinch) {
+    const [p] = [...ptrs.values()];
+    pinchStart = null; pinchIds = [];
+    drag = { x: p.x, y: p.y, ox: view.ox, oy: view.oy, moved: true, btn: 0, touch: true,
+      lastX: p.x, lastY: p.y, lastT: performance.now(), vx: 0, vy: 0 };
+    return;
+  }
+  wasPinch = false; pinchStart = null; pinchIds = [];
+  stopGlide();
   drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
 });
 cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -843,6 +938,25 @@ window.addEventListener('resize', resize);
 }
 // A touch screen has no wheel, right button or keyboard: say what it has.
 if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
-  $('help').textContent = 'Drag: pan · Two fingers: zoom and pan · Tap: select · Double-tap: zoom to · Long-press: remove a panel mark · Fit button: whole board';
-  $('help3d').textContent = 'Drag: turn · Two fingers: zoom and pan · Tap: select · Double-tap: zoom to · Top-right axes: click to look along, drag to turn · Esc: back to 2D';
+  $('help').textContent = 'Drag: pan · Flick: glide · Two fingers: pinch, pan and twist · Two-finger tap: fit upright · Tap: select · Double-tap: fit or zoom to · Long-press: panel menu';
+  $('help3d').textContent = 'Drag: turn · Two fingers: pinch, pan and twist · Two-finger tap: home view · Tap: select · Double-tap: zoom to · Top-right axes: look along an axis';
+}
+
+// The same list, once, on a touch screen: the status line above is hidden on a
+// phone, and a gesture nobody knows about does not exist.
+const TOUCH_HINT_KEY = 'camview.touchHint.v1';
+function touchHintSeen() {
+  try { return !!localStorage.getItem(TOUCH_HINT_KEY); } catch (e) { return true; }
+}
+if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !touchHintSeen()) {
+  const hint = $('touchHint');
+  if (hint) {
+    hint.hidden = false;
+    const hide = () => {
+      hint.hidden = true;
+      try { localStorage.setItem(TOUCH_HINT_KEY, '1'); } catch (e) { /* storage unavailable */ }
+    };
+    $('touchHintX').onclick = hide;
+    setTimeout(hide, 14000);
+  }
 }
