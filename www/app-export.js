@@ -710,11 +710,58 @@ async function runExport() {
   const pv = $('expPreview'), dpr = () => window.devicePixelRatio || 1;
   const at = e => { const r = pv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr()]; };
   pv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = at(e); expZoom(Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), x, y); }, { passive: false });
-  let drag = null;
-  pv.addEventListener('pointerdown', e => { if (e.button !== 0) return; const F = expPreviewFrame(true); drag = { x: e.clientX, y: e.clientY, F }; pv.setPointerCapture(e.pointerId); pv.classList.add('drag'); });
-  pv.addEventListener('pointermove', e => { if (!drag) return; const k = dpr(); expSetView(drag.F.s, drag.F.tx + (e.clientX - drag.x) * k, drag.F.ty + (e.clientY - drag.y) * k); });
+  // Mouse: drag pans. Touch: one finger pans, two fingers pinch-zoom about
+  // them, double-tap fits (the wheel and the buttons still work too).
+  let drag = null, epinch = null;
+  const eptrs = new Map(), etaps = new window.Gestures.TapTracker(350, 30);
+  pv.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse') {
+      e.preventDefault();
+      eptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { pv.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+      if (eptrs.size === 2) {
+        const [a, b] = [...eptrs.values()];
+        epinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        drag = null;
+        return;
+      }
+    } else if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, F: expPreviewFrame(true) };
+    pv.classList.add('drag');
+  });
+  pv.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') {
+      if (eptrs.has(e.pointerId)) eptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (epinch && eptrs.size >= 2) {
+        const [a, b] = [...eptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, k = dpr();
+        const dx = (mx - epinch.mx) * k, dy = (my - epinch.my) * k;
+        if (dx || dy) { const F = expPreviewFrame(true); expSetView(F.s, F.tx + dx, F.ty + dy); }
+        expZoom(d / Math.max(epinch.d, 1), mx * k, my * k);
+        epinch.d = d; epinch.mx = mx; epinch.my = my;
+        return;
+      }
+    }
+    if (!drag) return;
+    const k = dpr();
+    expSetView(drag.F.s, drag.F.tx + (e.clientX - drag.x) * k, drag.F.ty + (e.clientY - drag.y) * k);
+  });
   const endDrag = () => { drag = null; pv.classList.remove('drag'); };
-  pv.addEventListener('pointerup', endDrag); pv.addEventListener('pointercancel', endDrag);
+  pv.addEventListener('pointerup', e => {
+    if (e.pointerType === 'mouse') { endDrag(); return; }
+    eptrs.delete(e.pointerId);
+    if (eptrs.size === 1 && epinch) {
+      const [p] = [...eptrs.values()];
+      drag = { x: p.x, y: p.y, F: expPreviewFrame(true) };
+      epinch = null;
+      return;
+    }
+    if (!eptrs.size) {
+      endDrag(); epinch = null;
+      if (etaps.tap(e.clientX, e.clientY)) { expFitView(); etaps.reset(); }
+    }
+  });
+  pv.addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse') eptrs.delete(e.pointerId); endDrag(); epinch = null; });
   pv.addEventListener('dblclick', expFitView);
   $('exportDialog').addEventListener('keydown', e => {
     if (e.target.matches('input:not([type=checkbox]), select') || e.ctrlKey || e.metaKey || e.altKey) return;

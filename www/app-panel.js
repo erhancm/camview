@@ -811,20 +811,22 @@ function markDragMove(wx, wy) {
   panelSettings = Panel.moveMark(panelSettings, markDrag.id, { x, y });
   relayoutPanel(false);
 }
-cv.addEventListener('contextmenu', e => {
+// The right-click action at a point in view pixels: remove a fiducial or
+// tooling hole, or an automatic router slot. The touch long press calls it too.
+function panelContextAt(x, y) {
   if (!panelOn || !D || state.measure) return;
-  const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
+  const m = panelMarkAt(...s2w(x, y));
   if (!m) {
-    const q = panelRouteAt(...s2w(e.offsetX, e.offsetY));
+    const q = panelRouteAt(...s2w(x, y));
     if (!q || q.off) return;
-    e.preventDefault();
     panelSettings = Panel.editRoute(panelSettings, q.id, 'off');
     routeHover = null; cv.style.cursor = ''; relayoutPanel(false);
     return;
   }
   panelSettings = Panel.editMark(panelSettings, m.id, 'off');
   markHover = null; cv.style.cursor = ''; relayoutPanel(false);
-});
+}
+cv.addEventListener('contextmenu', e => panelContextAt(e.offsetX, e.offsetY));
 // ---- editing V-scores on the canvas: click removes / restores, drag moves (snapping) ----
 let scoreDrag = null, scoreHover = null, panelSpot = null;
 // The score within a few pixels of a view point (design units), or null.
@@ -911,12 +913,12 @@ $('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
 for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
 { // drag the settings window by its title
   const dlg = $('dlgPanel');
-  $('dpTitle').addEventListener('mousedown', e => {
+  $('dpTitle').addEventListener('pointerdown', e => {
     if (e.target.id === 'dpClose') return;
     const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
     const mv = ev => { dlg.style.left = Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - dx)) + 'px'; dlg.style.top = Math.max(0, Math.min(window.innerHeight - 30, ev.clientY - dy)) + 'px'; };
-    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     e.preventDefault();
   });
 }
