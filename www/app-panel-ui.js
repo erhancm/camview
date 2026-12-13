@@ -363,7 +363,7 @@ function renderPanelDialog() {
       h += `<p class="note">${nC} exact circular cut-out${nC === 1 ? '' : 's'} and ${nE} semicircular edge half-hole${nE === 1 ? '' : 's'} found in the board outline; ${nH} hole${nH === 1 ? '' : 's'} on the panel. Each is drilled with a tool of its own (a new tool per diameter) and left out of the router data, so the fab does not cut them. ${nE ? `An edge half-hole is drilled where the other half is free: a side rail, the panel edge, or the neighbouring board's matching notch (${P.edgeHolesDrilled || 0} drilled on the panel; ${P.edgeHolesSkippedCount || 0} skipped because their section is routed anyway — no drill operation). ` : ''}Non-plated by default; tick a tool to plate it (a copper ring and mask opening are added). Already-drilled holes and ovals stay as they are.</p>`;
     } else h += '<p class="note">No exact circular cut-outs found in the board outline. Rounded slots, ovals and other shapes are routed as before; a circle that the drill file already makes is not routed twice.</p>';
   } else if (panelTabShown === 'text') {
-    h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}.</p>';
+    h += '<p class="note">Text on the rails, in the silkscreen. Variables: {date}, {boards}, {panel_w}, {panel_h}, {source}. Capitals only; characters the silkscreen font lacks come out as "?" and are listed in Checks.</p>';
     h += '<table class="texts"><thead><tr><th>Text</th><th>Side</th><th>Size</th><th>Rail</th><th>Align</th><th></th></tr></thead><tbody>';
     s.texts.forEach((t, i) => {
       h += `<tr><td><input id="dpTx${i}" value="${escHtml(t.text)}" maxlength="120"></td>` +

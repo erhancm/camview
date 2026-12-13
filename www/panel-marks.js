@@ -140,7 +140,7 @@
   // One plotter-style font so the preview and the exported silkscreen are the
   // same strokes. Glyphs on a 3 × 6 grid (cap height 6), advance 3.6: a line
   // is 0.6 × size per character, the length marks() reserves. Lower case is
-  // drawn as upper case; anything else as '?'.
+  // drawn as upper case; anything else as '?', which marksDrc() warns about.
   const FONT = {
     '0': '0,0 3,0 3,6 0,6 0,0|0,1 3,5', '1': '0.5,5 1.5,6 1.5,0|0.5,0 2.5,0',
     '2': '0,5 1,6 2,6 3,5 3,4 0,0 3,0', '3': '0,6 3,6 1.5,3.6 2,3.6 3,2.6 3,1 2,0 1,0 0,1',
@@ -166,6 +166,9 @@
     '*': '0.5,1.5 2.5,4.5|0.5,4.5 2.5,1.5|1.5,1 1.5,5', '%': '0,0 3,6|0.3,5 0.8,5.5|2.2,0.5 2.7,1',
     '<': '3,5 0,3 3,1', '>': '0,5 3,3 0,1', "'": '1.5,6 1.5,4.5', '"': '1,6 1,4.5|2,6 2,4.5',
     '!': '1.5,6 1.5,2|1.5,0 1.5,0.3', '?': '0,5 1,6 2,6 3,5 3,4 1.5,3 1.5,2|1.5,0 1.5,0.3',
+    // The separators and diameter marks the app itself writes in its texts.
+    '·': '1.2,2.9 1.8,2.9', '°': '1,4.7 1.5,5.2 2,4.7 1.5,4.2 1,4.7',
+    'Ø': '1,0 0,1 0,5 1,6 2,6 3,5 3,1 2,0 1,0|-0.2,-0.5 3.2,6.5',
   };
   const GLYPH = {};
   for (const [c, s] of Object.entries(FONT)) GLYPH[c] = s ? s.split('|').map(l => l.split(' ').flatMap(p => p.split(',').map(Number))) : [];
@@ -264,6 +267,11 @@
     if (K.tools.length >= 2) { const sym = symmetric(K.tools, P); if (sym) out.push({ level: 'info', text: `The tooling holes are symmetric (${sym}): fine for pinning, but they cannot key the orientation.` }); }
     for (const t of K.texts) {
       if (t.missing) { out.push({ level: 'warn', text: `Text "${t.text}" is set on the ${({ b: 'bottom', t: 'top', l: 'left', r: 'right' })[t.rail]} rail, which this frame does not have.` }); continue; }
+      // The stroke font is small: anything it lacks is drawn as '?' in the
+      // preview and in the exported silkscreen, so say which characters.
+      const drawn = ch => GLYPH[ch] !== undefined || GLYPH[ch.toUpperCase()] !== undefined;
+      const odd = [...new Set([...expandText(t.text, P, '')].filter(ch => !drawn(ch)))];
+      if (odd.length) out.push({ level: 'warn', text: `Text "${t.text}" uses ${odd.length === 1 ? 'a character' : 'characters'} the silkscreen font cannot draw (${odd.map(ch => /[\x20-\x7e]/.test(ch) ? `"${ch}"` : `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join(', ')}): ${odd.length === 1 ? 'it comes' : 'they come'} out as "?" in the preview and in the exported silkscreen. Use the letters, digits and punctuation the font has, or add the marked glyph to panel-marks.js.`, bb: t.bb });
       if (t.bb[0] < -EPS || t.bb[1] < -EPS || t.bb[2] > P.w + EPS || t.bb[3] > P.h + EPS) out.push({ level: 'warn', text: `Text "${t.text}" does not fit on its rail.`, bb: t.bb });
       const hit = P.boards.findIndex(b => boxHit(t.bb, b.bb));
       if (hit >= 0) out.push({ level: 'warn', text: `Text "${t.text}" overlaps copy ${hit + 1}.`, bb: t.bb });

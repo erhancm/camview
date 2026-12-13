@@ -280,7 +280,8 @@
     const out = ['XSIZE 0.302000', 'YSIZE 0.302000', 'OFFSET 0.000000', ''];
     const k = 0.3 / 6;
     for (const [ch, g] of Object.entries(Panel.GLYPH)) {
-      if (ch === ' ') continue;
+      // ODB++ fonts are plain ASCII: non-ASCII glyphs (·, °, Ø) stay client-side.
+      if (ch === ' ' || ch.charCodeAt(0) > 126) continue;
       out.push('CHAR ' + ch);
       for (const l of g) for (let i = 2; i < l.length; i += 2) out.push('LINE ' + [l[i - 2], l[i - 1], l[i], l[i + 1]].map(v => (v * k).toFixed(6)).join(' ') + ' P R 0.012000');
       out.push('ECHAR');

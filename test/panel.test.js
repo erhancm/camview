@@ -388,6 +388,22 @@ test('board fiducial as template, bottom side mirrors the top spots, texts', () 
   assert.ok(N.findings.some(f => /go on the rails/.test(f.text)));
 });
 
+test('the rail text font draws the separators the app writes, and warns about what it cannot', () => {
+  const opts = txt => ({ profile: 'pcbway', frame: 'tb', rail: { t: 10, b: 10 }, fid: { sides: 'none' }, texts: [{ text: txt, rail: 'b', size: 1.5, align: 'l' }] });
+  // the default text the Text tab adds: {source} · {boards} boards · {date}
+  const P = Panel.layout(BB, opts('{source} · {boards} boards · {date}'), { copper: [], outline: [] });
+  assert.ok(!P.findings.some(f => /cannot draw/.test(f.text)), P.findings.map(f => f.text).join('\n'));
+  assert.ok(Panel.GLYPH['·'].length && Panel.GLYPH['°'].length && Panel.GLYPH['Ø'].length);
+  // a middle dot is its own glyph, not the '?' fallback
+  const t = P.marks.texts[0], dot = Panel.textStrokes(Object.assign({}, t, { text: '·' }), P, ''), q = Panel.textStrokes(Object.assign({}, t, { text: '?' }), P, '');
+  assert.notDeepStrictEqual(dot.lines, q.lines);
+  assert.ok(dot.lines.length < q.lines.length);
+  // anything else is named in a warning instead of silently becoming '?'
+  const W = Panel.layout(BB, opts('PRICE € {boards}'), { copper: [], outline: [] });
+  const w = W.findings.find(f => /cannot draw/.test(f.text));
+  assert.ok(w && /U\+20AC/.test(w.text), W.findings.map(f => f.text).join('\n'));
+});
+
 test('a wide opening with copper near its rim: a copper-free ring one pad wide is enough', () => {
   const base = { drills: [], pastes: [], parts: [], hasMask: { top: true } };
   const find = (mask, gap) => Panel.findFiducials(Object.assign({ pads: [{ x: 0, y: 0, d: 1.016, side: 'top', gap }], masks: [{ x: 0, y: 0, d: mask, side: 'top' }] }, base));
