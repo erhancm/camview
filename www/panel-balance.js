@@ -26,10 +26,10 @@
   else root.PanelBalance = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PanelGeom) {
   'use strict';
-  const { copyDist, invert } = PanelGeom;
+  const { copyDist, invert, apply } = PanelGeom;
 
   const PATTERNS = { dot: 'Dots', square: 'Squares', diamond: 'Diamonds', cross: 'Crosses', hex: 'Hexagons' };
-  const WHERES = { rails: 'The rails', gaps: 'The gaps', panel: 'The whole free panel', area: 'A rectangle' };
+  const WHERES = { rails: 'The rails', gaps: 'The gaps', panel: 'The whole free panel', boards: 'The free areas of the boards', area: 'A rectangle' };
   const SIDES = { top: 'Top', bottom: 'Bottom', both: 'Top and bottom', inner: 'Inner layers' };
   const ZONE_MAX = 4, FEATURE_MAX = 30000;
   const SQRT2 = Math.SQRT2;
@@ -131,6 +131,11 @@
     const out = { on: !!b.on, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] };
     if (!b.on) return out;
     const G = opts && opts.geom, milled = P.settings.method === 'milling';
+    // the board's copper and drills, in the board's own frame, for a zone in
+    // the free areas of the boards (app-panel.js measures to the real shapes)
+    const boardCu = opts && opts.board && typeof opts.board.copperDist === 'function' ? opts.board.copperDist : null;
+    const boardDrills = (opts && opts.board && opts.board.drills) || [];
+    out.boardFree = !!boardCu;
     const inv = P.boards.map(bd => invert(bd.m));
     const clearanceToScore = Math.max(P.rules.vcutCopper || 0, 0.3);
     // the score lines, as segments in panel mm
@@ -191,19 +196,34 @@
         for (const pl of st.lines) for (let i = 0; i + 1 < pl.length; i += 2) { x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]); }
         if (x1 > x0) textBoxes.push([x0, y0, x1, y1]);
       }
+      const inBoard = z.where === 'boards';
       const fitted = (x, y) => {
         // inside the panel, the zone and its own margin
         if (x < margin || y < margin || x > P.w - margin || y > P.h - margin) return false;
         if (z.where === 'area') { if (x < box[0] + margin || x > box[2] - margin || y < box[1] + margin || y > box[3] - margin) return false; }
         else if (z.where === 'rails') { if (!P.rails.some(q => inRect(q, x, y, -margin))) return false; }
         else if (z.where === 'gaps') { if (P.rails.some(q => inRect(q, x, y, clear + R))) return false; }
-        // clear of every board, at its cut line (the score's box or the routed outline)
+        // clear of every board at its cut line (the score's box or the routed
+        // outline) — or, for a board zone, inside one, in a copper-free spot
+        let onBoard = false;
         for (let i = 0; i < P.boards.length; i++) {
           const bd = P.boards[i], reach = R + clear;
           if (x < bd.bb[0] - reach || x > bd.bb[2] + reach || y < bd.bb[1] - reach || y > bd.bb[3] + reach) continue;
-          if (!milled) { if (rectDist(bd.bb, x, y) < reach) return false; }
-          else if (G && copyDist(G, inv[i], x, y, reach) < reach) return false;
+          let inside, edge;
+          if (!milled) { const d = rectDist(bd.bb, x, y); inside = d <= 0; edge = inside ? Math.min(x - bd.bb[0], bd.bb[2] - x, y - bd.bb[1], bd.bb[3] - y) : d; }
+          else { const d = G ? copyDist(G, inv[i], x, y, reach) : Infinity; inside = d <= 0; edge = inside ? Math.min(x - bd.bb[0], bd.bb[2] - x, y - bd.bb[1], bd.bb[3] - y) : d; }
+          if (inside) {
+            if (!inBoard || edge < reach) return false;
+            // the real copper and drills of the board, at this spot
+            if (!boardCu) return false;
+            const [bx, by] = apply(inv[i], x, y);
+            if (boardCu(bx, by, reach) < reach) return false;
+            for (const h of boardDrills) if (Math.hypot(bx - h.x, by - h.y) < reach + h.d / 2) return false;
+            onBoard = true;
+          } else if (inBoard) continue;
+          else if (edge < reach) return false;
         }
+        if (inBoard && !onBoard) return false;
         // score lines (copper may not come near a groove)
         const sc = Math.max(clear, clearanceToScore);
         for (const s of scoreSegs) if (segDist(x, y, s[0], s[1], s[2], s[3]) < R + sc) return false;
@@ -243,8 +263,9 @@
           }
         }
       }
+      if (inBoard && !boardCu) zr.why = 'The board\'s copper is not available for this design, so the free areas of the boards cannot be used.';
       if (!zr.count && !zr.why) zr.why = 'No spot fits a ' + z.size + ' mm ' + (z.pattern === 'dot' ? 'dot' : z.pattern) + ' with ' + z.clearance + ' mm clearance and ' + z.margin + ' mm margin here'
-        + (z.where === 'rails' ? ': the rails are too narrow or too full of fiducials, holes and slots. Try the whole free panel, a smaller feature or less margin.' : z.where === 'gaps' ? ': a V-cut panel without a gap has no gap area. Use the rails or the whole free panel.' : ': the zone is too small for the feature, clearance and margin.');
+        + (z.where === 'rails' ? ': the rails are too narrow or too full of fiducials, holes and slots. Try the whole free panel, a smaller feature or less margin.' : z.where === 'gaps' ? ': a V-cut panel without a gap has no gap area. Use the rails or the whole free panel.' : z.where === 'boards' ? ': every free spot in the boards is smaller than the feature and its clearance, or the boards are fully covered by copper.' : ': the zone is too small for the feature, clearance and margin.');
       zr.area = r3(zr.count * areaOf(z.pattern, z.size));
       zr.features = zr.count;
       if (n >= FEATURE_MAX) out.findings.push({ level: 'warn', text: `Copper balance zone ${zi + 1} has more than ${FEATURE_MAX} features: the rest of the area is left empty. Widen the pitch or make the zone smaller.` });
