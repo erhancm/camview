@@ -139,3 +139,11 @@ test('boards: features go in the free areas of the board, clear of its copper an
   assert.equal(Q.balance.features.length, 0);
   assert.match(Q.balance.zones[0].why, /copper is not available/);
 });
+
+test('rail texts do not block the thieving (copper under the silkscreen is fine)', () => {
+  const texts = [{ text: 'ARDUINO UNO R3 · 4 BOARDS · 2026-12-13', side: 'top', size: 1.5, rail: 'l', align: 'c' },
+    { text: 'ARDUINO UNO R3 · 4 BOARDS · 2026-12-13', side: 'top', size: 1.5, rail: 'r', align: 'c' }];
+  const P = Panel.layout([0, 0, 68.58, 53.34], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, frame: 'lr', texts, balance: { on: true, zones: [{ where: 'rails', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5 }] } }, { copper: [] });
+  assert.ok(P.balance.features.length > 50, 'the rails are used although both carry a text');
+  for (const f of P.balance.features) assert.ok(P.rails.some(q => f.x >= q[0] && f.x <= q[2] && f.y >= q[1] && f.y <= q[3]));
+});
