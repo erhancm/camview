@@ -4,7 +4,7 @@
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261213a';
+const BOARD3D_VERSION = '20261213b';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', ...document.querySelectorAll('[data-fill], [data-meas]')];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -50,7 +50,7 @@ window.CAMView3D = {
     if (!M) return null;
     const F = panelFlat();
     // a panel: its own objects and drills (model), the board drawn once per copy (source, copies)
-    const pnl = F ? { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard } : {};
+    const pnl = F ? { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard, clip: F.panel.clip } : {};
     return { model: F || M, ...pnl, panel: F ? Object.assign({}, F.panel, { layers: panelLayerVis() }) : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it.src || it, M), typeVis: state.typeVis };
   },
   // what is selected in the primary design, for the 3D highlight (in a panel: on the selected copy)

@@ -57,6 +57,19 @@ const outsideRO = (it, rings) => { if (!RO.bb) return false; const b = bbOf(it, 
 // the board step whole).
 let COPY = null; // the board box while a copy is drawn: objects wholly outside it are skipped
 export const offCopy = (it, rings) => { if (!COPY) return false; const b = bbOf(it, rings); return b[2] < COPY[0] || b[0] > COPY[2] || b[3] < COPY[1] || b[1] > COPY[3]; };
+// A copy's image is cut at its cut line (Panel.cutLoops, in the board's own
+// frame): a silkscreen or copper object that reaches past the board edge is not
+// painted onto the neighbouring copy (V-cut) or the rail. Even-odd: cut-outs.
+const clipCopy = (c, snap) => {
+  if (!snap.clip || !snap.clip.length) return;
+  const p = new Path2D();
+  for (const r of snap.clip) {
+    p.moveTo(r[0] - RO.x, r[1] - RO.y);
+    for (let k = 2; k + 1 < r.length; k += 2) p.lineTo(r[k] - RO.x, r[k + 1] - RO.y);
+    p.closePath();
+  }
+  c.clip(p, 'evenodd');
+};
 export const mInv = m => { const d = m[0] * m[3] - m[1] * m[2], a = m[3] / d, b = -m[1] / d, c = -m[2] / d, e = m[0] / d; return [a, b, c, e, -(a * m[4] + c * m[5]), -(b * m[4] + e * m[5])]; };
 export const mApply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 export const mBB = (m, b) => { const p = [mApply(m, b[0], b[1]), mApply(m, b[2], b[1]), mApply(m, b[0], b[3]), mApply(m, b[2], b[3])]; return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))]; };
@@ -84,6 +97,7 @@ export function eachModel(c, snap, fn, only = null) {
       c.transform(m[0], m[1], m[2], m[3], 0, 0);
       Object.assign(RO, { x: ox, y: oy, bb, cache: copyCache(saved.cache, i) });
     } else { c.transform(m[0], m[1], m[2], m[3], m[4], m[5]); RO.bb = bb; }
+    clipCopy(c, snap);
     COPY = snap.keepOff ? null : snap.srcBB;
     try { if (fn(src) !== false) any = true; }
     finally { c.restore(); COPY = null; Object.assign(RO, saved); }

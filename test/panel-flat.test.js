@@ -204,3 +204,19 @@ test('an exact round cut-out is a drill hole in the 3D panel, not an outline loo
   assert.equal(G.byLayer.DRILL.filter(it => it.panel && Math.abs(it.r * 2 * k - 4) < 1e-6).length, 0);
   assert.equal(Q.circlesFound.length, 1);
 });
+
+test('the flat panel carries the cut line, in the board frame, for the 3D view', () => {
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, frame: 'tb' }, opts.board);
+  const F = PF.flatten(M, P, opts);
+  const b = F.panel.srcBB, t = 1e-9;
+  assert.equal(F.panel.clip.length, 1, 'a V-score panel cuts at the board box');
+  assert.deepEqual(F.panel.clip[0].map(v => +v.toFixed(9)), [b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]].map(v => +v.toFixed(9)));
+  // a milled panel cuts at the routed outline: here the board outline loop, not just its box
+  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 2, frame: 'tb' }, opts.board);
+  const G = PF.flatten(M, Q, opts);
+  assert.ok(G.panel.clip.length >= 1);
+  const ring = G.panel.clip[0];
+  assert.ok(ring.length >= 8);
+  assert.ok(Math.abs(ring[0] * k - 0) < 0.05 && Math.abs(ring[1] * k - 0) < 0.05, 'the outline starts at the board corner, in model units');
+});
