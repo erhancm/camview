@@ -220,3 +220,20 @@ test('the flat panel carries the cut line, in the board frame, for the 3D view',
   assert.ok(ring.length >= 8);
   assert.ok(Math.abs(ring[0] * k - 0) < 0.05 && Math.abs(ring[1] * k - 0) < 0.05, 'the outline starts at the board corner, in model units');
 });
+
+test('a V-cut panel keeps the web between the copies as PCB material', () => {
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, gapX: 5, gapY: 5, frame: 'tb' }, opts.board);
+  const F = PF.flatten(M, P, opts);
+  const s = F.panel.solid;
+  assert.ok(s && s.rects.length >= 4, 'the solid holds the rails and the two webs');
+  const has = r => s.rects.some(q => q.length === 4 && q.every((v, i) => Math.abs(v - r[i]) < 1e-9));
+  // the strip between the columns runs the height of the array; the one between
+  // the rows runs its width — a panel is one sheet, not four boards
+  assert.ok(has([P.cols[0][1] / k, P.array[1] / k, P.cols[1][0] / k, P.array[3] / k]), 'the column web');
+  assert.ok(has([P.array[0] / k, P.rows[0][1] / k, P.array[2] / k, P.rows[1][0] / k]), 'the row web');
+  // boards that butt (no gap) add no web rects: the copies already meet
+  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, frame: 'tb' }, opts.board);
+  const G = PF.flatten(M, Q, opts);
+  assert.equal(G.panel.solid.rects.length, Q.rails.length);
+});
