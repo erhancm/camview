@@ -114,11 +114,17 @@
   }
 
   // The panel's PCB material for the 3D view, in model units: every copy's outer
-  // outline and the rails/frame, filled solid (a board cut-out is filled: its
-  // own edge is PCB). The substrate beyond this is scrap the router cuts off
-  // along the board edges — the 3D view hides it, so nothing outside the PCB
-  // reads as panel material. Only the outer loops go in: a cut-out's loop is
-  // inside another and must not become a hole in the kept material.
+  // outline, the web between the copies and the rails/frame, filled solid (a
+  // board cut-out is filled: its own edge is PCB). The substrate beyond this is
+  // scrap the router cuts off along the board edges — the 3D view hides it, so
+  // nothing outside the PCB reads as panel material. Only the outer loops go in:
+  // a cut-out's loop is inside another and must not become a hole in the kept
+  // material.
+  //
+  // The web matters: a V-cut panel is one sheet. With a gap between the copies
+  // (allowed when it is wide enough for the router) the strip between them is
+  // still laminate covered by the soldermask, with a V-score on each side; the
+  // 3D view draws it as part of the board, the router slots cut it away.
   function panelSolid(P, opts = {}) {
     const k = opts.k || 1;
     const G = Panel.boardGeom(P, opts.board || null);
@@ -142,6 +148,17 @@
       out.push(p);
     }
     const rects = P.rails.map(r => [r[0] / k, r[1] / k, r[2] / k, r[3] / k]);
+    const A = P.array;
+    if (A && A[2] > A[0] && A[3] > A[1]) {
+      for (let i = 0; i + 1 < P.cols.length; i++) {
+        const x0 = P.cols[i][1], x1 = P.cols[i + 1][0];
+        if (x1 > x0) rects.push([x0 / k, A[1] / k, x1 / k, A[3] / k]);
+      }
+      for (let i = 0; i + 1 < P.rows.length; i++) {
+        const y0 = P.rows[i][1], y1 = P.rows[i + 1][0];
+        if (y1 > y0) rects.push([A[0] / k, y0 / k, A[2] / k, y1 / k]);
+      }
+    }
     return { rings: out, rects };
   }
 
