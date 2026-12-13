@@ -245,12 +245,12 @@ function panelBalanceHtml(s, P) {
   let h = '<div class="grid"><label for="dpBalOn">Copper balance</label><label><input type="checkbox" id="dpBalOn"' + (B.on ? ' checked' : '') + '> add copper thieving to the panel</label><span></span></div>';
   if (!B.on) return h + '<p class="note">Off. Turn it on to add small disconnected copper features (thieving) to the rails and the empty panel area, so the plating current spreads evenly over the panel. Each zone has its own pattern, size, pitch and clearance.</p>';
   const total = R.features.length;
-  h += `<p class="note">${total ? `${total} feature${total === 1 ? '' : 's'}: ${R.counts.top} on the top, ${R.counts.bottom} on the bottom${R.counts.inner ? `, ${R.counts.inner} on inner layers` : ''}; ${fmtMM(R.area.top + R.area.bottom + R.area.inner)} mm² of copper added.` : 'No feature fits the zones yet: see the notes under each zone.'} They are placed clear of every board edge, score line, router slot, tab, fiducial and hole.</p>`;
+  h += `<p class="note">${total ? `${total} feature${total === 1 ? '' : 's'}: ${R.counts.top} on the top, ${R.counts.bottom} on the bottom${R.counts.inner ? `, ${R.counts.inner} on inner layers` : ''}; ${fmtMM(R.area.top + R.area.bottom + R.area.inner)} mm² of copper added.` : 'No feature fits the zones yet: see the notes under each zone.'} They are placed clear of every board edge, score line, router slot, tab, fiducial and hole, and never inside a board.</p>`;
   B.zones.forEach((z, i) => {
     const zr = (R.zones || [])[i] || {}, n = zr.count || 0;
     h += `<h4>Zone ${i + 1} <span class="dflt">${n ? `${n} placed` : 'nothing placed'}</span>` + (B.zones.length > 1 ? ` <button data-balrm="${i}" title="Remove this zone">✕</button>` : '') + '</h4>';
     h += '<div class="grid">';
-    h += `<label for="dpBalW${i}">Where</label><select id="dpBalW${i}" title="The rails: the frame around the boards. The gaps: the free panel area outside the rails and the boards. The whole free panel: both. The free areas of the boards: inside each board, clear of all its copper and drills. A rectangle: a box of your own, in panel mm; features still keep clear of the boards">${Object.entries(PanelBalance.WHERES).map(([k, v]) => `<option value="${k}"${k === z.where ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
+    h += `<label for="dpBalW${i}">Where</label><select id="dpBalW${i}" title="The rails: the frame around the boards. The gaps: the free panel area outside the rails and the boards. The whole free panel: both. No zone places copper inside a board">${Object.entries(PanelBalance.WHERES).map(([k, v]) => `<option value="${k}"${k === z.where ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     h += `<label for="dpBalS${i}">Sides</label><select id="dpBalS${i}" title="The copper layers that get the thieving, and the solder-mask openings if they are on">${Object.entries(PanelBalance.SIDES).map(([k, v]) => `<option value="${k}"${k === z.sides ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">copper layers</span>`;
     h += `<label for="dpBalP${i}">Pattern</label><select id="dpBalP${i}">${Object.entries(PanelBalance.PATTERNS).map(([k, v]) => `<option value="${k}"${k === z.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     h += numRow('dpBalZ' + i, 'Size', z.size, 1, 'mm', 'The width across one feature (a dot\'s diameter, a square\'s side)');
@@ -258,16 +258,12 @@ function panelBalanceHtml(s, P) {
     h += numRow('dpBalY' + i, 'Pitch along', z.pitchY, 2.5, 'mm', 'Centre to centre, bottom to top');
     h += numRow('dpBalA' + i, 'Turn of the shape', z.angle, 0, '°', 'Turns each feature in place; a diamond is a square 45° on, already');
     h += `<label for="dpBalSt${i}">Stagger</label><label><input type="checkbox" id="dpBalSt${i}"${z.stagger ? ' checked' : ''}> shift every other row half a pitch</label><span class="dflt">nesting dots</span>`;
-    h += numRow('dpBalC' + i, 'Clearance', z.clearance, 0.5, 'mm', 'Kept from every board edge, score line, slot, tab, fiducial, hole, text and from the panel edge (with the margin)');
+    h += numRow('dpBalC' + i, 'Clearance', z.clearance, 0.5, 'mm', 'Kept from every board edge, score line, slot, tab, fiducial and hole, and from the panel edge (with the margin)');
     h += numRow('dpBalM' + i, 'Margin', z.margin, 1, 'mm', 'Kept from the panel edge and the zone\'s own edge', 'default, mm');
     h += `<label for="dpBalK${i}">Solder mask</label><label><input type="checkbox" id="dpBalK${i}"${z.mask ? ' checked' : ''}> open the mask over each feature</label><span class="dflt">covered by default</span>`;
     h += '</div>';
-    if (z.where === 'area') {
-      const q = z.rect, inp = (k, v) => `<input type="number" id="dpBalR${k}${i}" data-balrect="${i}" step="0.1" value="${+v.toFixed(2)}" style="width:6.5em" aria-label="Zone ${i + 1}: ${k} (mm)">`;
-      h += '<div class="grid"><span>Rectangle</span><span class="balrect">' + inp('x0', q[0]) + ' … ' + inp('x1', q[2]) + ' X · ' + inp('y0', q[1]) + ' … ' + inp('y1', q[3]) + ' Y</span><span class="dflt">panel mm</span></div>';
-    }
-    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : escHtml(zr.why || 'Nothing placed: the zone may be too small for the feature, its clearance and the margin, or it lies over a board.')}</p>`;
-    if (!n && R.boardFree && z.where !== 'boards') h += `<p>${z.where !== 'panel' && z.where !== 'area' ? `<button data-balfree="${i}" title="Put this zone over every free part of the panel instead: the rails, the gaps and any free strip">Use the whole free panel</button> ` : ''}<button data-balboards="${i}" title="Place the thieving in the copper-free areas of the boards themselves, at least the clearance from any copper on any layer, every drill and the board edge">Use the board free areas</button></p>`;
+    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : escHtml(zr.why || 'Nothing placed: the zone is too small for the feature, its clearance and the margin.')}</p>`;
+    if (!n && z.where !== 'panel') h += `<p><button data-balfree="${i}" title="Put this zone over every free part of the panel instead: the rails, the gaps and any free strip">Use the whole free panel</button></p>`;
   });
   h += `<p><button id="dpBalAdd"${B.zones.length >= 4 ? ' disabled title="Four zones at most"' : ''}>Add a zone</button></p>`;
   h += '<p class="note">Features are added on export to the copper files of their side (and to the solder-mask files when the mask is opened), as flashes and filled shapes. The export window lists this panel layer with the others, so it can be switched off per file. Inner layers get them only for a zone set to inner sides. The rest of the panel, and every board, is left exactly as it is.</p>';
@@ -585,9 +581,8 @@ function renderPanelDialog() {
     const balZone = (i, patch) => { const b = bal(); b.zones[i] = Object.assign({}, b.zones[i], patch); setPanelSetting({ balance: b }); };
     on('dpBalOn', 'change', e => balSet({ on: e.target.checked }));
     for (const el of body.querySelectorAll('button[data-balfree]')) el.addEventListener('click', () => balZone(+el.dataset.balfree, { where: 'panel' }));
-    for (const el of body.querySelectorAll('button[data-balboards]')) el.addEventListener('click', () => balZone(+el.dataset.balboards, { where: 'boards' }));
     for (const el of body.querySelectorAll('button[data-balrm]')) el.addEventListener('click', () => { const b = bal(); b.zones.splice(+el.dataset.balrm, 1); if (!b.zones.length) b.zones = PanelBalance.normalize(null).zones; setPanelSetting({ balance: b }); });
-    on('dpBalAdd', 'click', () => { const b = bal(); if (b.zones.length >= 4) return; b.zones.push(Object.assign(PanelBalance.zoneDefaults('area'), { id: 'z' + b.zones.length })); setPanelSetting({ balance: b }); });
+    on('dpBalAdd', 'click', () => { const b = bal(); if (b.zones.length >= 4) return; b.zones.push(Object.assign(PanelBalance.zoneDefaults('rails'), { id: 'z' + b.zones.length })); setPanelSetting({ balance: b }); });
     bal().zones.forEach((z, i) => {
       on('dpBalW' + i, 'change', e => balZone(i, { where: e.target.value }));
       on('dpBalS' + i, 'change', e => balZone(i, { sides: e.target.value }));
@@ -595,11 +590,6 @@ function renderPanelDialog() {
       for (const [id, key] of [['dpBalZ', 'size'], ['dpBalX', 'pitchX'], ['dpBalY', 'pitchY'], ['dpBalA', 'angle'], ['dpBalC', 'clearance'], ['dpBalM', 'margin']]) numIn(id + i, v => balZone(i, { [key]: v }));
       on('dpBalSt' + i, 'change', e => balZone(i, { stagger: e.target.checked }));
       on('dpBalK' + i, 'change', e => balZone(i, { mask: e.target.checked }));
-    });
-    for (const el of body.querySelectorAll('input[data-balrect]')) el.addEventListener('change', () => {
-      const i = el.dataset.balrect, v = [];
-      for (const k of ['x0', 'y0', 'x1', 'y1']) { const q = $('dpBalR' + k + i); if (!q || !Number.isFinite(+q.value)) { renderPanelDialog(); return; } v.push(+q.value); }
-      balZone(+i, { rect: [v[0], v[1], v[2], v[3]] });
     });
   }
   on('dpExport', 'click', () => openExportDialog('panel'));
