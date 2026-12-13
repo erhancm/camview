@@ -289,6 +289,20 @@ function setRotLock(on) {
   const c = $('chkLockRot');
   if (c) c.checked = rotLocked;
 }
+const ROT3D_LOCK_KEY = 'camview.lock3dRotation.v1';
+let rot3dLocked = false;
+try { rot3dLocked = localStorage.getItem(ROT3D_LOCK_KEY) === '1'; } catch (e) { /* storage unavailable */ }
+function apply3dRotLock() {
+  const v = view3d && view3d.setRotLock ? view3d : window.CAMView3DView;
+  if (v && v.setRotLock) v.setRotLock(rot3dLocked);
+}
+function set3dRotLock(on) {
+  rot3dLocked = !!on;
+  try { localStorage.setItem(ROT3D_LOCK_KEY, rot3dLocked ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+  const c = $('chkLock3dRot');
+  if (c) c.checked = rot3dLocked;
+  apply3dRotLock();
+}
 // The view you get on opening a board: upright, fitted, same side.
 function resetView() {
   if (mode3d) { if (view3d && view3d.goTo) view3d.goTo('home'); return; }
@@ -557,6 +571,8 @@ $('chkDim').onchange = e => { state.dimFar = e.target.checked; requestDraw(); };
 $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(view.side); };
 $('chkLockRot').checked = rotLocked;
 $('chkLockRot').onchange = e => setRotLock(e.target.checked);
+$('chkLock3dRot').checked = rot3dLocked;
+$('chkLock3dRot').onchange = e => set3dRotLock(e.target.checked);
 
 // ---------- canvas interaction ----------
 // One pointer path for mouse and touch. The mouse keeps its old behaviour:
