@@ -88,6 +88,22 @@ test('tab edits: remove, restore, shift; a copy without tabs is an error', () =>
   assert.ok(P.findings.some(f => /not straight across it/.test(f.text)));
 });
 
+test('a tab is never narrower than the gap it bridges', () => {
+  // No mouse bites, 2 mm under and 2.5 mm between the copies: a 2 mm tab in a
+  // 2.5 mm channel would leave 0.25 mm strips beside it that a 2 mm bit cannot
+  // cut away (the "piece left in the toolpath"). The tab grows to the gap.
+  const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'milling', rows: 2, cols: 2, gapX: 2, gapY: 2.5, mill: { n: 0 } }, { outline: irregular() });
+  const MP = P.mill.params;
+  assert.equal(MP.gap, 2.5);
+  assert.equal(MP.w, 2.5, 'the tab spans the wider gap');
+  assert.equal(MP.wSet, 2, 'the setting itself is untouched');
+  for (const t of P.mill.tabs) if (t.rect) {
+    const across = t.axis === 'x' ? t.rect[3] - t.rect[1] : t.rect[2] - t.rect[0];
+    assert.ok(across >= 2.5 - 1e-6, t.id + ' spans the gap');
+  }
+  assert.ok(P.findings.some(f => /cannot be cut away/.test(f.text)), 'the gap wider than the bit is reported');
+});
+
 test('milling checks: bite sizes, copper near the bites, no outline', () => {
   let P = Panel.layout(BB, { profile: 'jlcpcb', method: 'milling', rows: 1, cols: 2, mill: { d: 0.4, spacing: 0.2, n: 3, tabW: 1.5 } }, { outline: irregular() });
   const t = P.findings.map(f => f.text).join('\n');

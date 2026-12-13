@@ -163,6 +163,19 @@ test('hole grid: every hole is listed in each cell it touches, and only there', 
   assert.equal(g.overflow, 0);
 });
 
+test('hole grid: a dense cluster is split until every hole is cut', () => {
+  // 120 holes in 4 mm² (five mouse bites on each of 24 tabs' ends in a panel
+  // corner): the average density says one cell, the shader can hold 48.
+  const holes = [];
+  for (let i = 0; i < 120; i++) holes.push({ x1: 50 + (i % 12) * 0.35, y1: 50 + Math.floor(i / 12) * 0.35, x2: 50 + (i % 12) * 0.35, y2: 50 + Math.floor(i / 12) * 0.35, r: 0.3 });
+  const g = B.holeGrid(holes, [0, 0, 100, 100], { maxPerCell: 48 });
+  assert.equal(g.overflow, 0, 'no hole is left out');
+  const at = (x, y) => { const i = Math.min(g.nx - 1, Math.floor((x - g.x0) / g.cw)), j = Math.min(g.ny - 1, Math.floor((y - g.y0) / g.ch)), k = j * g.nx + i; return Array.from(g.index.subarray(g.start[k], g.start[k] + g.count[k])); };
+  const seen = new Set();
+  for (const h of holes) for (const i of at(h.x1, h.y1)) seen.add(i);
+  assert.equal(seen.size, holes.length, 'each hole sits in the cell under it');
+});
+
 test('extract: a Gerber-like model with a loose outline, in mm', () => {
   const items = [seg(0, 0, 20, 0), seg(20, 0, 20, 10), seg(20, 10, 0, 10), seg(0, 10, 0, 0)];
   const model = { units: 1, maxLayer: 2, bb: [0, 0, 20, 10], layers: { 1: { num: 1, copper: true, side: 'top' }, 2: { num: 2, copper: true, side: 'bottom' } },

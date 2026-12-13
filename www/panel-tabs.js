@@ -22,7 +22,13 @@
     const m = P.settings.mill, r = P.rules;
     const n = m.n ?? r.bitesPerTab, d = m.d ?? r.biteDia, spacing = m.spacing ?? r.biteSpacing;
     const span = n > 0 ? n * d + (n - 1) * spacing : 0;
-    return { n, d, spacing, inset: m.inset ?? r.biteInset, w: m.tabW ?? Math.max(r.tabWidth, span), span, every: r.tabEvery, tabs: m.tabs, cutter: Math.min(P.gaps.gapX, P.gaps.gapY), overlap: 0.5, flat: 0.25 };
+    // A tab is a bridge across the routed channel: if it were narrower than the
+    // gap, the strips left beside it would be thinner than the bit and could
+    // never be cut away. So it is at least as wide as the wider gap, whatever
+    // the tab width setting says.
+    const gap = Math.max(P.gaps.gapX, P.gaps.gapY);
+    const wSet = m.tabW ?? Math.max(r.tabWidth, span), w = Math.max(wSet, gap);
+    return { n, d, spacing, inset: m.inset ?? r.biteInset, w, wSet, span, every: r.tabEvery, tabs: m.tabs, cutter: Math.min(P.gaps.gapX, P.gaps.gapY), gap, overlap: 0.5, flat: 0.25 };
   }
   // The board's edge as closed loops of primitives in its own frame, indexed
   // (the sampled outline the viewer has; the bounding box when it has none).
@@ -180,7 +186,8 @@
   function millDrc(P, Mi, board) {
     const out = [], r = P.rules, MP = Mi.params, name = PP.byId(P.settings.profile).name;
     const near = (x, y, rad) => [x - rad, y - rad, x + rad, y + rad];
-    if (MP.w < r.tabWidth - 1e-6) out.push({ level: 'warn', text: `Tabs are ${fmt(MP.w)} mm wide; ${name} wants at least ${fmt(r.tabWidth)} mm.` });
+    if (MP.wSet < r.tabWidth - 1e-6) out.push({ level: 'warn', text: `Tabs are ${fmt(MP.wSet)} mm wide; ${name} wants at least ${fmt(r.tabWidth)} mm.` });
+    if (MP.w > MP.wSet + 1e-6) out.push({ level: 'warn', text: `Tabs are drawn ${fmt(MP.w)} mm wide, not ${fmt(MP.wSet)} mm: a tab narrower than the ${fmt(MP.gap)} mm gap would leave strips the bit cannot cut.` });
     if (MP.n > 0) {
       if (MP.d < r.biteDiaMin - 1e-6) out.push({ level: 'warn', text: `Mouse-bite holes of ${fmt(MP.d)} mm are below ${name}'s minimum ${fmt(r.biteDiaMin)} mm.` });
       if (MP.spacing < r.biteSpacingMin - 1e-6) out.push({ level: 'warn', text: `Mouse-bite spacing ${fmt(MP.spacing)} mm (hole edge to edge) is below ${name}'s minimum ${fmt(r.biteSpacingMin)} mm.` });
@@ -188,6 +195,10 @@
       if (MP.span > MP.w + 1e-6) out.push({ level: 'warn', text: `The ${MP.n} mouse-bite holes span ${fmt(MP.span)} mm, wider than the ${fmt(MP.w)} mm tab.` });
     } else out.push({ level: 'info', text: 'No mouse bites: the tabs have to be cut or broken without perforation.' });
     if (MP.cutter < P.rules.millGapMin - 1e-6 && P.boards.length === 1) out.push({ level: 'error', text: `The routed slot (${fmt(MP.cutter)} mm) is below ${name}'s minimum ${r.millGapMin} mm.` });
+    // The router cuts the gap with one bit: a gap wider than the bit leaves a
+    // strip of panel standing in the channel, which is the classic "piece left
+    // in the toolpath". Say so instead of letting the preview look plausible.
+    if (MP.gap > MP.cutter + 1e-6) out.push({ level: 'error', text: `The gaps are ${fmt(MP.gap)} mm wide but the router bit is ${fmt(MP.cutter)} mm: ${fmt((MP.gap - MP.cutter) / 2)} mm on each side of the slot cannot be cut away. Make the gaps equal or use a ${fmt(MP.gap)} mm bit.` });
     if (Mi.rect) out.push({ level: 'info', text: 'The board has no closed outline: tabs and the routed contour follow its bounding box.' });
     if (Mi.bridges && Mi.bridges.length) out.push({ level: 'warn', text: `The board outline has ${Mi.bridges.length} gap${Mi.bridges.length === 1 ? '' : 's'} (largest ${fmt(Math.max(...Mi.bridges))} mm): the routed contour closes ${Mi.bridges.length === 1 ? 'it' : 'them'} with straight lines. Check the outline.` });
     const sideName = { R: 'right', L: 'left', T: 'top', B: 'bottom' };
