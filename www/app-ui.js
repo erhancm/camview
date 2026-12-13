@@ -538,8 +538,43 @@ $('chkDim').onchange = e => { state.dimFar = e.target.checked; requestDraw(); };
 $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(view.side); };
 
 // ---------- canvas interaction ----------
+// One pointer path for mouse and touch. The mouse keeps its old behaviour:
+// left-drag pans, click selects, wheel zooms. Touch adds a one-finger pan,
+// two-finger pinch-zoom about the fingers, tap to select, double-tap to zoom
+// to the selection and a long press for the right-click actions (removing
+// panel marks, router slots and V-scores).
 let drag = null;
-cv.addEventListener('mousedown', e => {
+const G = window.Gestures;
+const ptrs = new Map();       // touch pointers only: id -> {x, y}
+let pinchStart = null;        // {s, ox, oy, d, mx, my}
+let wasPinch = false;
+let longPress = null;         // {x, y, timer, fired}
+let touchDownAt = 0;
+const TOUCH_SLOP = 10, LONG_PRESS_MS = 550;
+const tapTracker = new G.TapTracker();
+
+function zoomRange() {
+  const u = primaryUnitScale();
+  return [0.05 / u, 5000 / u];
+}
+function cancelLongPress() {
+  const l = longPress;
+  if (l) clearTimeout(l.timer);
+  longPress = null;
+  return l;
+}
+function fireLongPress() {
+  if (!longPress) return;
+  longPress.fired = true;
+  const { x, y } = longPress;
+  // the finger is not dragging anything any more: it asked for the menu
+  drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+  cv.style.cursor = '';
+  if (typeof panelContextAt === 'function') panelContextAt(x, y);
+  if (navigator.vibrate) navigator.vibrate(12);
+}
+
+function canvasDown(e) {
   if (e.button === 0 && panelOn && D && !state.measure) {
     const m = panelMarkAt(...s2w(e.offsetX, e.offsetY));
     if (m) { markDrag = { id: m.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
@@ -556,9 +591,9 @@ cv.addEventListener('mousedown', e => {
     const t = panelTabAt(...s2w(e.offsetX, e.offsetY));
     if (t) { tabDrag = { id: t.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
   }
-  drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button };
-});
-window.addEventListener('mouseup', e => {
+  drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button, touch: e.pointerType !== 'mouse' };
+}
+function canvasUp(e, inside) {
   if (routeDraw) { routeDrawEnd(); return; }
   if (routeDrag) { routeDragEnd(); return; }
   if (scoreDrag) { scoreDragEnd(); return; }
@@ -566,7 +601,7 @@ window.addEventListener('mouseup', e => {
   if (markDrag) { markDrag = null; requestDraw(); return; }
   if (!drag) return;
   const d = drag; drag = null;
-  if (d.moved || d.btn !== 0 || !D || e.target !== cv) return;
+  if (d.moved || d.btn !== 0 || !D || !inside) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   if (state.measure) { measClick(e); return; }
   if (panelOn) { const at = panelLocate(wx, wy); if (at) state.selInst = at.i; selectHit(at && hitTest(at.x, at.y, 'primary'), e.ctrlKey); return; }
@@ -577,7 +612,7 @@ window.addEventListener('mouseup', e => {
   for (const id of order) if ((h = hitTest(wx, wy, id))) { hitId = id; break; }
   if (h && hitId !== activeVariant) setActiveVariant(hitId);
   selectHit(h, e.ctrlKey);
-});
+}
 // Select what a click hit, in 2D or 3D: a part, or an object and its net (Ctrl adds the net).
 function selectHit(h, add) {
   if (!h) { clearSel(); return; }
@@ -590,7 +625,7 @@ function selectHit(h, add) {
   showItem(it, net);
   requestDraw();
 }
-cv.addEventListener('mousemove', e => {
+function canvasMove(e) {
   if (!D) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   $('stPos').textContent = `x: ${wx.toFixed(3)}  y: ${wy.toFixed(3)} ${D.unit}`;
@@ -622,14 +657,14 @@ cv.addEventListener('mousemove', e => {
   if (panelOn && !drag && !state.measure) {
     const m = panelMarkAt(wx, wy), mid = m ? m.id : null;
     if (mid !== markHover) { markHover = mid; requestDraw(); }
-    if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it, right-click to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
+    if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it; right-click or long-press to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
     const rq = panelRouteAt(wx, wy), rid = rq ? rq.id : null;
     if (rid !== routeHover) { routeHover = rid; requestDraw(); }
     if (rq) {
       const end = routeEndAt(wx, wy);
       if (end) { cv.style.cursor = 'crosshair'; cv.title = 'Slot end: drag to extend or trim the router slot'; }
-      else if (rq.auto) { cv.style.cursor = rq.off ? 'pointer' : 'pointer'; cv.title = rq.off ? 'Removed router slot: click to put it back' : 'Router slot: drag an end to extend or trim it; click or right-click to remove it'; }
-      else { cv.style.cursor = 'move'; cv.title = 'Your router slot: drag it to move it, drag an end to extend or trim it, right-click to remove it'; }
+      else if (rq.auto) { cv.style.cursor = rq.off ? 'pointer' : 'pointer'; cv.title = rq.off ? 'Removed router slot: click to put it back' : 'Router slot: drag an end to extend or trim it; click, right-click or long-press to remove it'; }
+      else { cv.style.cursor = 'move'; cv.title = 'Your router slot: drag it to move it, drag an end to extend or trim it; right-click or long-press to remove it'; }
       if (scoreHover) { scoreHover = null; requestDraw(); }
       return;
     }
@@ -643,17 +678,18 @@ cv.addEventListener('mousemove', e => {
     }
   }
   if (drag) {
-    if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) drag.moved = true;
+    if (!drag.moved && Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > (drag.touch ? TOUCH_SLOP : 3)) drag.moved = true;
     if (drag.moved) { view.ox = drag.ox + e.offsetX - drag.x; view.oy = drag.oy + e.offsetY - drag.y; requestDraw(); }
     return;
   }
   if (state.measure) measMove(e);
-});
-cv.addEventListener('dblclick', e => {
+}
+function canvasDoubleClick() {
   if (!D || state.measure) return;
   if (state.selItem && state.selNet && D.nets[state.selNet]) zoomTo(D.nets[state.selNet].bb, 5);
   else if (state.selPart) zoomTo(D.parts[state.selPart].bb, 12);
-});
+}
+cv.addEventListener('dblclick', () => canvasDoubleClick());
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   if (!D) return;
@@ -666,6 +702,77 @@ cv.addEventListener('wheel', e => {
   $('stZoom').textContent = `zoom ${(view.s).toFixed(1)} px/${D.unit}`;
   requestDraw();
 }, { passive: false });
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') { canvasDown(e); return; }
+  e.preventDefault();
+  ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
+  cancelLongPress();
+  if (ptrs.size === 1) {
+    wasPinch = false;
+    touchDownAt = performance.now();
+    canvasDown(e);
+    longPress = { x: e.offsetX, y: e.offsetY, fired: false, timer: setTimeout(fireLongPress, LONG_PRESS_MS) };
+  } else if (ptrs.size === 2) {
+    // a second finger turns the stroke into a pinch; drop any one-finger action
+    drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+    tapTracker.reset();
+    const [a, b] = [...ptrs.values()];
+    pinchStart = { s: view.s, ox: view.ox, oy: view.oy, d: G.distance(a, b), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    wasPinch = true;
+  }
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse') { canvasMove(e); return; }
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+  if (longPress && Math.hypot(e.offsetX - longPress.x, e.offsetY - longPress.y) > TOUCH_SLOP) cancelLongPress();
+  if (ptrs.size >= 2 && pinchStart) {
+    const [a, b] = [...ptrs.values()];
+    const [min, max] = zoomRange();
+    const v = G.pinchView(pinchStart, [pinchStart.mx, pinchStart.my], G.midpoint(a, b), pinchStart.d, G.distance(a, b), min, max);
+    view.s = v.s; view.ox = v.ox; view.oy = v.oy;
+    if (D) $('stZoom').textContent = `zoom ${view.s.toFixed(1)} px/${D.unit}`;
+    requestDraw();
+    return;
+  }
+  canvasMove(e);
+});
+function endTouch(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+  if (ptrs.size >= 2) return;
+  if (ptrs.size === 1 && wasPinch) {
+    // one finger stays down after a pinch: carry on as a pan, not as a tap
+    const [p] = [...ptrs.values()];
+    pinchStart = null;
+    drag = { x: p.x, y: p.y, ox: view.ox, oy: view.oy, moved: true, btn: 0, touch: true };
+    return;
+  }
+  if (ptrs.size) return;
+  const lp = cancelLongPress();
+  if (wasPinch) {
+    wasPinch = false; pinchStart = null;
+    drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+    return;
+  }
+  if (lp && lp.fired) return; // the long press already did its work
+  const tap = !(drag && drag.moved) && performance.now() - touchDownAt < 800;
+  canvasUp(e, true);
+  if (tap && tapTracker.tap(e.offsetX, e.offsetY)) { canvasDoubleClick(); tapTracker.reset(); }
+}
+window.addEventListener('pointerup', e => {
+  if (e.pointerType === 'mouse') canvasUp(e, e.target === cv);
+  else endTouch(e);
+});
+window.addEventListener('pointercancel', e => {
+  if (e.pointerType === 'mouse') return;
+  ptrs.delete(e.pointerId);
+  cancelLongPress();
+  wasPinch = false; pinchStart = null;
+  drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
+});
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
@@ -715,21 +822,27 @@ window.addEventListener('resize', resize);
   for (const [splitId, panelId, sign] of [['splitLeft', 'left', 1], ['splitRight', 'right', -1]]) {
     const panel = $(panelId), split = $(splitId);
     if (saved[panelId]) panel.style.width = saved[panelId] + 'px';
-    split.addEventListener('mousedown', e => {
+    split.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       e.preventDefault();
+      try { split.setPointerCapture(e.pointerId); } catch (err) { /* no capture: the window still hears the moves */ }
       const x0 = e.clientX, w0 = panel.getBoundingClientRect().width;
       const other = $(panelId === 'left' ? 'right' : 'left').getBoundingClientRect().width;
       const max = Math.max(MIN, window.innerWidth - other - MIN_CANVAS - 10);
       split.classList.add('drag'); document.body.classList.add('resizing');
       const mv = ev => { panel.style.width = Math.round(Math.min(max, Math.max(MIN, w0 + sign * (ev.clientX - x0)))) + 'px'; resize(); };
       const up = () => {
-        window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
         split.classList.remove('drag'); document.body.classList.remove('resizing');
         saved[panelId] = parseInt(panel.style.width, 10); save();
       };
-      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
     split.addEventListener('dblclick', () => { panel.style.width = ''; delete saved[panelId]; save(); resize(); });
   }
+}
+// A touch screen has no wheel, right button or keyboard: say what it has.
+if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+  $('help').textContent = 'Drag: pan · Two fingers: zoom and pan · Tap: select · Double-tap: zoom to · Long-press: remove a panel mark · Fit button: whole board';
+  $('help3d').textContent = 'Drag: turn · Two fingers: zoom and pan · Tap: select · Double-tap: zoom to · Top-right axes: click to look along, drag to turn · Esc: back to 2D';
 }

@@ -262,7 +262,8 @@ function tpMapInit(root) {
   const mk = (tag, attrs, parent) => { const el = document.createElementNS(NS, tag); for (const a in attrs) el.setAttribute(a, attrs[a]); parent.appendChild(el); return el; };
   const hit = (q, b, g) => q[0] < b[2] + g && q[2] + g > b[0] && q[1] < b[3] + g && q[3] + g > b[1];
   const pending = new Set();
-  let raf = 0, pan = null;
+  let raf = 0, pan = null, pinch = null;
+  const ptrs = new Map(); // touch pointers on the map
   const frame = svg => {
     const rc = svg.getBoundingClientRect(), b = svg.viewBox.baseVal;
     if (!rc.width || !rc.height) return null;
@@ -468,20 +469,64 @@ function tpMapInit(root) {
     const px = b.x + b.width / 2 + (e.clientX - f.rc.left - f.rc.width / 2) * f.k, py = b.y + b.height / 2 + (e.clientY - f.rc.top - f.rc.height / 2) * f.k;
     zoom(svg, e.deltaY > 0 ? 1.25 : 0.8, px, py);
   }, { passive: false });
-  root.addEventListener('mousedown', e => {
+  root.addEventListener('pointerdown', e => {
     const svg = map(e), f = svg && frame(svg);
-    if (!f || e.button !== 0) return;
+    if (!f || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.pointerType !== 'mouse') {
+      e.preventDefault();
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { svg.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+      if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        pinch = { svg, d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        pan = null;
+        return;
+      }
+    }
     home(svg);
     pan = { svg, x: e.clientX, y: e.clientY, k: f.k };
     svg.style.cursor = 'grabbing'; e.preventDefault();
   });
-  window.addEventListener('mousemove', e => {
+  window.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') {
+      if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()], f = frame(pinch.svg);
+        if (!f) return;
+        const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const vb = pinch.svg.viewBox.baseVal, k = f.k;
+        vb.x -= (mx - pinch.mx) * k; vb.y -= (my - pinch.my) * k;
+        const px = vb.x + vb.width / 2 + (mx - f.rc.left - f.rc.width / 2) * k;
+        const py = vb.y + vb.height / 2 + (my - f.rc.top - f.rc.height / 2) * k;
+        zoom(pinch.svg, pinch.d / Math.max(d, 1), px, py);
+        pinch.d = d; pinch.mx = mx; pinch.my = my;
+        return;
+      }
+    }
     if (!pan) return;
     const b = pan.svg.viewBox.baseVal;
     b.x -= (e.clientX - pan.x) * pan.k; b.y -= (e.clientY - pan.y) * pan.k; pan.x = e.clientX; pan.y = e.clientY;
     schedule(pan.svg);
   });
-  window.addEventListener('mouseup', () => { if (pan) { pan.svg.style.cursor = ''; pan = null; } });
+  window.addEventListener('pointerup', e => {
+    if (e.pointerType === 'mouse') { if (pan) { pan.svg.style.cursor = ''; pan = null; } return; }
+    ptrs.delete(e.pointerId);
+    if (ptrs.size === 1 && pinch) {
+      const [p] = [...ptrs.values()];
+      pan = { svg: pinch.svg, x: p.x, y: p.y, k: (frame(pinch.svg) || { k: 1 }).k };
+      pinch = null;
+      return;
+    }
+    if (!ptrs.size) {
+      if (pan) pan.svg.style.cursor = '';
+      pan = null; pinch = null;
+    }
+  });
+  window.addEventListener('pointercancel', e => {
+    if (e.pointerType === 'mouse') return;
+    ptrs.delete(e.pointerId);
+    if (!ptrs.size) { if (pan) pan.svg.style.cursor = ''; pan = null; pinch = null; }
+  });
   root.addEventListener('dblclick', e => { const svg = map(e); if (svg && svg._tp) setView(svg, 'board'); });
   root.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('tp-show-all')) root.querySelectorAll('.tp-map').forEach(schedule); });
   return () => {
@@ -496,7 +541,7 @@ const TP_REPORT_CSS = '.tp-report .tp-cards{display:flex;flex-wrap:wrap;gap:8px;
   '.tp-report .tp-card{flex:1 1 150px;border-left:6px solid;padding:6px 10px;background:rgba(128,128,128,.12)}' +
   '.tp-report .tp-card b{display:block;font-size:24px}.tp-report .tp-card small{display:block;opacity:.75}' +
   '.tp-report .tp-pill{color:#fff;border-radius:10px;padding:1px 8px;white-space:nowrap;font-weight:600}' +
-  '.tp-report .tp-map{width:100%;height:70vh;display:block;margin:8px 0;background:rgba(128,128,128,.08);cursor:grab;--tp-bg:#fff;user-select:none}' +
+  '.tp-report .tp-map{width:100%;height:70vh;display:block;margin:8px 0;background:rgba(128,128,128,.08);cursor:grab;--tp-bg:#fff;user-select:none;touch-action:none}' +
   '.tp-report .tp-map .tp-lbl-bg{fill:var(--tp-bg);fill-opacity:.92}.tp-report .tp-map .tp-lbl.same{opacity:.8}' +
   '.tp-report .tp-map-tools{display:flex;width:50%;flex-wrap:wrap;gap:6px 20px;align-items:center;opacity:.85}' +
   '.tp-report .tp-map-controls{display:flex;width:50%;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:13px}' +

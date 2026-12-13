@@ -176,6 +176,24 @@ settings in your browser.
 - Reload the page and your boards are still there, with the same zoom and
   colors.
 
+## On a phone or tablet
+
+CAMView works with a touch screen. The board and the 3D model both take the
+gestures you expect:
+
+- **One finger** pans the board; in 3D it turns the board.
+- **Two fingers** pinch to zoom and slide to pan, around your fingers.
+- **Tap** selects a pad, trace or part; **double-tap** zooms to it.
+- **Long-press** is the right-click: it removes a fiducial, tooling hole,
+  router slot or V-score on a panel, and hides a cell in Display colors.
+- **Layers** and **Properties** sit above the canvas and slide their panes
+  over the board; the backdrop, Esc or the pane's chevron closes them.
+- The ribbon becomes a strip of tabs; tap one to drop its commands down for
+  the length of one action, so the board keeps the screen.
+
+Every button, layer row and dialog is sized for a fingertip, and the page
+never scrolls or zooms underneath the board while you are working on it.
+
 ## What it opens
 
 | | |

@@ -15,7 +15,9 @@ function ribbonSelectTab(name, peek = false) {
   for (const t of rbTabs) { const on = t === tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
   for (const p of ribbon.querySelectorAll('.rb-panel')) p.classList.toggle('on', p.dataset.rpanel === name);
   if (name !== 'v3d' && name !== 'panel') { rbPrefs.tab = name; rbSave(); }
-  if (ribbon.classList.contains('collapsed')) ribbon.classList.toggle('peek', peek);
+  if (ribbon.classList.contains('collapsed') || (window.matchMedia && window.matchMedia('(max-width: 900px)').matches)) {
+    ribbon.classList.toggle('peek', peek);
+  }
 }
 function ribbonCollapse(on = !ribbon.classList.contains('collapsed')) {
   ribbon.classList.toggle('collapsed', on); ribbon.classList.remove('peek');
@@ -24,7 +26,10 @@ function ribbonCollapse(on = !ribbon.classList.contains('collapsed')) {
 }
 for (const t of rbTabs) {
   t.addEventListener('click', () => {
-    const collapsed = ribbon.classList.contains('collapsed');
+    // on a narrow window the command area is a peek panel (styles.css), so a
+    // tab click opens it even though the ribbon is not in its collapsed class
+    const collapsed = ribbon.classList.contains('collapsed') ||
+      (window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
     ribbonSelectTab(t.dataset.rtab, collapsed && !(ribbon.classList.contains('peek') && t.getAttribute('aria-selected') === 'true'));
   });
   t.addEventListener('dblclick', () => ribbonCollapse());
@@ -125,8 +130,45 @@ function paneCollapse(side, on, save = true) {
   if (save) { rbPrefs['collapse_' + side] = on; rbSave(); }
   resize();
 }
-$('paneToggleLeft').onclick = () => paneCollapse('left', !$('left').classList.contains('collapsed'));
-$('paneToggleRight').onclick = () => paneCollapse('right', !$('right').classList.contains('collapsed'));
+// ---- small screens: the side panes are slide-over drawers ----
+// The Layers / Properties buttons above the canvas open one; the backdrop,
+// Esc or the pane's own chevron closes it. On wide screens this is inert.
+const drawerOpen = side => $(side).classList.contains('drawerOpen');
+function mobileDrawer(side, on) {
+  for (const s of ['left', 'right']) {
+    if (on && s === side) {
+      // a pane hidden from the ribbon's Window group must still open as a drawer
+      $(s).classList.remove('collapsed');
+      $(s).style.display = '';
+      document.body.classList.remove('no-' + s);
+    }
+    $(s).classList.toggle('drawerOpen', on && s === side);
+  }
+  const open = drawerOpen('left') || drawerOpen('right');
+  $('drawerBackdrop').hidden = !open;
+  $('mobLeft').setAttribute('aria-expanded', String(drawerOpen('left')));
+  $('mobRight').setAttribute('aria-expanded', String(drawerOpen('right')));
+  resize();
+}
+$('mobLeft').onclick = () => mobileDrawer('left', !drawerOpen('left'));
+$('mobRight').onclick = () => mobileDrawer('right', !drawerOpen('right'));
+$('drawerBackdrop').onclick = () => mobileDrawer('left', false);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (drawerOpen('left') || drawerOpen('right'))) mobileDrawer('left', false);
+});
+if (window.matchMedia) {
+  const narrow = window.matchMedia('(max-width: 900px)');
+  const onChange = () => { if (!narrow.matches) mobileDrawer('left', false); };
+  if (narrow.addEventListener) narrow.addEventListener('change', onChange); else narrow.addListener(onChange);
+}
+$('paneToggleLeft').onclick = () => {
+  if (drawerOpen('left')) { mobileDrawer('left', false); return; }
+  paneCollapse('left', !$('left').classList.contains('collapsed'));
+};
+$('paneToggleRight').onclick = () => {
+  if (drawerOpen('right')) { mobileDrawer('right', false); return; }
+  paneCollapse('right', !$('right').classList.contains('collapsed'));
+};
 $('rbFullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('rbFullscreen').classList.toggle('on', on); setLabel($('rbFullscreen'), on ? 'Exit full screen' : 'Full screen'); });
 

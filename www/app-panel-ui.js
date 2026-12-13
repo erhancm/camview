@@ -63,7 +63,7 @@ function syncPanelUI() {
     const sides = (K.params.fid.sides === 'both' ? 'top and bottom' : K.params.fid.sides) + (panelSettings.fid.sides === 'auto' ? ', as on the board' : '');
     $('pnSummary').innerHTML += `<br>${K.params.fid.sides === 'none' ? 'No panel fiducials' : `${nf} fiducial${nf === 1 ? '' : 's'} (${escHtml(sides)}, ${fmtMM(K.params.fid.d)} mm)`} · ${K.tools.length} tooling hole${K.tools.length === 1 ? '' : 's'}` +
       ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (P.holes && P.holes.length ? ` · ${P.holes.length} round hole${P.holes.length === 1 ? '' : 's'} drilled (${P.circleTools.map(t => 'Ø' + fmtMM(t.d)).join(', ')}${P.circleTools.every(t => !t.plated) ? ', non-plated' : ''})` : '') +
-      (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click removes it.</span>' : '');
+      (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click (or a long press) removes it.</span>' : '');
   }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
   {
@@ -185,7 +185,7 @@ function panelRoutesHtml(s, P) {
     h += '</tbody></table>';
   }
   h += `<p class="note">${auto.length ? `${auto.length} slot${auto.length === 1 ? '' : 's'} placed where a board edge leaves the score lines (notches, rounded or chamfered corners, cut-outs, sides set back from their score)${off ? `, ${off} removed by hand` : ''}.` : 'No board edge leaves the score lines, so no slot is needed.'} ` +
-    `Slots are the bit's centre line, drawn at its width: what the router removes. On the canvas, drag a slot's end to extend or trim it, click an automatic slot to remove or restore it, Shift+drag draws a slot of your own, right-click removes one. Slots go to their own file (Gerber …-Mill.gbr, or an ODB++ ROUT layer).</p>`;
+    `Slots are the bit's centre line, drawn at its width: what the router removes. On the canvas, drag a slot's end to extend or trim it, click an automatic slot to remove or restore it, Shift+drag draws a slot of your own, right-click (or a long press) removes one. Slots go to their own file (Gerber …-Mill.gbr, or an ODB++ ROUT layer).</p>`;
   if (s.routAdd.length) {
     const inp = (i, k, v) => `<input type="number" step="0.01" id="dpR${k}_${i}" data-rxy="${i}" value="${+(+v).toFixed(3)}" style="width:5.5em" aria-label="Slot ${i + 1}: ${k} (mm)">`;
     h += '<table class="fidxy"><thead><tr><th>Your slot</th><th>X1</th><th>Y1</th><th>X2</th><th>Y2</th><th>Bit</th><th></th></tr></thead><tbody>';
@@ -325,7 +325,7 @@ function renderPanelDialog() {
     h += numRow('dpFClear', 'Clear area', F.clear, M.clear, 'mm', 'Diameter kept free of copper, silk and holes. Empty: the profile, at least the mask opening', 'from profile');
     h += numRow('dpFEdge', 'Centre to panel edge', F.edge, M.edge, 'mm', 'Empty: the profile');
     h += '</div>';
-    h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas or type a position below; right-click removes one.</p>`;
+    h += `<p class="note">Placed on the rails beside the tooling holes, asymmetric so the machine reads the panel's orientation. Bottom fiducials sit on the same spots as the top ones. Drag them on the canvas or type a position below; right-click (or a long press) removes one.</p>`;
     h += panelMarkTableHtml(s, P, 'f');
     h += '<p><button id="dpFAdd">Add a fiducial</button> ' + (Object.keys(s.medit).some(k => k[0] === 'f' || k[0] === 'x') || s.fidAdd.length ? '<button id="dpFReset">Restore the automatic fiducials</button>' : '') + '</p>';
     h += `<h4>On the board (${bf.length})</h4>`;

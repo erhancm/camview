@@ -266,12 +266,16 @@ $('dcGrid').addEventListener('click', e => {
   else return;
   syncLayerChecks();
 });
-$('dcGrid').addEventListener('contextmenu', e => {
-  const td = e.target.closest('td.c'); if (!td) return;
-  e.preventDefault();
+// Right-click (and touch long press) hides one layer/object-type cell.
+function dcGridContext(target) {
+  const td = target.closest && target.closest('td.c');
+  if (!td || !D) return false;
   paintCell(D.layers[td.closest('tr').dataset.l], td.dataset.k, 'off');
   syncLayerChecks();
-});
+  return true;
+}
+$('dcGrid').addEventListener('contextmenu', e => { if (dcGridContext(e.target)) e.preventDefault(); });
+if (window.Gestures) window.Gestures.onLongPress($('dcGrid'), (x, y, target) => dcGridContext(target));
 function colorConfig() {
   const layers = {};
   for (const l of Object.values(D.layers)) layers[layerKey(l)] = { vis: !!l.vis, color: l.color, oc: l.oc && !l.pseudo ? Object.assign({}, l.oc) : undefined };
@@ -311,12 +315,12 @@ $('dcLoad').onclick = () => { const s = loadSavedColors(); if (!s) return dcMsg(
 $('dcDelete').onclick = () => { localStorage.removeItem(colorStorageKey()); dcMsg('Saved settings deleted.'); };
 { // drag the dialog by its title bar
   const dlg = $('dlgColors');
-  $('dcTitle').addEventListener('mousedown', e => {
+  $('dcTitle').addEventListener('pointerdown', e => {
     if (e.target.id === 'dcClose') return;
     const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
     const mv = ev => { dlg.style.left = Math.max(0, ev.clientX - dx) + 'px'; dlg.style.top = Math.max(0, ev.clientY - dy) + 'px'; };
-    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     e.preventDefault();
   });
 }

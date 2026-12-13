@@ -193,3 +193,34 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 @keyframes anTypeIn { 0%, 10% { clip-path: inset(0 100% 0 0); } 45%, 90% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 0); opacity: 0; } }
 @keyframes anGlow { 0%, 30% { filter: none; } 50%, 85% { filter: drop-shadow(0 0 4px #fff) brightness(1.6); } 100% { filter: none; } }
 @media (prefers-reduced-motion: reduce) { .an .loop, .rb-panel.on, .rb-flash { animation: none !important; } }
+
+/* ================= Touch screens and narrow windows ================= */
+@media (pointer: coarse) {
+  .rb-tabs { height: 46px; }
+  .rb-tab { min-height: 38px; padding: 0 13px; font-size: 14px; }
+  .rb-btn.sm { height: 32px; padding: 0 10px; font-size: 13px; }
+  .rb-btn.lg { height: 76px; min-width: 62px; max-width: 96px; }
+  .rb-btn.lg .ic { width: 30px; height: 30px; }
+  .rb-body { height: 108px; }
+  .rb-glabel { font-size: 12px; }
+  .rb-icon { width: 36px; height: 36px; }
+  #tellBox { height: 34px; }
+  #tellMe { font-size: 15px; }
+  #ribbon select, #ribbon input[type=number], .rb-search input { height: 32px; font-size: 14px; }
+  #ribbon input[type=range] { width: 130px; height: 28px; }
+  .rb-panel { -webkit-overflow-scrolling: touch; }
+}
+@media (max-width: 900px) {
+  .rb-tabs { height: 44px; padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .rb-tabs::-webkit-scrollbar { display: none; }
+  .rb-tablist { flex: 0 0 auto; }
+  .rb-tab { padding: 0 10px; font-size: 13px; margin: 4px 0; }
+  .rb-brand { font-size: 0; gap: 0; padding-right: 0; }
+  #fileNames, #tellBox, #rbCollapse { display: none; }
+  /* the command area becomes a peek panel opened by its tab */
+  #ribbon .rb-body { display: none; }
+  #ribbon.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: 44px; z-index: 30; height: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
+  #ribbon.peek .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 6px; }
+  #ribbon.peek .rb-panel.on .rb-group { height: auto; }
+  #ribbon.peek .rb-btn.lg { height: 66px; }
+}
