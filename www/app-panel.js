@@ -439,7 +439,9 @@ function relayoutPanel(refit) {
   if (!(state.selInst < panelInsts.length)) state.selInst = 0;
   savePanelSettings();
   syncPanelUI();
-  if (mode3d && view3d) view3d.panelChanged();
+  // also while the 3D view is hidden: it marks itself stale, so the next show
+  // rebuilds with this layout instead of re-displaying the old scene
+  if (view3d) view3d.panelChanged();
   if (refit) fit(); else requestDraw();
 }
 function setPanelSetting(patch) {
@@ -886,7 +888,9 @@ async function setPanel(on) {
     fit();
   }
   renderPanelLayers();
-  if (mode3d && view3d) view3d.designChanged();
+  // leaving panel mode changes what the 3D view shows (panel -> board): mark a
+  // hidden view stale as well, or re-entering 3D shows the panel scene again
+  if (view3d) view3d.designChanged();
 }
 $('btnPanel').onclick = () => setPanel(!panelOn);
 

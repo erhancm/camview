@@ -2631,6 +2631,10 @@ export function panelLayersChanged(show) {
 // for tests: the scene state, without exposing internals to app-3d.js
 window.CAMView3DView = {
   ready: () => !building && !!board,
+  // what the current scene was built from (the flat panel or the board), and a
+  // way for app-3d.js to say the workspace moved on while the view was hidden
+  builtModel: () => board && board.snap.model,
+  markStale: () => { stale = true; },
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,

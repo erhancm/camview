@@ -4,7 +4,7 @@
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261210i';
+const BOARD3D_VERSION = '20261213a';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', ...document.querySelectorAll('[data-fill], [data-meas]')];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -177,7 +177,13 @@ async function set3D(on) {
     try { view3d = await import('./board3d.js?v=' + BOARD3D_VERSION); }
     catch (e) { console.error(e); $('overlay').classList.add('error'); $('overlayMsg').textContent = 'Could not load the 3D view: ' + (e && e.message || e); return; }
   }
-  if (mode3d) view3d.show();
+  if (mode3d) {
+    // a scene left over from before a panel/design change made while 3D was off:
+    // the model the view built is not the one it would show now
+    const want = panelFlat() || variants.primary.model;
+    if (view3d.builtModel && view3d.builtModel() !== want) view3d.markStale();
+    view3d.show();
+  }
 }
 $('btnRealistic').onclick = () => { const M = variants.primary.model; if (M && mode3d) { realistic3dVis(M); syncLayerChecks(); } };
 $('btn3d').onclick = () => set3D(!mode3d);
