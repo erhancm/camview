@@ -1524,4 +1524,4 @@ makes the notch.
 - **Tests**: `test/panel-balance.test.js` (normalisation, the rails grid,
   clearances, the five patterns, rectangles, two zones apart, sides, the
   milled outline) and a Gerber export check (flashes per side, mask openings
-  0.1 mm wider, per-file switch, G36 squares). 302 Node tests pass.
+  0.1 mm wider, per-file switch, G36 squares). 303 Node tests pass (12 skipped: WebGL/corpus).
