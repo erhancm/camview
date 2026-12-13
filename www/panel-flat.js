@@ -110,7 +110,8 @@
     const routes = P.routes
       ? { r: P.routes.params.bit / 2, paths: rq.map(q => q.pts), radii: rq.map(q => (Number(q.bit) || P.routes.params.bit) / 2) }
       : { r: 0, paths: [], radii: [] };
-    return { loops, holes, fids, texts, grooves, routes };
+    const balance = P.balance && P.balance.on ? P.balance.features.slice() : [];
+    return { loops, holes, fids, texts, grooves, routes, balance };
   }
 
   // The panel's PCB material for the 3D view, in model units: every copy's outer
@@ -232,6 +233,14 @@
       if (L == null) continue;
       const pts = t.pts.map(u);
       add({ t: 'poly', L, pts, w: u(t.w), cls: 'text', panel: true, bb: ringsBB([pts]) });
+    }
+    // copper balancing / thieving: the panel's own copper on the outer layers
+    // (inner ones have no single layer in the 3D view's side map)
+    for (const f of S.balance) {
+      const s = sides[f.side] || {};
+      if (f.side === 'inner' || s.copper == null) continue;
+      if (f.shape === 'dot') add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.size / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.size / 2), u(f.y - f.size / 2), u(f.x + f.size / 2), u(f.y + f.size / 2)] });
+      else { const pts = f.pts.map(u); add({ t: 'poly', L: s.copper, pts, fill: true, closed: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: ringsBB([pts]) }); }
     }
 
     const v = P.vscores ? Panel.vcutParams(P) : null;

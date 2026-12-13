@@ -16,11 +16,12 @@
     root.PanelVcut || req('./panel-vcut.js'),
     root.PanelTabs || req('./panel-tabs.js'),
     root.PanelRoute || req('./panel-route.js'),
-    root.PanelMarks || req('./panel-marks.js')
+    root.PanelMarks || req('./panel-marks.js'),
+    root.PanelBalance || req('./panel-balance.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Panel = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks, PanelBalance) {
   'use strict';
   const {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copySide,
@@ -148,6 +149,12 @@
     P.mill = s.method === 'milling' && !(opts && opts.lite) ? millTabs(P, board || null) : null;
     P.routes = s.method === 'vcut' && !(opts && opts.lite) ? vcutRoutes(P, board || null) : null;
     P.cut = cutLoops(P, board || null);
+    // copper balancing / thieving: placed after the marks and scores it has to
+    // keep clear of; skipped in the light layouts (typing, fill, auto-route)
+    P.balance = !(opts && opts.lite) ? PanelBalance.generate(P, s, {
+      geom: s.method === 'milling' && board ? boardGeom(P, board) : null,
+      sourceName: opts && opts.sourceName,
+    }) : { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] };
     // an edge half-hole that sits on a section the router still has to cut is
     // routed with it: drop it from the drill hits, keep its arc, and let the
     // router do the notch. Only holes with no connected route are drilled.
@@ -170,6 +177,7 @@
     P.findings.push(...overhangDrc(P, board || null));
     if (P.mill) P.findings.push(...P.mill.findings);
     if (P.routes) P.findings.push(...P.routes.findings);
+    if (P.balance && P.balance.findings) P.findings.push(...P.balance.findings);
     if (s.method === 'vcut') {
       // two scores on one line would report the same thing twice
       const seen = new Set(P.findings.map(f => f.text));

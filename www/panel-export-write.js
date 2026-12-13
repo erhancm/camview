@@ -364,6 +364,18 @@
             else { setG(1); moveTo(a); out.push(XY(b[0], b[1]) + 'D01*'); }
             pos = b;
           }
+        } else if (e.regions && e.regions.length) {
+          // filled shapes (copper thieving): one G36 region per outline
+          setG(1);
+          for (const pl of e.regions) {
+            const p = [];
+            for (let i = 0; i + 1 < pl.length; i += 2) { const c = [ci(pl[i]), ci(pl[i + 1])]; if (!p.length || c[0] !== p[p.length - 1][0] || c[1] !== p[p.length - 1][1]) p.push(c); }
+            while (p.length > 1 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1]) p.pop();
+            if (p.length < 3) continue;
+            out.push('G36*'); moveTo(p[0], true);
+            for (const c of [...p.slice(1), p[0]]) { out.push(XY(c[0], c[1]) + 'D01*'); pos = c; }
+            out.push('G37*');
+          }
         } else if (e.lines && e.lines.polys.length) {
           const d = nextD++;
           out.push((e.lines.fn ? '%TA.AperFunction,' + e.lines.fn + '*%' : '') + '%ADD' + d + 'C,' + num(e.lines.w) + '*%' + (e.lines.fn ? '%TD*%' : ''));

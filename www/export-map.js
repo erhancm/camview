@@ -144,19 +144,20 @@
   // panel); fidpad: the fiducials' copper pads; fidmask: their solder-mask openings; hole: the panel's
   // own holes in the drill files (tooling holes, mouse bites, drilled cut-outs); holepad: the copper
   // pads of its plated holes (outer copper); holemask: their mask openings; text: the panel texts on
-  // silkscreen; vcut: the V-score lines; mill: the router slots of a V-cut panel.
+  // silkscreen; balance: the copper thieving on the copper layers; bmask: its solder-mask openings;
+  // vcut: the V-score lines; mill: the router slots of a V-cut panel.
   // V-scores and router slots have files of their own (ownOutputs), and drawing layers (assembly,
   // custom) may take them and the panel outline too, never pads, openings or holes (unlinked by default).
   // A pad and its opening are separate layers, as Gerber and ODB++ keep them: unlinking one never
   // unlinks the other. Inner copper may take the fiducial pads (lamination / X-ray registration),
   // unlinked by default.
   // fmt 'odb': the panel edge is the panel step's profile, not a feature of any layer, so no outline.
-  const PANEL_PARTS = ['outline', 'fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'text', 'vcut', 'mill'];
+  const PANEL_PARTS = ['outline', 'fidpad', 'fidmask', 'hole', 'holepad', 'holemask', 'balance', 'bmask', 'text', 'vcut', 'mill'];
   // What the exporters call each part (exportGerber entry.panel, exportOdb opts.panel): they know
   // the file's role, so a pad and an opening are both its 'fid' / 'drill'.
-  const EXPORT_PART = { outline: 'outline', fidpad: 'fid', fidmask: 'fid', hole: 'drill', holepad: 'drill', holemask: 'drill', text: 'text', vcut: 'vcut', mill: 'mill' };
+  const EXPORT_PART = { outline: 'outline', fidpad: 'fid', fidmask: 'fid', hole: 'drill', holepad: 'drill', holemask: 'drill', balance: 'balance', bmask: 'bmask', text: 'text', vcut: 'vcut', mill: 'mill' };
   // The kind of file each part goes to (outline: any fabrication file).
-  const PART_KIND = { fidpad: 'copper', fidmask: 'mask', hole: 'drill', holepad: 'copper', holemask: 'mask', text: 'silk' };
+  const PART_KIND = { fidpad: 'copper', fidmask: 'mask', hole: 'drill', holepad: 'copper', holemask: 'mask', balance: 'copper', bmask: 'mask', text: 'silk' };
   const outer = o => o.side === 'top' || o.side === 'bottom';
   // Drawing layers: no fabrication role, so they take only what is drawn (edge, scores, slots).
   const DRAWING = ['assembly', 'other'];
@@ -166,8 +167,8 @@
   }
   function gerberPanelParts(o) {
     switch (o.kind) {
-      case 'copper': return outer(o) ? ['outline', 'fidpad', 'holepad'] : ['outline', 'fidpad'];
-      case 'mask': return ['outline', 'fidmask', 'holemask'];
+      case 'copper': return outer(o) ? ['outline', 'fidpad', 'holepad', 'balance'] : ['outline', 'fidpad', 'balance'];
+      case 'mask': return ['outline', 'fidmask', 'holemask', 'bmask'];
       case 'silk': return ['outline', 'text'];
       case 'paste': case 'outline': return ['outline'];
       case 'drill': return ['hole'];

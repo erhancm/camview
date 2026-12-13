@@ -424,18 +424,36 @@
     // the panel step's own features, per layer
     const feats = {};
     const push = (n, f) => (feats[n] = feats[n] || []).push(f);
+    // copper balancing / thieving: dots as round pads, the other patterns as
+    // filled surfaces; the solder-mask openings are the same shapes, grown
+    const BAL = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
+    const balFeat = side => BAL ? BAL.features.filter(f => f.side === side) : [];
+    const growPts = (p, x, y, q) => p.map((v, i) => (i % 2 ? y + (v - y) * q : x + (v - x) * q));
+    const pushBal = (n, list, grow) => {
+      for (const f of list) {
+        if (f.shape === 'dot') push(n, { rec: 'P', x: f.x, y: f.y, d: f.size + (grow || 0) });
+        else {
+          const pts = grow ? growPts(f.pts, f.x, f.y, (f.size + grow) / f.size) : f.pts, pl = pts.slice(); pl.closed = true;
+          push(n, { rec: 'S', polys: [{ hole: false, loop: PM.fromPolylines([pl]) }] });
+        }
+      }
+    };
+    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}.`);
     // the fiducials of a side; inner copper: every fiducial position once
     const fids = side => K.fids.filter((f, i) => side === 'inner' ? K.fids.findIndex(g => Math.abs(g.x - f.x) < 1e-3 && Math.abs(g.y - f.y) < 1e-3) === i : f.side === side);
     for (const [n, [kind, side]] of Object.entries(role)) {
       const fidOn = has(n, 'fid'), drillOn = has(n, 'drill');
       if (kind === 'copper' && side === 'inner') {
         if (hasInner(n, 'fid')) for (const f of fids('inner')) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (has(n, 'balance')) pushBal(n, balFeat('inner'), 0);
       } else if (kind === 'copper') {
         if (fidOn) for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.d, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (has(n, 'balance')) pushBal(n, balFeat(side), 0);
         if (drillOn && plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
         if (drillOn) for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
       } else if (kind === 'mask' && side !== 'inner') {
         if (fidOn) for (const f of fids(side)) push(n, { rec: 'P', x: f.x, y: f.y, d: M.fid.mask, attrs: { '.pad_usage': PAD_USAGE.g_fiducial } });
+        if (has(n, 'bmask')) pushBal(n, balFeat(side).filter(f => f.mask), 0.1);
         if (drillOn && plated) for (const t of K.tools) push(n, { rec: 'P', x: t.x, y: t.y, d: M.tool.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
         if (drillOn) for (const t of circleTools) if (t.plated) for (const h of drillHoles) if (h.plated && Math.abs(h.d - t.d) < 1e-9) push(n, { rec: 'P', x: h.x, y: h.y, d: t.d + 2 * ring + 2 * maskGrow, attrs: { '.pad_usage': PAD_USAGE.tooling_hole } });
       } else if (kind === 'silk' && side !== 'inner' && has(n, 'text')) {

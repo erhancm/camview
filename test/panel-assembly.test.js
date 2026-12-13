@@ -193,3 +193,51 @@ test('inner copper takes the panel fiducial pads only when switched on (Gerber a
   const o = PE.exportOdb(job(), P, { name: 'b', source: 'b', panel: { in1: { fid: true } } });
   assert.equal((inner(o).match(/^P /gm) || []).length, uniq);
 });
+
+test('copper balancing: thieving goes on the copper files, its openings on the mask, and each file can switch it off', () => {
+  const cu = side => '%TF.FileFunction,Copper,' + (side === 'top' ? 'L1,Top' : 'L2,Bot') + '*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX10000000Y5000000D03*\nM02*\n';
+  const mask = '%TF.FileFunction,Soldermask,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.6*%\nD10*\nX10000000Y5000000D03*\nM02*\n';
+  const entries = (panel) => [
+    { name: 'b-Edge_Cuts.gbr', text: outline }, { name: 'b-F_Cu.gbr', text: cu('top'), panel },
+    { name: 'b-B_Cu.gbr', text: cu('bottom'), panel }, { name: 'b-F_Mask.gbr', text: mask, panel },
+  ];
+  const file = (x, re) => (x.files.find(f => re.test(f.name)) || {}).data || '';
+  const P = (patch) => Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, balance: Object.assign({ on: true, zones: [{ where: 'rails', pattern: 'dot', size: 1, pitchX: 3, pitchY: 3 }] }, patch) });
+  const live = P({}), B = live.balance;
+  assert.ok(B.counts.top > 0 && B.counts.bottom > 0);
+  const g = PE.exportGerber(entries(undefined), live, { name: 'b', source: 'b' });
+  const flashes = (t, fn) => (t.split(fn)[1] || '').split(/%TA|M02/)[0].split('D03').length - 1;
+  assert.equal(flashes(file(g, /F_Cu\.gbr$/), 'AperFunction,ComponentPad'), B.counts.top, 'every top dot, once');
+  assert.equal(flashes(file(g, /B_Cu\.gbr$/), 'AperFunction,ComponentPad'), B.counts.bottom, 'every bottom dot, once');
+  assert.doesNotMatch(file(g, /F_Mask\.gbr$/), /ComponentPad/, 'the mask is not opened unless asked');
+  assert.match(file(g, /README\.txt$/), /Copper balance: \d+ thieving features? added/);
+  // the mask openings are a panel layer of their own
+  const m = PE.exportGerber(entries(undefined), P({ zones: [{ where: 'rails', pattern: 'dot', size: 1, pitchX: 3, pitchY: 3, mask: true }] }), { name: 'b', source: 'b' });
+  assert.equal(flashes(file(m, /F_Mask\.gbr$/), 'AperFunction,ComponentPad'), live.balance.counts.top);
+  assert.match(file(m, /F_Mask\.gbr$/), /ADD\d+C,1\.1\*%/, 'the opening is 0.1 mm wider than the copper');
+  // switched off for one file only
+  const off = PE.exportGerber(entries({ balance: false }), live, { name: 'b', source: 'b' });
+  for (const n of [/F_Cu\.gbr$/, /B_Cu\.gbr$/]) assert.doesNotMatch(file(off, n), /ComponentPad/);
+  // square thieving is a filled region, not a flash
+  const q = PE.exportGerber(entries(undefined), P({ zones: [{ where: 'rails', pattern: 'square', size: 1, pitchX: 3, pitchY: 3 }] }), { name: 'b', source: 'b' });
+  assert.match(file(q, /F_Cu\.gbr$/), /G36\*/);
+});
+
+test('copper balancing in ODB++: the panel step copper gets the features, the mask its openings', () => {
+  const L = (row, name, type) => 'LAYER {\n    ROW=' + row + '\n    CONTEXT=BOARD\n    TYPE=' + type + '\n    NAME=' + name + '\n    POLARITY=POSITIVE\n}\n';
+  const job = () => new Map([['job/matrix/matrix', 'STEP {\n    COL=1\n    NAME=PCB\n}\n\n' + L(0, 'TSM', 'SOLDER_MASK') + L(1, 'TOP', 'SIGNAL') + L(2, 'BOT', 'SIGNAL')],
+    ['job/misc/info', 'UNITS=MM\n'], ['job/steps/pcb/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\n'],
+    ['job/steps/pcb/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 40 0\nOS 40 30\nOS 0 30\nOS 0 0\nOE\nSE\n'],
+    ['job/steps/pcb/layers/top/features', 'U MM\n$0 r500\nP 10 5 0 P 0 0\n'],
+    ['job/steps/pcb/layers/bot/features', 'U MM\n$0 r500\nP 10 5 0 P 0 0\n'],
+    ['job/steps/pcb/layers/tsm/features', 'U MM\n$0 r600\nP 10 5 0 P 0 0\n']]);
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, balance: { on: true, zones: [{ where: 'rails', pattern: 'square', size: 1, pitchX: 3, pitchY: 3, mask: true, sides: 'top' }] } });
+  const txt = (x, n) => { const f = x.files.find(q => q.name.includes(n)); return typeof f.data === 'string' ? f.data : new TextDecoder().decode(f.data); };
+  const o = PE.exportOdb(job(), P, { name: 'b', source: 'b' });
+  assert.ok(P.balance.counts.top > 0);
+  assert.equal((txt(o, 'steps/panel/layers/top/features').match(/^S /gm) || []).length, P.balance.counts.top, 'one filled square each');
+  assert.equal((txt(o, 'steps/panel/layers/tsm/features').match(/^S /gm) || []).length, P.balance.counts.top, 'the same openings on the mask');
+  const off = PE.exportOdb(job(), P, { name: 'b', source: 'b', panel: { top: { balance: false }, tsm: { bmask: false } } });
+  assert.equal((txt(off, 'steps/panel/layers/top/features').match(/^S /gm) || []).length, 0);
+  assert.equal((txt(off, 'steps/panel/layers/tsm/features').match(/^S /gm) || []).length, 0);
+});

@@ -114,6 +114,24 @@
     for (const s of src) if (s.kind !== 'copper') s.side = sideOf(s.info, s.e.name);
 
     const K = P.marks, M = K.params, copies = P.boards.map((b, i) => Object.assign({}, b, { idx: i, tag: P.boards.length > 1 ? 'Board_' + (i + 1) + '-' : '' }));
+    // copper balancing / thieving: the panel's own copper, by side
+    const BAL = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
+    const balOn = side => BAL ? BAL.features.filter(f => f.side === side) : [];
+    // the same shapes with their solder-mask opening (0.05 mm to each side)
+    const balMask = list => list.map(f => f.shape === 'dot'
+      ? Object.assign({}, f, { size: f.size + 0.1 })
+      : Object.assign({}, f, { pts: growPts(f.pts, f.x, f.y, (f.size + 0.1) / f.size) }));
+    const growPts = (p, x, y, q) => p.map((v, i) => (i % 2 ? y + (v - y) * q : x + (v - x) * q));
+    const balExtra = (list, grow) => {
+      const out = [];
+      const dots = new Map();
+      for (const f of list) if (f.shape === 'dot') { const d = Math.round((f.size + grow) * 1000) / 1000; (dots.get(d) || dots.set(d, []).get(d)).push([f.x, f.y]); }
+      for (const [d, pts] of dots) out.push({ flash: { d, pts, fn: 'ComponentPad' } });
+      const polys = list.filter(f => f.shape !== 'dot').map(f => grow ? growPts(f.pts, f.x, f.y, (f.size + grow) / f.size) : f.pts);
+      if (polys.length) out.push({ regions: polys });
+      return out;
+    };
+    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}: ${BAL.features.length ? BAL.features[0].shape : ''}s ${(P.settings.balance.zones || []).map(z => z.size + ' mm on a ' + z.pitchX + ' × ' + z.pitchY + ' mm pitch').join(', ')}; kept clear of every board edge, score line, slot, tab, fiducial, hole and text.`);
     // the fiducials of a side; inner copper: every fiducial position once
     const fidsOn = side => uniqPts(K.fids.filter(f => side === 'inner' || f.side === side).map(f => [f.x, f.y]));
     const plated = M.tool.plated, tools = K.tools.map(t => ({ x: t.x, y: t.y, d: M.tool.d }));
@@ -213,10 +231,13 @@
           if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring, pts: tools.map(t => [t.x, t.y]), fn: 'ComponentPad' } });
           for (const e of holesOn(2 * ring)) extra.push({ flash: { d: e.d, pts: e.pts, fn: 'ComponentPad' } });
         }
+        if (has(s, 'balance')) extra.push(...balExtra(balOn(s.side), 0));
       } else if (s.kind === 'copper' && s.side === 'inner') {
         if (hasInner(s, 'fid') && K.fids.length) extra.push({ flash: { d: M.fid.d, pts: fidsOn('inner'), fn: 'FiducialPad,Panel' } });
+        if (has(s, 'balance')) extra.push(...balExtra(balOn('inner'), 0));
       } else if (s.kind === 'mask') {
         if (has(s, 'fid')) extra.push({ flash: { d: M.fid.mask, pts: fidsOn(s.side), fn: 'FiducialPad,Panel' } });
+        if (has(s, 'bmask')) extra.push(...balExtra(balMask(balOn(s.side).filter(f => f.mask)), 0));
         if (has(s, 'drill')) {
           if (plated && tools.length) extra.push({ flash: { d: M.tool.d + 2 * ring + 2 * maskGrow, pts: tools.map(t => [t.x, t.y]) } });
           for (const e of holesOn(2 * ring + 2 * maskGrow)) extra.push({ flash: { d: e.d, pts: e.pts } });

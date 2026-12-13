@@ -186,6 +186,8 @@ const EXP_PART = {
   hole: { name: 'Panel holes', sym: '●', cfg: 'drill', base: 'drill', what: 'the panel\'s own holes: tooling holes, mouse bites, drilled cut-outs', to: 'drill files' },
   holepad: { name: 'Panel-hole pads', sym: '◉', cfg: 'drill', base: 'drill', what: 'the copper pads of the panel\'s plated holes', to: 'outer copper files' },
   holemask: { name: 'Panel-hole openings', sym: '◌', cfg: 'drill', base: 'drill', what: 'the solder-mask openings over the plated panel holes', to: 'solder-mask files' },
+  balance: { name: 'Copper balance', sym: '▦', cfg: 'balance', base: 'balance', what: 'the copper thieving: the small copper features in the free panel area', to: 'copper files' },
+  bmask: { name: 'Balance openings', sym: '▧', cfg: 'balance', base: 'bmask', what: 'the solder-mask openings over the thieving features', to: 'solder-mask files' },
   text: { name: 'Panel texts', sym: 'T', cfg: 'text', base: 'text', what: 'the panel texts on silkscreen', to: 'silkscreen files', color: '#c9a0ff' },
   vcut: { name: 'V-scores', sym: 'V', cfg: 'vcut', base: 'vcut', what: 'the V-score lines, edge to edge', to: 'the V-score file and drawing files (assembly, custom)' },
   mill: { name: 'Router slots', sym: '▬', cfg: 'mill', base: 'mill', what: 'the router slots, drawn at the bit width', to: 'the router-slot file and drawing files (assembly, custom)' },
@@ -200,6 +202,8 @@ function expPartHas(part, o) {
     case 'outline': return true;
     case 'fidpad': case 'fidmask': return K.fids.some(f => !o || side === 'inner' || f.side === side);
     case 'text': return K.texts.some(t => !t.missing && (!o || (t.side || 'top') === side));
+    case 'balance': return !!(P.balance && P.balance.on && P.balance.features.some(f => !o || side === 'inner' || f.side === side));
+    case 'bmask': return !!(P.balance && P.balance.on && P.balance.features.some(f => f.mask && f.side !== 'inner' && (!o || f.side === side)));
     case 'holepad': case 'holemask': return !!((K.params.tool.plated && K.tools.length) || (P.holes || []).some(h => h.plated));
     // Gerber: a drill file takes the holes of its plating only (ODB++: one drill layer, typed per tool)
     case 'hole': return expHoleKinds().some(pl => !o || o.kind !== 'drill' || exportSettings().format === 'odb' || pl === (o.plated !== false));
@@ -252,6 +256,20 @@ function expPanelPart(g, part, row, k, minW) {
     } else {
       if (M.tool.plated) for (const t of K.tools) disc(t.x, t.y, M.tool.d + grow);
       for (const h of P.holes || []) if (h.plated) disc(h.x, h.y, h.d + grow);
+    }
+    g.fill();
+  } else if (part === 'balance' || part === 'bmask') {
+    const B = P.balance;
+    if (B && B.on) for (const f of B.features) {
+      if (side !== 'inner' && f.side !== side) continue;
+      if (side === 'inner' && f.side !== 'inner') continue;
+      const grow = part === 'bmask' ? 0.1 : 0;
+      if (part === 'bmask' && !f.mask) continue;
+      if (f.shape === 'dot') disc(f.x, f.y, f.size + grow);
+      else {
+        const q = (f.size + grow) / f.size, p = f.pts.map((v, i) => (i % 2 ? f.y + (v - f.y) * q : f.x + (v - f.x) * q));
+        poly(p); g.closePath();
+      }
     }
     g.fill();
   } else if (part === 'vcut') {
