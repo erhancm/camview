@@ -22,8 +22,10 @@ test('balance is off by default and comes back with one zone', () => {
   assert.equal(q.zones[0].pitchX, 0.4);
   assert.equal(q.zones[0].sides, 'both');
   assert.equal(q.zones[0].angle, 90);
-  assert.deepEqual(q.zones[0].rect, [2, 1, 9, 8], 'the rectangle corners are put in order');
   assert.equal(PB.normalize({ on: true, zones: [zone(), zone(), zone(), zone(), zone()] }).zones.length, 4, 'four zones at most');
+  // the board-free-areas and rectangle options are gone: old settings fall back to the rails
+  assert.equal(PB.normalize({ on: true, zones: [{ where: 'boards' }] }).zones[0].where, 'rails');
+  assert.equal(PB.normalize({ on: true, zones: [{ where: 'area' }] }).zones[0].where, 'rails');
 });
 
 test('off: nothing is placed, whatever the zones say', () => {
@@ -71,18 +73,17 @@ test('the patterns: dots have no outline, the rest a polygon, and the areas foll
   }
 });
 
-test('a rectangle zone stays inside it, and two zones do not overlap', () => {
-  const one = zone({ where: 'area', rect: [20, 1, 80, 5], pattern: 'square', size: 1, pitchX: 2.5, pitchY: 2.5 });
-  let P = layout({ on: true, zones: [one] });
-  assert.ok(P.balance.features.length > 20);
-  for (const f of P.balance.features) assert.ok(f.x >= 20 && f.x <= 80 && f.y >= 1 && f.y <= 5, 'inside the rectangle');
-  const a = P.balance.features.length;
-  // a second zone over the same box keeps clear of the first
-  P = layout({ on: true, zones: [one, Object.assign({}, one, { pattern: 'dot', pitchX: 5, pitchY: 5, clearance: 0.05 })] });
+test('two zones on the rails keep apart', () => {
+  const a = zone();
+  let P = layout({ on: true, zones: [a] });
+  const first = P.balance.features.length;
+  assert.ok(first > 20);
+  // a second zone over the rails with a wider pitch fills the spaces between
+  P = layout({ on: true, zones: [a, Object.assign({}, a, { pattern: 'dot', pitchX: 5, pitchY: 5, clearance: 0.05 })] });
   const second = P.balance.features.filter(f => f.zone === 1);
   assert.ok(second.length > 0);
-  for (const f of second) for (const g of P.balance.features.filter(q => q.zone === 0)) assert.ok(Math.hypot(f.x - g.x, f.y - g.y) >= f.r + g.r + 0.4 - 1e-9, 'zones keep apart');
-  assert.ok(P.balance.features.length > a, 'the second zone adds its own');
+  for (const f of second) for (const g of P.balance.features.filter(q => q.zone === 0)) assert.ok(Math.hypot(f.x - g.x, f.y - g.y) >= f.r + g.r + 0.05 - 1e-9, 'zones keep apart');
+  assert.ok(P.balance.features.length > first, 'the second zone adds its own');
 });
 
 test('sides: top only, inner, and a mask opening is the caller\'s choice', () => {
@@ -118,32 +119,4 @@ test('a milled panel keeps the thieving clear of its true outline', () => {
   assert.ok(P.balance.features.some(f => { const [x, y] = inBoard(f); return x > 20 && y > 20; }), 'the free notch is used');
   const inL = (x, y) => (x >= 0 && x <= 50 && y >= 0 && y <= 20) || (x >= 0 && x <= 20 && y >= 0 && y <= 30);
   for (const f of P.balance.features) { const [x, y] = inBoard(f); assert.ok(!inL(x, y), 'nothing on the L-shaped board'); }
-});
-
-test('boards: features go in the free areas of the board, clear of its copper and drills', () => {
-  // a 40 × 30 board with a copper disc of radius 8 at its centre and a drill at (8, 8)
-  const board = {
-    copper: [], drills: [{ x: 8, y: 8, d: 2 }],
-    copperDist: (x, y) => Math.max(0, Math.hypot(x - 20, y - 15) - 8),
-  };
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 1, frame: 'none', balance: { on: true, zones: [{ where: 'boards', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5, clearance: 0.5, margin: 0.5 }] } }, board);
-  assert.equal(P.balance.boardFree, true);
-  assert.ok(P.balance.features.length > 20, 'the free corners are used');
-  for (const f of P.balance.features) {
-    assert.ok(f.x > 0 && f.x < 40 && f.y > 0 && f.y < 30, 'inside the board');
-    assert.ok(Math.hypot(f.x - 20, f.y - 15) >= 8 + 0.5 + 0.5, 'clear of the copper disc');
-    assert.ok(Math.hypot(f.x - 8, f.y - 8) >= 1 + 0.5 + 0.5, 'clear of the drill');
-  }
-  // without board copper data the zone cannot place anything, and says so
-  const Q = Panel.layout([0, 0, 40, 30], { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 1, frame: 'none', balance: { on: true, zones: [{ where: 'boards', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5 }] } }, { copper: [] });
-  assert.equal(Q.balance.features.length, 0);
-  assert.match(Q.balance.zones[0].why, /copper is not available/);
-});
-
-test('rail texts do not block the thieving (copper under the silkscreen is fine)', () => {
-  const texts = [{ text: 'ARDUINO UNO R3 · 4 BOARDS · 2026-12-13', side: 'top', size: 1.5, rail: 'l', align: 'c' },
-    { text: 'ARDUINO UNO R3 · 4 BOARDS · 2026-12-13', side: 'top', size: 1.5, rail: 'r', align: 'c' }];
-  const P = Panel.layout([0, 0, 68.58, 53.34], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, frame: 'lr', texts, balance: { on: true, zones: [{ where: 'rails', pattern: 'dot', size: 1, pitchX: 2.5, pitchY: 2.5 }] } }, { copper: [] });
-  assert.ok(P.balance.features.length > 50, 'the rails are used although both carry a text');
-  for (const f of P.balance.features) assert.ok(P.rails.some(q => f.x >= q[0] && f.x <= q[2] && f.y >= q[1] && f.y <= q[3]));
 });

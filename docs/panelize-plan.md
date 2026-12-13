@@ -1492,8 +1492,8 @@ makes the notch.
 - Owner: work on copper balancing / thieving next, with several patterns and
   customisation, in a tab of its own under the advanced panel settings.
 - **Balance tab** (Panel settings, between Text and Output): one switch and up
-  to four zones. A zone chooses where it goes (the rails, the gaps, the whole
-  free panel, or a rectangle typed in panel mm), which sides (top, bottom,
+  to four zones. A zone chooses where it goes (the rails, the gaps or the
+  whole free panel), which sides (top, bottom,
   both, inner layers), the pattern (dots, squares, diamonds, crosses,
   hexagons), its size, pitch across and along, the shape's turn, a half-pitch
   stagger, the clearance, the margin, and whether the solder mask is opened
@@ -1506,16 +1506,12 @@ makes the notch.
   (the score's box on V-cut, the true outline and cut-outs on a milled panel,
   via `PanelGeom.copyDist`), every score line (profile copper-to-score
   clearance), router slot, milled tab and mouse bite, panel fiducials (their
-  clear area), tooling holes and drilled cut-outs (rail texts are no obstacle: copper under
-  silkscreen is normal). A zone can also
-  sit **inside the boards**, in their copper-free areas: each spot is measured
-  against the real copper on any layer (`panelBoardData().copperDist`, reach =
-  feature radius + clearance) and every drill, and kept off the board edge.
+  clear area), tooling holes and drilled cut-outs (rail texts are no obstacle:
+  copper under silkscreen is normal). Zones never place copper inside a board.
   Earlier zones keep their distance through a coarse grid. Features are capped
   at 30 000 per zone, with a finding; no room at all is a warning, and the zone
-  says why (no rails, too narrow/full, no gap on a V-cut panel, feature vs
-  pitch, or boards covered in copper) with one-click switches to the whole
-  free panel or the board free areas.
+  says why (no rails, too narrow/full, no gap on a V-cut panel, or feature vs
+  pitch) with a one-click switch to the whole free panel.
 - **Layer list**: **Copper balance** (green, counts per side), shown above the
   board; the side in view is solid, the other side faint, inner features
   faintest. `panelP.balance` carries the features (`{ x, y, side, shape, size,
