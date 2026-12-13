@@ -278,6 +278,17 @@ function syncSideControls() {
     : 'Applies to the bottom view only: choose Bottom to use it.';
 }
 function toggleFlip() { setSide(view.side === 'bottom' ? 'top' : 'bottom'); }
+// Stop two-finger twists from turning the 2D board. Pinch and pan still work;
+// the angle you locked at stays until Reset view or an explicit turn.
+const ROT_LOCK_KEY = 'camview.lockRotation.v1';
+let rotLocked = false;
+try { rotLocked = localStorage.getItem(ROT_LOCK_KEY) === '1'; } catch (e) { /* storage unavailable */ }
+function setRotLock(on) {
+  rotLocked = !!on;
+  try { localStorage.setItem(ROT_LOCK_KEY, rotLocked ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+  const c = $('chkLockRot');
+  if (c) c.checked = rotLocked;
+}
 // The view you get on opening a board: upright, fitted, same side.
 function resetView() {
   if (mode3d) { if (view3d && view3d.goTo) view3d.goTo('home'); return; }
@@ -544,6 +555,8 @@ $('btnClear').onclick = () => { clearSel(); if (state.measure) clearMeasurements
 $('chkLabels').onchange = e => { state.typeVis.refdes = state.typeVis.attr = e.target.checked; syncLayerChecks(); };
 $('chkDim').onchange = e => { state.dimFar = e.target.checked; requestDraw(); };
 $('chkMirror').onchange = e => { state.mirrorBottom = e.target.checked; setSide(view.side); };
+$('chkLockRot').checked = rotLocked;
+$('chkLockRot').onchange = e => setRotLock(e.target.checked);
 
 // ---------- canvas interaction ----------
 // One pointer path for mouse and touch. The mouse keeps its old behaviour:
@@ -808,6 +821,7 @@ cv.addEventListener('pointermove', e => {
         Math.abs(G.angleDelta(pinchStart.a, ang)) * Math.max(d, 1) / 2 > 8) pinchTapOK = false;
     let rot = pinchStart.rot + G.angleDelta(pinchStart.a, ang);
     rot = Math.atan2(Math.sin(rot), Math.cos(rot));
+    if (rotLocked) rot = pinchStart.rot;
     const [min, max] = zoomRange();
     const v = G.pinchViewRot(pinchStart, [pinchStart.mx, pinchStart.my], mid, pinchStart.d, d, rot, min, max);
     view.s = v.s; view.rot = v.rot; view.ox = v.ox; view.oy = v.oy;
