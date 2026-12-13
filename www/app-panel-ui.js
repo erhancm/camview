@@ -245,7 +245,7 @@ function panelBalanceHtml(s, P) {
   let h = '<div class="grid"><label for="dpBalOn">Copper balance</label><label><input type="checkbox" id="dpBalOn"' + (B.on ? ' checked' : '') + '> add copper thieving to the panel</label><span></span></div>';
   if (!B.on) return h + '<p class="note">Off. Turn it on to add small disconnected copper features (thieving) to the rails and the empty panel area, so the plating current spreads evenly over the panel. Each zone has its own pattern, size, pitch and clearance.</p>';
   const total = R.features.length;
-  h += `<p class="note">${total ? `${total} feature${total === 1 ? '' : 's'}: ${R.counts.top} on the top, ${R.counts.bottom} on the bottom${R.counts.inner ? `, ${R.counts.inner} on inner layers` : ''}; ${fmtMM(R.area.top + R.area.bottom + R.area.inner)} mm² of copper added.` : 'No feature fits the zones yet: see the notes under each zone.'} They are placed clear of every board edge, score line, router slot, tab, fiducial, hole and rail text.</p>`;
+  h += `<p class="note">${total ? `${total} feature${total === 1 ? '' : 's'}: ${R.counts.top} on the top, ${R.counts.bottom} on the bottom${R.counts.inner ? `, ${R.counts.inner} on inner layers` : ''}; ${fmtMM(R.area.top + R.area.bottom + R.area.inner)} mm² of copper added.` : 'No feature fits the zones yet: see the notes under each zone.'} They are placed clear of every board edge, score line, router slot, tab, fiducial and hole.</p>`;
   B.zones.forEach((z, i) => {
     const zr = (R.zones || [])[i] || {}, n = zr.count || 0;
     h += `<h4>Zone ${i + 1} <span class="dflt">${n ? `${n} placed` : 'nothing placed'}</span>` + (B.zones.length > 1 ? ` <button data-balrm="${i}" title="Remove this zone">✕</button>` : '') + '</h4>';

@@ -10,8 +10,10 @@
  *
  * A feature is placed only where it clears the panel edge by the zone's margin
  * and every board edge, score line, router slot, tab, fiducial clear area,
- * tooling hole, drill hit and rail text by its clearance. Nothing of a board is
- * changed: the thieving is the panel's own copper, added on export.
+ * tooling hole and drill hit by its clearance. Rail texts are not an obstacle:
+ * copper under silkscreen is normal, and on a narrow rail a text would otherwise
+ * block the whole rail. Nothing of a board is changed: the thieving is the
+ * panel's own copper, added on export.
  *
  * Pure data in / data out: no DOM. Loaded as a classic script
  * (window.PanelBalance) and via require() in the Node tests.
@@ -187,15 +189,6 @@
         }
         box = [Math.min(...rs.map(q => q[0])), Math.min(...rs.map(q => q[1])), Math.max(...rs.map(q => q[2])), Math.max(...rs.map(q => q[3]))];
       }
-      // rail text strokes as boxes to keep out of
-      const textBoxes = [];
-      if (K && K.texts.length) for (const t of K.texts) {
-        if (t.missing) continue;
-        const st = P.textStrokes(t, P, (opts && opts.sourceName) || '');
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const pl of st.lines) for (let i = 0; i + 1 < pl.length; i += 2) { x0 = Math.min(x0, pl[i]); x1 = Math.max(x1, pl[i]); y0 = Math.min(y0, pl[i + 1]); y1 = Math.max(y1, pl[i + 1]); }
-        if (x1 > x0) textBoxes.push([x0, y0, x1, y1]);
-      }
       const inBoard = z.where === 'boards';
       const fitted = (x, y) => {
         // inside the panel, the zone and its own margin
@@ -237,7 +230,6 @@
           for (const t of K.tools) if (Math.hypot(x - t.x, y - t.y) < R + K.params.tool.d / 2 + clear) return false;
         }
         for (const h of P.holes || []) if (Math.hypot(x - h.x, y - h.y) < R + h.d / 2 + clear) return false;
-        for (const q of textBoxes) if (rectDist(q, x, y) < R + clear) return false;
         // other zones' features, on a side they share
         for (const sk of sideKeys(z)) if (nearPlace(sk, x, y, R, clear)) return false;
         return true;

@@ -131,7 +131,7 @@
       if (polys.length) out.push({ regions: polys });
       return out;
     };
-    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}: ${BAL.features.length ? BAL.features[0].shape : ''}s ${(P.settings.balance.zones || []).map(z => z.size + ' mm on a ' + z.pitchX + ' × ' + z.pitchY + ' mm pitch').join(', ')}; kept clear of every board edge, score line, slot, tab, fiducial, hole and text.`);
+    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}: ${BAL.features.length ? BAL.features[0].shape : ''}s ${(P.settings.balance.zones || []).map(z => z.size + ' mm on a ' + z.pitchX + ' × ' + z.pitchY + ' mm pitch').join(', ')}; kept clear of every board edge, score line, slot, tab, fiducial and hole.`);
     // the fiducials of a side; inner copper: every fiducial position once
     const fidsOn = side => uniqPts(K.fids.filter(f => side === 'inner' || f.side === side).map(f => [f.x, f.y]));
     const plated = M.tool.plated, tools = K.tools.map(t => ({ x: t.x, y: t.y, d: M.tool.d }));

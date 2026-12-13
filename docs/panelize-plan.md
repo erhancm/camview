@@ -1506,7 +1506,8 @@ makes the notch.
   (the score's box on V-cut, the true outline and cut-outs on a milled panel,
   via `PanelGeom.copyDist`), every score line (profile copper-to-score
   clearance), router slot, milled tab and mouse bite, panel fiducials (their
-  clear area), tooling holes, drilled cut-outs and rail texts. A zone can also
+  clear area), tooling holes and drilled cut-outs (rail texts are no obstacle: copper under
+  silkscreen is normal). A zone can also
   sit **inside the boards**, in their copper-free areas: each spot is measured
   against the real copper on any layer (`panelBoardData().copperDist`, reach =
   feature radius + clearance) and every drill, and kept off the board edge.
