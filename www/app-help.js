@@ -266,7 +266,7 @@ const keysHtml = () => `<h3>${icon('keyboard')}Keyboard shortcuts</h3><div class
 // ---------- guided tour ----------
 const TOUR = [
   { sel: '.rb-tab[data-rtab=file]', t: 'Welcome to the new ribbon', d: 'Commands are grouped in tabs, like in Office. File holds importing, design tabs and export.', anim: 'ribbon' },
-  { sel: '#btnOpen', tab: 'file', t: 'Open a design', d: 'Import Gerber + drills, PADS ASCII or ODB++, or drop files and archives anywhere on the window. Nothing is uploaded.', anim: 'import' },
+  { sel: '#btnOpen', tab: 'file', t: 'Open a design', d: 'Import Gerber + drills, PADS ASCII or ODB++, open one of the bundled demo projects, or drop files and archives anywhere on the window. Nothing is uploaded.', anim: 'import' },
   { sel: '#btnFit', tab: 'home', t: 'Home: the everyday commands', d: 'Fit and zoom, choose the side in front, measure, switch to 3D or panel mode, and find a part or net.', anim: 'fit' },
   { sel: '.rb-tab[data-rtab=view]', t: 'View', d: 'Draw mode (filled, outline, centerline), labels, dimming the far side, and the side panes.', anim: 'drawMode' },
   { sel: '.rb-tab[data-rtab=layers]', t: 'Layers', d: 'Layer presets, Show all / None and Display colors. The layer list itself stays on the left.', anim: 'layers' },

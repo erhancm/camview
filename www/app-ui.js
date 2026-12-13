@@ -500,7 +500,7 @@ $('measOrtho').onchange = e => { meas.ortho = e.target.checked; };
 $('measKeep').onchange = e => { meas.keep = e.target.checked; };
 $('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); updateMeasStatus(); requestDraw(); };
 $('measClear').onclick = clearMeasurements;
-$('btnOpen').onclick = () => $('file').click();
+$('btnOpen').onclick = () => openImportDialog();
 $('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; openFiles(fs, 'primary', { replace: true, ask: true }); };
 $('odbMode').onchange = e => { state.odbMode = e.target.value; e.target.blur(); requestDraw(); notify3D(); };
 $('btnCompare').onclick = () => $('comparisonFile').click();
