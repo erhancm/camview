@@ -250,7 +250,7 @@ function panelBalanceHtml(s, P) {
     const zr = (R.zones || [])[i] || {}, n = zr.count || 0;
     h += `<h4>Zone ${i + 1} <span class="dflt">${n ? `${n} placed` : 'nothing placed'}</span>` + (B.zones.length > 1 ? ` <button data-balrm="${i}" title="Remove this zone">✕</button>` : '') + '</h4>';
     h += '<div class="grid">';
-    h += `<label for="dpBalW${i}">Where</label><select id="dpBalW${i}" title="The rails: the frame around the boards. The gaps: the free panel area outside the rails and the boards. The whole free panel: both. A rectangle: a box of your own, in panel mm">${Object.entries(PanelBalance.WHERES).map(([k, v]) => `<option value="${k}"${k === z.where ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
+    h += `<label for="dpBalW${i}">Where</label><select id="dpBalW${i}" title="The rails: the frame around the boards. The gaps: the free panel area outside the rails and the boards. The whole free panel: both. A rectangle: a box of your own, in panel mm; features still keep clear of the boards">${Object.entries(PanelBalance.WHERES).map(([k, v]) => `<option value="${k}"${k === z.where ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     h += `<label for="dpBalS${i}">Sides</label><select id="dpBalS${i}" title="The copper layers that get the thieving, and the solder-mask openings if they are on">${Object.entries(PanelBalance.SIDES).map(([k, v]) => `<option value="${k}"${k === z.sides ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">copper layers</span>`;
     h += `<label for="dpBalP${i}">Pattern</label><select id="dpBalP${i}">${Object.entries(PanelBalance.PATTERNS).map(([k, v]) => `<option value="${k}"${k === z.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     h += numRow('dpBalZ' + i, 'Size', z.size, 1, 'mm', 'The width across one feature (a dot\'s diameter, a square\'s side)');
@@ -266,7 +266,7 @@ function panelBalanceHtml(s, P) {
       const q = z.rect, inp = (k, v) => `<input type="number" id="dpBalR${k}${i}" data-balrect="${i}" step="0.1" value="${+v.toFixed(2)}" style="width:6.5em" aria-label="Zone ${i + 1}: ${k} (mm)">`;
       h += '<div class="grid"><span>Rectangle</span><span class="balrect">' + inp('x0', q[0]) + ' … ' + inp('x1', q[2]) + ' X · ' + inp('y0', q[1]) + ' … ' + inp('y1', q[3]) + ' Y</span><span class="dflt">panel mm</span></div>';
     }
-    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : 'Nothing placed: the zone may be too small for the feature, its clearance and the margin.'}</p>`;
+    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : 'Nothing placed: the zone may be too small for the feature, its clearance and the margin, or it lies over a board.'}</p>`;
   });
   h += `<p><button id="dpBalAdd"${B.zones.length >= 4 ? ' disabled title="Four zones at most"' : ''}>Add a zone</button></p>`;
   h += '<p class="note">Features are added on export to the copper files of their side (and to the solder-mask files when the mask is opened), as flashes and filled shapes. The export window lists this panel layer with the others, so it can be switched off per file. Inner layers get them only for a zone set to inner sides. The rest of the panel, and every board, is left exactly as it is.</p>';
