@@ -293,6 +293,15 @@ Three open-source boards are bundled in the demo chooser:
   100 kHz to 6 GHz USB vector network analyser. Dense mixed-signal layout with
   controlled-impedance RF paths; a good multi-layer and RF/SI demo.
 
+The chooser also has a separate **Filters & antennas** section with 55
+open-hardware RF boards, each with a characteristics line from its source
+documentation (for example "2×2 corporate-fed patch array · 5.725–5.875 GHz ·
+S11 -12.77 dB @ 5.80 GHz"). It covers 13 filters (137 MHz–22 GHz) and 42
+antenna/feed PCBs (Vivaldi, patch, Yagi-Uda, log-periodic, bowtie, Moxon,
+chip antennas, arrays, ununs/baluns and active HF antennas). The manifest
+lives in `www/demos/demos.json` (`section: "filters" | "antennas"`, `specs`),
+with each board's licence and source repository linked on its card.
+
 ## 9. Integrated 3D full-wave and the analysis workspace (2026-12-14)
 
 The RF simulation tab is a small analysis workspace now:

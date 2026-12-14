@@ -29,6 +29,12 @@ cases: a 2.4 GHz radio front end (SX1280, SE2431 and a 2450FM07D0034 chip
 antenna), a board with ESP32-to-Ethernet-PHY (LAN8710A) IC-to-IC traces, and
 LibreVNA's 6-layer 2-port 6 GHz vector network analyser.
 
+A separate **Filters & antennas** section adds 55 open-hardware RF boards with
+their published characteristics: microstrip bandpass/low-pass filters, LC
+ladder and cavity filters, Vivaldi, patch, Yagi-Uda, log-periodic, Moxon,
+bowtie and chip antennas, antenna arrays, baluns/ununs and active antenna
+front ends. Every card shows its characteristics, licence and source link.
+
 ## A quick tour
 
 ### Zoom in all the way

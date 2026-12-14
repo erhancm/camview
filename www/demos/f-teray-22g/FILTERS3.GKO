@@ -1,0 +1,25 @@
+G04*
+G04 #@! TF.GenerationSoftware,Altium Limited,Altium Designer,24.3.1 (35)*
+G04*
+G04 Layer_Color=16711935*
+%FSLAX44Y44*%
+%MOMM*%
+G71*
+G04*
+G04 #@! TF.SameCoordinates,AD9E1938-5917-4EB9-9E9D-D483325D578A*
+G04*
+G04*
+G04 #@! TF.FilePolarity,Positive*
+G04*
+G01*
+G75*
+%ADD19C,0.1524*%
+D19*
+X0Y-3277D02*
+X236703D01*
+Y137160D01*
+X0D02*
+X236703D01*
+X0Y-3277D02*
+Y137160D01*
+M02*
