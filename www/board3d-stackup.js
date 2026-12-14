@@ -183,5 +183,80 @@
     return list[0] || nominal(n, f.thickness, { fab, label: f.name + ' (nominal)' });
   }
 
-  return { FABS, OZ, FR4, MASK, presets, pick, nominal, total };
+  // ---------- RF laminate catalog and RF stackups ----------
+  // Published laminate values at 1 GHz. The thickness is the standard
+  // dielectric sheet thickness (RO4350B 10 mil, RO4003C 20 mil, FR-4 1.6 mm
+  // for the usual two-layer board); er/tand can be overridden per stack.
+  const MATERIALS = {
+    ro4350b: { name: 'RO4350B', er: 3.66, tand: 0.0037 },
+    ro4003c: { name: 'RO4003C', er: 3.55, tand: 0.0027 },
+    fr4: { name: 'FR-4', er: 4.4, tand: 0.02 },
+  };
+  const RF_THICKNESS = { ro4350b: 0.254, ro4003c: 0.508, fr4: 1.6 };
+
+  const round6 = x => Math.round(x * 1e6) / 1e6;
+  const numStr = x => String(round6(x));
+  const weightOf = t => {
+    for (const [w, mm] of Object.entries(OZ)) if (Math.abs(mm - t) < 1e-9) return w;
+    return numStr(t) + ' mm';
+  };
+  const layerTotal = s => s.layers.reduce((a, l) => a + (Number(l.t) || 0), 0);
+
+  // A two-layer RF stackup: top signal copper, laminate dielectric, bottom
+  // ground copper. `thickness` is the sum of the layers (the copper is part
+  // of the finished board here); `er`/`tand` are at erFreq = 1 GHz.
+  function rfStackup(materialId, opts = {}) {
+    const key = String(materialId || '').toLowerCase();
+    const mat = MATERIALS[key];
+    if (!mat) throw new Error('Unknown RF material: ' + materialId);
+    const copperMm = opts.copperMm ?? 0.035;
+    const thicknessMm = opts.thicknessMm ?? RF_THICKNESS[key] ?? 0.254;
+    if (!(copperMm > 0) || !(thicknessMm > 0)) throw new Error('RF stackup thicknesses must be positive');
+    const er = opts.er ?? mat.er, tand = opts.tand ?? mat.tand;
+    const name = (opts.name || mat.name) + ' ' + numStr(thicknessMm) + ' mm';
+    const id = opts.id || ('rf-' + key + '-' + numStr(thicknessMm));
+    const layers = [
+      cu(copperMm, weightOf(copperMm)),
+      core(thicknessMm, mat.name, er, tand),
+      cu(copperMm, weightOf(copperMm)),
+    ];
+    return finish({
+      id, fab: 'rf', name, copper: 2, thickness: round6(layerTotal({ layers })),
+      verified: false, erFreq: 1, mask: null,
+      note: mat.name + ' RF stackup: two copper layers (' + numStr(copperMm) + ' mm each) on '
+        + numStr(thicknessMm) + ' mm of ' + mat.name + ' (Dk ' + er + ', Df ' + tand + ' at 1 GHz).',
+      layers,
+    });
+  }
+
+  // Add a bottom ground plane to a single-copper stackup when it has none:
+  // a dielectric (0.254 mm FR-4 defaults) and a bottom copper layer, then
+  // renumber the copper layers and recompute the total thickness. A stackup
+  // that already has two or more copper layers is returned as a fresh copy.
+  function withGroundPlane(stackup, opts = {}) {
+    if (!stackup || !Array.isArray(stackup.layers) || !stackup.layers.length) {
+      throw new Error('withGroundPlane needs a stackup');
+    }
+    const s = JSON.parse(JSON.stringify(stackup));
+    const copperLayers = s.layers.filter(l => l.kind === 'copper');
+    if (copperLayers.length === 0) throw new Error('withGroundPlane needs at least one copper layer');
+    if (copperLayers.length >= 2) return s;
+    const dielT = opts.thicknessMm ?? 0.254;
+    const er = opts.er ?? 4.4, tand = opts.tand ?? 0.02;
+    const gndT = opts.copperMm ?? copperLayers[0].t ?? 0.035;
+    if (!(dielT > 0) || !(gndT > 0)) throw new Error('Ground plane thicknesses must be positive');
+    const kind = opts.kind === 'prepreg' ? 'prepreg' : 'core';
+    const material = opts.material || (kind === 'prepreg' ? 'FR-4 prepreg' : 'FR-4 core');
+    s.layers.push(kind === 'prepreg' ? pp(dielT, material, er, tand) : core(dielT, material, er, tand));
+    s.layers.push(cu(gndT, weightOf(gndT)));
+    s.id = (s.id || 'stackup') + '-gnd';
+    s.note = (s.note ? s.note + ' ' : '')
+      + 'Ground plane added: ' + numStr(dielT) + ' mm ' + material + ' (Dk ' + er + ', Df ' + tand
+      + ') and ' + numStr(gndT) + ' mm bottom copper.';
+    finish(s);
+    s.thickness = round6(layerTotal(s));
+    return s;
+  }
+
+  return { FABS, OZ, FR4, MASK, MATERIALS, presets, pick, nominal, total, rfStackup, withGroundPlane };
 });
