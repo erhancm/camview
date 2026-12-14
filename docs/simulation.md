@@ -278,6 +278,18 @@ Beyond the v1 draft above, the RF simulation feature now includes:
   shown: setup, progress, S-parameters, Z_in, checks and `.s2p` export live in the RF simulation
   dialog, in CAMView's own look. Source/AGPL-3.0 notes are at the top of this document.
 
+## 8b. Demo boards for RF testing (2026-12-14)
+
+Two open-source boards are bundled in the demo chooser:
+
+- **AnyLeaf ELRS 2.4 GHz receiver** (MIT, `AnyLeaf/elrs-hardware`): 4-layer KiCad
+  Gerbers, SX1280 radio, SE2431 LNA/PA/antenna switch, a 2450FM07D0034 chip antenna
+  and two U.FL connectors. Good for RF traces, matching networks, antenna feed and
+  3D full-wave checks around 2.4 GHz.
+- **Olimex ESP32-EVB rev A** (Apache-2.0, `OLIMEX/ESP32-EVB`): 4-layer KiCad Gerbers
+  with the ESP-WROOM-32 module and a LAN8710A Ethernet PHY; the RMII routes between
+  them are IC-to-IC traces for signal-integrity and crosstalk testing.
+
 ## 9. Integrated 3D full-wave and the analysis workspace (2026-12-14)
 
 The RF simulation tab is a small analysis workspace now:

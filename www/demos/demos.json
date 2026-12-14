@@ -3,7 +3,7 @@
     {
       "id": "arduino-uno",
       "name": "Arduino Uno R3",
-      "meta": "Eagle Gerbers + Excellon · 2 copper layers",
+      "meta": "Eagle Gerbers + Excellon \u00b7 2 copper layers",
       "license": "CC BY-SA",
       "source": "https://github.com/tracespace/tracespace/tree/master/packages/fixtures/boards/arduino-uno",
       "files": [
@@ -19,7 +19,7 @@
     {
       "id": "bus-pirate",
       "name": "Bus Pirate v3.6a",
-      "meta": "Eagle Gerbers + Excellon · both silkscreens · 2 copper layers",
+      "meta": "Eagle Gerbers + Excellon \u00b7 both silkscreens \u00b7 2 copper layers",
       "license": "CC BY-SA 3.0",
       "source": "https://github.com/tracespace/tracespace/tree/master/packages/fixtures/boards/bus-pirate",
       "files": [
@@ -36,7 +36,7 @@
     {
       "id": "ucamco-4layer",
       "name": "Ucamco 4-layer example",
-      "meta": "Gerber X2 · 4 copper layers · plated + non-plated drills",
+      "meta": "Gerber X2 \u00b7 4 copper layers \u00b7 plated + non-plated drills",
       "license": "Ucamco example data",
       "source": "https://www.ucamco.com/en/gerber/downloads",
       "files": [
@@ -52,6 +52,50 @@
         "PCB_Fabrication_Data_in_Gerber_Example_1_Plated$1$4$PTH$Drill.gbr",
         "PCB_Fabrication_Data_in_Gerber_Example_1_NonPlated$1$4$NPTH$Drill.gbr",
         "PCB_Fabrication_Data_in_Gerber_Example_1_NonPlated$1$4$NPTH$Route.gbr"
+      ]
+    },
+    {
+      "id": "elrs-rx",
+      "name": "AnyLeaf ELRS 2.4 GHz receiver",
+      "meta": "KiCad Gerbers + Excellon \u00b7 4 copper layers \u00b7 SX1280 2.4 GHz front end",
+      "license": "MIT",
+      "source": "https://github.com/AnyLeaf/elrs-hardware",
+      "files": [
+        "elrs_rx-B_Cu.gbl",
+        "elrs_rx-B_Mask.gbs",
+        "elrs_rx-B_Paste.gbp",
+        "elrs_rx-B_Silkscreen.gbo",
+        "elrs_rx-Edge_Cuts.gm1",
+        "elrs_rx-F_Cu.gtl",
+        "elrs_rx-F_Mask.gts",
+        "elrs_rx-F_Paste.gtp",
+        "elrs_rx-F_Silkscreen.gto",
+        "elrs_rx-In1_Cu.g2",
+        "elrs_rx-In2_Cu.g3",
+        "elrs_rx-NPTH.drl",
+        "elrs_rx-PTH.drl"
+      ]
+    },
+    {
+      "id": "olimex-esp32-evb",
+      "name": "Olimex ESP32-EVB rev A",
+      "meta": "KiCad Gerbers + Excellon \u00b7 4 copper layers \u00b7 ESP32 to Ethernet PHY",
+      "license": "Apache-2.0",
+      "source": "https://github.com/OLIMEX/ESP32-EVB",
+      "files": [
+        "ESP32-EVB_Rev_A-B.Cu.gbr",
+        "ESP32-EVB_Rev_A-B.Mask.gbr",
+        "ESP32-EVB_Rev_A-B.Paste.gbr",
+        "ESP32-EVB_Rev_A-B.SilkS.gbr",
+        "ESP32-EVB_Rev_A-Edge.Cuts.gbr",
+        "ESP32-EVB_Rev_A-F.Cu.gbr",
+        "ESP32-EVB_Rev_A-F.Mask.gbr",
+        "ESP32-EVB_Rev_A-F.Paste.gbr",
+        "ESP32-EVB_Rev_A-F.SilkS.gbr",
+        "ESP32-EVB_Rev_A-In1(GND).Cu.gbr",
+        "ESP32-EVB_Rev_A-In2(PWR).Cu.gbr",
+        "ESP32-EVB_Rev_A-NPTH.drl",
+        "ESP32-EVB_Rev_A-PTH.drl"
       ]
     }
   ]
