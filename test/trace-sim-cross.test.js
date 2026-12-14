@@ -42,3 +42,28 @@ test('the fab check points reproduce within 6 %', () => {
     }
   }
 });
+
+// Exact zero-thickness stripline (Schwarz–Christoffel): k = tanh(pi w / 2b),
+// Z0 = (30 pi / sqrt(er)) K(k') / K(k) with b the plane-to-plane spacing.
+function ellipK(k) {
+  let a = 1, b = Math.sqrt(1 - k * k);
+  for (let i = 0; i < 30; i++) { const an = (a + b) / 2; b = Math.sqrt(a * b); a = an; }
+  return Math.PI / (2 * a);
+}
+function striplineRef(w, b, er) {
+  const k = Math.tanh(Math.PI * w / (2 * b));
+  return 30 * Math.PI / Math.sqrt(er) * ellipK(Math.sqrt(1 - k * k)) / ellipK(k);
+}
+
+test('the stripline solve matches conformal mapping and moves with er', () => {
+  const w = 0.2, t = 0.001, h = 0.2175, b = h + t + h, er = 4.4;
+  const z = T.stripline({ w, t, hBelow: h, hAbove: h, erBelow: er, erAbove: er });
+  const ref = striplineRef(w, b, er);
+  assert.ok(Math.abs(z.Z0 - ref) / ref < 0.04, `stripline: ${z.Z0.toFixed(2)} vs ${ref.toFixed(2)}`);
+  assert.ok(Math.abs(z.epsEff - er) / er < 0.005, 'stripline eps_eff is the dielectric er');
+  const z2 = T.stripline({ w, t, hBelow: h, hAbove: h, erBelow: 4.0, erAbove: 4.0 });
+  assert.ok(Math.abs(z2.Z0 / z.Z0 - Math.sqrt(er / 4.0)) < 0.01, 'Z0 scales as 1/sqrt(er)');
+  // asymmetric dielectric: eps_eff lands between the two halves
+  const za = T.stripline({ w, t, hBelow: h, hAbove: h, erBelow: 4.0, erAbove: 4.6 });
+  assert.ok(za.epsEff > 4.0 && za.epsEff < 4.6, 'asymmetric eps ' + za.epsEff);
+});

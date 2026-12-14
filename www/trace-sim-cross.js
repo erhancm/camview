@@ -38,6 +38,20 @@
     return out;
   }
 
+  // Graded x edges around a conductor of width w: fine near the two strip
+  // edges (where the field is singular), growing quickly away from them.
+  function xEdges(w, hRef, t, xHalf, q) {
+    // uniform fine cells across the strip (the field is singular at both
+    // edges), graded outwards from them
+    const step = w / (128 * q);
+    const inside = grow(-w / 2, w / 2, step, 1, step, [-w / 2, w / 2]);
+    const outDist = xHalf - w / 2;
+    const out = grow(0, outDist, step, 1.18, Math.max(outDist / 12, step));
+    const xs = [...inside, ...out.slice(1).map(v => w / 2 + v)];
+    for (let k = 1; k < out.length; k++) xs.push(-w / 2 - out[k]);
+    return edges(xs);
+  }
+
   // Build the cell grid for a microstrip over a ground plane at y = 0.
   // x: symmetry is NOT assumed (keeps the solver general for later coupled
   // lines), the box is wide on both sides and high above.
@@ -47,11 +61,12 @@
     const yTopCu = h + t, yTopMask = yTopCu + tm;
     const q = g.quality ?? 1;
     const fine = Math.min(w, h, t) / (24 * q);
+    const fineX = Math.min(w, h) / (128 * q);
     const xHalf = w / 2 + 6 * Math.max(h + t + tm, w);
     const xs = [
-      ...grow(-xHalf, -w / 2, Math.max(fine * 4, xHalf / 40), 1.18, xHalf / 12, [-w / 2]),
-      ...grow(-w / 2, w / 2, fine, 1, fine),
-      ...grow(w / 2, xHalf, Math.max(fine * 4, xHalf / 40), 1.18, xHalf / 12),
+      ...grow(-xHalf, -w / 2, Math.max(fineX * 4, xHalf / 40), 1.18, xHalf / 12, [-w / 2]),
+      ...grow(-w / 2, w / 2, fineX, 1, fineX),
+      ...grow(w / 2, xHalf, Math.max(fineX * 4, xHalf / 40), 1.18, xHalf / 12),
     ];
     const cy = [0, h, h + t];
     if (tm) cy.push(yTopCu + tm);
@@ -87,13 +102,47 @@
         mat[k] = m; eps[k] = e;
       }
     }
-    return { xs, ys, Nx, Ny, dx, dy, mat, eps, copper };
+    return { xs, ys, Nx, Ny, dx, dy, mat, eps, copper, topGround: false };
+  }
+
+  // Build the cell grid for a stripline: a trace between two ground planes,
+  // centred in a dielectric of height hBelow + t + hAbove. The two dielectric
+  // halves may differ (asymmetric stackup), as on inner layers.
+  function striplineGrid(g) {
+    const { w, t } = g;
+    const hB = g.hBelow, hA = g.hAbove, H = hB + t + hA;
+    const erB = g.erBelow ?? g.er, erA = g.erAbove ?? g.er;
+    const q = g.quality ?? 1;
+    const fine = Math.min(w, hB, hA, t) / (24 * q);
+    const xHalf = w / 2 + 4 * Math.max(H, w);
+    const xs = xEdges(w, H, t, xHalf, q);
+    const ys = edges([
+      ...grow(0, hB, Math.max(hB / (30 * q), fine), 1.05, hB / 8, [hB]),
+      ...grow(hB, hB + t, Math.max(t / (6 * q), fine), 1.2, t / (3 * q), [hB + t]),
+      ...grow(hB + t, H, Math.max(hA / (30 * q), fine), 1.05, hA / 8, [H]),
+    ]);
+    const Nx = xs.length - 1, Ny = ys.length - 1;
+    const xc = new Float64Array(Nx), yc = new Float64Array(Ny);
+    const dx = new Float64Array(Nx), dy = new Float64Array(Ny);
+    for (let i = 0; i < Nx; i++) { dx[i] = xs[i + 1] - xs[i]; xc[i] = (xs[i] + xs[i + 1]) / 2; }
+    for (let j = 0; j < Ny; j++) { dy[j] = ys[j + 1] - ys[j]; yc[j] = (ys[j] + ys[j + 1]) / 2; }
+    const mat = new Uint8Array(Nx * Ny), eps = new Float64Array(Nx * Ny), copper = [];
+    for (let j = 0; j < Ny; j++) {
+      const y = yc[j];
+      for (let i = 0; i < Nx; i++) {
+        const x = xc[i], k = j * Nx + i;
+        let m = 1, e = y < hB + t / 2 ? erB : erA;
+        if (y >= hB && y < hB + t && Math.abs(x) <= w / 2) { m = 2; e = 0; copper.push(k); }
+        mat[k] = m; eps[k] = e;
+      }
+    }
+    return { xs, ys, Nx, Ny, dx, dy, mat, eps, copper, topGround: true };
   }
 
   // Solve the finite-volume Laplace problem for the fixed conductor geometry.
   // `useEps` = false replaces every dielectric by air (for the L' relation).
   function solveCap(g, useEps, opts = {}) {
-    const gr = microstripGrid(g);
+    const gr = g.type === 'stripline' ? striplineGrid(g) : microstripGrid(g);
     const { Nx, Ny, dx, dy, mat, eps, copper } = gr;
     const N = Nx * Ny;
     const isCu = new Uint8Array(N);
@@ -119,7 +168,7 @@
     for (let j = 0; j < Ny; j++) for (let i = 0; i < Nx; i++) {
       const k = j * Nx + i;
       if (isCu[k]) { fixed[k] = 1; V[k] = 1; continue; }
-      if (i === 0 || i === Nx - 1 || j === Ny - 1) { fixed[k] = 2; V[k] = 0; }
+      if (i === 0 || i === Nx - 1 || (!gr.topGround && j === Ny - 1)) { fixed[k] = 2; V[k] = 0; }
     }
 
     // assemble the free-node matrix: diag and the four face couplings
@@ -196,6 +245,10 @@
         const dv = V[k];   // the ground plane face
         W += 0.5 * EPS0 * e[k] * dv * dv / (dy[0] / 2) * dx[i];
       }
+      if (gr.topGround && j === Ny - 1) {
+        const dv = V[k];   // the upper ground plane face of a stripline
+        W += 0.5 * EPS0 * e[k] * dv * dv / (dy[Ny - 1] / 2) * dx[i];
+      }
     }
     return { C: 2 * W, err: lastErr, cells: N, iters: used };
   }
@@ -212,5 +265,18 @@
     return { C, Cair, L, Z0, epsEff, delayPsMm: 1e12 / v / 1e3, v };
   }
 
-  return { microstrip, solveCap, microstripGrid, EPS0, MU0, C0 };
+  // Public: stripline cross-section between two ground planes.
+  // g: { w, t, hBelow, hAbove, erBelow, erAbove } (mm)
+  function stripline(g) {
+    const gg = Object.assign({ type: 'stripline' }, g);
+    const C = solveCap(gg, true).C;
+    const Cair = solveCap(gg, false).C;
+    const L = MU0 * EPS0 / Cair;
+    const Z0 = Math.sqrt(L / C);
+    const epsEff = C / Cair;
+    const v = 1 / Math.sqrt(L * C);
+    return { C, Cair, L, Z0, epsEff, delayPsMm: 1e12 / v / 1e3, v };
+  }
+
+  return { microstrip, stripline, solveCap, microstripGrid, striplineGrid, EPS0, MU0, C0 };
 });

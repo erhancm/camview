@@ -1,6 +1,6 @@
 # Simulation tab — first draft
 
-Status: **draft** (2026-12-14). Scope: select one trace or net in CAMView and get a
+Status: **draft v1 implemented** (2026-12-14). Scope: select one trace or net in CAMView and get a
 fast transmission-line report from ~1 MHz to a few GHz, using the actual Gerber
 geometry and the chosen fab stackup.
 
@@ -9,11 +9,29 @@ geometry and the chosen fab stackup.
 - Stackup presets now carry `er`, `tand`, `erFreq`, a `mask` model and a
   `check` block with the fab's impedance reference points
   (`www/board3d-stackup.js`).
-- A prototype 2D cross-section solver (`www/trace-sim-cross.js`, single
-  microstrip, optional conformal mask) agrees with Hammerstad–Jensen within
-  2 % and with the fab check points within 2–5 %.
-- Verified in `test/board3d-stackup.test.js` and
-  `test/trace-sim-cross.test.js`.
+- The 2D cross-section solver (`www/trace-sim-cross.js`) handles an outer
+  microstrip (optional conformal mask) and an inner stripline between two
+  planes, with different `er` above and below. It agrees with
+  Hammerstad–Jensen within 2 %, with conformal mapping for a stripline, and
+  with the fab check points within 2–5 %.
+- `www/trace-sim-line.js` adds the frequency-dependent RLGC line model:
+  skin effect + Hammerstad roughness, wideband Debye dielectric dispersion
+  fitted through the stackup's `er`/`tand` at `erFreq`, ABCD cascade through
+  the path segments, S11/S21, group delay, conductor/dielectric loss split,
+  and a TDR profile from S11.
+- `www/trace-sim.js` extracts the copper path of a trace or net from the
+  model, maps each design layer to the stackup copper/dielectric layers,
+  caches the 2D solve per unique cross-section, runs the sweep, builds the
+  pass/warn checks and writes Touchstone `.s2p`.
+- `www/app-sim.js` is the UI: a Simulate ribbon tab, right-click a trace on
+  the board, links in the item/net properties, a report dialog with target
+  and stackup choices, frequency sweep options, summary cards, cross-section
+  and segment tables, four charts (S-parameters, loss breakdown, TDR, group
+  delay) and `.s2p` / HTML / PNG / print-to-PDF export. Settings are kept in
+  `localStorage`.
+- Verified in `test/board3d-stackup.test.js`,
+  `test/trace-sim-cross.test.js`, `test/trace-sim-line.test.js` and
+  `test/trace-sim.test.js`.
 
 ---
 
@@ -78,11 +96,12 @@ the same geometry; insertion loss within a couple of dB up to 1–3 GHz on a
 connector models or a full-wave via; those need a 3D solver (out of scope for
 the fast path, see §7).
 
-Prototype status: matches Hammerstad–Jensen within 2 % and the fab check
-points within 2–5 %; one microstrip (two conjugate-gradient solves on a
-~15k-cell grid) takes about 1–2 s in Node. A UI wants milliseconds, so the
-next step is caching per unique cross-section and then a multigrid/WASM
-solver; the current runtime is fine for the report path.
+Solver status: matches Hammerstad–Jensen within 2 % and the fab check points
+within 2–5 %; one microstrip cross-section (two conjugate-gradient solves on
+a graded grid) takes about 0.5–1.5 s in Node, one stripline about 0.3–0.8 s.
+The UI caches per unique `(layer, width)` so a typical net costs one solve per
+different trace width (often 1–3). A multigrid/WASM solver is still the way
+to make it interactive, but the current runtime is fine for the report path.
 
 ---
 
@@ -148,22 +167,24 @@ and a copper roughness default. Published values found so far:
 
 ---
 
-## 4. Code shape (draft)
+## 4. Code shape (implemented)
 
 Pure solver modules, UMD like the rest, Node-testable:
 
-- `www/trace-sim-cross.js` — **prototype exists**: cross-section builder + 2D
-  FDM finite-volume solver for a single microstrip with optional conformal
-  mask; Jacobi-preconditioned CG; outputs C, C_air, L, Z0, eps_eff, delay.
-  Coupled lines and frequency-dependent R/G still to add.
+- `www/trace-sim-cross.js` — cross-section builder + 2D FDM finite-volume
+  solver for a single microstrip (optional conformal mask) or symmetric /
+  asymmetric stripline; Jacobi-preconditioned CG; outputs C, C_air, L, Z0,
+  eps_eff, delay. Coupled lines are still to add.
 - `www/trace-sim-line.js` — frequency-dependent RLGC, ABCD cascade, S-params,
   TDR, group delay, attenuation breakdown.
 - `www/trace-sim.js` — orchestrates: net/trace → path → unique cross-sections →
-  sweep → result object. No DOM.
-- `www/app-sim.js` — Simulation tab UI, chart drawing, report/export.
-- `test/trace-sim-cross.test.js` — Hammerstad–Jensen comparison and the
-  published fab check points; `test/trace-sim.test.js` to follow for the
-  cascade.
+  sweep → result object + `.s2p`. No DOM.
+- `www/app-sim.js` — Simulate ribbon tab / context menu / report dialog,
+  chart drawing, report/export.
+- Tests: `test/trace-sim-cross.test.js` (Hammerstad–Jensen, stripline conformal
+  mapping, fab check points), `test/trace-sim-line.test.js` (RLGC, loss,
+  dispersion, cascade, group delay, TDR), `test/trace-sim.test.js` (path
+  extraction, stackup mapping, report, Touchstone).
 
 Data flow:
 
@@ -196,13 +217,18 @@ board typically has 3–10 unique keys.
 - Is a bottom-up **path** always derivable for an arbitrary net (branches,
   stubs, T-junctions)? v1 should simulate the selected *trace* (pad-to-pad),
   net-level only when the net is a simple chain; branch topologies note it.
+  Current v1 chains touches and pieces of the same width per layer; when a
+  net is drawn as separate pieces (joined through pads/vias) or branches, it
+  reports the topology note and cascades them as one series line.
 - Solder mask coverage: flooded vs. trace-only, and C1/C2/C3 values — use the
   fab's published mask numbers when present, otherwise a single 15 µm / εr 3.8
-  default.
+  default. Implemented as a conformal mask over a microstrip (thickness and
+  εr from the stackup's mask model).
 - Copper roughness default per fab (none published by the four above): start
-  at 0 µm and let the user set 1–2 µm; label it.
-- Where the charts live: inside the right pane (cramped) or a modal report like
-  the testpoint report. Draft assumes a modal with an "Export" button.
+  at 0 µm and let the user set 1–2 µm; label it. Implemented: default 0 µm,
+  input in the report dialog, assumption flagged in the checks.
+- Where the charts live: a modal report dialog (like the testpoint report)
+  with an Export row.
 
 ---
 

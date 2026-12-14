@@ -58,6 +58,7 @@ function showItem(it, net = it.net) {
       rows.push(['Width', fmt(it.w) + ' ' + D.unit]);
       rows.push(['Segment length', fmt(len(p)) + ' ' + D.unit], ['From', `${fmt(p[0])}, ${fmt(p[1])}`], ['To', `${fmt(p[p.length - 2])}, ${fmt(p[p.length - 1])}`]);
       if (it.conn) rows.push(['Connection', `${esc(it.conn.a)} → ${esc(it.conn.b)}`]);
+      rows.push(['Simulate', '<a class="lnk" data-sim="item">Transmission-line report…</a>']);
       break;
     }
     case 'keepout':
@@ -77,6 +78,7 @@ function showItem(it, net = it.net) {
   }
   rows.push(['Layer', esc(layerName(it.L))]);
   setInfo(rowsHtml(rows));
+  if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote();
 }
 
 function showNet(name) {
@@ -89,7 +91,9 @@ function showNet(name) {
     const sn = XREF.layoutNetMap[name];
     rows.push(['Schematic net(s)', sn && sn.size ? [...sn].map(esc).join(', ') + (sn.size > 1 ? ' <span class="bad">(short?)</span>' : '') : '<span class="warn">—</span>']);
   }
+  rows.push(['Simulate', '<a class="lnk" data-sim="net">Transmission-line report…</a>']);
   setInfo(rowsHtml(rows) + '<div class="grp">Pins</div><div>' + pins.map(p => `<a class="lnk" data-part="${esc(p.split('.')[0])}">${esc(p)}</a>`).join(', ') + '</div>');
+  if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote();
 }
 
 function selectPart(ref, zoom) {
@@ -102,7 +106,7 @@ function selectPart(ref, zoom) {
 function highlightNet(name, zoom, add) {
   if (!D.nets[name]) return;
   if (!add) state.hiNets.clear();
-  state.hiNets.add(name); state.selItem = null; state.selPart = null;
+  state.hiNets.add(name); state.selItem = null; state.selPart = null; state.selNet = name;
   showNet(name);
   if (zoom) zoomTo(D.nets[name].bb, 5);
   requestDraw();
@@ -122,7 +126,7 @@ function zoomTo(bb, minSize, side) {
   const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
   fit(panelOn && panelInsts ? Panel.mapBB(panelInsts[state.selInst] || panelInsts[0], box) : box);
 }
-function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); requestDraw(); }
+function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; state.selNet = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote(); requestDraw(); }
 
 for (const el of [$('info'), $('list')]) el.addEventListener('click', e => {
   const toggle = e.target.closest('[data-toggle]');

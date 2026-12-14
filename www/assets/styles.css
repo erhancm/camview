@@ -203,6 +203,59 @@
   #tpReport th, #tpReport td { text-align: left; vertical-align: top; border: 1px solid #555; padding: 5px; white-space: pre-line; overflow-wrap: anywhere; }
   #tpReport th { background: #333; }
   #tpMessage { color: #f48771; }
+  /* trace simulation dialog and report */
+  #simDialog { width: min(1180px, 95vw); max-height: 92vh; box-sizing: border-box; background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 14px 16px; display: flex; flex-direction: column; }
+  #simDialog:not([open]) { display: none; }
+  #simDialog::backdrop { background: #0009; }
+  #simDialog .sim-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  #simDialog .sim-head h2 { flex: 1; margin: 0; font-size: 18px; }
+  #simDialog button, #simDialog select, #simDialog input { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 8px; font: inherit; border-radius: 3px; }
+  #simDialog button { cursor: pointer; }
+  #simDialog button:disabled { opacity: .5; cursor: default; }
+  #simDialog input[type=number] { width: 78px; }
+  #simDialog .sim-controls { display: grid; grid-template-columns: 1.1fr 1.1fr 1.5fr; gap: 10px; margin-bottom: 8px; }
+  #simDialog fieldset { border: 1px solid #444; border-radius: 4px; margin: 0; padding: 7px 9px 8px; min-width: 0; }
+  #simDialog legend { color: #b9bdc4; font-size: 12px; padding: 0 4px; }
+  #simDialog .sim-controls label { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; }
+  #simDialog .sim-controls label select { flex: 1; min-width: 0; }
+  #simDialog .sim-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; }
+  #simDialog .sim-opts label { justify-content: space-between; margin: 2px 0; }
+  #simDialog .sim-note { margin: 5px 0 0; color: #9aa0aa; font-size: 11px; line-height: 1.4; }
+  #simDialog .sim-note.warn { color: #ffcf6a; }
+  #simDialog .sim-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0 8px; border-top: 1px solid #444; border-bottom: 1px solid #444; }
+  #simDialog .sim-actions .grow { flex: 1; }
+  #simDialog .sim-primary { background: #0e639c; border-color: #1177bb; color: #fff; }
+  #simDialog .sim-primary:hover { background: #1177bb; }
+  #simMsg { color: #9cdcfe; font-size: 12px; }
+  #simReport { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 8px; }
+  .sim-report-body h2 { margin: 4px 0 6px; font-size: 18px; color: #f0b429; }
+  .sim-report-body h3 { margin: 16px 0 6px; font-size: 14px; color: #d7dae0; }
+  .sim-report-body .sim-sub { margin: 0 0 10px; color: #9aa0aa; font-size: 12px; line-height: 1.5; }
+  .sim-cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .sim-card { flex: 1 1 160px; border-left: 5px solid #4cc2ff; background: #1f1f2b; padding: 8px 10px; font-size: 12px; color: #9aa0aa; }
+  .sim-card b { display: block; color: #e8e3d8; font-size: 21px; }
+  .sim-card small { display: block; color: #9aa0aa; }
+  .sim-checks { margin: 8px 0; padding-left: 20px; font-size: 12px; line-height: 1.45; }
+  .sim-checks li { margin: 4px 0; }
+  .sim-check.ok { color: #8bd450; }
+  .sim-check.warn { color: #ffcf6a; }
+  .sim-check.info { color: #9aa0aa; }
+  .sim-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12px; }
+  .sim-table th, .sim-table td { border: 1px solid #555; padding: 4px 6px; text-align: left; white-space: nowrap; }
+  .sim-table th { background: #333; }
+  .sim-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0; }
+  .sim-chart-box { margin: 0; min-width: 0; }
+  .sim-chart, .sim-chart-img { width: 100%; height: 230px; display: block; background: #14141c; border: 1px solid #3c3c3c; border-radius: 4px; box-sizing: border-box; }
+  .sim-chart-img { height: auto; }
+  .sim-report-body .sim-foot { margin: 8px 0; color: #9aa0aa; font-size: 11px; line-height: 1.5; }
+  #simCtx { position: fixed; z-index: 80; background: #2c2c2c; border: 1px solid #555; border-radius: 5px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
+  #simCtx[hidden] { display: none; }
+  #simCtx button { display: block; width: 100%; text-align: left; background: none; border: 0; color: #e6e6e6; padding: 6px 12px; border-radius: 3px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  #simCtx button:hover, #simCtx button:focus { background: #0e639c; color: #fff; outline: 0; }
+  @media (max-width: 900px) {
+    #simDialog .sim-controls { grid-template-columns: 1fr; }
+    .sim-charts { grid-template-columns: 1fr; }
+  }
 
 /* a Gerber set is being parsed in the background */
 body.loading, body.loading * { cursor: progress !important; }
@@ -559,6 +612,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
   #layerBulkControls button, #tabs button, #variantPanel button, #variantPanel select,
   .panelHead button, #dlgColors button, #dlgPanel button, #dlgPanel select,
   #exportDialog button, #stepDialog button, #tpDialog button, #tpDialog select,
+  #simDialog button, #simDialog select, #simDialog input,
   #loadDialog button, #importDialog button, .welcomeImport, .demoOpen {
     min-height: 34px; padding: 6px 12px; font-size: 13px;
   }

@@ -85,6 +85,10 @@ const HELP = {
   removeCompare: { t: 'Remove comparison', i: 'delete', cat: 'Comparing', tab: 'compare', anim: 'compare', d: 'Closes the comparison design and leaves the primary one as it was.', how: ['Click Remove.'] },
   testpoints: { t: 'Testpoint comparison', i: 'testpoint', cat: 'Comparing', tab: 'compare', anim: 'testpoints',
     d: 'Matches the testpoints of two layouts by probe position (same side and XY within a tolerance), whatever their names, because fixture probes follow positions. Lists moved, added and removed testpoints, with a map.', how: ['Click Testpoints….', 'Pick the reference and the compared design (loaded or from a file).', 'Set the tolerance and press Compare.'], words: 'fixture ict probe bed of nails' },
+  simulate: { t: 'Trace simulation', i: 'play', cat: 'Simulating', tab: 'simulate', anim: 'ribbon',
+    d: 'Gives a fast transmission-line report for one trace or net: impedance, effective permittivity, delay, S-parameters, conductor and dielectric loss, group delay and TDR. It uses the actual copper path and widths from the design with the chosen fab stackup and a 2D cross-section field solve, all locally in the browser.',
+    how: ['Select a trace or net on the board (or right-click a trace and choose Simulate).', 'Open Simulate in the ribbon and click Simulate….', 'Choose the fab stackup build, port impedance, frequency range and copper roughness.', 'Press Run simulation; the report has charts and checks, and downloads .s2p, HTML, PNG or a printable PDF.'],
+    words: 'impedance microstrip stripline s-parameter loss tdr signal integrity simulation transmission line' },
   // --- measure
   measure: { t: 'Measure', i: 'measure', cat: 'Measuring', tab: 'measure', anim: 'measure', k: 'M',
     d: 'Measures distances, angles and clearances on the board. The Measure tab holds the mode, snapping, units and options; it comes to the front while you measure.', how: ['Click Measure or press M.', 'Click the first point or item, then the second.', 'Tick Keep to collect several measurements; Esc cancels one in progress, again stops measuring.'], words: 'distance ruler dimension clearance' },
@@ -134,7 +138,7 @@ const HELP = {
   source: { t: 'Source code', i: 'code', cat: 'Help', tab: 'help', anim: 'ribbon', d: 'CAMView’s source on GitHub.', how: ['Click Source.'] },
   website: { t: 'Website', i: 'globe', cat: 'Help', tab: 'help', anim: 'ribbon', d: 'The author’s website.', how: ['Click Website.'] }
 };
-const HELP_CATS = ['Files', 'Viewing', 'Inspecting', 'Layers', 'Measuring', 'Comparing', '3D', 'Panelizing', 'Export', 'Help'];
+const HELP_CATS = ['Files', 'Viewing', 'Inspecting', 'Layers', 'Measuring', 'Comparing', 'Simulating', '3D', 'Panelizing', 'Export', 'Help'];
 
 // ---------- animated scenes (viewBox 320 × 180) ----------
 const AN = (() => {

@@ -173,6 +173,9 @@ settings in your browser.
   missing from one or the other.
 - Compare testpoints between two designs and save the report as HTML or CSV.
   Bottom-side probing is mirrored for bed-of-nails fixtures.
+- Simulate a trace or net: pick a fab stackup in the Simulate tab (or
+  right-click a trace) for impedance, S-parameters, loss breakdown and TDR,
+  with `.s2p`, HTML, PNG and print/PDF export.
 - Reload the page and your boards are still there, with the same zoom and
   colors.
 
