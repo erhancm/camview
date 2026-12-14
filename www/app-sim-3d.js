@@ -4,11 +4,14 @@
 // CAMView builds the NobuRF project (outline, copper, stackup, ports, mesh,
 // band) from the selected trace/net and stackup, then runs the bundled NobuRF
 // FDTD engine in a hidden same-origin bridge page (/noburf/camview.html). The
-// engine's own workbench UI is never shown: setup, progress and results live
-// in this dialog, in CAMView's own look.
+// engine's workbench UI is never shown: setup, progress, results, charts,
+// exports and the interactive 3D view live in this dialog, in CAMView's look.
 
 (function () {
-  const DEFAULTS = { solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true };
+  const DEFAULTS = {
+    solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true,
+    cuts: false, farField: false, farFieldGHz: null,
+  };
   window.SIM3D_DEFAULTS = DEFAULTS;
 
   let s3d = Object.assign({}, DEFAULTS);
@@ -19,8 +22,17 @@
   let requestId = 0, running = null;
   let result = null, error = '', progress = null, startInfo = null, building = false;
   let builtWarnings = [];
+  let solvedProject = null;
+
+  // Interactive 3D view state (kept across re-renders of the result HTML).
+  let view = null, viewPromise = null, viewHost = null, viewError = '';
+  let viewBoundResult = null;
+  let viewMode = 'none', viewFreq = 0, viewCut = { axis: 'z', mm: null, qty: 'e' };
+  let viewPlaying = false, viewPhase = 0;
+  let farFieldIndex = 0;
 
   const $3 = id => document.getElementById(id);
+  const U = () => window.Sim3DUtil;
   const s3Esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const s3Db = (re, im) => 20 * Math.log10(Math.max(1e-12, Math.hypot(re || 0, im || 0)));
   const fmt = (v, d) => Number.isFinite(+v) ? (+v).toFixed(d) : '–';
@@ -34,12 +46,17 @@
   // ---------- controls in the setup sidebar ----------
   function syncSettings() {
     const set = (id, v) => { const el = $3(id); if (el) el.value = v; };
+    const check = (id, v) => { const el = $3(id); if (el) el.checked = !!v; };
     set('sim3dSolver', s3d.solver);
     set('sim3dCell', s3d.cellMm);
     set('sim3dAirXy', s3d.airXy);
     set('sim3dAirBelow', s3d.airBelow);
     set('sim3dAirAbove', s3d.airAbove);
     set('sim3dAccuracy', s3d.accuracy);
+    check('sim3dCuts', s3d.cuts);
+    check('sim3dFarField', s3d.farField);
+    const ff = $3('sim3dFarFieldFreq');
+    if (ff) ff.value = s3d.farFieldGHz === null || s3d.farFieldGHz === undefined ? '' : s3d.farFieldGHz;
   }
   function readSettings() {
     const num = (id, d, lo, hi) => {
@@ -54,6 +71,11 @@
     s3d.airBelow = Math.round(num('sim3dAirBelow', DEFAULTS.airBelow, 1, 200));
     s3d.airAbove = Math.round(num('sim3dAirAbove', DEFAULTS.airAbove, 1, 200));
     s3d.accuracy = $3('sim3dAccuracy') ? $3('sim3dAccuracy').value : 'off';
+    s3d.cuts = !!($3('sim3dCuts') && $3('sim3dCuts').checked);
+    s3d.farField = !!($3('sim3dFarField') && $3('sim3dFarField').checked);
+    const ff = $3('sim3dFarFieldFreq');
+    const fv = ff && ff.value !== '' ? +ff.value : NaN;
+    s3d.farFieldGHz = Number.isFinite(fv) && fv > 0 ? fv : null;
     save();
     clearProjectCache();
     updateMeshNote();
@@ -108,6 +130,7 @@
       renderProgress();
     } else if (m.type === 'done') {
       result = m.result;
+      farFieldIndex = 0;
       running = null; progress = null; startInfo = null; error = '';
       renderResult();
       renderProgress();
@@ -142,6 +165,25 @@
     const t = simTargets[+$3('simTarget').value];
     return t || null;
   }
+  function bandFreqs(opts) {
+    // The project builder clamps its analysis band to at least 0.01 GHz.
+    const fmin = Math.max(0.01, (+opts.fminMHz || 0) / 1000);
+    const fmax = Math.max(fmin + 1e-6, +opts.fmaxGHz || 0);
+    const raw = [fmin, (fmin + fmax) / 2, fmax];
+    const out = [];
+    for (const v of raw) {
+      const f = +v.toFixed(6);
+      if (f >= fmin && f <= fmax && !out.includes(f)) out.push(f);
+    }
+    return out;
+  }
+  function farFieldFreq(opts) {
+    const fmin = Math.max(0.01, (+opts.fminMHz || 0) / 1000);
+    const fmax = Math.max(fmin + 1e-6, +opts.fmaxGHz || 0);
+    const v = +s3d.farFieldGHz;
+    const f = Number.isFinite(v) && v > 0 ? v : fmax;
+    return +Math.min(fmax, Math.max(fmin, f)).toFixed(6);
+  }
   function buildProject(t) {
     if (typeof TraceSimNoburf === 'undefined') throw new Error('trace-sim-noburf.js is not loaded.');
     if (!D) throw new Error('No design is open.');
@@ -163,8 +205,15 @@
         cellMm: s3d.cellMm,
         airMarginCells: { xy: s3d.airXy, below: s3d.airBelow, above: s3d.airAbove },
         ports: typeof simPortsForBuild === 'function' ? simPortsForBuild() : null,
+        // Field maps and Z_in are reported at up to three frequencies across the band.
+        zinAtGhz: bandFreqs(opts),
       },
     });
+    // Far field is an optional output; the builder core stays untouched.
+    if (s3d.farField) {
+      if (!def.project.outputs || typeof def.project.outputs !== 'object') def.project.outputs = {};
+      def.project.outputs.far_field_ghz = [farFieldFreq(opts)];
+    }
     return def;
   }
 
@@ -179,7 +228,8 @@
     return [t.type, t.net || '', t.item ? (t.item.L + ':' + t.item.w + ':' + (t.item.pts ? t.item.pts.length : 0)) : '',
       simSettings.fab, $3('simStack') ? $3('simStack').value : '', stackSig, portSig,
       o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
-      s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove].join('|');
+      s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove,
+      s3d.farField ? ('ff:' + farFieldFreq(o)) : 'noff'].join('|');
   }
   function estimateProject(p) {
     const cell = Math.max(1e-4, parseFloat(p.mesh.cell) || 0.2);
@@ -249,6 +299,9 @@
         return;
       }
       builtWarnings = def.warnings || [];
+      if (s3d.cuts && s3d.accuracy !== 'off') {
+        builtWarnings.push('Field volume cuts are recorded only with Mesh check off; this solve will not keep 3D cuts.');
+      }
       try {
         await ensureBridge();
       } catch (e) {
@@ -257,13 +310,17 @@
       }
       const id = ++requestId;
       running = id;
+      solvedProject = def.project;
       const method = 'fdtd';
       const choice = s3d.solver === 'cpu' ? 'cpu' : 'auto';
       const accuracy = s3d.accuracy || 'off';
       setRunningUI(true);
       progress = { run: 0, runs: 1, step: 0, maxSteps: 0, decayDb: null, targetDb: 40, stage: 'solving' };
       renderProgress();
-      post({ type: 'solve', id, projectText: JSON.stringify(def.project), method, choice, accuracy, fieldVolume: false });
+      post({
+        type: 'solve', id, projectText: JSON.stringify(def.project), method, choice, accuracy,
+        fieldVolume: !!s3d.cuts,
+      });
     } finally {
       building = false;
       renderResult();
@@ -272,6 +329,158 @@
   function cancel() {
     if (!running) return;
     try { post({ type: 'cancel', id: running }); } catch (e) { /* frame gone */ }
+  }
+
+  // ---------- interactive 3D view ----------
+  function ensureViewHost() {
+    if (!viewHost) {
+      viewHost = document.createElement('div');
+      viewHost.id = 'sim3dView';
+      viewHost.className = 'sim3d-view';
+    }
+    return viewHost;
+  }
+  function ensureView() {
+    if (view) return Promise.resolve(view);
+    if (viewPromise) return viewPromise;
+    viewPromise = import('./sim-3d-view.js?v=20261214a').then(mod => {
+      const host = ensureViewHost();
+      view = new mod.Sim3DView(host, {
+        onPhaseChange: p => { viewPhase = p; syncPhaseUI(); },
+        onLegendChange: leg => renderLegend(leg),
+      });
+      viewError = '';
+      return view;
+    }).catch(e => {
+      viewPromise = null;
+      viewError = e && e.message ? e.message : String(e);
+      throw e;
+    });
+    return viewPromise;
+  }
+  function initViewState() {
+    viewMode = result && result.fields && result.fields.planes && result.fields.planes.length ? 'ez' : 'none';
+    viewFreq = 0;
+    viewCut = { axis: 'z', mm: null, qty: 'e' };
+    viewPhase = 0;
+    viewPlaying = !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    farFieldIndex = 0;
+  }
+  function mountView() {
+    const mount = $3('sim3dViewMount');
+    if (!mount || !result) return;
+    mount.appendChild(ensureViewHost());
+    ensureView().then(v => {
+      if (!result) return;
+      if (viewBoundResult !== result) {
+        viewBoundResult = result;
+        initViewState();
+        v.setModel(solvedProject);
+        v.setResult(result);
+      }
+      v.setFieldMode(viewMode);
+      v.setFieldFrequency(viewFreq);
+      v.setCut(viewCut);
+      v.setPhase(viewPhase);
+      v.setPlaying(viewPlaying);
+      v.resize();
+      requestAnimationFrame(() => { if (view) { v.resize(); v.renderNow(); } });
+      updateFieldControls();
+      syncPhaseUI();
+      renderLegend(v.legend());
+    }).catch(e => {
+      const m = $3('sim3dViewMount');
+      if (m) {
+        const note = document.createElement('div');
+        note.className = 'sim3d-msg error';
+        note.textContent = 'Could not start the interactive 3D view: ' + (e && e.message ? e.message : String(e));
+        m.appendChild(note);
+      }
+    });
+  }
+  function renderLegend(leg) {
+    const el = $3('sim3dLegend');
+    if (!el) return;
+    if (!leg) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    const hasBar = leg.scaleCss && leg.scaleCss !== 'none';
+    el.innerHTML = `<div class="sim3d-legend-title">${s3Esc(leg.title)}</div>` +
+      (hasBar ? `<div class="sim3d-legend-row">
+        <div class="sim3d-legend-bar" style="background:${leg.scaleCss}"></div>
+        <div class="sim3d-legend-ticks"><span>${s3Esc(leg.high)}</span><span>${s3Esc(leg.low)}</span></div>
+      </div>` : '');
+  }
+  function syncPhaseUI() {
+    const sl = $3('sim3dPhase'), lab = $3('sim3dPhaseVal'), play = $3('sim3dPlay');
+    const hasPhase = !!(view && view.fieldHasPhase());
+    if (sl) {
+      sl.disabled = !hasPhase;
+      const deg = Math.round(((viewPhase * 180) / Math.PI) % 360);
+      if (document.activeElement !== sl) sl.value = String(deg);
+    }
+    if (lab) lab.textContent = hasPhase ? `${Math.round(((viewPhase * 180) / Math.PI) % 360)}°` : 'magnitude';
+    if (play) {
+      play.disabled = !hasPhase;
+      play.textContent = viewPlaying && hasPhase ? 'Pause' : 'Play';
+    }
+  }
+  function updateFieldControls() {
+    const fieldSel = $3('sim3dField'), freqSel = $3('sim3dFieldFreq');
+    const cutWrap = $3('sim3dCutWrap'), cutAxis = $3('sim3dCutAxis'), cutPos = $3('sim3dCutPos');
+    const cutQty = $3('sim3dCutQty'), cutVal = $3('sim3dCutPosVal'), note = $3('sim3dFieldNote');
+    if (!view || !result || !result.fields) {
+      if (fieldSel) fieldSel.disabled = true;
+      if (freqSel) freqSel.disabled = true;
+      if (cutWrap) cutWrap.hidden = true;
+      if (note) note.textContent = 'This result has no field maps to draw.';
+      syncPhaseUI();
+      return;
+    }
+    const hasPlanes = view.hasFieldPlanes();
+    const volInfo = view.volumeInfo();
+    const hasVol = !!(volInfo && volInfo.available);
+    if (fieldSel) {
+      fieldSel.disabled = !hasPlanes && !hasVol;
+      fieldSel.value = viewMode;
+      for (const opt of fieldSel.options) {
+        if (opt.value === 'ez' || opt.value === 'current') opt.disabled = !hasPlanes;
+        if (opt.value === 'cut') opt.disabled = !hasVol;
+      }
+    }
+    const freqs = view.fieldFrequencies();
+    if (freqSel) {
+      freqSel.disabled = !freqs.length;
+      freqSel.innerHTML = freqs.map((f, i) => `<option value="${i}"${i === viewFreq ? ' selected' : ''}>${Number(f).toFixed(3)} GHz</option>`).join('');
+    }
+    const showCut = viewMode === 'cut' && hasVol;
+    if (cutWrap) cutWrap.hidden = !showCut;
+    if (showCut) {
+      if (cutAxis) cutAxis.value = viewCut.axis;
+      if (cutQty) cutQty.value = viewCut.qty;
+      const meta = view.cutMeta();
+      if (meta && cutPos) {
+        cutPos.min = String(meta.minMm);
+        cutPos.max = String(meta.maxMm);
+        cutPos.step = String(Math.max(0.001, (meta.maxMm - meta.minMm) / 400));
+        cutPos.value = String(meta.slidMm);
+        if (cutVal) cutVal.textContent = `${meta.atMm.toFixed(2)} mm`;
+      }
+    }
+    if (note) {
+      let text = '';
+      if (!hasPlanes) text = 'No Ez/current field planes in this result.';
+      else if (!hasVol) {
+        text = volInfo && volInfo.asked
+          ? (volInfo.skipped || 'No 3D cuts were kept for this solve.')
+          : 'Ez and surface-current maps are available. 3D cuts through the solve box need the "Record 3D cuts" option in the sidebar before solving.';
+      } else if (volInfo.skipped) {
+        text = volInfo.skipped;
+      } else if (volInfo.frequencies < freqs.length) {
+        text = `Cuts cover the first ${volInfo.frequencies} field frequenc${volInfo.frequencies === 1 ? 'y' : 'ies'} (the whole-grid volume has a memory budget) and are downsampled for display.`;
+      }
+      note.textContent = text;
+    }
+    syncPhaseUI();
   }
 
   // ---------- panel rendering ----------
@@ -301,6 +510,9 @@
     updateMeshNote();
     renderResult();
     renderProgress();
+    setTimeout(() => {
+      if (view) { view.resize(); view.renderNow(); }
+    }, 0);
   };
 
   function renderProgress() {
@@ -323,6 +535,81 @@
     if (fill) fill.style.width = frac === null ? '35%' : Math.max(2, Math.round(frac * 100)) + '%';
     if (fill) fill.parentElement.classList.toggle('indeterminate', frac === null);
     if (txt) txt.textContent = label;
+  }
+
+  function factsRows(r) {
+    const g = r.grid || {};
+    const runs = r.runs || [];
+    const steps = runs.map(x => Number(x.steps || 0).toLocaleString('en-US')).join(' + ');
+    const decay = runs.length ? Math.min(...runs.map(x => x.energyDecayDb)) : NaN;
+    const ports = (r.ports || []).map((p, i) =>
+      `${p.id || ('p' + (i + 1))} (${fmt(p.xMm, 2)}, ${fmt(p.yMm, 2)}) mm between ${(p.between || []).join('/')}`).join('; ');
+    const freqs = (r.fields && r.fields.planes || []).map(p => `${Number(p.frequencyGHz).toFixed(3)} GHz`).join(', ');
+    const vol = r.fields ? r.fields.volume : null;
+    const rows = [
+      ['Solver', r.solver || '–'],
+      ['Mesh', `${g.nx || '–'} × ${g.ny || '–'} × ${g.nz || '–'} cells, ${fmt(g.smallestCellMm, 3)}–${fmt(g.largestCellMm, 3)} mm`],
+      ['Steps', runs.length ? `${steps}${Number.isFinite(decay) ? `, energy down ${decay.toFixed(1)} dB` : ''}` : '–'],
+      ['Solve time', `${fmt((r.solveMs || 0) / 1000, 1)} s`],
+      ['Ports', ports || ((r.portIds || []).join(', ') || '–')],
+      ['Port Z0', (r.z0 || []).map(v => `${v} Ω`).join(', ') || '–'],
+      ['Excited', (r.excited || []).map(i => (r.portIds || [])[i] || i).join(', ') || '–'],
+      ['Field frequencies', freqs || 'none'],
+      ['Field volume', vol ? `${vol.frequencies} frequenc${vol.frequencies === 1 ? 'y' : 'ies'}, ${vol.shape ? vol.shape.join('×') + ' display nodes' : 'compact'}` : (r.fields && r.fields.volumeSkipped ? r.fields.volumeSkipped : 'not recorded')],
+      ['Far field', r.farField && r.farField.entries && r.farField.entries.length ? `${r.farField.entries.length} frequenc${r.farField.entries.length === 1 ? 'y' : 'ies'}` : (s3d.farField ? 'not returned by the solver' : 'not requested')],
+      ['Near field / emissions', r.nearField ? 'returned by the solver (not plotted)' : 'not requested by the CAMView 3D project builder (no parameters set); Ez and current maps are shown instead'],
+    ];
+    if (r.deembedding && r.deembedding.length) {
+      rows.splice(4, 0, ['De-embedded', r.deembedding.map(d => `${d.feed.portId}: ${d.feed.lengthMm} mm of feed, line ${Number(d.zLineOhm).toFixed(1)} Ω`).join('; ')]);
+    }
+    return rows;
+  }
+  function factsHtml(rows) {
+    return `<dl class="sim3d-facts">${rows.map(([k, v]) => `<dt>${s3Esc(k)}</dt><dd>${s3Esc(v)}</dd>`).join('')}</dl>`;
+  }
+
+  function farFieldEntry(r) {
+    const entries = r && r.farField && r.farField.entries;
+    if (!entries || !entries.length) return null;
+    return entries[Math.min(farFieldIndex, entries.length - 1)];
+  }
+  function farFieldFactsRows(entry, r) {
+    if (!entry) return [];
+    const deg = x => x === null || x === undefined ? 'not reached' : `${Number(x).toFixed(0)}°`;
+    const eff = Number(entry.efficiency) * 100;
+    const effTxt = eff > 100 && eff <= 101 ? '100 % (within solver numerical error)' : `${fmt(eff, 1)} %`;
+    return [
+      ['Frequency', `${Number(entry.frequencyGHz).toFixed(3)} GHz`],
+      ['Peak directivity', `${fmt(entry.peakDirectivityDbi, 2)} dBi at θ ${entry.peakThetaDeg}°, φ ${entry.peakPhiDeg}°`],
+      ['Peak gain', `${fmt(entry.peakGainDbi, 2)} dBi`],
+      ['Realized gain', `${fmt(entry.peakRealisedGainDbi, 2)} dBi`],
+      ['Radiation efficiency', effTxt],
+      ['Half-power beamwidth', `E-plane ${deg(entry.beamwidthEPlaneDeg)}, H-plane ${deg(entry.beamwidthHPlaneDeg)}`],
+      ['Front to back', `${fmt(entry.frontToBackDb, 1)} dB`],
+      ['Cross-polar at broadside', `${fmt(entry.crossPolarDb, 1)} dB`],
+      ['Field at 3 m / 10 m', `${Number(entry.fieldAt3mVPerM).toPrecision(3)} / ${Number(entry.fieldAt10mVPerM).toPrecision(3)} V/m (per 1 V source)`],
+    ];
+  }
+  function farFieldHtml(r) {
+    const ff = r.farField;
+    if (!ff || !ff.entries || !ff.entries.length) {
+      const why = s3d.farField
+        ? 'the solver did not return a far field for this project.'
+        : 'enable "Far field" in the sidebar (3D full-wave) and solve again; CAMView does not request it by default.';
+      return `<div class="sim3d-farfield"><h3>Far field</h3><p class="sim-note">Not available for this solve: ${s3Esc(why)}</p></div>`;
+    }
+    const entry = farFieldEntry(r);
+    const pick = ff.entries.length > 1
+      ? `<label class="sim3d-far-pick">Frequency <select id="sim3dFarFreq">${ff.entries.map((e, n) => `<option value="${n}"${n === farFieldIndex ? ' selected' : ''}>${Number(e.frequencyGHz).toFixed(3)} GHz</option>`).join('')}</select></label>`
+      : '';
+    const caveat = ff.caveat ? `<p class="sim-note">${s3Esc(ff.caveat)}</p>` : '';
+    return `<div class="sim3d-farfield">
+      <div class="sim3d-farhead"><h3>Far field</h3>${pick}</div>
+      ${caveat}
+      <div class="sim3d-charts"><figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-farfield"></canvas></figure></div>
+      <div id="sim3dFarFacts">${factsHtml(farFieldFactsRows(entry, r))}</div>
+      <div class="sim3d-farfoot"><button type="button" id="sim3dExportFarCsv">Download far-field CSV</button></div>
+    </div>`;
   }
 
   function renderResult() {
@@ -353,18 +640,65 @@
         <div class="sim-card"><b>${n} port${n === 1 ? '' : 's'}</b>excited<small>${s3Esc((r.portIds || []).join(', '))}</small></div>
         <div class="sim-card" style="border-left-color:#f0b429"><b>${checks.length ? checks.filter(c => c.passed && !c.marginal).length + '/' + checks.length : '–'}</b>solver checks<small>${r.accuracy && r.accuracy.mode ? 'mesh check: ' + s3Esc(r.accuracy.mode) : ''}</small></div>
       </div>
+      <div class="sim3d-view-block">
+        <div class="sim3d-viewtools">
+          <label>View <select id="sim3dField" title="Field overlay drawn over the cut-out">
+            <option value="none">Board only</option>
+            <option value="ez">Ez in substrate</option>
+            <option value="current">Current on copper</option>
+            <option value="cut">Cut through box</option>
+          </select></label>
+          <label>Freq <select id="sim3dFieldFreq" title="Field map frequency"></select></label>
+          <span id="sim3dCutWrap" class="sim3d-cutwrap" hidden>
+            <label>Cut <select id="sim3dCutAxis" title="Plane normal"><option value="z">XY</option><option value="x">YZ</option><option value="y">XZ</option></select></label>
+            <label class="sim3d-slider-label">at <input id="sim3dCutPos" type="range" step="0.01"> <span id="sim3dCutPosVal">–</span></label>
+            <label>Field <select id="sim3dCutQty" title="Quantity on the cut">
+              <option value="e">|E|</option><option value="h">|H|</option>
+              <option value="ez">Ez</option><option value="ex">Ex</option><option value="ey">Ey</option>
+              <option value="hx">Hx</option><option value="hy">Hy</option><option value="hz">Hz</option>
+            </select></label>
+          </span>
+          <span class="grow"></span>
+          <button type="button" id="sim3dPlay" title="Play or pause the signed-field phase">Play</button>
+          <label class="sim3d-slider-label">Phase <input id="sim3dPhase" type="range" min="0" max="359" step="1" value="0"> <span id="sim3dPhaseVal">0°</span></label>
+          <button type="button" id="sim3dViewReset" title="Reset the 3D camera">Reset view</button>
+          <button type="button" id="sim3dViewPng" title="Save the 3D view as a PNG image">PNG</button>
+        </div>
+        <div class="sim3d-view-wrap">
+          <div id="sim3dViewMount" class="sim3d-view-mount"></div>
+          <div id="sim3dLegend" class="sim3d-legend" hidden></div>
+        </div>
+        <p id="sim3dFieldNote" class="sim-note"></p>
+        <p class="sim-note sim3d-viewhint">Drag to orbit · right-drag or Shift-drag to pan · wheel zooms at the cursor.</p>
+      </div>
       <div class="sim3d-charts">
-        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-sparam"></canvas></figure>
+        <figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-sparam"></canvas></figure>
+        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-smith"></canvas></figure>
         <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-zin"></canvas></figure>
       </div>
+      ${farFieldHtml(r)}
       <div class="sim3d-tools">
         <label class="sim3d-check"><input type="checkbox" id="sim3dCompare" ${s3d.compare ? 'checked' : ''}> Overlay the 2D transmission-line result</label>
         <span class="grow"></span>
         <button type="button" id="sim3dExportS2p">Download 3D .s2p</button>
+        <button type="button" id="sim3dExportCsv">Download CSV</button>
+        <button type="button" id="sim3dExportFieldsCsv">Download fields CSV</button>
       </div>
+      <h3>Solver &amp; model facts</h3>
+      ${factsHtml(factsRows(r))}
       ${checks.length ? `<h3>Full-wave checks</h3><ul class="sim-checks">${checks.map(c => `<li class="sim-check ${c.passed && !c.marginal ? 'ok' : 'warn'}"><b>${s3Esc(c.name)}</b> — ${s3Esc(c.detail)}</li>`).join('')}</ul>` : ''}
       ${warnings.length ? `<h3>Notes</h3><ul class="sim-checks">${warnings.concat(builtWarnings).map(w => `<li class="sim-check info">${s3Esc(w)}</li>`).join('')}</ul>` : (builtWarnings.length ? `<h3>Notes</h3><ul class="sim-checks">${builtWarnings.map(w => `<li class="sim-check info">${s3Esc(w)}</li>`).join('')}</ul>` : '')}
-      <p class="sim-foot">Full-wave FDTD over ${fmt(fmin, 3)}–${fmt(fmax, 3)} GHz on the cut-out around the target. The engine solves in this tab; nothing is uploaded. Mesh cell and air margins are in the setup sidebar under <i>3D full-wave</i>.</p>`;
+      <p class="sim-foot">Full-wave FDTD over ${fmt(fmin, 3)}–${fmt(fmax, 3)} GHz on the cut-out around the target. The engine solves in this tab; nothing is uploaded. Mesh cell, air margins, cuts and far field are in the setup sidebar under <i>3D full-wave</i>.</p>`;
+
+    // Chart canvases first (independent of the 3D view mounting).
+    for (const cv of el.querySelectorAll('canvas[data-chart]')) {
+      if (cv.dataset.chart === '3d-sparam') sim3dDrawSparam(cv, r);
+      else if (cv.dataset.chart === '3d-zin') sim3dDrawZin(cv, r);
+      else if (cv.dataset.chart === '3d-smith') sim3dDrawSmith(cv, r);
+      else if (cv.dataset.chart === '3d-farfield') sim3dDrawFarField(cv, r);
+    }
+
+    // Wire result controls.
     const cmp = $3('sim3dCompare');
     if (cmp) cmp.addEventListener('change', () => { s3d.compare = cmp.checked; save(); renderResult(); });
     const exp = $3('sim3dExportS2p');
@@ -373,10 +707,103 @@
       if (!text) return;
       simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.s2p', new Blob([text], { type: 'text/plain;charset=utf-8' }));
     });
-    for (const cv of el.querySelectorAll('canvas[data-chart]')) {
-      if (cv.dataset.chart === '3d-sparam') sim3dDrawSparam(cv, r);
-      else if (cv.dataset.chart === '3d-zin') sim3dDrawZin(cv, r);
+    const csvB = $3('sim3dExportCsv');
+    if (csvB) csvB.addEventListener('click', () => {
+      const text = U() ? U().csvSParams(r) : '';
+      if (!text) return;
+      simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.csv', new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    });
+    const fcsv = $3('sim3dExportFieldsCsv');
+    if (fcsv) {
+      fcsv.disabled = !(r.fields && r.fields.planes && r.fields.planes.length);
+      fcsv.addEventListener('click', () => {
+        if (!U()) return;
+        const text = U().csvFields(r, viewFreq);
+        if (!text) return;
+        const pf = r.fields && r.fields.planes && r.fields.planes[viewFreq];
+        const fTxt = pf ? `-${Number(pf.frequencyGHz).toFixed(3)}GHz` : '';
+        simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-fields' + fTxt + '.csv', new Blob([text], { type: 'text/csv;charset=utf-8' }));
+      });
     }
+    const fc = $3('sim3dExportFarCsv');
+    if (fc) fc.addEventListener('click', () => {
+      if (!U()) return;
+      const entry = farFieldEntry(r);
+      const text = U().csvFarField(entry);
+      if (!text) return;
+      simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-farfield.csv', new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    });
+    const farSel = $3('sim3dFarFreq');
+    if (farSel) farSel.addEventListener('change', () => {
+      farFieldIndex = +farSel.value || 0;
+      const entry = farFieldEntry(r);
+      const facts = $3('sim3dFarFacts');
+      if (facts) facts.innerHTML = factsHtml(farFieldFactsRows(entry, r));
+      const cv = el.querySelector('canvas[data-chart="3d-farfield"]');
+      if (cv) sim3dDrawFarField(cv, r);
+    });
+
+    bindViewControls(r);
+    mountView();
+  }
+
+  function bindViewControls(r) {
+    const fieldSel = $3('sim3dField'), freqSel = $3('sim3dFieldFreq');
+    const cutAxis = $3('sim3dCutAxis'), cutPos = $3('sim3dCutPos'), cutQty = $3('sim3dCutQty');
+    const play = $3('sim3dPlay'), phase = $3('sim3dPhase');
+    const reset = $3('sim3dViewReset'), png = $3('sim3dViewPng');
+    if (fieldSel) fieldSel.addEventListener('change', () => {
+      viewMode = fieldSel.value;
+      if (view) { view.setFieldMode(viewMode); updateFieldControls(); renderLegend(view.legend()); }
+    });
+    if (freqSel) freqSel.addEventListener('change', () => {
+      viewFreq = +freqSel.value || 0;
+      if (view) { view.setFieldFrequency(viewFreq); updateFieldControls(); renderLegend(view.legend()); }
+    });
+    if (cutAxis) cutAxis.addEventListener('change', () => {
+      viewCut.axis = cutAxis.value;
+      viewCut.mm = null;
+      if (view) { view.setCut({ axis: viewCut.axis, mm: null }); updateFieldControls(); renderLegend(view.legend()); }
+    });
+    if (cutQty) cutQty.addEventListener('change', () => {
+      viewCut.qty = cutQty.value;
+      if (view) { view.setCut({ qty: viewCut.qty }); updateFieldControls(); renderLegend(view.legend()); }
+    });
+    if (cutPos) cutPos.addEventListener('input', () => {
+      viewCut.mm = +cutPos.value;
+      if (view) {
+        view.setCut({ mm: viewCut.mm });
+        const meta = view.cutMeta();
+        const lab = $3('sim3dCutPosVal');
+        if (lab && meta) lab.textContent = `${meta.atMm.toFixed(2)} mm`;
+        renderLegend(view.legend());
+      }
+    });
+    if (phase) phase.addEventListener('input', () => {
+      viewPlaying = false;
+      viewPhase = ((+phase.value || 0) * Math.PI) / 180;
+      if (view) { view.setPlaying(false); view.setPhase(viewPhase); }
+      syncPhaseUI();
+    });
+    if (play) play.addEventListener('click', () => {
+      viewPlaying = !viewPlaying;
+      if (view) view.setPlaying(viewPlaying);
+      syncPhaseUI();
+    });
+    if (reset) reset.addEventListener('click', () => { if (view) view.resetView(); });
+    if (png) png.addEventListener('click', () => {
+      if (!view) return;
+      const leg = view.legend();
+      const lines = [(r.projectName || 'CAMView') + ' — 3D full-wave'];
+      if (leg) lines.push(leg.title);
+      if (leg && leg.hasPhase) lines.push(`Phase ${Math.round(((viewPhase * 180) / Math.PI) % 360)}°`);
+      view.snapshotPng(lines).then(blob => {
+        simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.png', blob);
+      }).catch(e => {
+        const msg = $3('simMsg');
+        if (msg) msg.textContent = e && e.message ? e.message : String(e);
+      });
+    });
   }
 
   function builtWarningsHtml() {
@@ -384,7 +811,7 @@
     return `<h3>Export notes</h3><ul class="sim-checks">${builtWarnings.map(w => `<li class="sim-check info">${s3Esc(w)}</li>`).join('')}</ul>`;
   }
 
-  // ---------- 3D charts ----------
+  // ---------- 2D charts (S-parameters, Smith, Zin, far field) ----------
   function sParams(r) {
     const s = r.s || {}, f = Array.from(s.fGHz || []);
     const val = (i, j) => {
@@ -411,10 +838,6 @@
       if (n >= 2 && sw.s21r) { const b = band(f2, sw.freq.map((_, i) => db(sw.s21r[i], sw.s21i[i]))); out.push({ name: 'S21 (2D)', color: '#4cc2ff88', x: b.x, y: b.y }); }
     }
     return out.filter(s => s.y && s.y.some(Number.isFinite));
-  }
-  function trimSeries(ser) {
-    // keep the part of the 2D trace inside the 3D band
-    return ser;
   }
   function drawSeriesChart(cv, title, yLabel, xmin, xmax, series) {
     let lo = 0, hi = -120;
@@ -453,13 +876,148 @@
     const fr = simChartFrame(cv, 'Input impedance at port 1', 'Frequency (GHz)', 'Ω', f[0], f[f.length - 1], lo - pad, hi + pad, false);
     simDrawSeries(fr, series);
   }
+  /** Smith chart of the full-wave S11, normalized to the port reference impedance. */
+  function sim3dDrawSmith(cv, r) {
+    const s = r.s || {};
+    const f = Array.from(s.fGHz || []);
+    const re = (s.re && s.re[0] && s.re[0][0]) || null;
+    const im = (s.im && s.im[0] && s.im[0][0]) || null;
+    const g = cv.getContext('2d');
+    if (!re || !im || !f.length) {
+      cv.width = 600; cv.height = 230;
+      if (g) { g.fillStyle = '#14141c'; g.fillRect(0, 0, 600, 230); g.fillStyle = '#9aa0aa'; g.font = '12px Segoe UI, Arial, sans-serif'; g.fillText('No S11 data for a Smith chart', 20, 30); }
+      return;
+    }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(240, Math.round(cv.clientWidth || 420)), H = Math.max(190, Math.round(cv.clientHeight || 230));
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#14141c'; g.fillRect(0, 0, W, H);
+    const z0 = Array.isArray(r.z0) && Number.isFinite(+r.z0[0]) ? +r.z0[0] : 50;
+    g.fillStyle = '#f0b429'; g.font = '600 13px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillText(`S11 — Smith chart (${z0} Ω)`, 12, 19);
+    const R = Math.max(36, Math.min(H - 72, W - 60) / 2);
+    const cx = 18 + R + Math.max(0, (W - 36 - 2 * R) / 2), cy = 34 + R;
+    const X = gr => cx + gr * R, Y = gi => cy - gi * R;
+    g.save();
+    g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
+    g.strokeStyle = '#2d2d38'; g.lineWidth = 1;
+    for (const rr of [0.2, 0.5, 1, 2, 5]) {
+      g.beginPath(); g.arc(X(rr / (1 + rr)), Y(0), R / (1 + rr), 0, Math.PI * 2); g.stroke();
+    }
+    for (const xx of [0.2, 0.5, 1, 2, 5]) {
+      for (const sgn of [1, -1]) {
+        g.beginPath(); g.arc(X(1), Y(sgn / xx), R / Math.abs(xx), 0, Math.PI * 2); g.stroke();
+      }
+    }
+    g.restore();
+    g.strokeStyle = '#60606a'; g.lineWidth = 1.2; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.stroke();
+    // |S11| = -10 dB match circle.
+    g.setLineDash([3, 4]); g.strokeStyle = '#9aa0aa';
+    g.beginPath(); g.arc(cx, cy, R * Math.pow(10, -10 / 20), 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#9aa0aa'; g.font = '10px Segoe UI, Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    for (const [lbl, gr] of [['0', -1], ['0.5', -1 / 3], ['1', 0], ['2', 1 / 3], ['∞', 1]]) g.fillText(lbl, cx + gr * R, cy + 6);
+    g.fillText(`real part, normalized to ${z0} Ω`, cx, cy + R + 10);
+    let prev = null;
+    for (let i = 0; i < f.length; i++) {
+      let gr = re[i] || 0, gi = im[i] || 0;
+      const mag = Math.hypot(gr, gi);
+      if (mag > 0.995) { gr *= 0.995 / mag; gi *= 0.995 / mag; }
+      const x = X(gr), y = Y(gi);
+      if (prev) {
+        const t = i / Math.max(1, f.length - 1);
+        g.strokeStyle = `hsl(${205 - 40 * t}, 80%, ${58 - 14 * t}%)`;
+        g.lineWidth = 2; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, y); g.stroke();
+      }
+      prev = [x, y];
+    }
+    if (prev) { g.fillStyle = '#f0b429'; g.beginPath(); g.arc(prev[0], prev[1], 3.2, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = '#9aa0aa'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    g.fillText('start (blue) → end (amber) · dashed |S11| = −10 dB', 12, H - 8);
+  }
+  /** E-plane and H-plane polar cuts of the far field, co-polar solid and cross-polar dashed. */
+  function sim3dDrawFarField(cv, r) {
+    const entry = farFieldEntry(r);
+    const g = cv.getContext('2d');
+    if (!g) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(320, Math.round(cv.clientWidth || 760)), H = Math.max(230, Math.round(cv.clientHeight || 260));
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#14141c'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#f0b429'; g.font = '600 13px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillText(`Far field — E-plane and H-plane cuts${entry ? ` at ${Number(entry.frequencyGHz).toFixed(3)} GHz` : ''}`, 14, 19);
+    if (!entry || !entry.cuts) return;
+    const ePhi = entry.polarisation === 'y' ? 90 : 0, hPhi = entry.polarisation === 'y' ? 0 : 90;
+    const panels = [
+      { title: 'E-plane', cut: entry.cuts.ePlane, color: '#f0b429', phi: ePhi },
+      { title: 'H-plane', cut: entry.cuts.hPlane, color: '#4cc2ff', phi: hPhi },
+    ];
+    const top = Math.ceil(Math.max(0, ...panels.flatMap(p => [...Array.from(p.cut.coDb || []), ...Array.from(p.cut.crossDb || [])])) / 5) * 5;
+    const floor = top - 40;
+    const panelW = (W - 30) / 2;
+    panels.forEach((p, n) => {
+      const cx = 15 + panelW * n + panelW / 2, cy = 20 + Math.min(H - 70, panelW) / 2 + 10;
+      const radius = Math.max(40, Math.min(panelW, H - 80) / 2 - 18);
+      g.save();
+      g.strokeStyle = '#2d2d38'; g.lineWidth = 1;
+      for (let db = top; db >= floor - 1e-9; db -= 10) {
+        const rr = radius * (db - floor) / 40;
+        g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.stroke();
+        if (db !== top) {
+          g.fillStyle = '#9aa0aa'; g.font = '10px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+          g.fillText(`${db}`, cx + 4, cy - rr + 3);
+        }
+      }
+      for (let a = -150; a <= 180; a += 30) {
+        const rad = (a * Math.PI) / 180;
+        const x = cx + radius * Math.sin(rad), y = cy - radius * Math.cos(rad);
+        g.strokeStyle = '#23232e';
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke();
+        if (a % 60 === 0) {
+          g.fillStyle = '#9aa0aa'; g.font = '10px Segoe UI, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+          const lx = cx + (radius + 12) * Math.sin(rad), ly = cy - (radius + 12) * Math.cos(rad);
+          g.fillText(`${a === 180 ? 180 : a}°`, lx, ly);
+        }
+      }
+      const drawCut = (cut, key, color, dashed) => {
+        const angles = cut.angleDeg || [];
+        const vals = cut[key] || [];
+        if (!angles.length) return;
+        g.strokeStyle = color; g.lineWidth = dashed ? 1.2 : 2;
+        g.setLineDash(dashed ? [4, 4] : []);
+        g.beginPath();
+        for (let i = 0; i < angles.length; i++) {
+          const db = Number(vals[i]);
+          const v = Number.isFinite(db) ? Math.max(floor, Math.min(top, db)) : floor;
+          const rr = radius * (v - floor) / 40;
+          const rad = (Number(angles[i]) * Math.PI) / 180;
+          const x = cx + rr * Math.sin(rad), y = cy - rr * Math.cos(rad);
+          if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+        g.stroke();
+        g.setLineDash([]);
+      };
+      drawCut(p.cut, 'coDb', p.color, false);
+      drawCut(p.cut, 'crossDb', '#98a2b3', true);
+      g.fillStyle = '#b9bdc4'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+      g.fillText(`${p.title} (φ = ${p.phi}°/${(p.phi + 180) % 360}°)`, cx, cy + radius + 8);
+      g.restore();
+    });
+    g.fillStyle = '#9aa0aa'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    g.fillText('solid: co-polar · dashed: cross-polar (Ludwig 3) · dBi', 14, H - 8);
+  }
 
-  // Touchstone from the full-wave S matrix (GHz, real/imaginary, 50 Ω).
+  // Touchstone from the full-wave S matrix (GHz, real/imaginary, 50 Ω from the port Z0).
   function sim3dTouchstone(r) {
     const s = r && r.s;
     if (!s || !s.fGHz || !s.re) return '';
     const n = Math.min(2, (r.portIds || []).length);
-    const lines = [`! ${r.projectName || 'CAMView 3D'} — NobuRF full-wave`, `# GHz S RI R 50`];
+    const z0 = Array.isArray(r.z0) && Number.isFinite(+r.z0[0]) ? +r.z0[0] : 50;
+    const lines = [`! ${r.projectName || 'CAMView 3D'} — NobuRF full-wave`, `# GHz S RI R ${z0}`];
     for (let m = 0; m < s.fGHz.length; m++) {
       const f = (+s.fGHz[m]).toFixed(6);
       if (n === 1) {
@@ -479,7 +1037,7 @@
   window.sim3dTouchstone = sim3dTouchstone;
 
   // ---------- settings wiring ----------
-  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy']) {
+  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
     const el = $3(id);
     if (el) el.addEventListener('change', readSettings);
   }
