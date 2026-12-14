@@ -349,9 +349,15 @@
 
     // Manual ports (CAMView's P1/P2): expand the cut-out so a port placed
     // a little off the trace still lies inside the board rectangle.
-    const customPorts = Array.isArray(options.ports)
+    const rawPorts = Array.isArray(options.ports)
       ? options.ports.filter(p => p && p.enabled !== false && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
       : null;
+    // Auto ports come from CAMView's UI path endpoints. Let the builder place
+    // them itself: it walks inward off the trace end and picks the open ends
+    // of a looped/multi-chain net, so they land strictly on copper.
+    const autoPortsOnly = !!(rawPorts && rawPorts.length && rawPorts.every(p => p.auto === true));
+    const autoPortCount = autoPortsOnly ? rawPorts.length : null;
+    const customPorts = autoPortsOnly ? null : rawPorts;
 
     // Board outline: rectangle around the trace bbox plus margin.
     const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 3;
@@ -799,7 +805,7 @@
           else warnings.push('Could not place the start port.');
         }
       } else warnings.push('The routed path has no start point; the start port was skipped.');
-      if (end2) {
+      if (end2 && autoPortCount !== 1) {
         let r = inwardCopper(end2);
         if (r.pt && placedP1 && samePortPoint(r.pt, placedP1)) {
           // Distinct endpoints can still give one point (a path that returns

@@ -190,17 +190,45 @@ function simTargetKey() {
 function simAutoPorts(t, stack) {
   const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
   if (!p.segments.length) throw new Error('The target has no routed path to place ports on.');
-  const ptOf = (seg, last) => {
-    const part = last ? seg.parts[seg.parts.length - 1] : seg.parts[0];
-    if (!part || part.length < 2) return [0, 0];
-    return last ? [part[part.length - 2], part[part.length - 1]] : [part[0], part[1]];
-  };
-  const mk = (seg, pt) => ({
-    auto: true, x: +(+pt[0]).toFixed(4), y: +(+pt[1]).toFixed(4),
-    layer: +seg.layer, ref: simRefLayerDefault(seg.layer, stack), z: +(simSettings.portZ || 50),
+  // Collect the endpoints of every routed piece. A simple line has two open
+  // ends; a net with a via/branch loop can have more, and its first/last
+  // segment ends may coincide. Choose the two farthest endpoints that only
+  // appear once (the open ends), mirroring the NobuRF project builder.
+  const ends = [];
+  for (const seg of p.segments) {
+    for (const part of seg.parts || []) {
+      if (!part || part.length < 4) continue;
+      ends.push({ x: +part[0], y: +part[1], layer: +seg.layer, part, fromEnd: false });
+      ends.push({ x: +part[part.length - 2], y: +part[part.length - 1], layer: +seg.layer, part, fromEnd: true });
+    }
+  }
+  if (!ends.length) throw new Error('The target has no routed endpoints to place ports on.');
+  const clusters = [];
+  for (const e of ends) {
+    let c = clusters.find(q => Math.hypot(q.x - e.x, q.y - e.y) <= 1e-4);
+    if (!c) { c = { x: e.x, y: e.y, ends: [] }; clusters.push(c); }
+    c.ends.push(e);
+  }
+  for (const c of clusters) {
+    if (!c.ends.length) continue;
+    let sx = 0, sy = 0;
+    for (const e of c.ends) { sx += e.x; sy += e.y; }
+    c.x = sx / c.ends.length; c.y = sy / c.ends.length;
+  }
+  let open = clusters.filter(c => c.ends.length === 1).map(c => c.ends[0]);
+  if (open.length < 2) open = [ends[0], ends[ends.length - 1]];
+  let e1 = open[0], e2 = open[open.length - 1], best = -1;
+  for (let i = 0; i < open.length; i++) {
+    for (let j = i + 1; j < open.length; j++) {
+      const d = Math.hypot(open[i].x - open[j].x, open[i].y - open[j].y);
+      if (d > best) { best = d; e1 = open[i]; e2 = open[j]; }
+    }
+  }
+  const mk = e => ({
+    auto: true, x: +(+e.x).toFixed(4), y: +(+e.y).toFixed(4),
+    layer: +e.layer, ref: simRefLayerDefault(e.layer, stack), z: +(simSettings.portZ || 50),
   });
-  const s0 = p.segments[0], s1 = p.segments[p.segments.length - 1];
-  return { key: simTargetKey(), stackId: stack.id, p1: mk(s0, ptOf(s0, false)), p2: Object.assign(mk(s1, ptOf(s1, true)), { enabled: true }) };
+  return { key: simTargetKey(), stackId: stack.id, p1: mk(e1), p2: Object.assign(mk(e2), { enabled: true }) };
 }
 function simFillPortSelect(sel, value) {
   if (!sel) return;
@@ -292,7 +320,7 @@ function simPortsAuto() {
 }
 function simPortsForBuild() {
   if (!simPorts) return null;
-  const one = p => ({ x: +p.x, y: +p.y, layer: +p.layer, ref: +p.ref, z: +p.z || 50, enabled: p.enabled !== false });
+  const one = p => ({ x: +p.x, y: +p.y, layer: +p.layer, ref: +p.ref, z: +p.z || 50, enabled: p.enabled !== false, auto: !!p.auto });
   const out = [one(simPorts.p1)];
   if (simPorts.p2.enabled !== false) out.push(one(simPorts.p2));
   if (out.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.layer) || !Number.isFinite(p.ref))) return null;
