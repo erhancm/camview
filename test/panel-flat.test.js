@@ -196,6 +196,28 @@ test('the 3D panel keeps the material the router cannot reach (a strip in a gap 
   assert.ok(at(1 / k, 15 / k) && at((P.w - 1) / k, 15 / k), 'and so are the copies');
 });
 
+test('the copies are the seeds the 3D shape keeps, and the paint stops at a notched edge', () => {
+  // an L-shaped board: the outline steps in from its box, so the box is not an edge
+  const L = [[0, 0, 40, 0, 40, 10, 20, 10, 20, 30, 0, 30, 0, 0]];
+  const bd = { copper: [], outline: L, fids: [] };
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, bd);
+  const F = PF.flatten(board(), P, Object.assign({}, opts, { board: bd }));
+  // the seeds: one outer ring per copy, the second moved to its cell
+  assert.equal(F.panel.boards.rings.length, 2);
+  const box = r => { const xs = r.filter((_, i) => i % 2 === 0), ys = r.filter((_, i) => i % 2 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  const b0 = box(F.panel.boards.rings[0].map(v => v * k)), b1 = box(F.panel.boards.rings[1].map(v => v * k));
+  assert.deepEqual(b0.map(v => +v.toFixed(6)), [0, 0, 40, 30]);
+  assert.ok(Math.abs(b1[0] - 40) < 1e-6 && Math.abs(b1[2] - 80) < 1e-6);
+  // the paint stops at the outline (the step), not at the box
+  const paint = F.panel.paint;
+  assert.ok(paint && paint.length === 1, 'a notched edge gives a paint line of its own');
+  assert.equal(paint[0].length, 14, 'the seven corners of the L');
+  // a board with no outline of its own has no separate paint line: the box is the edge
+  const rect = { copper: [], outline: [], fids: [] };
+  const R = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, rect);
+  assert.equal(PF.flatten(board(), R, Object.assign({}, opts, { board: rect })).panel.paint, null);
+});
+
 test('an exact round cut-out is a drill hole in the 3D panel, not an outline loop', () => {
   const circle = []; for (let i = 0; i < 72; i++) { const a = -i / 72 * 2 * Math.PI; circle.push(20 + 2 * Math.cos(a), 15 + 2 * Math.sin(a)); } circle.closed = true;
   const cut = [18, 13, 22, 13, 22, 17, 18, 17]; cut.closed = true;

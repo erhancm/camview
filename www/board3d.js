@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261213b';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261214b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace;
@@ -925,13 +925,25 @@ async function build(reason) {
     for (let i = 2; i < p.length; i += 2)
       routeCaps.push({ x1: (p[i - 2] - cx) * k, y1: (p[i - 1] - cy) * k, x2: (p[i] - cx) * k, y2: (p[i + 1] - cy) * k, r: rr, plated: false, route: true });
   });
-  // what else stands in the scrap (traced layer walls, barrels) is hidden by a coarse mask
+  // a panel: the material the toolpath cut loose — a sliver standing in a
+  // channel or beside the panel edge, with no board in it — is not part of the
+  // panel and is hidden; what the router leaves attached (a tab, a strip in a
+  // gap) stays, because that is what the 3D view is for.
   let off = null;
   if (pso) {
     const toMMA = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = (r[i] - cx) * k; o[i + 1] = (r[i + 1] - cy) * k; } return o; };
-    const rings = (pso.rings || []).map(toMMA);
-    const rects = (pso.rects || []).map(b => [(b[0] - cx) * k, (b[1] - cy) * k, (b[2] - cx) * k, (b[3] - cy) * k]);
-    off = D3.offPanelMask({ rings, rects }, [(bx0 - cx) * k, (by0 - cy) * k, (bx1 - cx) * k, (by1 - cy) * k]);
+    const solid = {
+      rings: (pso.rings || []).map(toMMA),
+      rects: (pso.rects || []).map(b => [(b[0] - cx) * k, (b[1] - cy) * k, (b[2] - cx) * k, (b[3] - cy) * k]),
+    };
+    // the boards and the rails hold the panel together: a rail cut free of the
+    // array (a routed rail gap) is still the panel, with its fiducials on it
+    const sb = snap.panel.boards || {};
+    const seeds = (sb.rings || []).map(toMMA)
+      .concat((sb.rects || []).map(b => toMMA([b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]])));
+    // no seeds, no hiding: without the board copies to anchor the panel there is
+    // nothing to tell a loose sliver from the panel itself
+    if (seeds.length) off = D3.strayMask(solid, routeCaps.concat(holes), seeds, [(bx0 - cx) * k, (by0 - cy) * k, (bx1 - cx) * k, (by1 - cy) * k]);
   }
   const Wmm = (bx1 - bx0) * k, Hmm = (by1 - by0) * k;
 

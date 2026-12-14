@@ -490,6 +490,114 @@
     return { nx, ny, x0, y0, cw: step, ch: step, masked, count, area: +(count * step * step).toFixed(1) };
   }
 
+  // A panel's material that is not connected to any board: a sliver the router
+  // leaves standing in a channel or beside the panel edge, cut loose by the
+  // toolpath. It is not part of the panel — on a real panel it has already
+  // fallen out — so the 3D view does not draw it. Returns the same mask shape as
+  // offPanelMask (1 = hide), or null when nothing is loose.
+  //
+  // `solid`: { rings, rects } the material (the panel sheet), `cuts`: capsules
+  // [{ x1, y1, x2, y2, r }] the router slots and drills, `seeds`: rings of the
+  // boards — a piece of material is kept when it reaches one of them. A sliver
+  // the toolpath only *clips* stays: it is still attached, and the point of the
+  // 3D view is to show what the router leaves behind.
+  function strayMask(solid, cuts, seeds, bb, opts = {}) {
+    const rings = solid.rings || [], rects = solid.rects || [];
+    if (!rings.length && !rects.length) return null;
+    const x0 = bb[0], y0 = bb[1];
+    const step = Math.max(opts.step || 0.1, Math.max(bb[2] - x0, bb[3] - y0) / (opts.maxCells || 2048));
+    const nx = Math.max(1, Math.ceil((bb[2] - x0) / step)), ny = Math.max(1, Math.ceil((bb[3] - y0) / step));
+    const at = (x, y) => {
+      const i = Math.floor((x - x0) / step), j = Math.floor((y - y0) / step);
+      return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : j * nx + i;
+    };
+    const cell = new Uint8Array(nx * ny); // 1 = material
+    // even-odd fill of the solid, as offPanelMask
+    const rows = Array.from({ length: ny }, () => []);
+    for (const ring of rings) {
+      const n = ring.length / 2;
+      if (n < 3) continue;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+        if (ay === by) continue;
+        const r0 = Math.max(0, Math.ceil((Math.min(ay, by) - y0) / step - 0.5)), r1 = Math.min(ny - 1, Math.floor((Math.max(ay, by) - y0) / step - 0.5));
+        for (let r = r0; r <= r1; r++) rows[r].push(ax, ay, bx, by);
+      }
+    }
+    const xs = [];
+    for (let r = 0; r < ny; r++) {
+      const y = y0 + (r + 0.5) * step, e = rows[r];
+      xs.length = 0;
+      for (let k = 0; k < e.length; k += 4) {
+        const ax = e[k], ay = e[k + 1], bx = e[k + 2], by = e[k + 3];
+        if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
+      }
+      xs.sort((a, b) => a - b);
+      const row = r * nx;
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[k] - x0) / step - 0.5)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / step - 0.5));
+        for (let i = i0; i <= i1; i++) cell[row + i] = 1;
+      }
+    }
+    for (const b of rects) {
+      const i0 = Math.max(0, Math.ceil((b[0] - x0) / step - 0.5)), i1 = Math.min(nx - 1, Math.floor((b[2] - x0) / step - 0.5));
+      const j0 = Math.max(0, Math.ceil((b[1] - y0) / step - 0.5)), j1 = Math.min(ny - 1, Math.floor((b[3] - y0) / step - 0.5));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cell[j * nx + i] = 1;
+    }
+    // the toolpath: a cell inside a capsule is gone
+    for (const c of cuts) {
+      const rr = c.r + step * 0.5;
+      const i0 = Math.max(0, Math.floor((Math.min(c.x1, c.x2) - rr - x0) / step)), i1 = Math.min(nx - 1, Math.floor((Math.max(c.x1, c.x2) + rr - x0) / step));
+      const j0 = Math.max(0, Math.floor((Math.min(c.y1, c.y2) - rr - y0) / step)), j1 = Math.min(ny - 1, Math.floor((Math.max(c.y1, c.y2) + rr - y0) / step));
+      const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
+        if (Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) <= c.r) cell[j * nx + i] = 0;
+      }
+    }
+    // flood from every cell inside a board: what is reached is the panel
+    const keep = new Uint8Array(nx * ny), stack = [];
+    for (const ring of seeds) {
+      if (ring.length < 6) continue;
+      const b = ringBB(ring);
+      const i0 = Math.max(0, Math.floor((b[0] - x0) / step)), i1 = Math.min(nx - 1, Math.floor((b[2] - x0) / step));
+      const j0 = Math.max(0, Math.floor((b[1] - y0) / step)), j1 = Math.min(ny - 1, Math.floor((b[3] - y0) / step));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const q = j * nx + i;
+        if (!cell[q] || keep[q]) continue;
+        if (!inRing(x0 + (i + 0.5) * step, y0 + (j + 0.5) * step, ring)) continue;
+        keep[q] = 1; stack.push(q);
+      }
+    }
+    while (stack.length) {
+      const q = stack.pop(), i = q % nx, j = (q - i) / nx;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const ii = i + di, jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+        const qq = jj * nx + ii;
+        if (cell[qq] && !keep[qq]) { keep[qq] = 1; stack.push(qq); }
+      }
+    }
+    // what was not reached is loose: hide it, grown by `margin` so the edge of
+    // the mask stays inside the cut that freed the piece
+    const masked = new Uint8Array(nx * ny);
+    let count = 0;
+    for (let k = 0; k < cell.length; k++) if (cell[k] && !keep[k]) { masked[k] = 1; count++; }
+    if (!count) return null;
+    const m = Math.max(1, Math.ceil((opts.margin || 0.4) / step));
+    const grown = new Uint8Array(masked);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (!masked[j * nx + i]) continue;
+      for (let jj = Math.max(0, j - m); jj <= Math.min(ny - 1, j + m); jj++)
+        for (let ii = Math.max(0, i - m); ii <= Math.min(nx - 1, i + m); ii++) grown[jj * nx + ii] = 1;
+    }
+    let hide = 0;
+    for (let k = 0; k < grown.length; k++) if (grown[k]) hide++;
+    return { nx, ny, x0, y0, cw: step, ch: step, masked: grown, count: hide, area: +(count * step * step).toFixed(1) };
+  }
+
   // Everything the scene needs from a model, in model units. `tol` is the
   // joining tolerance: a micrometre, or 1e-6 of the board size if larger.
   function extract(model) {
@@ -518,5 +626,5 @@
     return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, solidRegions, regionTest, ringPieces, extract };
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, strayMask, solidRegions, regionTest, ringPieces, extract };
 });

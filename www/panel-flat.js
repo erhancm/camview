@@ -136,6 +136,64 @@
     return { rings: [], rects: [[0, 0, P.w / k, P.h / k]] };
   }
 
+  // The board copies' outer outlines and the rails, as the 3D view's seeds:
+  // the panel material a router leaves standing is kept when it reaches one of
+  // these, and dropped when the toolpath cut it loose (a sliver in a channel or
+  // beside the panel edge is not part of the panel). A board cut-out is filled:
+  // its own edge is PCB.
+  function panelBoards(P, opts = {}) {
+    const k = opts.k || 1;
+    const G = Panel.boardGeom(P, opts.board || null);
+    const rings = G.loops.map(l => PM.sample(l, Math.PI / 36));
+    const bbs = rings.map(r => ringsBB([r]));
+    const e = 1e-6;
+    const outer = rings.filter((r, i) => {
+      let depth = 0;
+      for (let j = 0; j < rings.length; j++) {
+        if (j === i) continue;
+        const b = bbs[j];
+        if (b[0] <= bbs[i][0] + e && b[1] <= bbs[i][1] + e && b[2] >= bbs[i][2] - e && b[3] >= bbs[i][3] - e
+          && (b[0] < bbs[i][0] - e || b[1] < bbs[i][1] - e || b[2] > bbs[i][2] + e || b[3] > bbs[i][3] + e)) depth++;
+      }
+      return depth % 2 === 0;
+    });
+    const out = [];
+    for (const bd of P.boards) for (const r of outer) {
+      const p = mapPts(bd.m, r);
+      for (let i = 0; i < p.length; i++) p[i] /= k;
+      out.push(p);
+    }
+    const rects = P.rails.map(r => [r[0] / k, r[1] / k, r[2] / k, r[3] / k]);
+    return { rings: out, rects };
+  }
+
+  // A copy's *paint* (copper, soldermask, silkscreen, paste) is cut at the
+  // board's own edge, not at its box. On a V-cut panel the cut line is the box
+  // because that is where the score runs; but where the outline steps inside the
+  // box (a notch, a rounded corner) the box is not an edge of anything: that
+  // strip is panel material the router takes away. Painting a copy up to the box
+  // there leaves specks of copper and silkscreen standing on the leftover strip
+  // and in the routed channel — pieces attached to no board, which the operator
+  // would never see on a real panel. Null when the box is the edge (a
+  // rectangular board), which is the usual case.
+  function paintCut(P, board, k) {
+    if (!P.settings || P.settings.method !== 'vcut') return null;
+    const G = Panel.boardGeom(P, board || null);
+    if (G.rect) return null;
+    // arcs as chords of at most 1°: inside a 50 mm radius by under 2 µm
+    const loops = G.loops.map(l => PM.sample(l, Math.PI / 180)).filter(p => p.length >= 6);
+    if (!loops.length) return null;
+    const b = P.srcBB, tol = 0.05;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of loops) for (let i = 0; i + 1 < p.length; i += 2) {
+      x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
+      y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]);
+    }
+    // the loops have to make up the whole board, or the box stands in for them
+    if (Math.abs(x0 - b[0]) > tol || Math.abs(y0 - b[1]) > tol || Math.abs(x1 - b[2]) > tol || Math.abs(y1 - b[3]) > tol) return null;
+    return loops.map(p => p.map(v => v / k));
+  }
+
   // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),
   //   instanced (only the drill layer is copied: a viewer draws the board per copy, see board3d.js eachModel), sides: { top: { copper, mask: [] }, bottom: … }
   //   (Board3DData.sideLayers), silk: { top, bottom } (layer numbers or null),
@@ -222,9 +280,15 @@
       items, byLayer, parts, nets: {}, pinNet: {}, odb, bb, allBB: bb.slice(),
       panel: { copies: insts.length, insts, srcBB: sb, keepOffBoard: !!opts.keepOffBoard, instanced: !!opts.instanced, dropped, grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })), routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) }, angle: v ? v.angle : 90, web: v ? v.web : 0,
         solid: P.settings && P.settings.method === 'vcut' ? panelSolid(P, opts) : null,
+        // the board copies themselves, for the 3D view to tell panel material
+        // from the pieces the toolpath cuts loose (strayMask)
+        boards: P.settings && P.settings.method === 'vcut' ? panelBoards(P, opts) : null,
         // the cut line in the board's own frame (model units): a copy's image
         // (copper, mask, silk) stops there instead of running onto its neighbour
-        clip: P.cut ? P.cut.map(r => r.map(u)) : null },
+        clip: P.cut ? P.cut.map(r => r.map(u)) : null,
+        // where the paint has to stop in the 3D view when the cut line is the
+        // box but the board's edge is not (see paintCut): null when they agree
+        paint: paintCut(P, opts.board || null, k) },
     });
     Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
     return flat;

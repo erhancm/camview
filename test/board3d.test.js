@@ -240,6 +240,28 @@ test('solidRegions: a V-cut panel sheet keeps the panel outline\'s cut-outs as h
   assert.ok(!at(3, 3), 'a cut-out is not');
 });
 
+test('strayMask: a piece the toolpath cuts loose is hidden; one it leaves attached stays', () => {
+  const bb = [0, 0, 100, 20];
+  const solid = { rings: [], rects: [[0, 0, 100, 20]] };
+  const seed = [[0, 0, 30, 0, 30, 20, 0, 20]];
+  const slot = y2 => [{ x1: 50, y1: 0, x2: 50, y2, r: 1 }];
+  // a slot right across the sheet: the half with no board in it is loose
+  const m = B.strayMask(solid, slot(20), seed, bb, { step: 0.2, margin: 0.2 });
+  assert.ok(m, 'there is something to hide');
+  const at = (x, y) => m.masked[Math.floor((y - m.y0) / m.ch) * m.nx + Math.floor((x - m.x0) / m.cw)];
+  assert.equal(at(90, 10), 1, 'the loose half is hidden');
+  assert.equal(at(10, 10), 0, 'the panel with the board in it stays');
+  // the slot stops 5 mm short: the strip is still attached at that end
+  assert.equal(B.strayMask(solid, slot(14), seed, bb, { step: 0.2, margin: 0.2 }), null);
+  // a sliver between two slots that reach the same edge: loose, so hidden
+  const two = [{ x1: 50, y1: 0, x2: 50, y2: 90, r: 1 }, { x1: 70, y1: 0, x2: 70, y2: 90, r: 1 }];
+  const n = B.strayMask(solid, two, seed, bb, { step: 0.2, margin: 0.2 });
+  assert.ok(n);
+  const at2 = (x, y) => n.masked[Math.floor((y - n.y0) / n.ch) * n.nx + Math.floor((x - n.x0) / n.cw)];
+  assert.equal(at2(60, 10), 1, 'the sliver between the slots is hidden');
+  assert.equal(at2(20, 10), 0, 'the board side stays');
+});
+
 // ---- solidRegions / ringPieces: a V-cut panel's faces and edge walls follow the PCB
 
 const pieceLen = ps => (ps || []).reduce((a, q) => {
@@ -270,4 +292,15 @@ test('ringPieces: no wall where regions butt; a wall where the edge faces scrap 
   assert.ok(Math.abs(pieceLen(all[1]) - (14 + 20 + 25 + 6 + 5 + 8)) < 1e-3, pieceLen(all[1]));
   assert.ok(Math.abs(pieceLen(all[2]) - 6) < 1e-3, pieceLen(all[2]));
   assert.ok(all[1].some(q => !q.open), 'the cut-out is a whole ring');
+});
+
+test('strayMask seeds: a rail cut free of the array is still panel, not a sliver', () => {
+  const bb = [0, 0, 100, 40];
+  const solid = { rings: [], rects: [[0, 0, 100, 40]] };
+  // the array on the left, a rail along the top right; a slot separates the rail from the array
+  const board = [0, 0, 40, 0, 40, 20, 0, 20];
+  const rail = [40, 20, 100, 20, 100, 40, 40, 40];
+  const cut = [{ x1: 40, y1: 0, x2: 40, y2: 40, r: 1 }];
+  const m = B.strayMask(solid, cut, [board, rail], bb, { step: 0.2, margin: 0.2 });
+  assert.ok(m === null, 'both pieces hold a seed: nothing is loose');
 });

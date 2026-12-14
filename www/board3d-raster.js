@@ -60,10 +60,15 @@ export const offCopy = (it, rings) => { if (!COPY) return false; const b = bbOf(
 // A copy's image is cut at its cut line (Panel.cutLoops, in the board's own
 // frame): a silkscreen or copper object that reaches past the board edge is not
 // painted onto the neighbouring copy (V-cut) or the rail. Even-odd: cut-outs.
+// `paint` (panel-flat.js paintCut) replaces it when the cut line is the board's
+// box but its edge is not — on a V-cut panel with a notched outline the paint
+// then stops at the outline, so no copper or silkscreen is left standing on the
+// strip the router takes away.
 const clipCopy = (c, snap) => {
-  if (!snap.clip || !snap.clip.length) return;
+  const rings = snap.paint && snap.paint.length ? snap.paint : snap.clip;
+  if (!rings || !rings.length) return;
   const p = new Path2D();
-  for (const r of snap.clip) {
+  for (const r of rings) {
     p.moveTo(r[0] - RO.x, r[1] - RO.y);
     for (let k = 2; k + 1 < r.length; k += 2) p.lineTo(r[k] - RO.x, r[k + 1] - RO.y);
     p.closePath();
