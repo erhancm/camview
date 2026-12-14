@@ -117,6 +117,10 @@ zoom in on a pad, or look at it from below. Its settings are in the **3D** tab
 of the right-hand column, which appears while the 3D view is on. Press
 **3D view** again, or Esc, to go back.
 
+A 3Dconnexion SpaceMouse works in the 3D view too: click **SpaceMouse** under
+**Motion** and move the cap to pan, zoom and turn the board (WebHID, desktop
+Chrome or Edge; no driver needed).
+
 <p align="center"><img src="docs/img/3d.png" alt="An Arduino Uno shown as a 3D board" width="640"></p>
 
 - **Looks:** soldermask color (glossy or matte), surface finish, silkscreen
