@@ -292,3 +292,63 @@ test('projectText is pretty JSON and round-trips without cycles', () => {
   assert.deepEqual(parsed, project);
   assert.equal(JSON.stringify(project).length > 0, true);
 });
+
+
+test('manual P1/P2 ports override the auto path endpoints', () => {
+  const M = model4([traceItem(1, [0, 0, 10, 0], 0.3, 'N1')]);
+  const stack = SU.pick('jlcpcb', 4);
+  const out = NB.buildProject({
+    model: M, net: 'N1', stackup: stack,
+    options: { ports: [
+      { x: 0.5, y: 0.25, layer: 1, ref: 2, z: 50 },
+      { x: 9.5, y: 0, layer: 1, ref: 2, z: 75 },
+    ] },
+  });
+  assert.equal(out.project.ports.length, 2);
+  assert.equal(out.project.ports[0].id, 'p1');
+  assert.equal(parseFloat(out.project.ports[0].x), 0.5);
+  assert.equal(parseFloat(out.project.ports[0].y), 0.25);
+  assert.deepEqual(out.project.ports[1].between, ['L2', 'L1']);
+  assert.equal(out.project.ports[1].reference_impedance_ohm, 75);
+
+  // An explicit reference layer changes the port span; a single enabled port is a 1-port project.
+  const single = NB.buildProject({
+    model: M, net: 'N1', stackup: stack,
+    options: { ports: [{ x: 1, y: 0, layer: 1, ref: 4, z: 50 }] },
+  });
+  assert.equal(single.project.ports.length, 1);
+  assert.deepEqual(single.project.ports[0].between, ['L4', 'L1']);
+
+  // A port outside the cut-out is still placed (the outline expands) with a warning if beyond.
+  const far = NB.buildProject({
+    model: M, net: 'N1', stackup: stack,
+    options: { ports: [
+      { x: 1, y: 0, layer: 1, ref: 2, z: 50 },
+      { x: 100, y: 0, layer: 1, ref: 2, z: 50 },
+    ] },
+  });
+  const xs = far.project.board.outline.map(p => parseFloat(p[0]));
+  assert.ok(Math.max(...xs) > 100, 'outline includes the manual port');
+});
+
+test('a stackup with two dielectric materials in one gap is kept per layer and combined for 2D', () => {
+  const base = SU.pick('jlcpcb', 4);
+  const stack = JSON.parse(JSON.stringify(base));
+  // replace the first prepreg with two different substrates
+  const i = stack.layers.findIndex(l => l.kind === 'prepreg');
+  const t = stack.layers[i];
+  stack.layers.splice(i, 1,
+    { kind: 'prepreg', name: 'Prepreg A', t: 0.1, material: 'Rogers 4350B', er: 3.48, tand: 0.0037 },
+    { kind: 'prepreg', name: 'Prepreg B', t: t.t - 0.1, material: 'FR-4', er: 4.6, tand: 0.02 });
+  stack.id = 'custom-test';
+  const M = model4([traceItem(1, [0, 0, 10, 0], 0.3, 'N1')]);
+  const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack, options: { cellMm: 0.15 } });
+  const diels = project.stackup.filter(l => l.type === 'dielectric');
+  assert.equal(diels.length, 4, 'the two prepregs are separate stack layers');
+  const mats = Object.values(project.materials).map(m => m.eps_r);
+  assert.ok(mats.includes(3.48) && mats.includes(4.6), 'each substrate keeps its own material');
+  const spec = SIM.layerSpec(stack, 1, 4, 0.3);
+  const er = (0.1 * 3.48 + (t.t - 0.1) * 4.6) / t.t;
+  assert.ok(Math.abs(spec.er - er) < 0.01, `thickness-weighted Dk ${spec.er} vs ${er}`);
+  assert.ok(Math.abs(spec.h - t.t) < 1e-9);
+});

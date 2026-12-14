@@ -65,6 +65,19 @@ test('3D full-wave is part of the dialog, not a separate NobuRF window', () => {
   assert.match(html, /app-sim-3d\.js\?v=/);
 });
 
+test('stackup editor, manual ports and topology controls exist', () => {
+  for (const id of ['simStackEdit', 'simStackDialog', 'ssTable', 'ssApply', 'simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsAuto', 'simPortsNote', 'simTopologyNote', 'simStackTotal']) {
+    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
+    if (!['simStackDialog', 'ssTable', 'ssApply'].includes(id)) assert.match(js, new RegExp(`['"]${id}['"]`), `${id} not referenced in app-sim.js`);
+  }
+  assert.match(js, /customStacks/);
+  assert.match(js, /simPortsForBuild/);
+  assert.match(js, /openSimStackEditor/);
+  assert.match(js, /simUpdateTopology/);
+  const js3 = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
+  assert.match(js3, /ports: typeof simPortsForBuild/);
+});
+
 test('the bridge build and iframe policy are wired', () => {
   const docker = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
   const nginx = fs.readFileSync(path.join(__dirname, '..', 'deploy', 'nginx.conf'), 'utf8');

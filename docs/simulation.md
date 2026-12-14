@@ -282,10 +282,24 @@ Beyond the v1 draft above, the RF simulation feature now includes:
 
 The RF simulation tab is a small analysis workspace now:
 
-- **Setup sidebar** — Target, Stackup, Ports & sweep, and 3D full-wave (solver device, mesh cell,
-  air margins, mesh check). A live mesh estimate shows the projected cell count (nx×ny×nz) and
-  warns when the cut-out is too large; solves above 25 million cells are refused with a hint to
-  enlarge the cell or pick a shorter trace.
+- **Setup sidebar** — Target, Stackup (preset + `Edit stackup…`), Ports (P1/P2), Topology,
+  Sweep & limits, and 3D full-wave (solver device, mesh cell, air margins, mesh check). A live
+  mesh estimate shows the projected cell count (nx×ny×nz) and warns when the cut-out is too
+  large; solves above 6 million cells are refused with a hint to pick a shorter trace or a
+  coarser cell.
+- **Stackup editor** — per-layer copper thickness and, for every dielectric layer, substrate
+  material name, thickness, Dk (εr) and Df (tanδ). Mixed dielectrics in one gap can be added
+  or removed (`+ layer` / `remove`), so one PCB can carry several materials. Applying saves a
+  `Custom — <base>` stackup in `localStorage` (`camview.sim.v1.customStacks`), selected for the
+  current fab and design layer count; the 2D solver combines the layers by thickness and the
+  3D builder emits each as its own material.
+- **Ports** — P1/P2 are auto-detected from the routed path ends (coordinates, signal layer,
+  adjacent reference plane, impedance). Every field is editable (X/Y mm, layer, reference
+  layer, Z, P2 on/off) and edits are remembered per target; `Auto from path` resets. Manual
+  ports drive the 3D full-wave model (the 2D path solve still follows the routed geometry).
+- **Topology** — shows the detected segments, total length, signal layers, reference planes
+  from the stackup, trace item count, and whether a layer is split into separate chains the
+  net is branched or drawn in pieces (branch handling is reported, not simulated as a tree).
 - **Result tabs** — Summary (verdict badge + KPI chips + checks, vias, discontinuities),
   S-parameters (dB + a Smith chart of S11), Impedance & TDR, Loss & delay, Coupling (when a
   coupled pair was solved), Tables & path (cross-sections, path segments, routed path image), and

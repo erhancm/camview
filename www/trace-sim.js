@@ -974,7 +974,12 @@
 
     // checks
     const checks = [];
-    if (!stackup.verified) checks.push({ level: 'info', title: 'Nominal stackup', text: 'This build is nominal (not a published impedance stackup); its dielectric values are generic and the impedance result is indicative only.' });
+    if (!stackup.verified) {
+      const customStack = /^custom-/.test(String(stackup.id || ''));
+      checks.push(customStack
+        ? { level: 'info', title: 'Custom stackup', text: 'This stackup was edited in CAMView (per-layer thickness, material, Dk and Df); the result follows the values entered.' }
+        : { level: 'info', title: 'Nominal stackup', text: 'This build is nominal (not a published impedance stackup); its dielectric values are generic and the impedance result is indicative only.' });
+    }
     if (stackup.copper && stackup.copper !== designMax) checks.push({ level: 'warn', title: 'Stackup layer count differs', text: `The build has ${stackup.copper} copper layers and the design has ${designMax}; top and bottom are matched to the outer copper and inner layers in order.` });
     for (const r of crossRows) {
       const dev = (r.z0 - targetZ) / targetZ * 100;

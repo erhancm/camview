@@ -162,6 +162,7 @@
         name: ((t.net || 'trace') + ' 3D'),
         cellMm: s3d.cellMm,
         airMarginCells: { xy: s3d.airXy, below: s3d.airBelow, above: s3d.airAbove },
+        ports: typeof simPortsForBuild === 'function' ? simPortsForBuild() : null,
       },
     });
     return def;
@@ -171,8 +172,13 @@
   let cachedDef = null, cachedKey = '';
   function projectKey(t) {
     const o = simReadOptions();
+    let stackSig = '';
+    try { const st = simSelectedStack(); stackSig = st.id + ':' + JSON.stringify(st.layers); } catch (e) { /* no stack yet */ }
+    let portSig = '';
+    try { portSig = JSON.stringify(typeof simPortsForBuild === 'function' ? simPortsForBuild() : null); } catch (e) { /* no ports yet */ }
     return [t.type, t.net || '', t.item ? (t.item.L + ':' + t.item.w + ':' + (t.item.pts ? t.item.pts.length : 0)) : '',
-      simSettings.fab, $3('simStack') ? $3('simStack').value : '', o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
+      simSettings.fab, $3('simStack') ? $3('simStack').value : '', stackSig, portSig,
+      o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
       s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove].join('|');
   }
   function estimateProject(p) {

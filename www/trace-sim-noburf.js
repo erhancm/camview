@@ -253,6 +253,12 @@
       return { si, name: 'L' + si };
     };
 
+    // Manual ports (CAMView's P1/P2): expand the cut-out so a port placed
+    // a little off the trace still lies inside the board rectangle.
+    const customPorts = Array.isArray(options.ports)
+      ? options.ports.filter(p => p && p.enabled !== false && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
+      : null;
+
     // Board outline: rectangle around the trace bbox plus margin.
     const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 3;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, maxHalf = 0;
@@ -267,6 +273,14 @@
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         }
+      }
+    }
+    if (customPorts) {
+      for (const p of customPorts) {
+        const x = num(p.x), y = num(p.y);
+        if (!Number.isFinite(minX)) { minX = maxX = x; minY = maxY = y; }
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
     }
     if (!Number.isFinite(minX)) throw new Error('The routed trace has no usable coordinates.');
@@ -356,39 +370,57 @@
       if (!part || part.length < 2) return null;
       return first ? [part[0], part[1]] : [part[part.length - 2], part[part.length - 1]];
     };
-    const addPort = (id, x, y, designLayer) => {
+    const addPort = (id, x, y, designLayer, refDesignLayer, zOhm) => {
       const info = traceLayerOf(designLayer);
       if (!info) return false;
       const si = info.si;
       let refSi;
-      if (si === 1) refSi = 2;
-      else refSi = si - 1;
-      if (refSi < 1 || refSi > stackCu) return false;
+      if (Number.isFinite(num(refDesignLayer))) refSi = dToStack(refDesignLayer);
+      else refSi = si === 1 ? 2 : si - 1;
+      if (!refSi || refSi === si || refSi < 1 || refSi > stackCu) return false;
       const traceName = 'L' + si, refName = 'L' + refSi;
       // between: [lower layer, upper layer]. Stack indices grow downward, so
       // the larger index is the lower layer (top microstrip: [gnd L2, top L1]).
       const between = si > refSi ? [traceName, refName] : [refName, traceName];
+      const z = Number.isFinite(num(zOhm)) && num(zOhm) > 0 ? num(zOhm) : portZ;
       const p = {
         id,
         x: fmtLen(x),
         y: fmtLen(y),
         between,
-        reference_impedance_ohm: round(portZ, 3),
+        reference_impedance_ohm: round(z, 3),
       };
       if (deembedMm > 0) p.deembed = { length: fmtLen(deembedMm) };
       ports.push(p);
       return true;
     };
-    const p0 = segPoint(segments[0], true);
-    const p1 = segPoint(segments[segments.length - 1], false);
-    if (p0) {
-      if (!addPort('p1', p0[0], p0[1], segments[0].layer)) warnings.push('Could not place the start port.');
-    } else warnings.push('The routed path has no start point; the start port was skipped.');
-    if (p1) {
-      const sameAsFirst = p0 && Math.abs(p0[0] - p1[0]) < 1e-6 && Math.abs(p0[1] - p1[1]) < 1e-6;
-      if (sameAsFirst) warnings.push('The routed path ends where it starts; the second port was skipped (two ports may not share a grid node).');
-      else if (!addPort('p2', p1[0], p1[1], segments[segments.length - 1].layer)) warnings.push('Could not place the end port.');
-    } else warnings.push('The routed path has no end point; the end port was skipped.');
+    if (customPorts && customPorts.length) {
+      const used = customPorts.slice(0, 4);
+      used.forEach((cp, i) => {
+        const id = 'p' + (i + 1);
+        const x = num(cp.x), y = num(cp.y);
+        if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) {
+          warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) lies outside the board cut-out.`);
+        }
+        if (!addPort(id, x, y, cp.layer, cp.ref, cp.z)) {
+          warnings.push(`Port ${id} could not be placed on design layer ${cp.layer} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
+        }
+      });
+      if (ports.length > 1 && ports[0].x === ports[1].x && ports[0].y === ports[1].y) {
+        warnings.push('P1 and P2 are on the same point; two ports may not share a grid node.');
+      }
+    } else {
+      const p0 = segPoint(segments[0], true);
+      const p1 = segPoint(segments[segments.length - 1], false);
+      if (p0) {
+        if (!addPort('p1', p0[0], p0[1], segments[0].layer)) warnings.push('Could not place the start port.');
+      } else warnings.push('The routed path has no start point; the start port was skipped.');
+      if (p1) {
+        const sameAsFirst = p0 && Math.abs(p0[0] - p1[0]) < 1e-6 && Math.abs(p0[1] - p1[1]) < 1e-6;
+        if (sameAsFirst) warnings.push('The routed path ends where it starts; the second port was skipped (two ports may not share a grid node).');
+        else if (!addPort('p2', p1[0], p1[1], segments[segments.length - 1].layer)) warnings.push('Could not place the end port.');
+      } else warnings.push('The routed path has no end point; the end port was skipped.');
+    }
     if (!ports.length) throw new Error('The routed path has no endpoints to place a NobuRF port.');
 
     // Other copper items inside the crop box (other nets, pours), capped.
