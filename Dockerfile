@@ -5,7 +5,12 @@ WORKDIR /src
 COPY third_party/noburf/package.json third_party/noburf/package-lock.json ./
 RUN NODE_ENV=development npm ci --no-audit --no-fund
 COPY third_party/noburf/ ./
+# CAMView's headless solver bridge page (kept here so the submodule stays a clean upstream checkout).
+COPY deploy/noburf-bridge/camview.html ./camview.html
+COPY deploy/noburf-bridge/camview_solver.ts ./src/workbench/camview_solver.ts
+COPY deploy/noburf-bridge/camview.vite.config.ts ./camview.vite.config.ts
 RUN NODE_ENV=development npx vite build --base /noburf/ --outDir /out \
+ && NODE_ENV=development npx vite build --config camview.vite.config.ts \
  && rm -f /out/index.html /out/race.html /out/selftest.html /out/codesign.html /out/fem-large.html /out/live.html \
  && mv /out/workbench.html /out/index.html
 

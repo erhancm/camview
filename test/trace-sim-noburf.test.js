@@ -207,6 +207,21 @@ test('options control margin, mesh, ports, band and stop criteria', () => {
   const narrow = NB.buildProject({ model: model4([traceItem(1, [0, 0, 10, 0], 0.1, 'N1')]), net: 'N1', stackup: stack });
   assert.equal(narrow.project.mesh.cell, '0.05 mm');
   assert.ok(narrow.warnings.some(w => /narrowed/i.test(w)));
+
+  // A sub-micron trace sliver rounds to zero width in the document; it must
+  // be left out rather than produce a zero-area polygon the schema rejects.
+  const sliver = NB.buildProject({ model: model4([traceItem(1, [0, 0, 10, 0], 0.00001, 'N1')]), net: 'N1', stackup: stack });
+  for (const shapes of Object.values(sliver.project.geometry)) {
+    for (const shape of shapes) {
+      let a = 0;
+      const pts = shape.polygon.map(p => [parseLength(p[0]), parseLength(p[1])]);
+      for (let i = 0; i < pts.length; i++) {
+        const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
+        a += p0[0] * p1[1] - p1[0] * p0[1];
+      }
+      assert.ok(Math.abs(a / 2) > 0, `zero-area polygon ${shape.id} in the project`);
+    }
+  }
 });
 
 test('other copper items are included inside the crop box and capped', () => {

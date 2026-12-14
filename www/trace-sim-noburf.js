@@ -1,11 +1,12 @@
 /* CAMView — trace-sim-noburf: export a selected trace/net and a stackup as a
- * NobuRF 3D FDTD project and hand it to the NobuRF workbench (/noburf/).
+ * NobuRF 3D FDTD project for the 3D full-wave tab of the RF simulation dialog
+ * (app-sim-3d.js sends it to the headless bridge at /noburf/camview.html).
  *
  * A NobuRF project is a versioned JSON document; every length is a string with
  * a unit ("0.296 mm"), the stackup is listed bottom to top, and unknown keys
  * are errors. This module builds that document from the same path extraction
- * and stackup model that trace-sim uses, writes the workbench autosave entry
- * (localStorage key `noburf.workbench.project`) and opens the workbench.
+ * and stackup model that trace-sim uses. handoff/handoffText/openInWorkbench
+ * remain for the standalone NobuRF workbench and its tests.
  *
  * Pure module (no DOM at require time), classic script (window.TraceSimNoburf)
  * and require() in Node.
@@ -287,10 +288,15 @@
       if (shapeCount >= maxShapes) { truncated = true; return false; }
       const clean = cleanPoly(poly);
       if (clean.length < 3 || Math.abs(polyArea(clean)) < 1e-12) return false;
+      // Lengths are written with 4 decimals; a sliver that has area before
+      // rounding can collapse to a zero-area polygon in the document. Check
+      // the area of the rounded points so the schema never rejects it.
+      const rounded = clean.map(p => [round(p[0], 4), round(p[1], 4)]);
+      if (Math.abs(polyArea(rounded)) < 1e-9) return false;
       geometry[layer].push({
         id: 's' + (++shapeSeq),
         op,
-        polygon: clean.map(p => [fmtLen(p[0]), fmtLen(p[1])]),
+        polygon: rounded.map(p => [fmtLen(p[0]), fmtLen(p[1])]),
       });
       shapeCount++;
       return true;
