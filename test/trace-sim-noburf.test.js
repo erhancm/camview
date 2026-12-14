@@ -6,6 +6,18 @@ const path = require('node:path');
 const SIM = require('../www/trace-sim.js');
 const SU = require('../www/board3d-stackup.js');
 const NB = require('../www/trace-sim-noburf.js');
+const G = require('../www/gerber.js');
+
+const demosDir = path.join(__dirname, '..', 'www', 'demos');
+function buildDemo(id) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(demosDir, 'demos.json'), 'utf8'));
+  const p = manifest.projects.find(x => x.id === id);
+  assert.ok(p, 'demo ' + id + ' is listed');
+  return G.buildDesign(p.files.map(f => ({
+    name: f,
+    text: fs.readFileSync(path.join(demosDir, id, f), 'latin1'),
+  })));
+}
 
 function traceItem(L, pts, w, net, cls = 'trace') {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -351,4 +363,90 @@ test('a stackup with two dielectric materials in one gap is kept per layer and c
   const er = (0.1 * 3.48 + (t.t - 0.1) * 4.6) / t.t;
   assert.ok(Math.abs(spec.er - er) < 0.01, `thickness-weighted Dk ${spec.er} vs ${er}`);
   assert.ok(Math.abs(spec.h - t.t) < 1e-9);
+});
+
+test('region export builds the 22 GHz microstrip filter demo from Gerber regions', () => {
+  const M = buildDemo('f-teray-22g');
+  assert.equal(Object.values(M.layers).filter(l => l && l.copper && !l.pseudo).length, 1, 'single copper layer');
+  const stack = SU.nominal(2, 0.508, { dielectric: { er: 3.48, tand: 0.0037 } });
+  const region = { x0: M.bb[0], y0: M.bb[1], x1: M.bb[2], y1: M.bb[3] };
+  const out = NB.buildProject({
+    model: M, stackup: stack, region,
+    options: {
+      name: 'Teray 22 GHz filter',
+      // layer omitted: the single used signal layer is the default.
+      ports: [{ x: 2.5, y: 11, z: 50 }, { x: 21, y: 11, z: 50 }],
+    },
+  });
+  const { project, warnings } = out;
+  assert.equal(project.name, 'Teray 22 GHz filter');
+
+  // Board cut-out is exactly the requested region (default margin 0).
+  assert.equal(project.board.outline.length, 4);
+  const ox = project.board.outline.map(p => parseLength(p[0]));
+  const oy = project.board.outline.map(p => parseLength(p[1]));
+  assert.ok(Math.abs(Math.min(...ox) - region.x0) < 1e-3);
+  assert.ok(Math.abs(Math.max(...ox) - region.x1) < 1e-3);
+  assert.ok(Math.abs(Math.min(...oy) - region.y0) < 1e-3);
+  assert.ok(Math.abs(Math.max(...oy) - region.y1) < 1e-3);
+
+  // Top copper from the Gerber filled regions (the filter strips + launches),
+  // bottom copper is one generated full-board reference plane.
+  assert.ok(project.geometry.L1.length >= 5, project.geometry.L1.length + ' shapes on L1');
+  assert.equal(project.geometry.L2.length, 1, 'one ground polygon on L2');
+  const gnd = project.geometry.L2[0].polygon.map(p => [parseLength(p[0]), parseLength(p[1])]);
+  const gx = gnd.map(p => p[0]), gy = gnd.map(p => p[1]);
+  assert.ok(Math.abs(Math.min(...gx) - region.x0) < 1e-3 && Math.abs(Math.max(...gx) - region.x1) < 1e-3);
+  assert.ok(Math.abs(Math.min(...gy) - region.y0) < 1e-3 && Math.abs(Math.max(...gy) - region.y1) < 1e-3);
+  const cu = project.stackup.filter(l => l.type === 'copper');
+  assert.deepEqual(cu.map(l => l.name), ['L2', 'L1']);
+  const diel = project.stackup.find(l => l.type === 'dielectric');
+  assert.equal(project.materials[diel.material].eps_r, 3.48);
+
+  // Both ports sit between the ground and the top copper.
+  assert.equal(project.ports.length, 2);
+  for (const p of project.ports) assert.deepEqual(p.between, ['L2', 'L1']);
+  assert.deepEqual(project.ports.map(p => p.id), ['p1', 'p2']);
+
+  // Region mode never walks a routed net/trace path.
+  assert.ok(!warnings.some(w => /routed trace geometry/i.test(w)));
+  assert.ok(!warnings.some(w => /no routed/i.test(w)));
+  // The requested cell is kept (not narrowed to a trace width).
+  assert.equal(project.mesh.cell, '0.2 mm');
+  assert.ok(!warnings.some(w => /narrowed/i.test(w)));
+  // Returned stats describe what was emitted.
+  assert.ok(out.stats && out.stats.copperShapes >= 6);
+  assert.deepEqual(out.stats.layers, ['L1', 'L2']);
+});
+
+test('region export throws a clear error without two enabled ports', () => {
+  const pour = { t: 'poly', L: 1, pts: [0, 0, 10, 0, 10, 10, 0, 10], w: 0, fill: true, cls: 'copper', net: null, bb: [0, 0, 10, 10] };
+  const M = model4([pour]);
+  const stack = SU.pick('jlcpcb', 4);
+  const region = { x0: 0, y0: 0, x1: 10, y1: 10 };
+  assert.throws(
+    () => NB.buildProject({ model: M, stackup: stack, region }),
+    /at least two enabled ports/i,
+  );
+  assert.throws(
+    () => NB.buildProject({
+      model: M, stackup: stack, region,
+      options: { ports: [{ x: 1, y: 1, z: 50 }, { x: 9, y: 9, z: 50, enabled: false }] },
+    }),
+    /at least two enabled ports/i,
+  );
+});
+
+test('region export warns when the mesh cell is too coarse for the copper feature', () => {
+  const strip = { t: 'poly', L: 1, pts: [0, 0, 10, 0, 10, 0.4, 0, 0.4], w: 0, fill: true, cls: 'copper', net: null, bb: [0, 0, 10, 0.4] };
+  const M = model4([strip]);
+  const stack = SU.pick('jlcpcb', 2);
+  const region = { x0: -1, y0: -1, x1: 11, y1: 2 };
+  const ports = [{ x: 1, y: 0.2, z: 50 }, { x: 9, y: 0.2, z: 50 }];
+  const coarse = NB.buildProject({ model: M, stackup: stack, region, options: { cellMm: 0.4, ports } });
+  assert.equal(coarse.project.mesh.cell, '0.4 mm', 'cellMm is used as given');
+  assert.ok(coarse.warnings.some(w => /too coarse/i.test(w) && /0\.4 mm/.test(w) && /half/i.test(w)),
+    'coarse cell warning: ' + coarse.warnings.join(' | '));
+  const fine = NB.buildProject({ model: M, stackup: stack, region, options: { cellMm: 0.1, ports } });
+  assert.ok(!fine.warnings.some(w => /too coarse/i.test(w)));
 });

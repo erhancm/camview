@@ -22,6 +22,7 @@
   const HANDOFF_KEY = 'noburf.workbench.project';
   const FR4 = { er: 4.4, tand: 0.02 };
   const DEFAULT_MAX_SHAPES = 400;
+  const DEFAULT_MAX_SHAPES_REGION = 4000;
 
   // Same convention as trace-sim.js: 1 = mm, 2 = mil (1 mil = 0.0254 mm),
   // anything else is inches. trace-sim's mmPerUnit uses exactly this mapping.
@@ -231,10 +232,8 @@
     if (!model) throw new Error('No design is open.');
     if (!stackup) throw new Error('Choose a stackup for the NobuRF export.');
 
-    const SIM = getSim();
     const warnings = [];
     const k = mmPerUnit(model.units);
-    const segments = normalizeSegments(input, report, SIM, model, net, item, onlyItem, warnings);
 
     const designMax = report && report.designCopper
       ? report.designCopper
@@ -252,42 +251,98 @@
       if (!si || si < 1 || si > stackCu) return null;
       return { si, name: 'L' + si };
     };
+    const copperOf = L => !!(model.layers && model.layers[L] && model.layers[L].copper && !model.layers[L].pseudo);
+    const boxOf = it => {
+      let x0, y0, x1, y1;
+      if (Array.isArray(it.bb) && it.bb.length === 4 && it.bb.every(v => Number.isFinite(num(v)))) {
+        x0 = num(it.bb[0]) * k; y0 = num(it.bb[1]) * k;
+        x1 = num(it.bb[2]) * k; y1 = num(it.bb[3]) * k;
+      } else {
+        const pts = flatPairs(it.pts, k);
+        if (!pts.length) return null;
+        x0 = Infinity; y0 = Infinity; x1 = -Infinity; y1 = -Infinity;
+        for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+        const h = (num(it.w) > 0 ? num(it.w) * k : 0) / 2;
+        x0 -= h; y0 -= h; x1 += h; y1 += h;
+      }
+      return { x0, y0, x1, y1 };
+    };
+
+    // Region export: input.region is {x0,y0,x1,y1} in millimetres. Convert
+    // it to the model's units with mmPerUnit (item geometry is scaled to mm
+    // below with the same k, so the rectangle ends up in mm either way).
+    let region = null;
+    if (input.region !== undefined && input.region !== null) {
+      const r = input.region;
+      const vals = r && typeof r === 'object'
+        ? [num(r.x0), num(r.y0), num(r.x1), num(r.y1)]
+        : [NaN, NaN, NaN, NaN];
+      if (!vals.every(Number.isFinite)) {
+        throw new Error('Region export needs input.region = {x0, y0, x1, y1} in millimetres.');
+      }
+      const x0 = Math.min(vals[0], vals[2]), y0 = Math.min(vals[1], vals[3]);
+      const x1 = Math.max(vals[0], vals[2]), y1 = Math.max(vals[1], vals[3]);
+      if (!(x1 - x0 > 1e-9) || !(y1 - y0 > 1e-9)) {
+        throw new Error('Region export needs a non-empty rectangle.');
+      }
+      const rModel = { x0: x0 / k, y0: y0 / k, x1: x1 / k, y1: y1 / k };
+      region = { x0: rModel.x0 * k, y0: rModel.y0 * k, x1: rModel.x1 * k, y1: rModel.y1 * k };
+    }
+    const regionMode = !!region;
 
     // Manual ports (CAMView's P1/P2): expand the cut-out so a port placed
     // a little off the trace still lies inside the board rectangle.
     const customPorts = Array.isArray(options.ports)
       ? options.ports.filter(p => p && p.enabled !== false && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
       : null;
+    if (regionMode && (!customPorts || customPorts.length < 2)) {
+      throw new Error('Region export needs at least two enabled ports in options.ports (x, y, layer, ref, z).');
+    }
+
+    let segments = null;
+    if (!regionMode) {
+      const SIM = getSim();
+      segments = normalizeSegments(input, report, SIM, model, net, item, onlyItem, warnings);
+    }
 
     // Board outline: rectangle around the trace bbox plus margin.
-    const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 3;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, maxHalf = 0;
-    for (const s of segments) {
-      maxHalf = Math.max(maxHalf, s.widthMm / 2);
-      for (const part of s.parts) {
-        for (let i = 0; i + 1 < part.length; i += 2) {
-          const x = part[i], y = part[i + 1];
-          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+    let rect;
+    if (regionMode) {
+      const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 0;
+      rect = {
+        x0: region.x0 - marginMm, y0: region.y0 - marginMm,
+        x1: region.x1 + marginMm, y1: region.y1 + marginMm,
+      };
+    } else {
+      const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 3;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, maxHalf = 0;
+      for (const s of segments) {
+        maxHalf = Math.max(maxHalf, s.widthMm / 2);
+        for (const part of s.parts) {
+          for (let i = 0; i + 1 < part.length; i += 2) {
+            const x = part[i], y = part[i + 1];
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
         }
       }
-    }
-    if (customPorts) {
-      for (const p of customPorts) {
-        const x = num(p.x), y = num(p.y);
-        if (!Number.isFinite(minX)) { minX = maxX = x; minY = maxY = y; }
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (customPorts) {
+        for (const p of customPorts) {
+          const x = num(p.x), y = num(p.y);
+          if (!Number.isFinite(minX)) { minX = maxX = x; minY = maxY = y; }
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
       }
+      if (!Number.isFinite(minX)) throw new Error('The routed trace has no usable coordinates.');
+      rect = {
+        x0: minX - maxHalf - marginMm, y0: minY - maxHalf - marginMm,
+        x1: maxX + maxHalf + marginMm, y1: maxY + maxHalf + marginMm,
+      };
     }
-    if (!Number.isFinite(minX)) throw new Error('The routed trace has no usable coordinates.');
-    const rect = {
-      x0: minX - maxHalf - marginMm, y0: minY - maxHalf - marginMm,
-      x1: maxX + maxHalf + marginMm, y1: maxY + maxHalf + marginMm,
-    };
     const boardPoly = [[rect.x0, rect.y0], [rect.x1, rect.y0], [rect.x1, rect.y1], [rect.x0, rect.y1]];
     const outline = boardPoly.map(p => [fmtLen(p[0]), fmtLen(p[1])]);
 
@@ -295,7 +350,8 @@
     const geometry = {};
     for (const n of copperNames) geometry[n] = [];
     const maxShapes = Number.isFinite(num(options.maxShapes)) && num(options.maxShapes) >= 0
-      ? Math.floor(num(options.maxShapes)) : DEFAULT_MAX_SHAPES;
+      ? Math.floor(num(options.maxShapes))
+      : (regionMode ? DEFAULT_MAX_SHAPES_REGION : DEFAULT_MAX_SHAPES);
     let shapeSeq = 0, shapeCount = 0, truncated = false;
     const pushShape = (layer, poly, op = 'add') => {
       if (!geometry[layer]) return false;
@@ -317,24 +373,82 @@
     };
 
     const usedTraceLayers = new Map();  // design layer -> { si, name }
-    for (const s of segments) {
-      const info = traceLayerOf(s.layer);
-      if (!info) {
-        warnings.push(`Trace on design layer ${s.layer} has no matching stackup copper layer; skipped.`);
-        continue;
+    let minFeatureMm = Infinity;
+    if (regionMode) {
+      // Region export: every copper item in the rectangle (netted or
+      // floating), with design copper layers mapped to stack copper.
+      const warnedLayers = new Set();
+      for (const it of (Array.isArray(model.items) ? model.items : [])) {
+        if (!it || !copperOf(it.L)) continue;
+        if (it.neg) {
+          warnings.push(`Negative copper on design layer ${it.L} was skipped; the region export does not subtract knockout regions.`);
+          continue;
+        }
+        if (it.t !== 'poly') continue;
+        const info = traceLayerOf(it.L);
+        if (!info) {
+          if (!warnedLayers.has(it.L)) {
+            warnedLayers.add(it.L);
+            warnings.push(`Copper on design layer ${it.L} has no matching stackup copper layer; skipped.`);
+          }
+          continue;
+        }
+        const bb = boxOf(it);
+        if (!bb) continue;
+        if (bb.x1 < rect.x0 || bb.x0 > rect.x1 || bb.y1 < rect.y0 || bb.y0 > rect.y1) continue;
+        const pts = flatPairs(it.pts, k);
+        if (pts.length < 2) continue;
+        const w = num(it.w) * k;
+        const polys = [];
+        if (it.fill || !(w > 0)) {
+          if (pts.length >= 3) polys.push(pts);
+        } else {
+          for (let i = 0; i + 1 < pts.length; i++) {
+            const r = strokeRect(pts[i], pts[i + 1], w);
+            if (r.length) polys.push(r);
+          }
+        }
+        for (const poly of polys) {
+          if (shapeCount >= maxShapes) { truncated = true; break; }
+          const clipped = clipPolyRect(poly, rect);
+          if (clipped.length >= 3 && pushShape(info.name, clipped)) {
+            usedTraceLayers.set(it.L, info);
+            let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
+            for (const p of clipped) {
+              fx0 = Math.min(fx0, p[0]); fx1 = Math.max(fx1, p[0]);
+              fy0 = Math.min(fy0, p[1]); fy1 = Math.max(fy1, p[1]);
+            }
+            const fullBoard = fx0 <= rect.x0 + 1e-9 && fx1 >= rect.x1 - 1e-9 &&
+              fy0 <= rect.y0 + 1e-9 && fy1 >= rect.y1 - 1e-9;
+            if (!fullBoard) {
+              const short = Math.min(fx1 - fx0, fy1 - fy0);
+              if (short > 0 && short < minFeatureMm) minFeatureMm = short;
+            }
+          }
+        }
+        if (truncated && shapeCount >= maxShapes) break;
       }
-      usedTraceLayers.set(s.layer, info);
-      for (const part of s.parts) {
-        for (let i = 0; i + 3 < part.length; i += 2) {
-          const a = [part[i], part[i + 1]], b = [part[i + 2], part[i + 3]];
-          const r = strokeRect(a, b, s.widthMm);
-          if (!r.length) continue;
-          const clipped = clipPolyRect(r, rect);
-          if (clipped.length >= 3) pushShape(info.name, clipped);
+      if (!usedTraceLayers.size) throw new Error('The region contains no copper to export.');
+    } else {
+      for (const s of segments) {
+        const info = traceLayerOf(s.layer);
+        if (!info) {
+          warnings.push(`Trace on design layer ${s.layer} has no matching stackup copper layer; skipped.`);
+          continue;
+        }
+        usedTraceLayers.set(s.layer, info);
+        for (const part of s.parts) {
+          for (let i = 0; i + 3 < part.length; i += 2) {
+            const a = [part[i], part[i + 1]], b = [part[i + 2], part[i + 3]];
+            const r = strokeRect(a, b, s.widthMm);
+            if (!r.length) continue;
+            const clipped = clipPolyRect(r, rect);
+            if (clipped.length >= 3) pushShape(info.name, clipped);
+          }
         }
       }
+      if (!usedTraceLayers.size) throw new Error('The selected trace does not map to any copper layer in the stackup.');
     }
-    if (!usedTraceLayers.size) throw new Error('The selected trace does not map to any copper layer in the stackup.');
     if (truncated && shapeCount >= maxShapes) {
       warnings.push(`Geometry was capped at ${maxShapes} shapes.`);
     }
@@ -396,18 +510,28 @@
     };
     if (customPorts && customPorts.length) {
       const used = customPorts.slice(0, 4);
+      const signalDesignLayers = [...usedTraceLayers.keys()];
       used.forEach((cp, i) => {
         const id = 'p' + (i + 1);
         const x = num(cp.x), y = num(cp.y);
+        let portLayer = cp.layer;
+        if ((portLayer === undefined || portLayer === null || portLayer === '' || !Number.isFinite(num(portLayer)))
+          && regionMode && signalDesignLayers.length === 1) {
+          portLayer = signalDesignLayers[0];
+        }
         if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) {
           warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) lies outside the board cut-out.`);
         }
-        if (!addPort(id, x, y, cp.layer, cp.ref, cp.z)) {
-          warnings.push(`Port ${id} could not be placed on design layer ${cp.layer} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
+        if (!addPort(id, x, y, portLayer, cp.ref, cp.z)) {
+          const layerLabel = portLayer === undefined || portLayer === null || portLayer === '' ? 'auto' : portLayer;
+          warnings.push(`Port ${id} could not be placed on design layer ${layerLabel} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
         }
       });
       if (ports.length > 1 && ports[0].x === ports[1].x && ports[0].y === ports[1].y) {
         warnings.push('P1 and P2 are on the same point; two ports may not share a grid node.');
+      }
+      if (regionMode && ports.length < 2) {
+        throw new Error('Region export needs at least two ports on a valid signal copper layer with a reference plane.');
       }
     } else {
       const p0 = segPoint(segments[0], true);
@@ -426,23 +550,7 @@
     // Other copper items inside the crop box (other nets, pours), capped.
     const selectedNet = onlyItem ? null : net;
     const groundSet = new Set(groundLayers.keys());
-    const copperOf = L => !!(model.layers && model.layers[L] && model.layers[L].copper && !model.layers[L].pseudo);
-    const boxOf = it => {
-      let x0, y0, x1, y1;
-      if (Array.isArray(it.bb) && it.bb.length === 4 && it.bb.every(v => Number.isFinite(num(v)))) {
-        x0 = num(it.bb[0]) * k; y0 = num(it.bb[1]) * k;
-        x1 = num(it.bb[2]) * k; y1 = num(it.bb[3]) * k;
-      } else {
-        const pts = flatPairs(it.pts, k);
-        if (!pts.length) return null;
-        x0 = Infinity; y0 = Infinity; x1 = -Infinity; y1 = -Infinity;
-        for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
-        const h = (num(it.w) > 0 ? num(it.w) * k : 0) / 2;
-        x0 -= h; y0 -= h; x1 += h; y1 += h;
-      }
-      return { x0, y0, x1, y1 };
-    };
-    if (!truncated && Array.isArray(model.items)) {
+    if (!regionMode && !truncated && Array.isArray(model.items)) {
       for (const it of model.items) {
         if (!it || it === item || it.t !== 'poly' || it.neg) continue;
         if (selectedNet && it.net === selectedNet) continue;
@@ -479,13 +587,19 @@
     }
 
     // Mesh cell: default 0.2 mm, narrowed for narrow traces so copper is at
-    // least a cell wide.
-    const minWidth = Math.min(...segments.map(s => s.widthMm));
+    // least a cell wide. Region exports keep the requested cell and only warn
+    // when it is too coarse for the smallest copper feature.
     let cellMm = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
-    if (minWidth > 0 && cellMm > minWidth) {
-      const narrowed = Math.max(0.01, minWidth / 2);
-      if (narrowed < cellMm) cellMm = narrowed;
-      warnings.push(`Mesh cell narrowed from ${fmtLen(options.cellMm != null ? options.cellMm : 0.2)} to ${fmtLen(cellMm)} for the ${fmtLen(minWidth)} trace width.`);
+    if (!regionMode) {
+      const minWidth = Math.min(...segments.map(s => s.widthMm));
+      if (minWidth > 0 && cellMm > minWidth) {
+        const narrowed = Math.max(0.01, minWidth / 2);
+        if (narrowed < cellMm) cellMm = narrowed;
+        warnings.push(`Mesh cell narrowed from ${fmtLen(options.cellMm != null ? options.cellMm : 0.2)} to ${fmtLen(cellMm)} for the ${fmtLen(minWidth)} trace width.`);
+      }
+    } else if (Number.isFinite(minFeatureMm) && minFeatureMm > 0 && cellMm > 0.5 * minFeatureMm) {
+      const half = Math.max(0.01, minFeatureMm / 2);
+      warnings.push(`Mesh cell ${fmtLen(cellMm)} is too coarse for the smallest copper feature ${fmtLen(minFeatureMm)} on the signal layers; use ${fmtLen(half)} (half the feature) or finer.`);
     }
     const air = options.airMarginCells || {};
     const airCell = (v, d) => {
@@ -554,7 +668,8 @@
       }
     }
 
-    const rawName = String(options.name != null ? options.name : (net ? 'camview ' + net : 'camview trace'))
+    const rawName = String(options.name != null ? options.name
+      : (net ? 'camview ' + net : (regionMode ? 'camview region' : 'camview trace')))
       .replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'camview trace';
 
     const project = {
@@ -592,7 +707,11 @@
     if (designMax !== stackCu) {
       warnings.push(`Design has ${designMax} copper layers and the stackup has ${stackCu}; top and bottom design layers are mapped to the outer copper layers.`);
     }
-    return { project, warnings };
+    const stats = {
+      copperShapes: shapeCount,
+      layers: copperNames.filter(n => geometry[n] && geometry[n].length > 0),
+    };
+    return { project, warnings, stats };
   }
 
   // ---------- workbench handoff ----------
