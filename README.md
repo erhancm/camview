@@ -21,9 +21,12 @@ layers sorted and colored. CAMView works out which file is which by itself,
 so there's nothing to set up first.
 
 The page starts empty: **Import design…** opens a chooser with your own files
-and folders, or three open-source demo boards — an Arduino Uno, a Bus Pirate
-and Ucamco's 4-layer Gerber X2 example — so there is something to look at
-without hunting for a Gerber set first.
+and folders, or five open-source demo boards — an Arduino Uno, a Bus Pirate,
+Ucamco's 4-layer Gerber X2 example, AnyLeaf's 2.4 GHz ELRS receiver and
+Olimex's ESP32-EVB — so there is something to look at without hunting for a
+Gerber set first. The last two make good RF-simulation test cases: a 2.4 GHz
+radio front end (SX1280, SE2431 and a 2450FM07D0034 chip antenna) and a board
+with ESP32-to-Ethernet-PHY (LAN8710A) IC-to-IC traces.
 
 ## A quick tour
 
@@ -278,7 +281,8 @@ These are reported as a warning when a file uses them:
 
 Boards in the screenshots and bundled demos: Bus Pirate v3.6a by Dangerous
 Prototypes (CC BY-SA 3.0), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
-published by Ucamco. The exploded board is the `video` demo from
+published by Ucamco. AnyLeaf ELRS 2.4 GHz receiver by AnyLeaf (MIT); Olimex
+ESP32-EVB rev A by Olimex Ltd. (Apache-2.0). The exploded board is the `video` demo from
 [KiCad](https://gitlab.com/kicad/code/kicad) (GPL). Triangulation by [earcut](https://github.com/mapbox/earcut)
 (ISC). 3D rendering by [three.js](https://threejs.org) (MIT). The optional 3D RF check is [NobuRF](https://github.com/Llompi/NobuRF-Public), bundled under AGPL-3.0 (source in `third_party/noburf`).
 
