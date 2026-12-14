@@ -114,53 +114,26 @@
     return { loops, holes, fids, texts, grooves, routes, balance };
   }
 
-  // The panel's PCB material for the 3D view, in model units: every copy's outer
-  // outline, the web between the copies and the rails/frame, filled solid (a
-  // board cut-out is filled: its own edge is PCB). The substrate beyond this is
-  // scrap the router cuts off along the board edges — the 3D view hides it, so
-  // nothing outside the PCB reads as panel material. Only the outer loops go in:
-  // a cut-out's loop is inside another and must not become a hole in the kept
-  // material.
+  // The panel's PCB material for the 3D view, in model units: a V-cut panel is
+  // one sheet of laminate, so the whole panel is material. The router slots cut
+  // their channels out of it and the drills cut the holes; whatever the bit
+  // cannot reach — a strip left in a gap wider than the bit, the tab a routed
+  // edge leaves beside a V-score, the piece that stays joined at the panel edge
+  // — is still laminate and must still be drawn.
   //
-  // The web matters: a V-cut panel is one sheet. With a gap between the copies
-  // (allowed when it is wide enough for the router) the strip between them is
-  // still laminate covered by the soldermask, with a V-score on each side; the
-  // 3D view draws it as part of the board, the router slots cut it away.
+  // The earlier model here was the copies' outlines plus the rails and the web
+  // between the copies. That is the *intended* shape, not the milled one: it
+  // had no surface anywhere else, so every leftover stood outside it and the
+  // 3D view, which hides what is outside, simply did not draw it. The preview
+  // then showed a clean separation the router never makes (the 2D view, which
+  // draws the bit's actual sweep, kept showing the leftover), and the 3D lost
+  // the one thing it is there for: checking what the toolpath leaves behind.
+  //
+  // A board cut-out stays a hole: those come from the panel outline's own
+  // loops (see panelShapes) and solidRegions fills them in as holes.
   function panelSolid(P, opts = {}) {
     const k = opts.k || 1;
-    const G = Panel.boardGeom(P, opts.board || null);
-    const rings = G.loops.map(l => PM.sample(l, Math.PI / 36));
-    const bbs = rings.map(r => ringsBB([r]));
-    const e = 1e-6;
-    const outer = rings.filter((r, i) => {
-      let depth = 0;
-      for (let j = 0; j < rings.length; j++) {
-        if (j === i) continue;
-        const b = bbs[j];
-        if (b[0] <= bbs[i][0] + e && b[1] <= bbs[i][1] + e && b[2] >= bbs[i][2] - e && b[3] >= bbs[i][3] - e
-          && (b[0] < bbs[i][0] - e || b[1] < bbs[i][1] - e || b[2] > bbs[i][2] + e || b[3] > bbs[i][3] + e)) depth++;
-      }
-      return depth % 2 === 0;
-    });
-    const out = [];
-    for (const bd of P.boards) for (const r of outer) {
-      const p = mapPts(bd.m, r);
-      for (let i = 0; i < p.length; i++) p[i] /= k;
-      out.push(p);
-    }
-    const rects = P.rails.map(r => [r[0] / k, r[1] / k, r[2] / k, r[3] / k]);
-    const A = P.array;
-    if (A && A[2] > A[0] && A[3] > A[1]) {
-      for (let i = 0; i + 1 < P.cols.length; i++) {
-        const x0 = P.cols[i][1], x1 = P.cols[i + 1][0];
-        if (x1 > x0) rects.push([x0 / k, A[1] / k, x1 / k, A[3] / k]);
-      }
-      for (let i = 0; i + 1 < P.rows.length; i++) {
-        const y0 = P.rows[i][1], y1 = P.rows[i + 1][0];
-        if (y1 > y0) rects.push([A[0] / k, y0 / k, A[2] / k, y1 / k]);
-      }
-    }
-    return { rings: out, rects };
+    return { rings: [], rects: [[0, 0, P.w / k, P.h / k]] };
   }
 
   // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),

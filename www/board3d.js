@@ -23,7 +23,7 @@
 //     first use, three to a texture) and each prepreg and core as a slab,
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
-import { TrackControls } from './board3d-controls.js?v=20261213tr';
+import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261213b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
@@ -910,9 +910,9 @@ async function build(reason) {
   const [bx0, by0, bx1, by1] = data.bb;
   const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
   const toMM = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = (r[i] - cx) * k; o[i + 1] = (r[i + 1] - cy) * k; } return o; };
-  // a V-cut panel: the PCB is the copies and the rails/frame; the substrate
-  // beyond them is scrap the router cuts off along the board edges. The faces
-  // and edge walls follow the PCB, so the scrap is not drawn at all.
+  // a V-cut panel: the panel is one sheet of laminate, so the faces and edge
+  // walls follow the sheet (panel-flat.js panelSolid); the router slots cut it,
+  // and whatever the bit cannot reach stays drawn, as it stays on the real panel.
   const pso = snap.panel && snap.panel.solid;
   const shape = pso ? D3.solidRegions(pso, data.regions) : data.regions; // model units
   const regions = shape.map(r => ({ outer: toMM(r.outer), holes: r.holes.map(toMM) }));

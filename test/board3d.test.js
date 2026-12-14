@@ -227,9 +227,17 @@ test('offPanelMask: the rails/frame are panel material and keep their substrate'
   assert.equal(at(1, 5), 1, 'scrap beside the board is hidden');
 });
 
-test('panel-flat: the panel solid is the copies\' outer outlines plus the rails', () => {
-  const M = require('../www/panel.js') && null; // keep the module list unchanged
-  void M;
+test('solidRegions: a V-cut panel sheet keeps the panel outline\'s cut-outs as holes', () => {
+  // the whole panel is one sheet; the boards' cut-outs come from the panel
+  // outline's loops and are the only holes in it
+  const regs = B.solidRegions({ rings: [], rects: [[0, 0, 20, 10]] },
+    [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [[2, 2, 4, 2, 4, 4, 2, 4], [12, 2, 14, 2, 14, 4, 12, 4]] }]);
+  assert.equal(regs.length, 1);
+  assert.ok(Math.abs(B.ringArea(regs[0].outer) - 200) < 1e-9);
+  assert.equal(regs[0].holes.length, 2, 'every cut-out inside the sheet is a hole');
+  const at = B.regionTest(regs);
+  assert.ok(at(10, 5), 'the sheet is material between the copies');
+  assert.ok(!at(3, 3), 'a cut-out is not');
 });
 
 // ---- solidRegions / ringPieces: a V-cut panel's faces and edge walls follow the PCB

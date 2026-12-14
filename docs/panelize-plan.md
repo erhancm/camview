@@ -1255,6 +1255,28 @@ The router is now a tool-aware layer, not one bit for the whole panel.
   A private production panel was also checked manually; its data is not in
   the repo.
 
+### 3D: the V-cut panel is one sheet, so the router's leftovers show (2026-12-14)
+
+Reported: at the V-score line a piece of the panel stays standing inside the
+milled channel; the 2D view shows it (the bit's sweep is drawn at its true
+width) but the 3D view shows a clean, fully opened gap. The 3D is there to
+check exactly that, so it was showing the intended shape, not the milled one.
+
+- **`www/panel-flat.js`**: `panelSolid(P, opts)` now returns the whole panel as
+  one rectangle. It used to return each copy's outer outline plus the rails and
+  the web between the copies — the *intended* shape. Anything the bit cannot
+  reach (a strip in a gap wider than the bit, the tab left beside a V-score, the
+  piece that stays joined at the panel edge) stood outside it, and the 3D view
+  hides what is outside, so it was never drawn. A V-cut panel is one sheet of
+  laminate: the router slots cut it, the drills cut the holes, and everything
+  left over is material.
+- The off-panel mask (`offPanelMask`) now finds nothing to hide on a V-cut
+  panel (the sheet covers the panel), so it returns null and costs nothing.
+- `test/panel-flat.test.js`: the solid is the sheet for butted copies, with
+  rails, and with gaps; a 6 mm gap routed with a 2 mm bit keeps its 2 mm strip
+  in the 3D shape. `test/board3d.test.js`: the sheet keeps the panel outline's
+  cut-outs as its only holes.
+
 ### 3D: the panel is the PCB material; its scrap is not drawn (2026-12-09): done
 
 Fix for the two reports above. Hiding "disconnected" pieces was the wrong
