@@ -167,6 +167,10 @@
       name: 'Generic (nominal)', thickness: 1.6,
       presets: () => [1, 2, 4, 6, 8, 10, 12].flatMap(n => (n <= 2 ? [0.8, 1.6] : [1.6, 2.0]).map(t => nominal(n, t))),
     },
+    rf: {
+      name: 'RF laminates', thickness: 0.254,
+      presets: () => ['ro4350b', 'ro4003c', 'fr4'].map(id => rfStackup(id)),
+    },
   };
 
   const presets = fab => (FABS[fab] || FABS.generic).presets();

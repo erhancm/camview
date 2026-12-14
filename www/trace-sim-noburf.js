@@ -489,7 +489,10 @@
       if (!info) return false;
       const si = info.si;
       let refSi;
-      if (Number.isFinite(num(refDesignLayer))) refSi = dToStack(refDesignLayer);
+      // A single-layer Gerber has no bottom design layer to name; its
+      // reference plane is always the adjacent stack copper layer.
+      if (designMax <= 1) refSi = si === 1 ? 2 : 1;
+      else if (Number.isFinite(num(refDesignLayer))) refSi = dToStack(refDesignLayer);
       else refSi = si === 1 ? 2 : si - 1;
       if (!refSi || refSi === si || refSi < 1 || refSi > stackCu) return false;
       const traceName = 'L' + si, refName = 'L' + refSi;
@@ -688,6 +691,7 @@
       },
       mesh: {
         cell: fmtLen(cellMm),
+        ...(options.conformal ? { conformal: true } : {}),
         air_margin_cells: {
           xy: airCell(air.xy, 6),
           below: airCell(air.below, 12),
