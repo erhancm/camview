@@ -1,11 +1,11 @@
 name: Deploy
 
 # Static site, so a deploy is: build an image from the pushed commit, replace the
-# container. No host checkout, no bind mounts, no writable paths on Tower.
+# container. No host checkout, no bind mounts, no writable paths on the host.
 #
 # The job runs in a container on the self-hosted runner and inherits the host
 # Docker socket (act_runner leaves `container.docker_host` empty), so `docker`
-# here talks to Tower's daemon.
+# here talks to the host's daemon.
 
 on:
   workflow_dispatch:
@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Verify host Docker daemon is reachable
         run: |
