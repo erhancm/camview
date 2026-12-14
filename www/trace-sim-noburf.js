@@ -22,6 +22,11 @@
   const HANDOFF_KEY = 'noburf.workbench.project';
   const FR4 = { er: 4.4, tand: 0.02 };
   const DEFAULT_MAX_SHAPES = 400;
+  // A trace narrower than ~1.5 mesh cells can fall between grid nodes after
+  // NobuRF's nearest-line snap, and its copper may not span a port node. Keep
+  // it at least two cells wide when the mesh budget allows.
+  const MIN_TRACE_CELLS = 1.5;
+  const BUILD_MESH_BUDGET = 5.5e6;
 
   // Same convention as trace-sim.js: 1 = mm, 2 = mil (1 mil = 0.0254 mm),
   // anything else is inches. trace-sim's mmPerUnit uses exactly this mapping.
@@ -128,6 +133,95 @@
       for (let i = 0; i + 1 < pts.length; i += 2) out.push([num(pts[i]) * k, num(pts[i + 1]) * k]);
     }
     return out.filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  }
+  function pointInPolygon(poly, x, y, margin = 0) {
+    if (!Array.isArray(poly) || poly.length < 3) return false;
+    let inside = false;
+    let edgeDist = Infinity;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const ax = poly[j][0], ay = poly[j][1], bx = poly[i][0], by = poly[i][1];
+      if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+      const dx = bx - ax, dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+      edgeDist = Math.min(edgeDist, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+    }
+    return inside && edgeDist > margin;
+  }
+
+  // Split a routed polyline into stroke rectangles, merging consecutive
+  // collinear edges on the same line into one rectangle (the union is exact).
+  // This keeps long chains of small Gerber segments from consuming the shape
+  // budget and makes the exported copper cleaner.
+  function strokePolys(part, w) {
+    const pts = [];
+    for (let i = 0; i + 1 < part.length; i += 2) {
+      const p = [part[i], part[i + 1]];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      const last = pts[pts.length - 1];
+      if (last && Math.abs(last[0] - p[0]) < 1e-12 && Math.abs(last[1] - p[1]) < 1e-12) continue;
+      pts.push(p);
+    }
+    if (pts.length < 2 || !(w > 0)) return [];
+    const out = [];
+    let i = 0;
+    while (i + 1 < pts.length) {
+      const a = pts[i], b = pts[i + 1];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (!(len > 1e-12)) { i++; continue; }
+      const ux = dx / len, uy = dy / len;
+      let ts = [0, len];
+      let j = i + 1;
+      while (j + 1 < pts.length) {
+        const c = pts[j + 1];
+        const vx = c[0] - a[0], vy = c[1] - a[1];
+        if (Math.abs(vx * uy - vy * ux) > 1e-7) break;
+        ts.push(vx * ux + vy * uy);
+        j++;
+      }
+      const t0 = Math.min(...ts), t1 = Math.max(...ts);
+      const r = strokeRect(
+        [a[0] + ux * t0, a[1] + uy * t0],
+        [a[0] + ux * t1, a[1] + uy * t1], w);
+      if (r.length) out.push(r);
+      i = j;
+    }
+    return out;
+  }
+
+  // A point at least `dist` along a routed polyline from its start (or end),
+  // kept clear of bend vertices so the copper is locally straight around it.
+  function pointInward(part, fromEnd, dist, clear) {
+    const pts = [];
+    for (let i = 0; i + 1 < part.length; i += 2) {
+      pts.push([part[i], part[i + 1]]);
+    }
+    if (pts.length < 2) return pts.length ? pts[0] : null;
+    if (fromEnd) pts.reverse();
+    let cum = 0, fallback = null;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (!(len > 1e-12)) continue;
+      const margin = Math.min(clear, len / 2);
+      const lo = margin, hi = len - margin;
+      if (hi >= lo) {
+        const t = Math.max(lo, dist - cum);
+        if (t <= hi + 1e-12) {
+          const u = Math.min(1, Math.max(0, t / len));
+          return [a[0] + dx * u, a[1] + dy * u];
+        }
+      }
+      if (fallback === null && cum + len >= dist) {
+        const t = Math.max(0, Math.min(len, dist - cum));
+        const u = len > 0 ? t / len : 0;
+        fallback = [a[0] + dx * u, a[1] + dy * u];
+      }
+      cum += len;
+    }
+    return fallback || pts[pts.length - 1];
   }
 
   // ---------- stackup -> NobuRF layers ----------
@@ -291,15 +385,63 @@
     const boardPoly = [[rect.x0, rect.y0], [rect.x1, rect.y0], [rect.x1, rect.y1], [rect.x0, rect.y1]];
     const outline = boardPoly.map(p => [fmtLen(p[0]), fmtLen(p[1])]);
 
+    // Mesh options and cell: default 0.2 mm, narrowed when the trace would be
+    // less than ~1.5 cells wide (so a port node has copper on both sides).
+    const air = options.airMarginCells || {};
+    const airCell = (v, d) => {
+      const n = num(v);
+      if (!Number.isFinite(n)) return d;
+      return Math.max(1, Math.min(1000, Math.round(n)));
+    };
+    const pmlCells = (() => {
+      const n = num(options.pmlCells);
+      if (!Number.isFinite(n)) return 8;
+      return Math.max(1, Math.min(64, Math.round(n)));
+    })();
+    const boundary = () => ({ type: 'pml', cells: pmlCells });
+    const minWidth = Math.min(...segments.map(s => s.widthMm));
+    const requestedCell = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
+    const meshEstimate = cell => {
+      let stackMm = 0;
+      for (const l of stack) stackMm += parseFloat(String(l.thickness)) || 0;
+      const nx = Math.max(1, Math.ceil((rect.x1 - rect.x0) / cell)) + 2 * (airCell(air.xy, 6) + pmlCells);
+      const ny = Math.max(1, Math.ceil((rect.y1 - rect.y0) / cell)) + 2 * (airCell(air.xy, 6) + pmlCells);
+      const nz = Math.max(1, Math.ceil(stackMm / cell)) + airCell(air.below, 12) + airCell(air.above, 20) + 2 * pmlCells;
+      return nx * ny * nz;
+    };
+    let cellMm = requestedCell;
+    if (minWidth > 0 && cellMm > minWidth / MIN_TRACE_CELLS + 1e-12) {
+      const target = Math.max(0.01, minWidth / 2);
+      if (target < cellMm) {
+        let chosen = target;
+        let guard = false;
+        if (meshEstimate(target) > BUILD_MESH_BUDGET) {
+          guard = true;
+          const relaxed = [
+            Math.max(0.01, minWidth / MIN_TRACE_CELLS),
+            Math.max(0.01, minWidth / 1.25),
+            cellMm,
+          ];
+          chosen = relaxed.find(c => meshEstimate(c) <= BUILD_MESH_BUDGET) || relaxed[relaxed.length - 1];
+        }
+        if (chosen < cellMm) {
+          cellMm = chosen;
+          warnings.push(`Mesh cell narrowed from ${fmtLen(requestedCell)} to ${fmtLen(cellMm)} for the ${fmtLen(minWidth)} trace width.`);
+        }
+        if (guard && chosen > target) {
+          warnings.push(`Mesh cell kept at ${fmtLen(cellMm)} instead of ${fmtLen(target)} to stay within the ~${(BUILD_MESH_BUDGET / 1e6).toFixed(1)}M cell budget for a browser solve.`);
+        }
+      }
+    }
+
     // Geometry, one entry per copper layer (NobuRF requires every copper layer).
     const geometry = {};
     for (const n of copperNames) geometry[n] = [];
     const maxShapes = Number.isFinite(num(options.maxShapes)) && num(options.maxShapes) >= 0
       ? Math.floor(num(options.maxShapes)) : DEFAULT_MAX_SHAPES;
-    let shapeSeq = 0, shapeCount = 0, truncated = false;
-    const pushShape = (layer, poly, op = 'add') => {
+    let shapeSeq = 0, optionalShapes = 0, optionalTruncated = false;
+    const pushShape = (layer, poly, op = 'add', optional = false) => {
       if (!geometry[layer]) return false;
-      if (shapeCount >= maxShapes) { truncated = true; return false; }
       const clean = cleanPoly(poly);
       if (clean.length < 3 || Math.abs(polyArea(clean)) < 1e-12) return false;
       // Lengths are written with 4 decimals; a sliver that has area before
@@ -307,37 +449,30 @@
       // the area of the rounded points so the schema never rejects it.
       const rounded = clean.map(p => [round(p[0], 4), round(p[1], 4)]);
       if (Math.abs(polyArea(rounded)) < 1e-9) return false;
+      if (optional && optionalShapes >= maxShapes) { optionalTruncated = true; return false; }
       geometry[layer].push({
         id: 's' + (++shapeSeq),
         op,
         polygon: rounded.map(p => [fmtLen(p[0]), fmtLen(p[1])]),
       });
-      shapeCount++;
+      if (optional) optionalShapes++;
       return true;
     };
 
     const usedTraceLayers = new Map();  // design layer -> { si, name }
+    const skippedTraceLayers = new Set();
     for (const s of segments) {
       const info = traceLayerOf(s.layer);
       if (!info) {
-        warnings.push(`Trace on design layer ${s.layer} has no matching stackup copper layer; skipped.`);
+        if (!skippedTraceLayers.has(s.layer)) {
+          skippedTraceLayers.add(s.layer);
+          warnings.push(`Trace on design layer ${s.layer} has no matching stackup copper layer; skipped.`);
+        }
         continue;
       }
       usedTraceLayers.set(s.layer, info);
-      for (const part of s.parts) {
-        for (let i = 0; i + 3 < part.length; i += 2) {
-          const a = [part[i], part[i + 1]], b = [part[i + 2], part[i + 3]];
-          const r = strokeRect(a, b, s.widthMm);
-          if (!r.length) continue;
-          const clipped = clipPolyRect(r, rect);
-          if (clipped.length >= 3) pushShape(info.name, clipped);
-        }
-      }
     }
     if (!usedTraceLayers.size) throw new Error('The selected trace does not map to any copper layer in the stackup.');
-    if (truncated && shapeCount >= maxShapes) {
-      warnings.push(`Geometry was capped at ${maxShapes} shapes.`);
-    }
 
     // Reference planes: a full-board ground on the copper layers adjacent to
     // the trace layer(s). Inner layers get both neighbours, outer layers one.
@@ -356,27 +491,219 @@
         groundLayers.delete(info.name);
       }
     }
-    for (const name of groundLayers.keys()) {
-      pushShape(name, boardPoly);
-      if (truncated && shapeCount >= maxShapes) break;
+    if (!groundLayers.size) {
+      warnings.push('No adjacent copper layer is free to act as a reference plane for the selected net.');
     }
 
-    // Ports: one lumped port at each end of the routed path.
+    // Selected trace copper: always complete, independent of the shape cap.
+    for (const s of segments) {
+      const info = traceLayerOf(s.layer);
+      if (!info || skippedTraceLayers.has(s.layer)) continue;
+      for (const part of s.parts) {
+        for (const r of strokePolys(part, s.widthMm)) {
+          const clipped = clipPolyRect(r, rect);
+          if (clipped.length >= 3) pushShape(info.name, clipped);
+        }
+      }
+    }
+    // Ground planes are essential and always emitted.
+    for (const name of groundLayers.keys()) {
+      pushShape(name, boardPoly);
+    }
+
+    // Routed-path endpoints on different layers need a via to connect the
+    // exported copper; NobuRF models each via as a metal barrel between two
+    // copper layers. Cluster coincident endpoints across the selected path,
+    // including chains whose segments are not consecutive in path order.
+    const viaTol = Math.max(1e-4, cellMm * 0.5);
+    const endpointParts = [];
+    segments.forEach((seg, segIndex) => {
+      const info = traceLayerOf(seg.layer);
+      if (!info) return;
+      seg.parts.forEach((part, partIndex) => {
+        if (!part || part.length < 4) return;
+        endpointParts.push({
+          x: part[0], y: part[1], layer: seg.layer, si: info.si,
+          part, fromEnd: false, segIndex, partIndex,
+        });
+        const n = part.length;
+        endpointParts.push({
+          x: part[n - 2], y: part[n - 1], layer: seg.layer, si: info.si,
+          part, fromEnd: true, segIndex, partIndex,
+        });
+      });
+    });
+    const endpointClusters = [];
+    for (const ep of endpointParts) {
+      let cl = endpointClusters.find(c => Math.hypot(c.x - ep.x, c.y - ep.y) <= viaTol);
+      if (!cl) {
+        cl = { x: ep.x, y: ep.y, sis: new Set(), endpoints: [] };
+        endpointClusters.push(cl);
+      }
+      cl.sis.add(ep.si);
+      cl.endpoints.push(ep);
+      ep.cluster = cl;
+    }
+    for (const cl of endpointClusters) {
+      if (!cl.endpoints.length) continue;
+      let sx = 0, sy = 0;
+      for (const ep of cl.endpoints) { sx += ep.x; sy += ep.y; }
+      cl.x = sx / cl.endpoints.length;
+      cl.y = sy / cl.endpoints.length;
+    }
+
+    const findDesignDrill = (x, y) => {
+      const searchTol = Math.max(0.05, Math.min(0.5, cellMm * 1.5));
+      let bestNet = null, bestAny = null;
+      const better = (cand, cur) => !cur || cand.rank < cur.rank || (cand.rank === cur.rank && cand.d < cur.d);
+      for (const it of (Array.isArray(model.items) ? model.items : [])) {
+        if (!it || it.t !== 'circ') continue;
+        const isDrill = it.L === 'DRILL' || it.cls === 'drill';
+        if (isDrill && it.plated === false) continue;
+        const isViaPad = !isDrill && it.cls === 'via';
+        if (!isDrill && !isViaPad) continue;
+        let cx, cy;
+        if (Number.isFinite(num(it.cx)) && Number.isFinite(num(it.cy))) {
+          cx = num(it.cx) * k; cy = num(it.cy) * k;
+        } else if (Array.isArray(it.bb) && it.bb.length === 4 && it.bb.every(v => Number.isFinite(num(v)))) {
+          cx = (num(it.bb[0]) + num(it.bb[2])) / 2 * k;
+          cy = (num(it.bb[1]) + num(it.bb[3])) / 2 * k;
+        } else continue;
+        const d = Math.hypot(cx - x, cy - y);
+        if (d > searchTol) continue;
+        let dia = Number.isFinite(num(it.drill)) ? num(it.drill) * k : 0;
+        if (!(dia > 0) && Number.isFinite(num(it.r))) dia = num(it.r) * 2 * k;
+        if (!(dia > 0)) continue;
+        const cand = { d, dia, rank: isDrill ? 0 : 1 };
+        if (net != null && it.net === net && better(cand, bestNet)) bestNet = cand;
+        if (better(cand, bestAny)) bestAny = cand;
+      }
+      return bestNet || bestAny;
+    };
+
+    const vias = [];
+    const viaInfo = [];
+    let viaSeq = 0;
+    for (const cl of endpointClusters) {
+      if (cl.sis.size < 2) continue;
+      const layers = [...cl.sis].sort((a, b) => a - b);
+      const top = layers[0], bottom = layers[layers.length - 1];
+      if (top === bottom) continue;
+      const design = findDesignDrill(cl.x, cl.y);
+      let drill = design && design.dia > 0 ? design.dia : 0.4;
+      drill = Math.max(0.05, Math.min(2, round(drill, 4)));
+      const via = {
+        id: 'v' + (++viaSeq),
+        x: fmtLen(cl.x),
+        y: fmtLen(cl.y),
+        drill: fmtLen(drill),
+        between: ['L' + bottom, 'L' + top],
+      };
+      let antipadDia = 0;
+      if (Math.abs(bottom - top) > 1) {
+        // Clear any intervening plane/copper so the barrel does not short it.
+        antipadDia = round(Math.max(drill * 2, drill + 4 * cellMm), 4);
+        via.antipad = fmtLen(antipadDia);
+      }
+      vias.push(via);
+      viaInfo.push({
+        x: cl.x, y: cl.y, radius: drill / 2,
+        clearRadius: (antipadDia > 0 ? antipadDia : drill) / 2,
+      });
+    }
+    if (vias.length) warnings.push(`Added ${vias.length} via${vias.length === 1 ? '' : 's'} for routed layer transitions of the selected net.`);
+
+    // If the routed path returns to its start, its first/last endpoints are the
+    // same point; pick the two open ends of the endpoint graph instead.
+    let openEnds = null;
+    const rawStartPart = segments[0].parts[0];
+    const rawEndPart = segments[segments.length - 1].parts[segments[segments.length - 1].parts.length - 1];
+    const rawSame = rawStartPart && rawEndPart && rawStartPart.length >= 4 && rawEndPart.length >= 4 &&
+      Math.hypot(rawStartPart[0] - rawEndPart[rawEndPart.length - 2], rawStartPart[1] - rawEndPart[rawEndPart.length - 1]) <= viaTol;
+    const componentCount = (() => {
+      const parent = new Map();
+      const find = a => {
+        while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); }
+        return a;
+      };
+      const union = (a, b) => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent.set(ra, rb);
+      };
+      for (const cl of endpointClusters) parent.set(cl, cl);
+      const byPart = new Map();
+      for (const ep of endpointParts) {
+        const key = ep.segIndex + ':' + ep.partIndex;
+        if (!byPart.has(key)) byPart.set(key, []);
+        byPart.get(key).push(ep);
+      }
+      for (const eps of byPart.values()) {
+        if (eps.length >= 2) union(eps[0].cluster, eps[eps.length - 1].cluster);
+      }
+      const roots = new Set(endpointClusters.map(c => find(c)));
+      return roots.size;
+    })();
+    if (componentCount > 1 && segments.length > 1) {
+      warnings.push(`The selected net has ${componentCount} disconnected routed chain${componentCount === 1 ? '' : 's'} after layer vias; connections through component pads are not modelled in the 3D export.`);
+    }
+    if (rawSame) {
+      const open = endpointClusters
+        .filter(c => c.endpoints.length === 1)
+        .map(c => c.endpoints[0]);
+      if (open.length >= 2) {
+        let best = null, bestD = -1;
+        for (let i = 0; i < open.length; i++) {
+          for (let j = i + 1; j < open.length; j++) {
+            const d = Math.hypot(open[i].x - open[j].x, open[i].y - open[j].y);
+            if (d > bestD) { bestD = d; best = [open[i], open[j]]; }
+          }
+        }
+        if (best) openEnds = best;
+      }
+    }
+
+    // Ports: one lumped port at each end of the routed path, placed strictly
+    // inside the trace copper, at least 1.5 mesh cells in from the end.
     const ports = [];
     const portZ = Number.isFinite(num(options.portZ)) && num(options.portZ) > 0 ? num(options.portZ) : 50;
     const deembedMm = Number.isFinite(num(options.deembedMm)) && num(options.deembedMm) > 0 ? num(options.deembedMm) : 0;
-    const segPoint = (seg, first) => {
-      const part = first ? seg.parts[0] : seg.parts[seg.parts.length - 1];
-      if (!part || part.length < 2) return null;
-      return first ? [part[0], part[1]] : [part[part.length - 2], part[part.length - 1]];
+    const groundSet = new Set(groundLayers.keys());
+    const traceCopperAt = (designLayer, x, y) => {
+      for (const s of segments) {
+        if (s.layer !== designLayer) continue;
+        for (const part of s.parts) {
+          for (const r of strokePolys(part, s.widthMm)) {
+            if (pointInPolygon(r, x, y, 1e-6)) return true;
+          }
+        }
+      }
+      return false;
     };
+    const autoRefLayer = si => {
+      const cands = [];
+      if (si - 1 >= 1 && groundSet.has('L' + (si - 1))) cands.push(si - 1);
+      if (si + 1 <= stackCu && groundSet.has('L' + (si + 1))) cands.push(si + 1);
+      if (cands.length) return cands[0];
+      let best = null, bestDist = Infinity;
+      for (const [, idx] of groundLayers) {
+        const d = Math.abs(idx - si);
+        if (d < bestDist) { bestDist = d; best = idx; }
+      }
+      return best;
+    };
+    const samePortPoint = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
     const addPort = (id, x, y, designLayer, refDesignLayer, zOhm) => {
       const info = traceLayerOf(designLayer);
       if (!info) return false;
       const si = info.si;
       let refSi;
       if (Number.isFinite(num(refDesignLayer))) refSi = dToStack(refDesignLayer);
-      else refSi = si === 1 ? 2 : si - 1;
+      else {
+        refSi = autoRefLayer(si);
+        if (refSi && Math.abs(refSi - si) > 1) {
+          warnings.push(`Port ${id} has no adjacent reference plane to L${si}; using L${refSi}.`);
+        }
+      }
       if (!refSi || refSi === si || refSi < 1 || refSi > stackCu) return false;
       const traceName = 'L' + si, refName = 'L' + refSi;
       // between: [lower layer, upper layer]. Stack indices grow downward, so
@@ -402,30 +729,107 @@
         if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) {
           warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) lies outside the board cut-out.`);
         }
+        if (!traceCopperAt(cp.layer, x, y)) {
+          warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) is not strictly inside the selected trace copper on design layer ${cp.layer}; it may not drive copper in the FDTD grid.`);
+        }
+        for (const v of viaInfo) {
+          if (Math.hypot(x - v.x, y - v.y) <= v.clearRadius + cellMm * 0.5) {
+            warnings.push(`Port ${id} is within the clearance of a via at (${fmtLen(v.x)}, ${fmtLen(v.y)}); NobuRF may reject shared grid edges.`);
+            break;
+          }
+        }
+        const dup = ports.find(p => Math.abs(num(p.x) - x) < 1e-6 && Math.abs(num(p.y) - y) < 1e-6);
+        if (dup) {
+          warnings.push(`Port ${id} shares a point with port ${dup.id}; two ports may not share a grid node, so ${id} was skipped.`);
+          return;
+        }
         if (!addPort(id, x, y, cp.layer, cp.ref, cp.z)) {
           warnings.push(`Port ${id} could not be placed on design layer ${cp.layer} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
         }
       });
-      if (ports.length > 1 && ports[0].x === ports[1].x && ports[0].y === ports[1].y) {
-        warnings.push('P1 and P2 are on the same point; two ports may not share a grid node.');
-      }
     } else {
-      const p0 = segPoint(segments[0], true);
-      const p1 = segPoint(segments[segments.length - 1], false);
-      if (p0) {
-        if (!addPort('p1', p0[0], p0[1], segments[0].layer)) warnings.push('Could not place the start port.');
+      const bendClear = 0.75 * cellMm;
+      const nearViaRadius = pt => {
+        let r = 0;
+        for (const v of viaInfo) {
+          if (Math.hypot(v.x - pt[0], v.y - pt[1]) <= viaTol) r = Math.max(r, v.clearRadius);
+        }
+        return r;
+      };
+      const inwardCopper = end => {
+        const baseDist = Math.max(1.5 * cellMm, nearViaRadius([end.x, end.y]) + 1.5 * cellMm);
+        let pt = null;
+        for (let k = 0; k <= 12; k++) {
+          const q = pointInward(end.part, end.fromEnd, baseDist + k * 0.5 * cellMm, bendClear);
+          if (!q) break;
+          pt = q;
+          if (traceCopperAt(end.layer, q[0], q[1])) return { pt: q, inside: true, baseDist };
+        }
+        return { pt, inside: false, baseDist };
+      };
+      const startSeg = segments[0];
+      const endSeg = segments[segments.length - 1];
+      const regularEnd = (seg, fromEnd) => {
+        const part = fromEnd ? seg.parts[seg.parts.length - 1] : seg.parts[0];
+        if (!part || part.length < 4) return null;
+        const n = part.length;
+        return {
+          part, layer: seg.layer, fromEnd,
+          x: fromEnd ? part[n - 2] : part[0],
+          y: fromEnd ? part[n - 1] : part[1],
+        };
+      };
+      const end1 = openEnds ? {
+        part: openEnds[0].part, layer: openEnds[0].layer, fromEnd: openEnds[0].fromEnd,
+        x: openEnds[0].x, y: openEnds[0].y,
+      } : regularEnd(startSeg, false);
+      const end2 = openEnds ? {
+        part: openEnds[1].part, layer: openEnds[1].layer, fromEnd: openEnds[1].fromEnd,
+        x: openEnds[1].x, y: openEnds[1].y,
+      } : regularEnd(endSeg, true);
+      let placedP1 = null;
+      if (end1) {
+        const r = inwardCopper(end1);
+        if (!r.pt) warnings.push('The routed path has no start point; the start port was skipped.');
+        else {
+          if (!r.inside) {
+            warnings.push(`Port p1 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${end1.layer}; it may not drive copper in the FDTD grid.`);
+          }
+          if (addPort('p1', r.pt[0], r.pt[1], end1.layer)) placedP1 = r.pt;
+          else warnings.push('Could not place the start port.');
+        }
       } else warnings.push('The routed path has no start point; the start port was skipped.');
-      if (p1) {
-        const sameAsFirst = p0 && Math.abs(p0[0] - p1[0]) < 1e-6 && Math.abs(p0[1] - p1[1]) < 1e-6;
-        if (sameAsFirst) warnings.push('The routed path ends where it starts; the second port was skipped (two ports may not share a grid node).');
-        else if (!addPort('p2', p1[0], p1[1], segments[segments.length - 1].layer)) warnings.push('Could not place the end port.');
+      if (end2) {
+        let r = inwardCopper(end2);
+        if (r.pt && placedP1 && samePortPoint(r.pt, placedP1)) {
+          // Distinct endpoints can still give one point (a path that returns
+          // to its start); walk further along the end trace until distinct.
+          for (let k = 1; k <= 12; k++) {
+            const q = pointInward(end2.part, end2.fromEnd, r.baseDist + k * 0.5 * cellMm, bendClear);
+            if (!q) break;
+            if (!samePortPoint(q, placedP1)) {
+              r = { pt: q, inside: traceCopperAt(end2.layer, q[0], q[1]), baseDist: r.baseDist };
+              break;
+            }
+          }
+        }
+        if (!r.pt) warnings.push('The routed path has no end point; the end port was skipped.');
+        else if (placedP1 && samePortPoint(r.pt, placedP1)) {
+          warnings.push('The routed path ends where it starts; the second port was skipped (two ports may not share a grid node).');
+        } else {
+          if (!r.inside) {
+            warnings.push(`Port p2 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${end2.layer}; it may not drive copper in the FDTD grid.`);
+          }
+          if (!addPort('p2', r.pt[0], r.pt[1], end2.layer)) warnings.push('Could not place the end port.');
+        }
       } else warnings.push('The routed path has no end point; the end port was skipped.');
     }
     if (!ports.length) throw new Error('The routed path has no endpoints to place a NobuRF port.');
 
-    // Other copper items inside the crop box (other nets, pours), capped.
+    // Other copper items inside the crop box (other nets, pours). Only this
+    // optional copper is capped; the selected trace and ground planes above
+    // are never dropped.
     const selectedNet = onlyItem ? null : net;
-    const groundSet = new Set(groundLayers.keys());
     const copperOf = L => !!(model.layers && model.layers[L] && model.layers[L].copper && !model.layers[L].pseudo);
     const boxOf = it => {
       let x0, y0, x1, y1;
@@ -442,7 +846,7 @@
       }
       return { x0, y0, x1, y1 };
     };
-    if (!truncated && Array.isArray(model.items)) {
+    if (Array.isArray(model.items)) {
       for (const it of model.items) {
         if (!it || it === item || it.t !== 'poly' || it.neg) continue;
         if (selectedNet && it.net === selectedNet) continue;
@@ -466,39 +870,16 @@
           }
         }
         for (const poly of polys) {
-          if (shapeCount >= maxShapes) { truncated = true; break; }
           const clipped = clipPolyRect(poly, rect);
-          if (clipped.length >= 3) pushShape(info.name, clipped);
+          if (clipped.length >= 3) pushShape(info.name, clipped, 'add', true);
+          if (optionalTruncated) break;
         }
-        if (truncated && shapeCount >= maxShapes) break;
+        if (optionalTruncated) break;
       }
     }
-    if (truncated && shapeCount >= maxShapes) {
-      const msg = `Geometry was capped at ${maxShapes} shapes; some copper was left out.`;
-      if (!warnings.includes(msg) && !warnings.some(w => /capped at/.test(w))) warnings.push(msg);
+    if (optionalTruncated) {
+      warnings.push(`Geometry of other-net copper was capped at ${maxShapes} shapes; some optional copper was left out.`);
     }
-
-    // Mesh cell: default 0.2 mm, narrowed for narrow traces so copper is at
-    // least a cell wide.
-    const minWidth = Math.min(...segments.map(s => s.widthMm));
-    let cellMm = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
-    if (minWidth > 0 && cellMm > minWidth) {
-      const narrowed = Math.max(0.01, minWidth / 2);
-      if (narrowed < cellMm) cellMm = narrowed;
-      warnings.push(`Mesh cell narrowed from ${fmtLen(options.cellMm != null ? options.cellMm : 0.2)} to ${fmtLen(cellMm)} for the ${fmtLen(minWidth)} trace width.`);
-    }
-    const air = options.airMarginCells || {};
-    const airCell = (v, d) => {
-      const n = num(v);
-      if (!Number.isFinite(n)) return d;
-      return Math.max(1, Math.min(1000, Math.round(n)));
-    };
-    const pmlCells = (() => {
-      const n = num(options.pmlCells);
-      if (!Number.isFinite(n)) return 8;
-      return Math.max(1, Math.min(64, Math.round(n)));
-    })();
-    const boundary = () => ({ type: 'pml', cells: pmlCells });
 
     // Analysis band: options fmin/fmax are Hz (schema defaults 0.1/3 GHz).
     const toGhz = (hz, d) => {
@@ -566,6 +947,7 @@
       board: { outline },
       geometry,
       ports,
+      ...(vias.length ? { vias } : {}),
       boundaries: {
         x_min: boundary(), x_max: boundary(),
         y_min: boundary(), y_max: boundary(),
