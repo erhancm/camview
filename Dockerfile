@@ -19,6 +19,5 @@ COPY www/ /usr/share/nginx/html/
 COPY --from=noburf /out/ /usr/share/nginx/html/noburf/
 # AGPL-3.0: ship the solver's licence and written offer/source pointer with it.
 COPY third_party/noburf/LICENSE /usr/share/nginx/html/noburf/LICENSE
-COPY third_party/noburf/third-party-licenses.md /usr/share/nginx/html/noburf/third-party-licenses.md
 
 EXPOSE 8080
