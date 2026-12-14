@@ -188,6 +188,23 @@ test('extract: a Gerber-like model with a loose outline, in mm', () => {
   assert.equal(d.mmPerUnit, 1);
 });
 
+test('extract: a V-cut panel drops its copies\' own edge routes, keeping the sheet under them', () => {
+  // a 120 x 80 panel with one 40 x 40 copy at (10, 10); the copy's routed edge
+  // strokes are its outline, not cuts in the panel: its V-scores and the panel's
+  // own router slots separate boards. A slot inside the copy stays a cut.
+  const copyRing = [10, 10, 50, 10, 50, 50, 10, 50];
+  const model = { units: 1, maxLayer: 1, bb: [0, 0, 120, 80], layers: { 1: { num: 1, copper: true, side: 'top' } },
+    byLayer: { BOARD: [rect(0, 0, 120, 80)], DRILL: [
+      { t: 'poly', pts: [10, 20, 10, 40], w: 2.4, closed: false, fill: false, plated: false },
+      { t: 'poly', pts: [25, 25, 35, 25], w: 1, closed: false, fill: false, plated: false },
+      { t: 'circ', cx: 60, cy: 40, r: 1, plated: false },
+    ], 1: [{}] }, panel: { boards: { rings: [copyRing], rects: [] } } };
+  const d = B.extract(model);
+  assert.equal(d.holes.length, 2, 'the edge route is dropped; the inner slot and drill stay');
+  assert.ok(d.holes.some(h => h.x1 === 25 && h.x2 === 35));
+  assert.ok(d.holes.some(h => h.x1 === 60 && h.y1 === 40));
+});
+
 test('extract: no outline falls back to the design bounds', () => {
   const model = { units: 0, maxLayer: 1, bb: [0, 0, 1000, 500], layers: { 1: { num: 1, copper: true, side: 'top' } }, byLayer: { 1: [{}] } };
   const d = B.extract(model);

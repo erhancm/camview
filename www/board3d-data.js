@@ -622,8 +622,15 @@
     }
     const bb = ringBB([].concat(...regions.map(r => r.outer)));
     const drills = drillHoles(byLayer.DRILL || [], tol);
-    const holes = dropEdgeRoutes(drills.holes, regions.flatMap(r => [r.outer, ...r.holes]), tol);
-    return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
+    let holes = dropEdgeRoutes(drills.holes, regions.flatMap(r => [r.outer, ...r.holes]), tol);
+    const edgeRoutes = drills.holes.length - holes.length;
+    // A V-cut panel: each copy's own routed outline is not a cut in the panel —
+    // the panel's V-scores and its own router slots separate the boards. A copy's
+    // edge strokes would otherwise mill a channel all around every board, so the
+    // board reads as a loose piece floating in the sheet instead of a panel.
+    const copyRings = model.panel && model.panel.boards && model.panel.boards.rings;
+    if (copyRings && copyRings.length) holes = dropEdgeRoutes(holes, copyRings, tol);
+    return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
   // Is (x, y) inside one of the cuts besides cuts[self]? `cuts` are capsules
