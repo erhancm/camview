@@ -23,6 +23,7 @@
       <button role="tab" class="rb-tab" data-rtab="compare" aria-selected="false">Compare</button>
       <button role="tab" class="rb-tab" data-rtab="measure" aria-selected="false">Measure</button>
       <button role="tab" class="rb-tab" data-rtab="simulate" aria-selected="false">Simulate</button>
+      <button role="tab" class="rb-tab" data-rtab="thermal" aria-selected="false">Thermal</button>
       <button role="tab" class="rb-tab rb-ctx" data-rtab="v3d" id="rtab3d" aria-selected="false" hidden>3D View</button>
       <button role="tab" class="rb-tab rb-ctx rb-ctx2" data-rtab="panel" id="rtabPanel" aria-selected="false" hidden>Panel</button>
       <button role="tab" class="rb-tab" data-rtab="help" aria-selected="false">Help</button>
@@ -203,6 +204,12 @@
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
         <span class="rb-note">Select one trace (or a net) in the board, or right-click a trace and choose Simulate. The report uses the copper path, the fab stackup preset and a 2D cross-section field solve; nothing is uploaded.</span>
       </div></div><div class="rb-glabel">How it works</div></div>
+    </div>
+    <!-- THERMAL (work in progress) -->
+    <div class="rb-panel" data-rpanel="thermal" role="tabpanel" aria-label="Thermal">
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <span class="rb-note"><b>Thermal analysis — work in progress.</b> This tab will report temperature rise and heating for traces, planes and the board. It is not available yet.</span>
+      </div></div><div class="rb-glabel">Status</div></div>
     </div>
     <!-- 3D VIEW (contextual) -->
     <div class="rb-panel" data-rpanel="v3d" role="tabpanel" aria-label="3D View">
