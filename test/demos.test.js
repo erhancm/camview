@@ -28,16 +28,30 @@ test('demo manifest: ids are unique and every listed file exists', () => {
   }
 });
 
+test('RF section: at least 50 filter and antenna boards with published characteristics', () => {
+  const filters = manifest.projects.filter(p => p.section === 'filters');
+  const antennas = manifest.projects.filter(p => p.section === 'antennas');
+  assert.ok(filters.length + antennas.length >= 50, 'RF boards: ' + (filters.length + antennas.length));
+  assert.ok(filters.length >= 1 && antennas.length >= 1, 'both filters and antennas are present');
+  for (const p of filters.concat(antennas)) {
+    assert.ok(p.specs && p.specs.length > 8, p.id + ' has characteristics');
+  }
+});
+
 for (const p of manifest.projects) {
+  const rf = p.section === 'filters' || p.section === 'antennas';
   test('demo project: ' + p.name + ' builds one board', () => {
     const entries = p.files.map(f => ({
       name: f,
       text: fs.readFileSync(path.join(dir, p.id, f), 'latin1'),
     }));
     const M = G.buildDesign(entries);
-    assert.ok(M.items.length > 1000, p.id + ': ' + M.items.length + ' items');
+    // Full demo boards are dense; small RF filter/antenna PCBs can be a handful of polygons.
+    assert.ok(M.items.length > (rf ? 5 : 1000), p.id + ': ' + M.items.length + ' items');
     assert.ok(M.bb.every(Number.isFinite), p.id + ': finite bounds');
     assert.ok(M.layers[1], p.id + ': a top copper layer');
-    assert.ok(Object.values(M.layers).some(l => l.role === 'drill') || M.items.some(it => it.L === 'DRILL'), p.id + ': drill data');
+    if (!rf) {
+      assert.ok(Object.values(M.layers).some(l => l.role === 'drill') || M.items.some(it => it.L === 'DRILL'), p.id + ': drill data');
+    }
   });
 }

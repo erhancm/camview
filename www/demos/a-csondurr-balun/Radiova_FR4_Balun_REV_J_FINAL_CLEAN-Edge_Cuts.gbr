@@ -1,0 +1,26 @@
+G04 #@! TF.GenerationSoftware,KiCad,Pcbnew,9.0.7*
+G04 #@! TF.CreationDate,2026-06-16T15:42:30+03:00*
+G04 #@! TF.ProjectId,Radiova_FR4_Balun_REV_J_FINAL_CLEAN,52616469-6f76-4615-9f46-52345f42616c,rev?*
+G04 #@! TF.SameCoordinates,Original*
+G04 #@! TF.FileFunction,Profile,NP*
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 9.0.7) date 2026-06-16 15:42:30*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+G04 #@! TA.AperFunction,Profile*
+%ADD10C,0.100000*%
+G04 #@! TD*
+G04 APERTURE END LIST*
+D10*
+X0Y0D02*
+X115000000Y0D01*
+X115000000Y0D02*
+X115000000Y-42000000D01*
+X115000000Y-42000000D02*
+X0Y-42000000D01*
+X0Y-42000000D02*
+X0Y0D01*
+M02*

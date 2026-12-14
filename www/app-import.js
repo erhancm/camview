@@ -39,7 +39,14 @@ function demoCard(p, compact) {
     a.textContent = 'source';
     lic.append(a);
   }
-  text.append(name, meta, lic);
+  text.append(name);
+  if (p.specs) {
+    const spec = document.createElement('span');
+    spec.className = 'demoSpec';
+    spec.textContent = p.specs;
+    text.append(spec);
+  }
+  text.append(meta, lic);
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'demoOpen';
@@ -50,10 +57,11 @@ function demoCard(p, compact) {
   return card;
 }
 
-async function fillDemoList(host, compact) {
+async function fillDemoList(host, compact, section) {
   if (!host) return;
   try {
-    const projects = await getDemoProjects();
+    const all = await getDemoProjects();
+    const projects = section ? all.filter(p => p.section === section) : all.filter(p => !p.section);
     if (!projects.length) { host.replaceChildren(); return; }
     host.replaceChildren(...projects.map(p => demoCard(p, compact)));
   } catch (e) {
@@ -93,6 +101,8 @@ async function openDemoProject(p, btn) {
 function openImportDialog() {
   const dlg = $('importDialog');
   fillDemoList($('impDemos'), false);
+  fillDemoList($('impFilters'), false, 'filters');
+  fillDemoList($('impAntennas'), false, 'antennas');
   if (!dlg.open) dlg.showModal();
   const first = $('impFiles');
   if (first) first.focus();
@@ -109,5 +119,12 @@ $('impFiles').onclick = () => { closeImportDialog(); $('file').click(); };
 $('impFolder').onclick = () => { closeImportDialog(); $('folderFile').click(); };
 fillDemoList($('welcomeDemoList'), true).then(() => {
   const host = $('welcomeDemos');
+  if (host) host.hidden = !host.querySelector('.demoCard');
+});
+Promise.all([
+  fillDemoList($('welcomeFilterList'), true, 'filters'),
+  fillDemoList($('welcomeAntennaList'), true, 'antennas'),
+]).then(() => {
+  const host = $('welcomeRfDemos');
   if (host) host.hidden = !host.querySelector('.demoCard');
 });

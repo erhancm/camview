@@ -1,0 +1,28 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.3*%
+%TF.CreationDate,2026-06-05T15:28:47+02:00*%
+%TF.ProjectId,uca-dkaiot2-antenna-kicad,7563612d-646b-4616-996f-74322d616e74,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Profile,NP*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.3) date 2026-06-05 15:28:47*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%TA.AperFunction,Profile*%
+%ADD10C,0.050000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+X162269658Y-87768726D02*
+G75*
+G02*
+X89151658Y-87768726I-36559000J0D01*
+G01*
+X89151658Y-87768726D02*
+G75*
+G02*
+X162269658Y-87768726I36559000J0D01*
+G01*
+M02*

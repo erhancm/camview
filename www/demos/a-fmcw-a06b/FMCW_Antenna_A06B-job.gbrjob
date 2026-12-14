@@ -1,0 +1,236 @@
+{
+  "Header": {
+    "GenerationSoftware": {
+      "Vendor": "KiCad",
+      "Application": "Pcbnew",
+      "Version": "10.0.8"
+    },
+    "CreationDate": "2026-12-05T16:03:41+08:00",
+    "Comment": "KiCad Gerber X2 and drill exports. Stack thicknesses, finished profile dimensions and drill metadata completed from the native board."
+  },
+  "GeneralSpecs": {
+    "ProjectId": {
+      "Name": "FMCW_Antenna_A06B",
+      "GUID": "464d4357-5f41-46e7-9465-6e6e615f4130",
+      "Revision": "A06B"
+    },
+    "Size": {
+      "X": 45.0,
+      "Y": 45.0
+    },
+    "LayerNumber": 6,
+    "BoardThickness": 6.633,
+    "Finish": "ENIG",
+    "ImpedanceControlled": true,
+    "Notes": "Dimensions follow the routed profile centerline. Eight L5-L6 blind vias in SMA ground pads are resin filled and copper capped. Preserve RF foil widths and slot geometry. See fabrication drawing for the single pressed board stack."
+  },
+  "DesignRules": [
+    {
+      "Layers": "Outer",
+      "PadToPad": 0.2,
+      "PadToTrack": 0.2,
+      "TrackToTrack": 0.2,
+      "TrackToRegion": 0.26,
+      "RegionToRegion": 0.26
+    },
+    {
+      "Layers": "Inner",
+      "PadToPad": 0.2,
+      "PadToTrack": 0.2,
+      "TrackToTrack": 0.2,
+      "TrackToRegion": 0.26,
+      "RegionToRegion": 0.26
+    }
+  ],
+  "FilesAttributes": [
+    {
+      "Path": "FMCW_Antenna_A06B-F_Cu.gbr",
+      "FileFunction": "Copper,L1,Top",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-In1_Cu.gbr",
+      "FileFunction": "Copper,L2,Inr",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-In2_Cu.gbr",
+      "FileFunction": "Copper,L3,Inr",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-In3_Cu.gbr",
+      "FileFunction": "Copper,L4,Inr",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-In4_Cu.gbr",
+      "FileFunction": "Copper,L5,Inr",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-B_Cu.gbr",
+      "FileFunction": "Copper,L6,Bot",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-B_Paste.gbr",
+      "FileFunction": "SolderPaste,Bot",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-B_Silkscreen.gbr",
+      "FileFunction": "Legend,Bot",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-F_Mask.gbr",
+      "FileFunction": "SolderMask,Top",
+      "FilePolarity": "Negative"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-B_Mask.gbr",
+      "FileFunction": "SolderMask,Bot",
+      "FilePolarity": "Negative"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-Edge_Cuts.gbr",
+      "FileFunction": "Profile",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-in4-back.drl",
+      "FileFunction": "Plated,5,6,Blind",
+      "FileFormat": "XNC"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-NPTH.drl",
+      "FileFunction": "NonPlated,1,6,NPTH",
+      "FileFormat": "XNC"
+    },
+    {
+      "Path": "FMCW_Antenna_A06B-PTH.drl",
+      "FileFunction": "Plated,1,6,PTH",
+      "FileFormat": "XNC"
+    }
+  ],
+  "MaterialStackup": [
+    {
+      "Type": "Legend",
+      "Name": "Top Silk Screen"
+    },
+    {
+      "Type": "SolderPaste",
+      "Name": "Top Solder Paste"
+    },
+    {
+      "Type": "SolderMask",
+      "Name": "Top Solder Mask"
+    },
+    {
+      "Type": "Copper",
+      "Name": "F.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "RO4350B",
+      "DielectricConstant": 3.66,
+      "LossTangent": 0.0037,
+      "Name": "F.Cu/In1.Cu",
+      "Thickness": 0.762,
+      "Note": "Type: dielectric layer 1 (from F.Cu to In1.Cu)"
+    },
+    {
+      "Type": "Copper",
+      "Name": "In1.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "Rogers 2929",
+      "DielectricConstant": 2.94,
+      "LossTangent": 0.003,
+      "Name": "In1.Cu/In2.Cu (1/3)",
+      "Thickness": 0.051,
+      "Note": "Type: dielectric layer 2 - 1/3 (from In1.Cu to In2.Cu)"
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "Wangling F4BM220 unclad",
+      "DielectricConstant": 2.2,
+      "LossTangent": 0.001,
+      "Name": "In1.Cu/In2.Cu (2/3)",
+      "Thickness": 2.5,
+      "Note": "Type: dielectric layer 2 - 2/3 (from In1.Cu to In2.Cu)"
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "Rogers 2929",
+      "DielectricConstant": 2.94,
+      "LossTangent": 0.003,
+      "Name": "In1.Cu/In2.Cu (3/3)",
+      "Thickness": 0.051,
+      "Note": "Type: dielectric layer 2 - 3/3 (from In1.Cu to In2.Cu)"
+    },
+    {
+      "Type": "Copper",
+      "Name": "In2.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "Wangling F4BM220",
+      "DielectricConstant": 2.2,
+      "LossTangent": 0.001,
+      "Name": "In2.Cu/In3.Cu",
+      "Thickness": 2.5,
+      "Note": "Type: dielectric layer 3 (from In2.Cu to In3.Cu)"
+    },
+    {
+      "Type": "Copper",
+      "Name": "In3.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "Rogers 2929",
+      "DielectricConstant": 2.94,
+      "LossTangent": 0.003,
+      "Name": "In3.Cu/In4.Cu",
+      "Thickness": 0.051,
+      "Note": "Type: dielectric layer 4 (from In3.Cu to In4.Cu)"
+    },
+    {
+      "Type": "Copper",
+      "Name": "In4.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "Dielectric",
+      "Material": "RO4350B",
+      "DielectricConstant": 3.66,
+      "LossTangent": 0.0037,
+      "Name": "In4.Cu/B.Cu",
+      "Thickness": 0.508,
+      "Note": "Type: dielectric layer 5 (from In4.Cu to B.Cu)"
+    },
+    {
+      "Type": "Copper",
+      "Name": "B.Cu",
+      "Thickness": 0.035
+    },
+    {
+      "Type": "SolderMask",
+      "Name": "Bottom Solder Mask"
+    },
+    {
+      "Type": "SolderPaste",
+      "Name": "Bottom Solder Paste"
+    },
+    {
+      "Type": "Legend",
+      "Name": "Bottom Silk Screen"
+    }
+  ]
+}
