@@ -164,26 +164,36 @@ test('carry: a new board takes the general choices, never the layout or hand edi
   assert.deepEqual(Panel.carry(null), Panel.normalize(null));
 });
 
-test('panel.solid: the PCB material the 3D view keeps — copies\' outer outlines plus rails', () => {
+test('panel.solid: a V-cut panel is one sheet, the whole panel, for the 3D view', () => {
   const M = board();
-  // copies butted, no rails: one outer ring per copy, the cut-out filled, no rects
-  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, opts.board);
-  const S = PF.flatten(M, P, opts).panel.solid;
-  assert.ok(S, 'a V-cut panel has a solid');
-  assert.equal(S.rings.length, 2, 'one outer loop per copy; the cut-out loop is not one');
-  assert.deepEqual(S.rects, [], 'no rails');
-  const box = r => { const xs = r.filter((_, i) => i % 2 === 0), ys = r.filter((_, i) => i % 2 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
-  const r0 = box(S.rings[0].map(v => v * k)), r1 = box(S.rings[1].map(v => v * k));
-  assert.deepEqual(r0.map(v => +v.toFixed(6)), [0, 0, 40, 30], 'copy 1 is the board outline');
-  assert.ok(Math.abs(r1[0] - 40) < 1e-6 && Math.abs(r1[2] - 80) < 1e-6, 'copy 2 is moved to its cell');
-  // rails are panel material and come with the solid
-  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, frame: 'tb' }, opts.board);
-  const T = PF.flatten(M, Q, opts).panel.solid;
-  assert.equal(T.rects.length, 2);
-  assert.ok(Math.abs(T.rects[0][3] * k - 7) < 1e-6, 'the bottom rail is 7 mm high (5 mm widened to fit the fiducials)');
+  // butted copies, no rails; then rails; then gaps and rails: the sheet is the whole panel
+  for (const [rows, cols, gapX, gapY, frame] of [[1, 2, 0, 0, 'none'], [2, 2, 0, 0, 'tb'], [2, 2, 5, 5, 'tb']]) {
+    const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows, cols, gapX, gapY, frame }, opts.board);
+    const S = PF.flatten(M, P, opts).panel.solid, tag = `${rows}x${cols} gap ${gapX} ${frame}`;
+    assert.ok(S, 'a V-cut panel has a solid — ' + tag);
+    assert.equal(S.rings.length, 0, 'no per-copy rings: the copies are inside the sheet — ' + tag);
+    assert.deepEqual(S.rects, [[0, 0, P.w / k, P.h / k]], 'the sheet: the copies, the rails and every gap between them — ' + tag);
+  }
   // a milled panel's material is its routed contour, so no solid is needed
   const R = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'milling', rows: 1, cols: 2, frame: 'tb' }, opts.board);
   assert.equal(PF.flatten(M, R, opts).panel.solid, null);
+});
+
+test('the 3D panel keeps the material the router cannot reach (a strip in a gap wider than the bit)', () => {
+  // a 6 mm gap between two copies with a 2 mm bit: a slot along each board edge
+  // leaves a 2 mm strip standing in the middle of the gap. The 2D view shows it
+  // (the bit's sweep is drawn at its true width); the 3D silhouette has to keep
+  // it too, or the view claims a separation the router never makes.
+  const M = board();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2, gapX: 6, frame: 'none', rout: { bit: 2 } }, opts.board);
+  assert.ok(P.routes && P.routes.slots.length >= 2, 'the gap is routed');
+  const F = PF.flatten(M, P, opts);
+  const B = require('../www/board3d-data.js');
+  const regions = B.solidRegions(F.panel.solid, B.extract(F).regions);
+  const at = B.regionTest(regions);
+  const mid = (P.cols[0][1] + P.cols[1][0]) / 2;
+  assert.ok(at(mid / k, 15 / k), 'the strip left in the gap is panel material in 3D');
+  assert.ok(at(1 / k, 15 / k) && at((P.w - 1) / k, 15 / k), 'and so are the copies');
 });
 
 test('an exact round cut-out is a drill hole in the 3D panel, not an outline loop', () => {
@@ -221,19 +231,16 @@ test('the flat panel carries the cut line, in the board frame, for the 3D view',
   assert.ok(Math.abs(ring[0] * k - 0) < 0.05 && Math.abs(ring[1] * k - 0) < 0.05, 'the outline starts at the board corner, in model units');
 });
 
-test('a V-cut panel keeps the web between the copies as PCB material', () => {
+test('the sheet holds the gap between the copies, not just the web between them', () => {
+  // a 5 mm gap: the strip is laminate the router only partly removes, so it has
+  // to be inside the 3D solid; the old copies-plus-web model left it outside
   const M = board();
   const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, gapX: 5, gapY: 5, frame: 'tb' }, opts.board);
-  const F = PF.flatten(M, P, opts);
-  const s = F.panel.solid;
-  assert.ok(s && s.rects.length >= 4, 'the solid holds the rails and the two webs');
-  const has = r => s.rects.some(q => q.length === 4 && q.every((v, i) => Math.abs(v - r[i]) < 1e-9));
-  // the strip between the columns runs the height of the array; the one between
-  // the rows runs its width — a panel is one sheet, not four boards
-  assert.ok(has([P.cols[0][1] / k, P.array[1] / k, P.cols[1][0] / k, P.array[3] / k]), 'the column web');
-  assert.ok(has([P.array[0] / k, P.rows[0][1] / k, P.array[2] / k, P.rows[1][0] / k]), 'the row web');
-  // boards that butt (no gap) add no web rects: the copies already meet
-  const Q = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, frame: 'tb' }, opts.board);
-  const G = PF.flatten(M, Q, opts);
-  assert.equal(G.panel.solid.rects.length, Q.rails.length);
+  const s = PF.flatten(M, P, opts).panel.solid;
+  const B = require('../www/board3d-data.js');
+  const at = B.regionTest(B.solidRegions(s, []));
+  const gapX = (P.cols[0][1] + P.cols[1][0]) / 2, gapY = (P.rows[0][1] + P.rows[1][0]) / 2;
+  assert.ok(at(gapX / k, 15 / k), 'the column gap');
+  assert.ok(at(20 / k, gapY / k), 'the row gap');
+  assert.ok(at(20 / k, 15 / k), 'a copy');
 });
