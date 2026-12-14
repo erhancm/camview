@@ -10,12 +10,15 @@ const SIM_DEFAULTS = {
   fminMHz: 1, fmaxGHz: 3, points: 200, roughUm: 0,
   couplePair: false, coupleGapMm: 0.18, deembedMm: 0,
   s3d: { solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true },
+  customStacks: [], ports: {},
 };
 let simSettings = Object.assign({}, SIM_DEFAULTS);
 try {
   const stored = JSON.parse(localStorage.getItem(SIM_KEY) || '{}') || {};
   simSettings = Object.assign({}, SIM_DEFAULTS, stored);
   simSettings.s3d = Object.assign({}, SIM_DEFAULTS.s3d, stored.s3d || {});
+  simSettings.customStacks = Array.isArray(stored.customStacks) ? stored.customStacks : [];
+  simSettings.ports = stored.ports && typeof stored.ports === 'object' ? stored.ports : {};
 } catch (e) { simSettings = Object.assign({}, SIM_DEFAULTS, { s3d: Object.assign({}, SIM_DEFAULTS.s3d) }); }
 function simSaveSettings() { try { localStorage.setItem(SIM_KEY, JSON.stringify(simSettings)); } catch (e) { /* storage unavailable */ } }
 
@@ -102,8 +105,15 @@ function simFillFabs(selectedFab) {
   simFillStacks(sel.value, null);
   simUpdateStackNote();
 }
+function simCustomStacks(fab) {
+  const list = Array.isArray(simSettings.customStacks) ? simSettings.customStacks : [];
+  return list.filter(s => s && (!s.fab || s.fab === fab));
+}
+function simStackList(fab) {
+  return simCustomStacks(fab).concat(Board3DStackup.presets(fab));
+}
 function simFillStacks(fab, selectedId) {
-  const sel = $('simStack'), n = simCopperCount(), all = Board3DStackup.presets(fab);
+  const sel = $('simStack'), n = simCopperCount(), all = simStackList(fab);
   const prefId = selectedId || (simSettings.stackPref || {})[fab + ':' + n];
   const def = all.find(s => s.id === prefId) || Board3DStackup.pick(fab, n);
   sel.innerHTML = '';
@@ -112,27 +122,326 @@ function simFillStacks(fab, selectedId) {
     const g = document.createElement('optgroup'); g.label = label;
     for (const s of list) {
       const o = document.createElement('option'); o.value = s.id;
-      o.textContent = s.name + (s.verified ? '' : ' · nominal');
+      o.textContent = s.name + (/^custom-/.test(String(s.id)) ? ' · custom' : s.verified ? '' : ' · nominal');
       g.appendChild(o);
     }
     sel.appendChild(g);
   };
+  const custom = all.filter(s => /^custom-/.test(String(s.id)));
+  group('Custom', custom);
   if (!all.some(s => s.id === def.id)) group('For this board', [def]);
-  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, all.filter(s => s.copper === n));
-  group('Other layer counts', all.filter(s => s.copper !== n));
+  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, all.filter(s => s.copper === n && !/^custom-/.test(String(s.id))));
+  group('Other layer counts', all.filter(s => s.copper !== n && !/^custom-/.test(String(s.id))));
   sel.value = def.id;
   simUpdateStackInfo();
 }
 function simSelectedStack() {
   const fab = $('simFab').value, id = $('simStack').value;
-  return Board3DStackup.presets(fab).find(s => s.id === id) || Board3DStackup.pick(fab, simCopperCount());
+  return simStackList(fab).find(s => s.id === id) || Board3DStackup.pick(fab, simCopperCount());
 }
 function simUpdateStackInfo() {
-  const s = simSelectedStack(), n = simCopperCount(), el = $('simStackInfo');
+  const s = simSelectedStack(), n = simCopperCount(), el = $('simStackInfo'), tot = $('simStackTotal');
+  if (!el) return;
   const mismatch = s.copper !== n;
+  const total = Board3DStackup.total(s);
   el.className = 'sim-note' + (mismatch ? ' warn' : '');
   el.textContent = s.note + (mismatch ? ` This build has ${s.copper} copper layers; the design has ${n}.` : '');
+  if (tot) tot.textContent = `${total.toFixed(2)} mm` + (s.mask ? ` + mask` : '');
+  simRefreshPorts(false);
+  simUpdateTopology();
   sim3dRefreshNote();
+}
+
+// ---------- manual ports (3D full-wave) ----------
+let simPorts = null;
+function simDesignCopperNums() {
+  if (!D) return [];
+  const nums = Object.values(D.layers || {}).filter(l => l && l.copper && !l.pseudo && Number.isFinite(+l.num))
+    .map(l => +l.num).sort((a, b) => a - b);
+  if (nums.length) return [...new Set(nums)];
+  const n = simCopperCount();
+  return Array.from({ length: n }, (_, i) => i + 1);
+}
+function simLayerName(num) {
+  const l = D && D.layers && D.layers[num];
+  return l && l.name ? `${num} ${l.name}` : 'L' + num;
+}
+function simStackToDesign(si, stackCu, maxL) {
+  if (maxL <= 1) return 1;
+  if (si === 1) return 1;
+  if (si === stackCu) return maxL;
+  return Math.min(Math.max(si, 2), Math.max(2, maxL - 1));
+}
+function simRefLayerDefault(layer, stack) {
+  const stackCu = ((stack && stack.layers) || []).filter(l => l.kind === 'copper').length;
+  const maxL = simCopperCount();
+  if (stackCu < 2 || maxL < 2) return layer;
+  let si;
+  try { si = TraceSimNoburf.designToStackIndex(+layer, maxL, stackCu); } catch (e) { si = Math.min(Math.max(+layer, 1), stackCu); }
+  let refSi = si === 1 ? 2 : si - 1;
+  if (refSi === si) refSi = si === stackCu ? si - 1 : si + 1;
+  return simStackToDesign(refSi, stackCu, maxL);
+}
+function simTargetKey() {
+  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  if (!t) return '';
+  return t.type === 'net' ? 'net:' + t.net : 'item:' + [t.item && t.item.L, t.item && t.item.w, t.item && t.item.pts && t.item.pts.length, t.item && t.item.pts && t.item.pts[0], t.item && t.item.pts && t.item.pts[1]].join(':');
+}
+function simAutoPorts(t, stack) {
+  const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
+  if (!p.segments.length) throw new Error('The target has no routed path to place ports on.');
+  const ptOf = (seg, last) => {
+    const part = last ? seg.parts[seg.parts.length - 1] : seg.parts[0];
+    if (!part || part.length < 2) return [0, 0];
+    return last ? [part[part.length - 2], part[part.length - 1]] : [part[0], part[1]];
+  };
+  const mk = (seg, pt) => ({
+    auto: true, x: +(+pt[0]).toFixed(4), y: +(+pt[1]).toFixed(4),
+    layer: +seg.layer, ref: simRefLayerDefault(seg.layer, stack), z: +(simSettings.portZ || 50),
+  });
+  const s0 = p.segments[0], s1 = p.segments[p.segments.length - 1];
+  return { key: simTargetKey(), stackId: stack.id, p1: mk(s0, ptOf(s0, false)), p2: Object.assign(mk(s1, ptOf(s1, true)), { enabled: true }) };
+}
+function simFillPortSelect(sel, value) {
+  if (!sel) return;
+  const nums = simDesignCopperNums();
+  sel.innerHTML = nums.map(n => `<option value="${n}">${simEsc(simLayerName(n))}</option>`).join('');
+  if (nums.includes(+value)) sel.value = String(value);
+}
+function simRenderPorts() {
+  const fields = [['1', 'simP1'], ['2', 'simP2']];
+  for (const [n, pre] of fields) {
+    const p = simPorts && simPorts['p' + n];
+    const mode = $(pre + 'Mode');
+    if (mode) { mode.textContent = p ? (p.auto ? 'auto' : 'manual') : '–'; mode.className = 'sim-port-mode' + (p && !p.auto ? ' manual' : ''); }
+    const setV = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v; };
+    setV(pre + 'X', p ? (+p.x).toFixed(3) : '');
+    setV(pre + 'Y', p ? (+p.y).toFixed(3) : '');
+    setV(pre + 'Z', p ? p.z : '');
+    if (p) { simFillPortSelect($(pre + 'Layer'), p.layer); simFillPortSelect($(pre + 'Ref'), p.ref); }
+    else { simFillPortSelect($(pre + 'Layer'), ''); simFillPortSelect($(pre + 'Ref'), ''); }
+  }
+  const on = $('simP2On');
+  if (on) on.checked = !simPorts || simPorts.p2.enabled !== false;
+  const note = $('simPortsNote');
+  if (note) {
+    if (!simPorts) note.textContent = '';
+    else {
+      const p1 = simPorts.p1, p2 = simPorts.p2;
+      note.textContent = `P1 ${simLayerName(p1.layer)} → ref ${simLayerName(p1.ref)} (${p1.auto ? 'auto' : 'manual'}) · ` +
+        `P2 ${p2.enabled === false ? 'off' : `${simLayerName(p2.layer)} → ref ${simLayerName(p2.ref)} (${p2.auto ? 'auto' : 'manual'})`}. ` +
+        'Used by the 3D full-wave solve; 2D uses the routed path ends.';
+    }
+  }
+}
+function simRefreshPorts(force) {
+  if (!D) { simPorts = null; simRenderPorts(); return; }
+  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  if (!t) { simPorts = null; simRenderPorts(); return; }
+  const stack = simSelectedStack();
+  const key = simTargetKey();
+  try {
+    if (force || !simPorts || simPorts.key !== key) {
+      const stored = simSettings.ports && simSettings.ports[key];
+      simPorts = simAutoPorts(t, stack);
+      if (stored && stored.p1 && stored.p2) {
+        for (const id of ['p1', 'p2']) {
+          if (!stored[id]) continue;
+          const src = stored[id];
+          simPorts[id] = Object.assign({}, simPorts[id], {
+            auto: !!src.auto, x: +src.x, y: +src.y, layer: +src.layer, ref: +src.ref, z: +src.z,
+            enabled: id === 'p2' ? src.enabled !== false : true,
+          });
+        }
+      }
+    } else {
+      for (const id of ['p1', 'p2']) {
+        if (simPorts[id].auto) simPorts[id].ref = simRefLayerDefault(simPorts[id].layer, stack);
+      }
+    }
+    simPorts.stackId = stack.id;
+  } catch (e) {
+    simPorts = null;
+  }
+  simRenderPorts();
+}
+function simReadPortInputs(only) {
+  if (!simPorts) return;
+  for (const n of only ? [String(only)] : ['1', '2']) {
+    const p = simPorts['p' + n];
+    const num = (id) => { const el = $(id); return el ? +el.value : NaN; };
+    if (!p) continue;
+    p.x = num('simP' + n + 'X'); p.y = num('simP' + n + 'Y'); p.z = num('simP' + n + 'Z');
+    p.layer = num('simP' + n + 'Layer'); p.ref = num('simP' + n + 'Ref');
+    p.auto = false;
+    if (n === '2') p.enabled = $('simP2On') ? $('simP2On').checked : true;
+  }
+  if (simSettings.ports) simSettings.ports[simPorts.key] = { p1: simPorts.p1, p2: simPorts.p2 };
+  simSaveSettings();
+  simRenderPorts();
+  sim3dRefreshNote();
+}
+function simPortsAuto() {
+  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  if (!D || !t) return;
+  try { simPorts = simAutoPorts(t, simSelectedStack()); } catch (e) { simPorts = null; }
+  if (simPorts && simSettings.ports) delete simSettings.ports[simPorts.key];
+  simSaveSettings();
+  simRenderPorts();
+  sim3dRefreshNote();
+}
+function simPortsForBuild() {
+  if (!simPorts) return null;
+  const one = p => ({ x: +p.x, y: +p.y, layer: +p.layer, ref: +p.ref, z: +p.z || 50, enabled: p.enabled !== false });
+  const out = [one(simPorts.p1)];
+  if (simPorts.p2.enabled !== false) out.push(one(simPorts.p2));
+  if (out.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.layer) || !Number.isFinite(p.ref))) return null;
+  return out;
+}
+
+// ---------- topology & reference plane summary ----------
+function simUpdateTopology() {
+  const el = $('simTopologyNote');
+  if (!el) return;
+  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  if (!D || !t) { el.textContent = ''; return; }
+  try {
+    const stack = simSelectedStack();
+    const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
+    const layers = [...new Set(p.segments.map(s => s.layer))].sort((a, b) => a - b);
+    const refs = new Set();
+    for (const seg of p.segments) {
+      try {
+        const spec = TraceSim.layerSpec(stack, seg.layer, simCopperCount(), seg.widthMm);
+        if (spec.referenceLayer) refs.add(spec.referenceLayer);
+      } catch (e) { /* no reference in this build */ }
+    }
+    const splits = (p.warnings || []).filter(w => /separate copper chains/.test(w)).length;
+    const len = p.segments.reduce((a, s) => a + s.lengthMm, 0);
+    el.textContent = `${p.segments.length} segment${p.segments.length === 1 ? '' : 's'} · ${simSf(len, 1)} mm · signal layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
+      (refs.size ? ` · reference plane${refs.size === 1 ? '' : 's'} ${[...refs].sort((a, b) => a - b).map(simLayerName).join(', ')}` : ' · no reference plane in this stackup') +
+      ` · ${p.itemCount} trace item${p.itemCount === 1 ? '' : 's'}` +
+      (splits ? ` · ${splits} layer${splits === 1 ? '' : 's'} split into separate chains (net branched or drawn in pieces)` : ' · one chain per layer');
+  } catch (e) { el.textContent = e.message || ''; }
+}
+
+// ---------- stackup editor ----------
+let simStackEdit = null, simStackEditBase = null;
+function ssGapCount(i) {
+  const L = simStackEdit.layers;
+  let a = i - 1; while (a >= 0 && L[a].kind !== 'copper') a--;
+  let b = i + 1; while (b < L.length && L[b].kind !== 'copper') b++;
+  return L.slice(a + 1, b).filter(l => l.kind !== 'copper').length;
+}
+function ssSummary() {
+  if (!simStackEdit) return;
+  const tot = Board3DStackup.total(simStackEdit);
+  const el = $('ssSummary');
+  if (el) el.textContent = `${simStackEdit.layers.filter(l => l.kind === 'copper').length} copper layers · laminate ${tot.toFixed(3)} mm` +
+    (simStackEdit.mask ? ` (+ mask ${(2 * simStackEdit.mask.t).toFixed(3)} mm)` : '') +
+    ' — thickness, material, Dk and Df are per layer; edits apply to 2D and 3D.';
+}
+function ssRender() {
+  const tb = $('ssTable');
+  if (!tb || !simStackEdit) return;
+  const s = simStackEdit;
+  const head = '<thead><tr><th></th><th>Layer</th><th>Material</th><th>t (mm)</th><th>Dk (εr)</th><th>Df (tanδ)</th><th></th></tr></thead>';
+  const rows = s.layers.map((l, i) => {
+    const cu = l.kind === 'copper';
+    const kindColor = cu ? '#c9772e' : l.kind === 'core' ? '#3f6f8f' : '#4f7f5a';
+    const mat = cu
+      ? '<span class="ss-fixed">copper</span>'
+      : `<input type="text" data-ss="${i}" data-f="material" value="${simEsc(l.material || l.kind)}" title="Substrate material name">`;
+    const numInput = (f, v, step, extra = '') => `<input type="number" data-ss="${i}" data-f="${f}" value="${v}" step="${step}" min="0" ${extra}>`;
+    const actions = cu ? '' : `<button type="button" class="ss-btn" data-ss-add="${i}" title="Add another dielectric layer here (mixed substrate)">+ layer</button>` +
+      (ssGapCount(i) > 1 ? `<button type="button" class="ss-btn" data-ss-del="${i}" title="Remove this dielectric layer">remove</button>` : '');
+    return `<tr class="${cu ? 'ss-copper' : 'ss-diel'}">` +
+      `<td><span class="ss-sw" style="background:${kindColor}"></span></td>` +
+      `<td>${simEsc(l.name || (cu ? 'L' + (l.index || '') : l.kind))}</td>` +
+      `<td>${mat}</td>` +
+      `<td>${numInput('t', (+l.t).toFixed(4), cu ? '0.0005' : '0.005')}</td>` +
+      `<td>${cu ? '–' : numInput('er', l.er ?? 4.4, '0.01')}</td>` +
+      `<td>${cu ? '–' : numInput('tand', l.tand ?? 0.02, '0.001')}</td>` +
+      `<td class="ss-acts">${actions}</td></tr>`;
+  }).join('');
+  tb.innerHTML = head + `<tbody>${rows}</tbody>`;
+  ssSummary();
+}
+function openSimStackEditor() {
+  if (!D) return;
+  const base = simSelectedStack();
+  simStackEdit = JSON.parse(JSON.stringify(base));
+  simStackEditBase = base;
+  if (!Array.isArray(simStackEdit.layers) || !simStackEdit.layers.length) return;
+  ssRender();
+  if (!$('simStackDialog').open) $('simStackDialog').showModal();
+}
+function ssApplyEdit() {
+  if (!simStackEdit) return;
+  const out = JSON.parse(JSON.stringify(simStackEdit));
+  const layers = out.layers;
+  let ci = 0;
+  for (const l of layers) if (l.kind === 'copper') { l.index = ++ci; }
+  out.copper = ci;
+  const total = Board3DStackup.total(out);
+  const existing = /^custom-/.test(String(out.id || ''));
+  out.id = existing ? out.id : 'custom-' + Date.now().toString(36);
+  out.fab = $('simFab').value || out.fab;
+  if (!existing) out.name = 'Custom — ' + (simStackEditBase.name || out.name || 'stackup');
+  out.verified = false;
+  out.thickness = Math.round((total + (out.mask ? 2 * out.mask.t : 0)) * 1000) / 1000;
+  out.note = `Custom stackup: ${out.copper} copper layers, ${layers.length} layers, ${total.toFixed(2)} mm laminate. Per-layer substrate material, Dk and Df as edited in CAMView; accuracy depends on the values entered.`;
+  const list = Array.isArray(simSettings.customStacks) ? simSettings.customStacks.slice() : [];
+  const at = list.findIndex(x => x.id === out.id);
+  if (at >= 0) list[at] = out; else list.push(out);
+  simSettings.customStacks = list;
+  simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [out.fab + ':' + (out.copper || simCopperCount())]: out.id });
+  simSaveSettings();
+  if ($('simStackDialog').open) $('simStackDialog').close();
+  simFillStacks(out.fab, out.id);
+  simUpdateStackInfo();
+  updateSimOptsNote();
+}
+function ssWire() {
+  const tb = $('ssTable');
+  if (tb) {
+    tb.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset && t.dataset.ss !== undefined && t.dataset.f) {
+        const i = +t.dataset.ss, f = t.dataset.f;
+        const v = f === 'material' ? t.value : +t.value;
+        if (f !== 'material' && !Number.isFinite(v)) return;
+        if (simStackEdit && simStackEdit.layers[i]) {
+          simStackEdit.layers[i][f] = v;
+          ssSummary();
+        }
+      }
+    });
+    tb.addEventListener('click', e => {
+      const add = e.target.closest('[data-ss-add]');
+      const del = e.target.closest('[data-ss-del]');
+      if (add && simStackEdit) {
+        const i = +add.dataset.ssAdd, l = simStackEdit.layers[i];
+        if (l && l.kind !== 'copper') {
+          simStackEdit.layers.splice(i + 1, 0, { kind: l.kind, name: l.kind === 'core' ? 'Core' : 'Prepreg', t: 0.05, material: l.material || 'FR-4', er: l.er ?? 4.4, tand: l.tand ?? 0.02 });
+          ssRender();
+        }
+      } else if (del && simStackEdit) {
+        const i = +del.dataset.ssDel;
+        if (ssGapCount(i) > 1) { simStackEdit.layers.splice(i, 1); ssRender(); }
+      }
+    });
+  }
+  const apply = $('ssApply'), cancel = $('ssCancel'), close = $('ssClose'), edit = $('simStackEdit');
+  if (apply) apply.addEventListener('click', ssApplyEdit);
+  if (cancel) cancel.addEventListener('click', () => $('simStackDialog').close());
+  if (close) close.addEventListener('click', () => $('simStackDialog').close());
+  if (edit) edit.addEventListener('click', openSimStackEditor);
+  const dlg = $('simStackDialog');
+  if (dlg) {
+    dlg.addEventListener('cancel', e => e.stopPropagation());
+    dlg.addEventListener('keydown', e => e.stopPropagation());
+  }
 }
 
 function simBuildTargets(prefSpec) {
@@ -178,6 +487,8 @@ function simUpdateTargetInfo() {
     const ws = [...new Set(p.segments.map(s => simSf(s.widthMm, 3) + ' mm'))].join(', ');
     el.textContent = `${cols.length} segment${cols.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
   } catch (e) { el.textContent = e.message; }
+  simRefreshPorts(false);
+  simUpdateTopology();
   sim3dRefreshNote();
 }
 
@@ -214,6 +525,8 @@ function openSimDialog(target) {
   if (!simBatchRunning) $('simBatchPanel').hidden = true;
   updateSimOptsNote();
   if (typeof sim3dSyncSettings === 'function') sim3dSyncSettings();
+  simRefreshPorts(false);
+  simUpdateTopology();
   simUpdateVerdict();
   simShowTab('summary');
   if (!$('simDialog').open) $('simDialog').showModal();
@@ -964,6 +1277,11 @@ for (const id of ['simPortZ', 'simTargetZ', 'simTol', 'simFmin', 'simFmax', 'sim
   simSettings.fminMHz = +$('simFmin').value; simSettings.fmaxGHz = +$('simFmax').value; simSettings.points = +$('simPoints').value; simSettings.roughUm = +$('simRough').value;
   simSettings.coupleGapMm = +$('simGap').value; simSettings.deembedMm = +$('simDeembed').value;
   simSaveSettings();
+  if (simPorts) {
+    let changed = false;
+    for (const id of ['p1', 'p2']) if (simPorts[id].auto && simPorts[id].z !== simSettings.portZ) { simPorts[id].z = simSettings.portZ; changed = true; }
+    if (changed) simRenderPorts();
+  }
   updateSimOptsNote();
 });
 $('simCouple').addEventListener('change', () => {
@@ -1042,6 +1360,14 @@ function simOpen3dCheck() {
   if (!$('simDialog').open) openSimDialog(simTargetSpec() || {});
   simShowTab('fullwave');
 }
+ssWire();
+for (const id of ['simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z']) {
+  const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('1'));
+}
+for (const id of ['simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On']) {
+  const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('2'));
+}
+$('simPortsAuto')?.addEventListener('click', simPortsAuto);
 $('btnNoburf').addEventListener('click', simOpen3dCheck);
 $('simNoburf').addEventListener('click', simOpen3dCheck);
 const simTabsEl = $('simTabs');
