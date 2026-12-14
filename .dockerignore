@@ -3,3 +3,5 @@
 docs
 deploy/PLAN.md
 .tmp-chromium
+third_party/noburf/.git
+third_party/noburf/node_modules

@@ -1,5 +1,10 @@
 # RF simulation tab — first draft
 
+Licence: CAMView is AGPL-3.0 from 2026-12-14. The 3D full-wave check is the bundled
+[NobuRF](https://github.com/Llompi/NobuRF-Public) workbench (`third_party/noburf`, pinned
+submodule, built into `/noburf/` by the Dockerfile); its source is in that submodule as
+AGPL-3.0 requires. The 2D trace report stays our own solver.
+
 Status: **draft v1 implemented** (2026-12-14). Scope: select one trace or net in CAMView and get a
 fast transmission-line report from ~1 MHz to a few GHz, using the actual Gerber
 geometry and the chosen fab stackup.

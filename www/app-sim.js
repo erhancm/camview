@@ -632,3 +632,5 @@ if ($('simCtx')) {
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#simCtx')) hideSimContext(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideSimContext(); });
+$('btnNoburf').addEventListener('click', () => window.open('/noburf/', '_blank', 'noopener'));
+$('simNoburf').addEventListener('click', () => window.open('/noburf/', '_blank', 'noopener'));

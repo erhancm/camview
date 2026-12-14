@@ -201,8 +201,11 @@
         <button id="btnSimulate" class="rb-btn lg" data-help="simulate" title="Open the transmission-line report for the selected trace or net: impedance, S-parameters, loss breakdown and TDR from the actual Gerber geometry and a fab stackup"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-play"/></svg><span class="lbl">Simulate…</span></button>
         <div class="rb-col"><span id="simTargetNote" class="rb-note">Select a trace or net, then click Simulate…</span></div>
       </div><div class="rb-glabel">RF simulation</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnNoburf" class="rb-btn lg" title="Open the bundled NobuRF 3D field solver (FDTD, runs in this browser on WebGPU) for a full-wave check: vias, stubs, coupling and plane effects. Import the design's Gerber or STEP files there."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D solver…</span></button>
+      </div><div class="rb-glabel">Full-wave check</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
-        <span class="rb-note">Select one trace (or a net) in the board, or right-click a trace and choose Simulate. The report uses the copper path, the fab stackup preset and a 2D cross-section field solve; nothing is uploaded.</span>
+        <span class="rb-note">Select one trace (or a net) in the board, or right-click a trace and choose Simulate. The report uses the copper path, the fab stackup preset and a 2D cross-section field solve. The full-wave check opens NobuRF, bundled in this app, which can import Gerber and STEP. Nothing is uploaded.</span>
       </div></div><div class="rb-glabel">How it works</div></div>
     </div>
     <!-- THERMAL (work in progress) -->
@@ -607,6 +610,7 @@
     <button type="button" id="simExportHtml" disabled>Download HTML</button>
     <button type="button" id="simExportPng" disabled>Download PNG</button>
     <button type="button" id="simPrint" disabled title="Open the report in a print window; choose Save as PDF there">Print / PDF</button>
+    <button type="button" id="simNoburf" title="Open the bundled NobuRF 3D field solver in a new tab (WebGPU; Chrome or Edge)">3D solver…</button>
   </div>
   <div id="simReport"></div>
 </dialog>
@@ -661,7 +665,7 @@
 <script src="app-open.js?v=20261213to"></script>
 <script src="app-import.js?v=20261213b"></script>
 <script src="app-testpoints.js?v=20261213to"></script>
-<script src="app-sim.js?v=20261214b"></script>
+<script src="app-sim.js?v=20261214c"></script>
 <script src="app-layers.js?v=20261213t1"></script>
 <script src="app-ui.js?v=20261214a"></script>
 <script src="app-session.js?v=20261210c"></script>
