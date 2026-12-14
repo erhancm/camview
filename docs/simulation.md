@@ -322,10 +322,23 @@ The RF simulation tab is a small analysis workspace now:
 - **Verdict bar** — PASS/REVIEW from the model checks and validity envelope, with Z₀, insertion
   loss, return loss, path length and Zdiff chips.
 - **3D full-wave tab** — run/stop, progress bar (mesh size, step, energy decay), solver/grid/
-  checks cards, |S11|/|S21| and Z_in charts, optional 2D overlay, full-wave check list and a 3D
-  Touchstone export. The bridge protocol is `ready` / `solve` / `progress` / `done` / `error` /
-  `cancelled` messages between the dialog and `/noburf/camview.html`; the bridge source is in
-  `deploy/noburf-bridge/` and is copied into the NobuRF build by the Dockerfile (the submodule
-  stays a clean upstream checkout).
+  checks cards, an interactive 3D view of the solved cut-out (board outline/stackup, copper
+  layers, ports; drag to orbit, right-drag to pan, wheel to zoom, reset and PNG snapshot),
+  field/current overlays (Ez in the substrate, surface current on the top copper, or a cut
+  through the optional downsampled field volume), frequency selector, phase slider and
+  play/pause for signed fields, |S11|/|S21|, Smith chart and Z_in charts, optional 2D overlay,
+  optional far-field E/H plane cuts and gain/directivity facts, solver/model/ports/mesh/checks
+  facts, full-wave check list, and exports: Touchstone, S/Z CSV, field-map CSV, far-field CSV
+  and a captioned PNG of the 3D view. The sidebar has optional `Record 3D cuts` and
+  `Far field` switches (both off by default because they cost solve time/memory; the far-field
+  frequency defaults to the band top). The bridge protocol is `ready` / `solve` / `progress` /
+  `done` / `error` / `cancelled` messages between the dialog and `/noburf/camview.html`; the
+  bridge source is in `deploy/noburf-bridge/` and is copied into the NobuRF build by the
+  Dockerfile (the submodule stays a clean upstream checkout). The bridge returns field planes,
+  the compacted field volume and far-field cuts as transferable Float32Array buffers; the 3D
+  view itself (`www/sim-3d-view.js`) is a self-contained same-origin ES module over the
+  vendored three.js and the board view's camera controls, with no inline script or external
+  dependencies. A near-field/emissions scan needs `outputs.near_field_mm`, which CAMView's
+  project builder does not request; the dialog states that and shows Ez/current maps instead.
 - The standalone NobuRF workbench page is still built at `/noburf/` for advanced project editing,
   but CAMView no longer opens it from the RF simulation flow.
