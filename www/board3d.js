@@ -585,7 +585,7 @@ function wallGeometry(rings, z0, z1) {
 // outline (clockwise, the cut on its right) where it faces panel material:
 // inside the panel, outside the board's cut-outs and outside the other
 // capsules. Open pieces, or the whole ring when all of it stands.
-function routeWallLines(caps, regions) {
+function routeWallLines(caps, regions, cutIn, base = 0) {
   if (!caps.length) return [];
   const inOther = capTest(caps), material = D3.regionTest(regions);
   const out = [];
@@ -601,7 +601,7 @@ function routeWallLines(caps, regions) {
       const j = (i + 1) % N, ax = pts[2 * i], ay = pts[2 * i + 1], bx = pts[2 * j], by = pts[2 * j + 1], l = Math.hypot(bx - ax, by - ay) || 1;
       // a step off the wall, away from the cut (whose side is on the right)
       const x = (ax + bx) / 2 - (by - ay) / l * 0.02, y = (ay + by) / 2 + (bx - ax) / l * 0.02;
-      keep[i] = material(x, y) && !inOther(x, y, ci) ? 1 : 0;
+      keep[i] = material(x, y) && !inOther(x, y, ci) && !cutIn(x, y, base + ci) ? 1 : 0;
     }
     if (keep.every(v => v)) { out.push(pts); return; }
     const s0 = keep.indexOf(0);
@@ -647,6 +647,28 @@ function edgeRings(regions, caps, solid) {
     if (p[1]) out.edgeRings.push(...p[1]);
     if (p[2]) out.slotEdges.push(...p[2]);
   }
+  return out;
+}
+// A hole's wall stands where it faces panel material. A routed slot written as
+// a chain of short capsules — the outline's arcs come that way from the Stroke
+// file — leaves each capsule's end caps inside the next capsule, and where a
+// wider cut or a router slot took the material beside a hole the wall is inside
+// that cut too: neither is a surface of the panel. Keep the runs that border
+// material; an isolated hole comes back as its whole ring, unchecked edges and
+// all.
+function holeWallRings(holes, cutIn, material, base = 0) {
+  const out = new Map();
+  holes.forEach((h, hi) => {
+    const ring = holeRing(h), n = ring.length / 2, keep = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1], l = Math.hypot(bx - ax, by - ay) || 1;
+      // hole rings run clockwise: the right-hand normal points into the hole, so
+      // the material is on the other side
+      const x = (ax + bx) / 2 - (by - ay) / l * 0.02, y = (ay + by) / 2 + (bx - ax) / l * 0.02;
+      keep[i] = material(x, y) && !cutIn(x, y, base + hi) ? 1 : 0;
+    }
+    out.set(h, D3.keepRuns(ring, keep));
+  });
   return out;
 }
 // A hole's wall as a clockwise ring (a circle, or a stadium for a slot).
@@ -989,6 +1011,8 @@ async function build(reason) {
   const gbb = [-Wmm / 2 - 1, -Hmm / 2 - 1, Wmm / 2 + 1, Hmm / 2 + 1];
   const cutAll = holes.concat(routeCaps);
   const grid = D3.holeGrid(cutAll, gbb, { maxPerCell: GRID_MAX });
+  const cutIn = D3.cutInside(cutAll, grid);
+  const holeWalls = holeWallRings(holes, cutIn, D3.regionTest(regions));
   const holeTex = holeTextures(cutAll, grid);
   let routeTex = null, drillTex = null;
   if (routeCaps.length) {
@@ -1006,7 +1030,7 @@ async function build(reason) {
   U.pcbGrooveN.value = grooves.length;
 
   const copper = designCopper(model);
-  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, routeWalls: routeWallLines(routeCaps, regions), ...edgeRings(regions, routeCaps, !!pso), shape,
+  board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, holeWalls, routeWalls: routeWallLines(routeCaps, regions, cutIn, holes.length), ...edgeRings(regions, routeCaps, !!pso), shape,
     off: offTex, stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
@@ -1072,7 +1096,8 @@ function buildMeshes() {
   const inst = copyBarrels(holes, board.snap, board.k, board.cx, board.cy);
   const barrels = (list, mat, name) => {
     if (!list.length) return;
-    const geo = wallGeometry(list.map(holeRing), -0.5, 0.5);
+    const rings = list.flatMap(h => board.holeWalls.get(h) || [holeRing(h)]);
+    const geo = wallGeometry(rings, -0.5, 0.5);
     let m;
     if (inst && name !== 'panel') {
       // a panel: one copy's barrels, drawn once per copy (a 10 x 10 panel would otherwise hold 100 sets of walls)

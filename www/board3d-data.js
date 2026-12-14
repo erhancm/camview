@@ -626,5 +626,45 @@
     return { mmPerUnit: k, tol, regions, outlineFound, bb, holes, edgeRoutes: drills.holes.length - holes.length, skippedDrills: drills.skipped, top: sideLayers(model, 'top'), bottom: sideLayers(model, 'bottom') };
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, strayMask, solidRegions, regionTest, ringPieces, extract };
+  // Is (x, y) inside one of the cuts besides cuts[self]? `cuts` are capsules
+  // { x1, y1, x2, y2, r } in mm and `grid` the holeGrid over them: a cell lookup
+  // and a few capsule distances, so a wall's material side is cheap to test.
+  function cutInside(cuts, grid) {
+    return (x, y, self = -1) => {
+      const i = Math.floor((x - grid.x0) / grid.cw), j = Math.floor((y - grid.y0) / grid.ch);
+      if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) return false;
+      const k = j * grid.nx + i, s = grid.start[k], n = grid.count[k];
+      for (let q = 0; q < n; q++) {
+        const idx = grid.index[s + q];
+        if (idx === self) continue;
+        const c = cuts[idx], dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
+        if (Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) < c.r) return true;
+      }
+      return false;
+    };
+  }
+
+  // A wall ring split by which of its edges stand: all of them, the ring as
+  // given; some, open chains of the runs (pts.open = true); none, nothing.
+  // Runs are cut at a dropped edge so none of them wraps around the ring.
+  function keepRuns(ring, keep) {
+    const n = keep.length;
+    if (keep.every(v => v)) return [ring];
+    if (!keep.some(v => v)) return [];
+    let s0 = 0;
+    while (keep[s0]) s0++;
+    const out = [];
+    let cur = null;
+    for (let k = 1; k <= n; k++) {
+      const i = (s0 + k) % n, j = (i + 1) % n;
+      if (!keep[i]) { if (cur) { out.push(cur); cur = null; } continue; }
+      if (!cur) { cur = [ring[2 * i], ring[2 * i + 1]]; cur.open = true; }
+      cur.push(ring[2 * j], ring[2 * j + 1]);
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, strayMask, solidRegions, regionTest, ringPieces, cutInside, keepRuns, extract };
 });

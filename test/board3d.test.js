@@ -304,3 +304,39 @@ test('strayMask seeds: a rail cut free of the array is still panel, not a sliver
   const m = B.strayMask(solid, cut, [board, rail], bb, { step: 0.2, margin: 0.2 });
   assert.ok(m === null, 'both pieces hold a seed: nothing is loose');
 });
+
+// ---- the walls of overlapping cuts: a routed slot's capsule chain has no caps inside itself
+
+test('keepRuns: a ring split by which edges stand', () => {
+  const ring = [0, 0, 1, 0, 1, 1, 0, 1];
+  assert.deepEqual(B.keepRuns(ring, [1, 1, 1, 1]), [ring], 'all edges stand: the ring itself');
+  assert.deepEqual(B.keepRuns(ring, [0, 0, 0, 0]), [], 'none stand: nothing');
+  // edges 0 and 1 stand (bottom and right): one open chain, 0,0 -> 1,0 -> 1,1
+  const p = B.keepRuns(ring, [1, 1, 0, 0]);
+  assert.equal(p.length, 1);
+  assert.ok(p[0].open);
+  assert.deepEqual(p[0].slice(), [0, 0, 1, 0, 1, 1]);
+  // edges 2 and 3 stand: the last run does not wrap round onto the first
+  const q = B.keepRuns(ring, [0, 0, 1, 1]);
+  assert.equal(q.length, 1);
+  assert.deepEqual(q[0].slice(), [1, 1, 0, 1, 0, 0]);
+  // two separate runs
+  assert.equal(B.keepRuns(ring, [1, 0, 1, 0]).length, 2);
+});
+
+test('cutInside: a point in another cut, not in the cut itself', () => {
+  const cuts = [{ x1: 0, y1: 0, x2: 10, y2: 0, r: 1 }, { x1: 0, y1: 0.5, x2: 0, y2: 0.5, r: 1 }];
+  const grid = B.holeGrid(cuts, [-5, -5, 15, 5], { maxPerCell: 8 });
+  const inside = B.cutInside(cuts, grid);
+  assert.ok(inside(0, 1.2, -1), 'inside the second capsule, clear of the first');
+  assert.ok(!inside(0, 1.2, 1), 'self is ignored');
+  assert.ok(!inside(20, 0, -1), 'outside every cut');
+});
+
+test('3D: a wall stands only where it faces material — hole barrels and router slots alike', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  assert.match(src, /const holeWalls = holeWallRings\(holes, cutIn, D3\.regionTest\(regions\)\)/);
+  assert.match(src, /routeWalls: routeWallLines\(routeCaps, regions, cutIn, holes\.length\)/);
+  assert.match(src, /list\.flatMap\(h => board\.holeWalls\.get\(h\) \|\| \[holeRing\(h\)\]\)/);
+});
