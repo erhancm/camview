@@ -368,7 +368,7 @@
       return Number.isFinite(n) ? Math.max(1, Math.min(64, Math.round(n))) : 8;
     })();
     const boundary = () => ({ type: 'pml', cells: pmlCells });
-    const cellMm = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
+    let cellMm = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
 
     const geometry = {};
     for (const cn of copperNames) geometry[cn] = [];
@@ -402,6 +402,7 @@
     };
 
     const usedTraceLayers = new Map();
+    const regionPolys = new Map(); // layer name -> polygons in mm, for gap checking
     let minFeatureMm = Infinity;
     const warnedLayers = new Set();
     for (const it of (Array.isArray(model.items) ? model.items : [])) {
@@ -427,6 +428,8 @@
         if (clipped.length < 3) continue;
         if (pushShape(info.name, clipped)) {
           usedTraceLayers.set(it.L, info);
+          if (!regionPolys.has(info.name)) regionPolys.set(info.name, []);
+          regionPolys.get(info.name).push(clipped);
           let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
           for (const p of clipped) { fx0 = Math.min(fx0, p[0]); fx1 = Math.max(fx1, p[0]); fy0 = Math.min(fy0, p[1]); fy1 = Math.max(fy1, p[1]); }
           const fullBoard = fx0 <= rect.x0 + 1e-9 && fx1 >= rect.x1 - 1e-9 && fy0 <= rect.y0 + 1e-9 && fy1 >= rect.y1 - 1e-9;
@@ -438,9 +441,62 @@
     }
     if (!usedTraceLayers.size) throw new Error('The region contains no copper to export.');
     if (truncated) warnings.push(`Geometry was capped at ${maxShapes} shapes.`);
-    if (Number.isFinite(minFeatureMm) && minFeatureMm > 0 && cellMm > 0.5 * minFeatureMm) {
+    // Smallest edge-to-edge gap between distinct copper islands on each signal
+    // layer. Coupled filters live or die by this gap: a cell wider than about
+    // one gap cannot represent the coupling, so narrow the cell automatically
+    // (the same way the net path narrows for narrow traces).
+    const segDist = (a, b, c, d) => {
+      const pt = (p, q, r) => {
+        const vx = r[0] - q[0], vy = r[1] - q[1], wx = p[0] - q[0], wy = p[1] - q[1];
+        const l2 = vx * vx + vy * vy;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, (wx * vx + wy * vy) / l2)) : 0;
+        return Math.hypot(p[0] - (q[0] + t * vx), p[1] - (q[1] + t * vy));
+      };
+      return Math.min(pt(a, c, d), pt(b, c, d), pt(c, a, b), pt(d, a, b));
+    };
+    let minGapMm = Infinity;
+    for (const polys of regionPolys.values()) {
+      for (let i = 0; i < polys.length; i++) {
+        for (let j = i + 1; j < polys.length; j++) {
+          const p = polys[i], q = polys[j];
+          for (let a = 0; a < p.length; a++) {
+            const p0 = p[a], p1 = p[(a + 1) % p.length];
+            for (let c = 0; c < q.length; c++) {
+              const q0 = q[c], q1 = q[(c + 1) % q.length];
+              const d = segDist(p0, p1, q0, q1);
+              if (d > 1e-4 && d < minGapMm) minGapMm = d;
+            }
+          }
+        }
+      }
+    }
+    let autoNarrowed = false;
+    if (Number.isFinite(minGapMm) && minGapMm > 0) {
+      // A cell of about 1.5 gaps or less resolves the coupling; align it to a
+      // whole number of dielectric layers so the substrate thickness is not
+      // snapped (0.254 mm on a 0.2 mm grid became one 0.2 mm cell and broke
+      // the response on the 22 GHz filter). Keep at least 2 cells in the dielectric.
+      const target = Math.max(0.005, Math.min(cellMm, minGapMm * 1.5));
+      if (target < cellMm - 1e-9) {
+        let chosen = target;
+        let dielMm = 0;
+        for (const l of stack) if (l.type === 'dielectric') dielMm += parseFloat(String(l.thickness)) || 0;
+        if (dielMm > 0) {
+          const n = Math.max(2, Math.ceil(dielMm / target - 1e-9));
+          const aligned = dielMm / n;
+          if (aligned <= cellMm + 1e-9) chosen = aligned;
+        }
+        warnings.push(`Mesh cell narrowed from ${fmtLen(cellMm)} to ${fmtLen(chosen)} to resolve the ${fmtLen(minGapMm)} copper gap.`);
+        cellMm = Math.round(chosen * 1e12) / 1e12;
+        autoNarrowed = true;
+      }
+    }
+    if (!autoNarrowed && Number.isFinite(minFeatureMm) && minFeatureMm > 0 && cellMm > 0.5 * minFeatureMm) {
       const half = Math.max(0.01, minFeatureMm / 2);
       warnings.push(`Mesh cell ${fmtLen(cellMm)} is too coarse for the smallest copper feature ${fmtLen(minFeatureMm)} on the signal layers; use ${fmtLen(half)} (half the feature) or finer.`);
+    }
+    if (!autoNarrowed && Number.isFinite(minGapMm) && minGapMm > 0 && cellMm > minGapMm * 1.5) {
+      warnings.push(`Mesh cell ${fmtLen(cellMm)} is wider than the ${fmtLen(minGapMm)} copper gap; coupled lines may not couple correctly. Use about ${fmtLen(Math.max(0.005, minGapMm / 2))} mm.`);
     }
 
     const groundLayers = new Map();

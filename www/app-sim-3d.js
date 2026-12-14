@@ -269,7 +269,9 @@
       const size = m >= 1e7 ? (m / 1e6).toFixed(0) : (m / 1e6).toFixed(1);
       const cellTxt = Number.isFinite(+String(def.project.mesh.cell).split(' ')[0]) ? String(def.project.mesh.cell) : '';
       el.className = 'sim-note' + (m > MESH_WARN ? ' warn' : '');
+      const narrowed = (def.warnings || []).find(w => /^Mesh cell narrowed/.test(w));
       el.textContent = `Mesh about ${size} M cells (${est.nx}×${est.ny}×${est.nz}) at ${cellTxt}. ` +
+        (narrowed ? narrowed + ' ' : '') +
         (m > MESH_BLOCK
           ? 'Too large for a browser solve: choose a single trace item as the target, or raise the mesh cell toward the trace width.'
           : m > MESH_WARN ? 'Large: expect a long solve; a shorter trace item or a cell near the trace width is faster.' : '');

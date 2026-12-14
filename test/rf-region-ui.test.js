@@ -69,3 +69,18 @@ test('22 GHz demo exports as a region project with a bottom ground plane', () =>
   assert.equal(p.mesh.conformal, undefined, 'conformal is opt-in');
   assert.equal(def.warnings.filter(w => /routed trace/i.test(w)).length, 0);
 });
+
+test('region export narrows a coarse cell to resolve the coupling gap', () => {
+  const dir = path.join(WWW, 'demos', 'f-teray-22g');
+  const model = G.buildDesign(fs.readdirSync(dir).map(f => ({ name: f, text: fs.readFileSync(path.join(dir, f), 'latin1') })));
+  const def = NB.buildProject({
+    model, stackup: SU.rfStackup('ro4350b'), region: { x0: 0, y0: 5.5, x1: 23.7, y1: 8 },
+    options: { cellMm: 0.2, fmin: 8e9, fmax: 30e9, nFreq: 41,
+      ports: [{ x: 0.35, y: 6.8, layer: 1, ref: 2, z: 50 }, { x: 23.35, y: 6.5, layer: 1, ref: 2, z: 50 }] },
+  });
+  const cell = parseFloat(def.project.mesh.cell);
+  assert.ok(cell <= 0.13, 'cell narrowed for the 0.107 mm gap: ' + cell);
+  assert.ok(def.warnings.some(w => /Mesh cell narrowed.*copper gap/.test(w)), 'narrow warning present');
+  const diel = 0.254 / cell;
+  assert.ok(Math.abs(diel - Math.round(diel)) < 0.02, 'dielectric thickness is a whole number of cells: ' + diel);
+});
