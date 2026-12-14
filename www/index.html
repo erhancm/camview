@@ -236,6 +236,7 @@
         <label class="rb-field" for="rngExplode" data-help="explode" title="Pull the board apart along its thickness to show how it is built: silkscreen, soldermask, copper layers, prepreg and cores. Up to 400% spreads the layers further."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-explode"/></svg><span>Explode</span></label>
         <span class="rb-field"><input type="range" id="rngExplode" min="0" max="400" value="0"><output id="outExplode">0%</output></span>
         <label class="rb-btn sm rb-check" data-help="spin" title="Turn the board slowly (R)"><input type="checkbox" id="chkSpin"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-rotate"/></svg><span class="lbl">Spin</span></label>
+        <button id="btnSpaceMouse" class="rb-btn sm" data-help="spacemouse" aria-pressed="false" title="Connect a 3Dconnexion SpaceMouse to pan, zoom and turn the 3D view"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">SpaceMouse</span></button>
       </div></div><div class="rb-glabel">Motion</div></div>
       <div class="rb-group"><div class="rb-items">
         <div class="rb-grid2">
@@ -758,6 +759,7 @@
 <script src="pads.js?v=20261208s"></script>
 <script src="tabs.js?v=20261209d"></script>
 <script src="gestures.js?v=20261213tm"></script>
+<script src="spacemouse.js?v=20261214sm"></script>
 <script src="app.js?v=20261213tm"></script>
 <script src="app-odb.js?v=20261211pc"></script>
 <script src="app-render.js?v=20261213tm"></script>
@@ -770,11 +772,11 @@
 <script src="app-layers.js?v=20261213t1"></script>
 <script src="app-ui.js?v=20261214a"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261214d"></script>
+<script src="app-3d.js?v=20261214sm"></script>
 <script src="app-panel.js?v=20261213d0"></script>
 <script src="app-panel-ui.js?v=20261213d0"></script>
 <script src="app-export.js?v=20261213cb"></script>
-<script src="app-help.js?v=20261214e"></script>
+<script src="app-help.js?v=20261214sm"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
