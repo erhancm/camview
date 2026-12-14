@@ -33,6 +33,8 @@ test('path extraction chains traces and keeps widths and lengths', () => {
   assert.ok(Math.abs(p.segments[1].lengthMm - 10) < 1e-9);
   assert.equal(p.segments[1].widthMm, 0.2);
   assert.ok(Math.abs(p.segments[0].widthMm - 0.296) < 1e-9);
+  assert.ok(p.segments[0].parts.length >= 2, 'path segments keep their routed geometry for the diagram');
+  assert.ok(p.segments[0].parts[0].length >= 4, 'part contains XY points in mm');
 });
 
 test('a net without trace geometry gives a clear error', () => {

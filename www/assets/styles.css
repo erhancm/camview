@@ -246,7 +246,9 @@
   .sim-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0; }
   .sim-chart-box { margin: 0; min-width: 0; }
   .sim-chart, .sim-chart-img { width: 100%; height: 230px; display: block; background: #14141c; border: 1px solid #3c3c3c; border-radius: 4px; box-sizing: border-box; }
+  .sim-path-chart { height: 300px; }
   .sim-chart-img { height: auto; }
+  .sim-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
   .sim-report-body .sim-foot { margin: 8px 0; color: #9aa0aa; font-size: 11px; line-height: 1.5; }
   #simCtx { position: fixed; z-index: 80; background: #2c2c2c; border: 1px solid #555; border-radius: 5px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
   #simCtx[hidden] { display: none; }

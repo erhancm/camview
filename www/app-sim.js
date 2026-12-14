@@ -18,6 +18,8 @@ let simTargets = [], simSelectedItem = null, simCtxTarget = null;
 
 const simEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const simSf = (v, d = 3) => Number.isFinite(+v) ? (+v).toFixed(d) : '–';
+const SIM_SEG_COLORS = ['#e5484d', '#3b82f6', '#22a06b', '#f59e0b', '#a855f7', '#14b8a6', '#ec4899', '#84cc16', '#f97316', '#60a5fa', '#eab308', '#8b5cf6'];
+const simSegColor = i => SIM_SEG_COLORS[i % SIM_SEG_COLORS.length];
 const simCopperCount = () => D ? (Object.values(D.layers).filter(l => l.copper && !l.pseudo).length || D.maxLayer || 1) : 1;
 
 function simTraceLike(it) {
@@ -129,9 +131,15 @@ function simUpdateTargetInfo() {
   if (!t) { el.textContent = ''; return; }
   try {
     const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
-    const len = p.segments.reduce((a, s) => a + s.lengthMm, 0);
+    const cols = [];
+    for (const s of p.segments) {
+      const last = cols[cols.length - 1];
+      if (last && last.layer === s.layer && Math.abs(last.widthMm - s.widthMm) < 1e-6) last.lengthMm += s.lengthMm;
+      else cols.push({ layer: s.layer, widthMm: s.widthMm, lengthMm: s.lengthMm });
+    }
+    const len = cols.reduce((a, s) => a + s.lengthMm, 0);
     const ws = [...new Set(p.segments.map(s => simSf(s.widthMm, 3) + ' mm'))].join(', ');
-    el.textContent = `${p.segments.length} segment${p.segments.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
+    el.textContent = `${cols.length} segment${cols.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
   } catch (e) { el.textContent = e.message; }
 }
 
@@ -174,6 +182,9 @@ function simReportBody(r, images) {
       <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="tdr"></canvas></figure>
       <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="gd"></canvas></figure>
     </div>`;
+  const pathImage = images
+    ? `<img class="sim-chart-img sim-path-img" src="${images.path || ''}" alt="Routed path segments">`
+    : `<canvas class="sim-chart sim-path-chart" data-chart="path"></canvas>`;
   const sw = r.sweep;
   const il = r.insertionLossDb, rl = r.returnLossDb;
   const title = r.net ? (/^net\b/i.test(r.net) ? r.net : `Net ${r.net}`) : 'Selected trace';
@@ -181,7 +192,7 @@ function simReportBody(r, images) {
   const csRows = r.crossSections.map(c => `<tr><td>L${c.layer}</td><td>${simSf(c.widthMm, 3)}</td><td>${c.type}</td><td>${simSf(c.h ?? 0, 3)}</td><td>${simSf(c.er, 2)}</td><td>${simSf(c.tand, 4)}</td><td>${c.referenceLayer ? 'L' + c.referenceLayer : '—'}</td><td>${simSf(c.z0, 2)}</td><td>${simSf(c.epsEff, 3)}</td><td>${simSf(c.delayPsMm, 3)}</td><td>${simSf(c.lengthMm, 2)}</td></tr>`).join('');
   const segRows = r.segments.map((s, i) => {
     const c = r.crossSections.find(q => q.layer === s.layer && Math.abs(q.widthMm - s.widthMm) < 1e-4);
-    return `<tr><td>${i + 1}</td><td>L${s.layer}</td><td>${simSf(s.widthMm, 3)}</td><td>${simSf(s.lengthMm, 2)}</td><td>${c ? simSf(c.z0, 2) : '—'}</td></tr>`;
+    return `<tr><td>${i + 1}</td><td><span class="sim-swatch" style="background:${simSegColor(i)}"></span></td><td>L${s.layer}</td><td>${simSf(s.widthMm, 3)}</td><td>${simSf(s.lengthMm, 2)}</td><td>${c ? simSf(c.z0, 2) : '—'}</td></tr>`;
   }).join('');
   const st = r.stackup;
   return `<div class="sim-report-body">
@@ -197,7 +208,9 @@ function simReportBody(r, images) {
     <h3>Cross-sections</h3>
     <table class="sim-table"><thead><tr><th>Layer</th><th>Width mm</th><th>Type</th><th>h mm</th><th>εr</th><th>tanδ</th><th>Ref</th><th>Z₀ Ω</th><th>εeff</th><th>Delay ps/mm</th><th>Length mm</th></tr></thead><tbody>${csRows}</tbody></table>
     <h3>Path segments</h3>
-    <table class="sim-table"><thead><tr><th>#</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table>
+    <table class="sim-table"><thead><tr><th>#</th><th>Colour</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table>
+    <h3>Routed path</h3>${pathImage}
+    <p class="sim-foot">Each colour is one path segment, matching the numbered rows above. Segments on different copper layers are overlaid; the shapes are the routed traces at their actual XY positions (not to exact visual scale).</p>
     <h3>Frequency response</h3>${charts}
     <p class="sim-foot">Loss at 1 GHz: conductor ${simSf(r.lossAt1GHz.cuDb, 2)} dB, dielectric ${simSf(r.lossAt1GHz.diDb, 2)} dB; at ${simSf(r.fmax / 1e9, 2)} GHz: conductor ${simSf(r.lossAtFmax.cuDb, 2)} dB, dielectric ${simSf(r.lossAtFmax.diDb, 2)} dB. 2D quasi-TEM field solve per unique cross-section, wideband Debye dielectric dispersion, Hammerstad copper roughness. Via barrels, via stubs, bends and pad discontinuities are not modelled in v1 (flagged above where relevant).</p>
     <p class="sim-foot">${simEsc(st.note || '')}</p>
@@ -313,10 +326,100 @@ function simRange(series, pad = 0.08) {
   const m = (hi - lo) * pad;
   return [lo - m, hi + m];
 }
+function simDrawPath(cv, r) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(360, Math.round(cv.clientWidth || 900));
+  const parts = [];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  r.segments.forEach((s, i) => {
+    for (const pts of s.parts || []) {
+      if (!pts || pts.length < 4) continue;
+      for (let k = 0; k + 1 < pts.length; k += 2) {
+        x0 = Math.min(x0, pts[k]); x1 = Math.max(x1, pts[k]);
+        y0 = Math.min(y0, pts[k + 1]); y1 = Math.max(y1, pts[k + 1]);
+      }
+      parts.push({ i, pts });
+    }
+  });
+  const bdx = Math.max(x1 - x0, 1e-6), bdy = Math.max(y1 - y0, 1e-6);
+  const H = parts.length ? Math.max(230, Math.min(480, Math.round((W - 56) * bdy / bdx + 78))) : 260;
+  cv.style.height = H + 'px';
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#14141c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#f0b429'; g.font = '600 13px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText('Routed path segments', 16, 22);
+  g.fillStyle = '#9aa0aa'; g.font = '11px Segoe UI, Arial, sans-serif';
+  g.fillText('Colours match the numbered table rows · all copper layers overlaid', 16, 39);
+  if (!parts.length) {
+    g.fillStyle = '#9aa0aa'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('No path geometry available.', W / 2, H / 2);
+    return;
+  }
+  const padL = 28, padR = 28, padT = 54, padB = 24;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const dx = bdx, dy = bdy;
+  const scale = Math.min(pw / dx, ph / dy);
+  const mapX = x => padL + (pw - dx * scale) / 2 + (x - x0) * scale;
+  const mapY = y => padT + (ph - dy * scale) / 2 + (y1 - y) * scale;
+  // traces first
+  for (const p of parts) {
+    const s = r.segments[p.i];
+    const pts = p.pts;
+    g.strokeStyle = simSegColor(p.i);
+    g.lineWidth = Math.max(3.5, Math.min(11, (s.widthMm || 0.2) * scale * 2));
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(mapX(pts[0]), mapY(pts[1]));
+    for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(mapX(pts[k]), mapY(pts[k + 1]));
+    g.stroke();
+  }
+  // one label per segment at the midpoint of its longest piece
+  const placed = [];
+  r.segments.forEach((s, i) => {
+    let best = null, bestLen = -1;
+    for (const pts of s.parts || []) {
+      if (!pts || pts.length < 4) continue;
+      let len = 0, half = null;
+      for (let k = 0; k + 3 < pts.length; k += 2) {
+        const segLen = Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]);
+        len += segLen;
+      }
+      let acc = 0, mx = pts[0], my = pts[1];
+      for (let k = 0; k + 3 < pts.length; k += 2) {
+        const a = Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]);
+        if (acc + a >= len / 2 && a > 0) { const t = (len / 2 - acc) / a; mx = pts[k] + (pts[k + 2] - pts[k]) * t; my = pts[k + 1] + (pts[k + 3] - pts[k + 1]) * t; break; }
+        acc += a;
+      }
+      if (len > bestLen) { bestLen = len; best = [mx, my]; }
+    }
+    if (!best) return;
+    const txt = `#${i + 1} · L${s.layer} · ${simSf(s.widthMm, 3)} mm`;
+    g.font = '600 11px Segoe UI, Arial, sans-serif';
+    const tw = g.measureText(txt).width, bw = tw + 14, bh = 20;
+    let lx = mapX(best[0]) - bw / 2, ly = mapY(best[1]) - bh / 2;
+    lx = Math.max(4, Math.min(W - bw - 4, lx));
+    ly = Math.max(padT, Math.min(H - bh - 4, ly));
+    for (let tries = 0; tries < 6 && placed.some(q => lx < q.x + q.w + 3 && lx + bw + 3 > q.x && ly < q.y + q.h + 3 && ly + bh + 3 > q.y); tries++) {
+      ly += bh + 4; if (ly > H - bh - 4) { ly = padT + (tries % 3) * (bh + 4); lx += 18; }
+    }
+    placed.push({ x: lx, y: ly, w: bw, h: bh });
+    g.fillStyle = 'rgba(20,20,28,.92)';
+    g.strokeStyle = simSegColor(i); g.lineWidth = 1.5;
+    g.beginPath();
+    if (g.roundRect) g.roundRect(lx, ly, bw, bh, 5); else g.rect(lx, ly, bw, bh);
+    g.fill(); g.stroke();
+    g.fillStyle = '#f2f2f2'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(txt, lx + bw / 2, ly + bh / 2 + 0.5);
+  });
+}
 function simDrawChart(cv, r) {
   const sw = r.sweep, kind = cv.dataset.chart;
   const db = TraceSimLine.db;
-  if (kind === 'sparam') {
+  if (kind === 'path') {
+    simDrawPath(cv, r);
+  } else if (kind === 'sparam') {
     const s21 = sw.freq.map((_, i) => db(sw.s21r[i], sw.s21i[i]));
     const s11 = sw.freq.map((_, i) => Math.max(-80, db(sw.s11r[i], sw.s11i[i])));
     const ser = [{ name: '|S21| dB', color: '#4cc2ff', x: sw.freq, y: s21 }, { name: '|S11| dB', color: '#f0b429', x: sw.freq, y: s11 }];
@@ -407,7 +510,7 @@ function simDownload(filename, blob) {
 function simHtmlText(r, images) {
   const body = simReportBody(r, images);
   return '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>' + simEsc((r.net ? 'Net ' + r.net : 'Trace') + ' simulation') + '</title>' +
-    '<style>body{font:14px Arial,sans-serif;margin:24px;color:#e8e3d8;background:#14141c}h2{color:#f0b429}h3{margin-top:22px}table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #555;padding:5px;text-align:left;font-size:13px}th{background:#252530}.sim-cards{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.sim-card{flex:1 1 170px;border-left:5px solid #4cc2ff;background:#1f1f2b;padding:8px 10px}.sim-card b{display:block;font-size:22px}.sim-card small{display:block;color:#9aa0aa}.sim-checks{padding-left:22px}.sim-checks li{margin:5px 0}.sim-check.warn{color:#ffcf6a}.sim-check.ok{color:#8bd450}.sim-check.info{color:#9aa0aa}.sim-charts{display:flex;flex-direction:column;gap:16px;margin:10px 0}.sim-chart-img{width:100%;border:1px solid #3c3c3c;border-radius:4px}.sim-sub{color:#9aa0aa}.sim-note,.sim-foot{color:#9aa0aa;font-size:12px;line-height:1.5}figure{margin:0}</style>' +
+    '<style>body{font:14px Arial,sans-serif;margin:24px;color:#e8e3d8;background:#14141c}h2{color:#f0b429}h3{margin-top:22px}table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #555;padding:5px;text-align:left;font-size:13px}th{background:#252530}.sim-swatch{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:middle}.sim-cards{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.sim-card{flex:1 1 170px;border-left:5px solid #4cc2ff;background:#1f1f2b;padding:8px 10px}.sim-card b{display:block;font-size:22px}.sim-card small{display:block;color:#9aa0aa}.sim-checks{padding-left:22px}.sim-checks li{margin:5px 0}.sim-check.warn{color:#ffcf6a}.sim-check.ok{color:#8bd450}.sim-check.info{color:#9aa0aa}.sim-charts{display:flex;flex-direction:column;gap:16px;margin:10px 0}.sim-chart-img{width:100%;border:1px solid #3c3c3c;border-radius:4px}.sim-sub{color:#9aa0aa}.sim-note,.sim-foot{color:#9aa0aa;font-size:12px;line-height:1.5}figure{margin:0}</style>' +
     body + '</html>';
 }
 function simExportHtml() {
@@ -428,8 +531,8 @@ function simExportPng() {
   if (!cvs.length) return;
   const W = 1200, pad = 34, head = 175, gap = 26;
   const chartW = W - 2 * pad;
-  const chartH = Math.round(chartW * (cvs[0].height / Math.max(1, cvs[0].width)));
-  const H = head + cvs.length * chartH + (cvs.length - 1) * gap + 70;
+  const heights = cvs.map(cv => Math.round(chartW * cv.height / Math.max(1, cv.width)));
+  const H = head + heights.reduce((a, b) => a + b, 0) + (cvs.length - 1) * gap + 70;
   const out = document.createElement('canvas');
   const dpr = 1;
   out.width = Math.round(W * dpr); out.height = Math.round(H * dpr);
@@ -445,8 +548,8 @@ function simExportPng() {
   ];
   lines.forEach((s, i) => g.fillText(s, pad, 78 + i * 22));
   let y = head;
-  for (const cv of cvs) {
-    const h = Math.round(chartW * cv.height / Math.max(1, cv.width));
+  for (let ci = 0; ci < cvs.length; ci++) {
+    const cv = cvs[ci], h = heights[ci];
     g.drawImage(cv, pad, y, chartW, h);
     y += h + gap;
   }

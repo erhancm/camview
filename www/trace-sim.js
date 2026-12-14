@@ -116,10 +116,13 @@
       for (const chain of chains) {
         let run = null;
         for (const p of chain) {
-          if (run && Math.abs(run.widthMm - p.widthMm) < 1e-6) run.lengthMm += p.lenMm;
+          if (run && Math.abs(run.widthMm - p.widthMm) < 1e-6) {
+            run.lengthMm += p.lenMm;
+            run.parts.push(p.pts);
+          }
           else {
             if (run && run.lengthMm > 0) segments.push(run);
-            run = { layer, widthMm: p.widthMm, lengthMm: p.lenMm, chain: chains.indexOf(chain) };
+            run = { layer, widthMm: p.widthMm, lengthMm: p.lenMm, chain: chains.indexOf(chain), parts: [p.pts] };
           }
         }
         if (run && run.lengthMm > 0) segments.push(run);
@@ -256,8 +259,10 @@
     const pathSegs = [];
     for (const s of path.segments) {
       const last = pathSegs[pathSegs.length - 1];
-      if (last && last.layer === s.layer && Math.abs(last.widthMm - s.widthMm) < 1e-6) last.lengthMm += s.lengthMm;
-      else pathSegs.push({ layer: s.layer, widthMm: s.widthMm, lengthMm: s.lengthMm });
+      if (last && last.layer === s.layer && Math.abs(last.widthMm - s.widthMm) < 1e-6) {
+        last.lengthMm += s.lengthMm;
+        if (s.parts) last.parts.push(...s.parts);
+      } else pathSegs.push({ layer: s.layer, widthMm: s.widthMm, lengthMm: s.lengthMm, parts: (s.parts || []).slice() });
     }
     for (const s of pathSegs) {
       const key = s.layer + '|' + round(s.widthMm, 4);

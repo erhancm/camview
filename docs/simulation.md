@@ -200,6 +200,9 @@ board typically has 3–10 unique keys.
 - Summary: net/trace, length, layer, reference plane, stackup, port Z.
 - **Impedance**: Z0 and εeff per cross-section; ideal delay ps/mm; a table of
   each segment with its share of the length.
+- **Routed path image**: the selected net's trace geometry drawn with one
+  colour per path segment, numbered labels and a matching colour swatch in
+  the segment table (all copper layers overlaid).
 - **S-parameters**: |S11| and |S21| in dB vs log frequency (1 MHz – 3 GHz),
   plus group delay.
 - **Loss breakdown**: conductor vs dielectric dB, stacked or two lines.
