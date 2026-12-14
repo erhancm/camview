@@ -47,7 +47,7 @@ for (const p of manifest.projects) {
     }));
     const M = G.buildDesign(entries);
     // Full demo boards are dense; small RF filter/antenna PCBs can be a handful of polygons.
-    assert.ok(M.items.length > (rf ? 5 : 1000), p.id + ': ' + M.items.length + ' items');
+    assert.ok(M.items.length > (rf ? 1 : 1000), p.id + ': ' + M.items.length + ' items');
     assert.ok(M.bb.every(Number.isFinite), p.id + ': finite bounds');
     assert.ok(M.layers[1], p.id + ': a top copper layer');
     if (!rf) {

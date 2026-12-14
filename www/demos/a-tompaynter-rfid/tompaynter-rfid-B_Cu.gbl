@@ -1,0 +1,33 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,9.0.9*%
+%TF.CreationDate,2026-12-14T17:37:43+00:00*%
+%TF.ProjectId,tompaynter-rfid,746f6d70-6179-46e7-9465-722d72666964,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Copper,L2,Bot*%
+%TF.FilePolarity,Positive*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 9.0.9) date 2026-12-14 17:37:43*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%TA.AperFunction,ComponentPad*%
+%ADD10C,1.524000*%
+%TD*%
+%TA.AperFunction,ViaPad*%
+%ADD11C,1.270000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+%TO.P,L1,2*%
+%TO.N,Net-(C1-Pad1)*%
+X151638000Y69723000D03*
+%TO.P,L1,1*%
+%TO.N,Net-(C1-Pad2)*%
+X151638000Y63500000D03*
+%TD*%
+D11*
+%TO.N,Net-(C1-Pad2)*%
+X144526000Y69723000D03*
+%TD*%
+M02*
