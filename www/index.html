@@ -22,7 +22,7 @@
       <button role="tab" class="rb-tab" data-rtab="layers" aria-selected="false">Layers</button>
       <button role="tab" class="rb-tab" data-rtab="compare" aria-selected="false">Compare</button>
       <button role="tab" class="rb-tab" data-rtab="measure" aria-selected="false">Measure</button>
-      <button role="tab" class="rb-tab" data-rtab="simulate" aria-selected="false">Simulate</button>
+      <button role="tab" class="rb-tab" data-rtab="simulate" aria-selected="false">RF simulation</button>
       <button role="tab" class="rb-tab" data-rtab="thermal" aria-selected="false">Thermal</button>
       <button role="tab" class="rb-tab rb-ctx" data-rtab="v3d" id="rtab3d" aria-selected="false" hidden>3D View</button>
       <button role="tab" class="rb-tab rb-ctx rb-ctx2" data-rtab="panel" id="rtabPanel" aria-selected="false" hidden>Panel</button>
@@ -200,7 +200,7 @@
       <div class="rb-group"><div class="rb-items">
         <button id="btnSimulate" class="rb-btn lg" data-help="simulate" title="Open the transmission-line report for the selected trace or net: impedance, S-parameters, loss breakdown and TDR from the actual Gerber geometry and a fab stackup"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-play"/></svg><span class="lbl">Simulate…</span></button>
         <div class="rb-col"><span id="simTargetNote" class="rb-note">Select a trace or net, then click Simulate…</span></div>
-      </div><div class="rb-glabel">Trace simulation</div></div>
+      </div><div class="rb-glabel">RF simulation</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
         <span class="rb-note">Select one trace (or a net) in the board, or right-click a trace and choose Simulate. The report uses the copper path, the fab stackup preset and a 2D cross-section field solve; nothing is uploaded.</span>
       </div></div><div class="rb-glabel">How it works</div></div>
@@ -576,7 +576,7 @@
   <div id="tpReport"></div>
 </dialog>
 <dialog id="simDialog" aria-labelledby="simTitle">
-  <header class="sim-head"><h2 id="simTitle">Trace simulation</h2><button type="button" id="simClose" aria-label="Close trace simulation">Close</button></header>
+  <header class="sim-head"><h2 id="simTitle">RF simulation</h2><button type="button" id="simClose" aria-label="Close RF simulation">Close</button></header>
   <div class="sim-controls">
     <fieldset><legend>Target</legend>
       <label>Trace / net <select id="simTarget" title="A net, or the selected trace only"></select></label>
@@ -669,7 +669,7 @@
 <script src="app-panel.js?v=20261213d0"></script>
 <script src="app-panel-ui.js?v=20261213d0"></script>
 <script src="app-export.js?v=20261213cb"></script>
-<script src="app-help.js?v=20261214a"></script>
+<script src="app-help.js?v=20261214b"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>

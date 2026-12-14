@@ -1,4 +1,4 @@
-# Simulation tab — first draft
+# RF simulation tab — first draft
 
 Status: **draft v1 implemented** (2026-12-14). Scope: select one trace or net in CAMView and get a
 fast transmission-line report from ~1 MHz to a few GHz, using the actual Gerber
