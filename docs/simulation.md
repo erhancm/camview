@@ -246,3 +246,32 @@ board typically has 3–10 unique keys.
   modes). Later as an optional server-side or exported-model step.
 - Eye diagrams (needs a driver/receiver model); can follow once S-params exist.
 - Nonlinear / active devices.
+
+---
+
+## 8. Implemented in the complete RF simulator (2026-12-14)
+
+Beyond the v1 draft above, the RF simulation feature now includes:
+
+- **CPWG** cross-section (`trace-sim-cross.js`: `cpwg`) alongside microstrip and stripline.
+- **Coupled lines**: 2-conductor even/odd solver for edge-coupled microstrip and stripline
+  (`trace-sim-coupled.js`: `coupledMicrostrip`, `coupledStripline`, `crosstalk`,
+  `diffPairMetrics`). Enabled in the dialog with **Coupled pair** + gap; reports Zdiff,
+  Zcommon, coupling k and a NEXT/FEXT chart.
+- **Vias and discontinuities**: lumped pi model for via barrels/pads/unused stubs
+  (`trace-sim-via.js`: `viaModel`, `viaS`, `viaABCD`), bend/step/pad models
+  (`bendModel`, `stepModel`, `padModel`). Vias, bends and width steps are cascaded into the
+  response; `report.vias` and `report.discontinuities` feed the report tables.
+- **Return-path check**: the reference plane copper under the path is sampled; gaps and a
+  missing reference plane raise checks (`report.returnPath`).
+- **Validity envelope**: quasi-TEM upper limit from the cross-section (`report.validity`), shown
+  as a banner and warned when the sweep exceeds it.
+- **De-embedding**: `deembedMm` strips launch length from both ends before solving
+  (`report.deembedMm`, `report.originalLengthMm`).
+- **Board-level batch**: **All nets…** simulates every routed net with the current options and
+  shows a sortable table with Z₀, worst deviation, insertion loss and pass/warn, plus CSV.
+- **Seamless 3D hand-off**: `trace-sim-noburf.js` builds a NobuRF project for the selected
+  net/stackup (outline, copper geometry, stackup, two lumped ports, mesh/band) and writes it
+  into the bundled workbench's autosave (`localStorage` key `noburf.workbench.project`), then
+  opens `/noburf/`. The workbench loads pre-filled with the net. Source/AGPL-3.0 notes are at
+  the top of this document.

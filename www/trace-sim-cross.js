@@ -139,14 +139,77 @@
     return { xs, ys, Nx, Ny, dx, dy, mat, eps, copper, topGround: true };
   }
 
+  // Build the cell grid for a grounded coplanar waveguide: the centre strip
+  // and the two coplanar ground planes share the trace layer (y from h to
+  // h+t), with a bottom ground plane at y = 0 through the dielectric of
+  // height h.  `gap` is the dielectric slot between the centre strip and each
+  // coplanar ground, edge to edge.
+  function cpwgGrid(g) {
+    const { w, gap, h, t } = g;
+    const tm = g.mask ? g.mask.t : 0;
+    const yTopCu = h + t, yTopMaskCu = yTopCu + tm;
+    const q = g.quality ?? 1;
+    const fineX = Math.min(w, gap, h) / (96 * q);
+    const fineGap = gap / (32 * q);
+    const gx = w / 2 + gap;
+    const xHalf = gx + 6 * Math.max(h + t + tm, w + gap);
+    const xs = edges([
+      ...grow(-xHalf, -gx, Math.max(fineX * 2, xHalf / 60), 1.18, xHalf / 12, [-gx]),
+      ...grow(-gx, -w / 2, fineGap, 1, fineGap, [-w / 2]),
+      ...grow(-w / 2, w / 2, fineX, 1, fineX, [w / 2]),
+      ...grow(w / 2, gx, fineGap, 1, fineGap, [gx]),
+      ...grow(gx, xHalf, Math.max(fineX * 2, xHalf / 60), 1.18, xHalf / 12),
+    ]);
+    const cy = [0, h, h + t];
+    if (tm) {
+      if (h + tm > h + 1e-9 && h + tm < h + t - 1e-9) cy.push(h + tm);
+      cy.push(yTopMaskCu);
+    }
+    const yMax = (tm ? yTopMaskCu : yTopCu) + 8 * Math.max(h + t, w);
+    const ys = edges([
+      ...grow(0, h, Math.max(h / (30 * q), fineX), 1.05, h / 8, [h]),
+      ...grow(h, h + t, Math.max(t / (6 * q), fineX), 1.2, t / (3 * q), [h + t]),
+      ...(tm ? grow(h, h + tm, Math.max(tm / 3, fineX), 1.2, tm, [h + tm]) : []),
+      ...(tm ? grow(h + t, yTopMaskCu, Math.max(tm / 3, fineX), 1.2, tm, [yTopMaskCu]) : []),
+      ...grow(tm ? yTopMaskCu : yTopCu, yMax, Math.max(fineX * 2, (tm ? yTopMaskCu : yTopCu) / 40), 1.12, yMax / 10),
+    ]);
+    const Nx = xs.length - 1, Ny = ys.length - 1;
+    const xc = new Float64Array(Nx), yc = new Float64Array(Ny);
+    const dx = new Float64Array(Nx), dy = new Float64Array(Ny);
+    for (let i = 0; i < Nx; i++) { dx[i] = xs[i + 1] - xs[i]; xc[i] = (xs[i] + xs[i + 1]) / 2; }
+    for (let j = 0; j < Ny; j++) { dy[j] = ys[j + 1] - ys[j]; yc[j] = (ys[j] + ys[j + 1]) / 2; }
+    const mat = new Uint8Array(Nx * Ny), eps = new Float64Array(Nx * Ny);
+    const copper = [], groundCopper = [];
+    const maskEps = g.mask ? g.mask.er : 1;
+    for (let j = 0; j < Ny; j++) {
+      const y = yc[j];
+      for (let i = 0; i < Nx; i++) {
+        const x = xc[i], ax = Math.abs(x), k = j * Nx + i;
+        let m = 0, e = 1;
+        if (y < h) { m = 1; e = g.er; }
+        else if (y < h + t && (ax <= w / 2 || ax >= gx)) {
+          m = 2; e = 0;
+          (ax <= w / 2 ? copper : groundCopper).push(k);
+        } else if (g.mask && y < yTopMaskCu &&
+                   ((ax <= w / 2 || ax >= gx) ? y >= h + t : y < h + tm)) {
+          m = 1; e = maskEps;   // over copper, or filling the slots
+        }
+        mat[k] = m; eps[k] = e;
+      }
+    }
+    return { xs, ys, Nx, Ny, dx, dy, mat, eps, copper, groundCopper, topGround: false };
+  }
+
   // Solve the finite-volume Laplace problem for the fixed conductor geometry.
   // `useEps` = false replaces every dielectric by air (for the L' relation).
   function solveCap(g, useEps, opts = {}) {
-    const gr = g.type === 'stripline' ? striplineGrid(g) : microstripGrid(g);
+    const gr = g.type === 'stripline' ? striplineGrid(g)
+      : g.type === 'cpwg' ? cpwgGrid(g) : microstripGrid(g);
     const { Nx, Ny, dx, dy, mat, eps, copper } = gr;
     const N = Nx * Ny;
-    const isCu = new Uint8Array(N);
+    const isCu = new Uint8Array(N), isGnd = new Uint8Array(N);
     for (const k of copper) isCu[k] = 1;
+    if (gr.groundCopper) for (const k of gr.groundCopper) { isCu[k] = 1; isGnd[k] = 1; }
     const e = new Float64Array(N);
     for (let k = 0; k < N; k++) e[k] = isCu[k] ? 1 : (useEps ? eps[k] : 1);
 
@@ -167,7 +230,7 @@
     const fixed = new Uint8Array(N);
     for (let j = 0; j < Ny; j++) for (let i = 0; i < Nx; i++) {
       const k = j * Nx + i;
-      if (isCu[k]) { fixed[k] = 1; V[k] = 1; continue; }
+      if (isCu[k]) { fixed[k] = 1; V[k] = isGnd[k] ? 0 : 1; continue; }
       if (i === 0 || i === Nx - 1 || (!gr.topGround && j === Ny - 1)) { fixed[k] = 2; V[k] = 0; }
     }
 
@@ -278,5 +341,18 @@
     return { C, Cair, L, Z0, epsEff, delayPsMm: 1e12 / v / 1e3, v };
   }
 
-  return { microstrip, stripline, solveCap, microstripGrid, striplineGrid, EPS0, MU0, C0 };
+  // Public: grounded coplanar waveguide cross-section.  g:
+  // { w, gap, h, t, er, mask?: { t, er } } (mm)
+  function cpwg(g) {
+    const gg = Object.assign({ type: 'cpwg' }, g);
+    const C = solveCap(gg, true).C;
+    const Cair = solveCap(gg, false).C;
+    const L = MU0 * EPS0 / Cair;
+    const Z0 = Math.sqrt(L / C);
+    const epsEff = C / Cair;
+    const v = 1 / Math.sqrt(L * C);
+    return { C, Cair, L, Z0, epsEff, delayPsMm: 1e12 / v / 1e3, v, type: 'cpwg' };
+  }
+
+  return { microstrip, stripline, cpwg, solveCap, microstripGrid, striplineGrid, cpwgGrid, EPS0, MU0, C0 };
 });

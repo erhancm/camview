@@ -85,6 +85,11 @@ test('via stubs are flagged, path warnings are reported', () => {
   const M = model4([t, v]);
   const r = SIM.simulate({ model: M, stackup: SU.pick('jlcpcb', 4), net: 'N1', points: 8, quality: 0.4 });
   assert.ok(r.checks.some(c => /via/i.test(c.title)), 'via warning present');
+  assert.equal(r.vias.length, 1, 'via is modelled, not just counted');
+  assert.ok(r.vias[0].drillMm > 0 && r.vias[0].lengthMm > 0 && r.vias[0].stubMm > 0);
+  assert.ok(r.vias[0].resonanceGHz > 0 && r.vias[0].CpF > 0 && r.vias[0].LnH > 0);
+  assert.ok(r.vias[0].lossAtFmaxDb >= 0 && Number.isFinite(r.vias[0].lossAtFmaxDb));
+  assert.ok(r.validity && r.validity.fValidGHz > 0, 'validity range reported');
 });
 
 test('Touchstone .s2p has the ports, reference impedance and every frequency', () => {

@@ -199,8 +199,12 @@
     <div class="rb-panel" data-rpanel="simulate" role="tabpanel" aria-label="Simulate">
       <div class="rb-group"><div class="rb-items">
         <button id="btnSimulate" class="rb-btn lg" data-help="simulate" title="Open the transmission-line report for the selected trace or net: impedance, S-parameters, loss breakdown and TDR from the actual Gerber geometry and a fab stackup"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-play"/></svg><span class="lbl">Simulate…</span></button>
+        <button id="btnSimBatch" class="rb-btn lg" title="Simulate every routed net in the design with the current stackup and options, and compare Z₀, deviation from target and insertion loss in one sortable table"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg><span class="lbl">All nets…</span></button>
         <div class="rb-col"><span id="simTargetNote" class="rb-note">Select a trace or net, then click Simulate…</span></div>
       </div><div class="rb-glabel">RF simulation</div></div>
+      <div class="rb-group"><div class="rb-items"><div class="rb-col">
+        <span id="simOptsNote" class="rb-note"></span>
+      </div></div><div class="rb-glabel">Options</div></div>
       <div class="rb-group"><div class="rb-items">
         <button id="btnNoburf" class="rb-btn lg" title="Open the bundled NobuRF 3D field solver (FDTD, runs in this browser on WebGPU) for a full-wave check: vias, stubs, coupling and plane effects. Import the design's Gerber or STEP files there."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D solver…</span></button>
       </div><div class="rb-glabel">Full-wave check</div></div>
@@ -599,11 +603,15 @@
         <label>Stop (GHz) <input id="simFmax" type="number" min="0.01" step="0.1" value="3"></label>
         <label>Points <input id="simPoints" type="number" min="2" max="2000" step="10" value="200"></label>
         <label>Roughness (µm) <input id="simRough" type="number" min="0" max="20" step="0.5" value="0" title="Copper surface roughness, Hammerstad model; 0 µm smooth, 1–2 µm typical HTE"></label>
+        <label title="Solve the trace as one line of a coupled pair (edge-coupled microstrip/stripline) and report Zdiff, Zcommon, coupling k and NEXT/FEXT"><input type="checkbox" id="simCouple"> Coupled pair</label>
+        <label>Gap (mm) <input id="simGap" type="number" min="0.01" step="0.01" value="0.18" title="Edge-to-edge gap to the coupled line (enabled with Coupled pair)" disabled></label>
+        <label title="Remove this much launch/lead length from the start and end of the path before solving">De-embed (mm) <input id="simDeembed" type="number" min="0" step="0.1" value="0"></label>
       </div>
     </fieldset>
   </div>
   <div class="sim-actions">
     <button type="button" id="simRun" class="sim-primary">Run simulation</button>
+    <button type="button" id="simBatch" title="Simulate every routed net and compare the results in a table">All nets…</button>
     <span id="simMsg" role="status" aria-live="polite"></span>
     <span class="grow"></span>
     <button type="button" id="simExportS2p" disabled title="Touchstone 2-port S-parameters">Download .s2p</button>
@@ -611,6 +619,22 @@
     <button type="button" id="simExportPng" disabled>Download PNG</button>
     <button type="button" id="simPrint" disabled title="Open the report in a print window; choose Save as PDF there">Print / PDF</button>
     <button type="button" id="simNoburf" title="Open the bundled NobuRF 3D field solver in a new tab (WebGPU; Chrome or Edge)">3D solver…</button>
+  </div>
+  <div id="simBatchPanel" hidden>
+    <div class="sim-actions" style="border-top:0">
+      <b>All nets</b>
+      <span id="simBatchMsg" role="status" aria-live="polite"></span>
+      <span class="grow"></span>
+      <label style="font-size:12px">Sort <select id="simBatchSort" title="Sort the batch table">
+        <option value="net">Net</option>
+        <option value="length">Length</option>
+        <option value="dev">Worst deviation</option>
+        <option value="il">Insertion loss</option>
+      </select></label>
+      <button type="button" id="simBatchCsv" disabled>Download CSV</button>
+      <button type="button" id="simBatchCancel" hidden>Cancel</button>
+    </div>
+    <div id="simBatchTable"></div>
   </div>
   <div id="simReport"></div>
 </dialog>
@@ -625,9 +649,12 @@
 <script src="glrender.js?v=20261210g"></script>
 <script src="board3d-data.js?v=20261214e"></script>
 <script src="board3d-stackup.js?v=20261206f"></script>
-<script src="trace-sim-cross.js?v=20261214a"></script>
+<script src="trace-sim-cross.js?v=20261214b"></script>
+<script src="trace-sim-coupled.js?v=20261214a"></script>
 <script src="trace-sim-line.js?v=20261214a"></script>
-<script src="trace-sim.js?v=20261214b"></script>
+<script src="trace-sim-via.js?v=20261214a"></script>
+<script src="trace-sim.js?v=20261214c"></script>
+<script src="trace-sim-noburf.js?v=20261214a"></script>
 <script src="board3d-trace.js?v=20261207h"></script>
 <script src="board3d-step.js?v=20261210e"></script>
 <script src="archive.js?v=20261210c"></script>
@@ -665,7 +692,7 @@
 <script src="app-open.js?v=20261213to"></script>
 <script src="app-import.js?v=20261213b"></script>
 <script src="app-testpoints.js?v=20261213to"></script>
-<script src="app-sim.js?v=20261214c"></script>
+<script src="app-sim.js?v=20261214f"></script>
 <script src="app-layers.js?v=20261213t1"></script>
 <script src="app-ui.js?v=20261214a"></script>
 <script src="app-session.js?v=20261210c"></script>
@@ -673,7 +700,7 @@
 <script src="app-panel.js?v=20261213d0"></script>
 <script src="app-panel-ui.js?v=20261213d0"></script>
 <script src="app-export.js?v=20261213cb"></script>
-<script src="app-help.js?v=20261214b"></script>
+<script src="app-help.js?v=20261214c"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>
