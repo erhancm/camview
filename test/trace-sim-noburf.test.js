@@ -478,11 +478,60 @@ test('ELRS demo Net 1 and Net 20 build complete, port-safe 3D projects', () => {
     assert.ok(!warnings.some(w => /is not strictly inside|Could not place|no start point|no end point|ends where it starts/.test(w)),
       `${netName}: no port placement warnings`);
 
+    // Layer transitions get vias; ELRS Net 20's L4 and L1 traces are joined
+    // at the two through-vias of the design.
+    const vias = project.vias || [];
+    if (netName === 'Net 20') {
+      assert.equal(vias.length, 2, 'Net 20: both layer transitions have vias');
+      for (const v of vias) {
+        assert.match(v.id, /^[A-Za-z0-9_-]+$/);
+        assert.ok(parseLength(v.drill) > 0, 'via has a drill');
+        assert.ok(v.between.includes('L4') && v.between.includes('L1'), 'via joins L4 and L1');
+        assert.ok(parseLength(v.antipad) > parseLength(v.drill), 'via clears the intervening planes');
+        for (const name of v.between) assert.ok(project.geometry[name], `${name} exists`);
+      }
+      const viaNear = (x, y) => vias.some(v =>
+        Math.hypot(parseLength(v.x) - x, parseLength(v.y) - y) < 0.01);
+      assert.ok(viaNear(143.75, -102.05), 'via at the L4/L1 transition near the start');
+      assert.ok(viaNear(144.5, -96.5), 'via at the L4/L1 transition near the end');
+      assert.ok(vias.every(v => Math.abs(parseLength(v.drill) - 0.2) < 0.01 || Math.abs(parseLength(v.drill) - 0.3) < 0.01),
+        'existing design drill sizes are used');
+      assert.ok(!warnings.some(w => /disconnected routed chains/.test(w)),
+        'Net 20 is connected across layers after the vias');
+    } else if (netName === 'Net 1') {
+      assert.ok(vias.length >= 1, 'Net 1 layer transitions get vias');
+      assert.ok(warnings.some(w => /disconnected routed chains.*component pads/i.test(w)),
+        'Net 1 warns about chains that still need component pads');
+    }
+
     // The project only uses keys the NobuRF schema declares.
     const schema = schemaProjectKeys();
     for (const k of Object.keys(project)) assert.ok(schema.keys.includes(k), `unknown key ${k}`);
     for (const k of schema.required) assert.ok(Object.prototype.hasOwnProperty.call(project, k), `missing ${k}`);
   }
+});
+
+test('path layer transitions emit vias with design or fallback drills and antipads', () => {
+  const stack = SU.pick('jlcpcb', 4);
+  // L1 trace ending at a via on L3; the design drill is present at the node.
+  const a = traceItem(1, [0, 0, 10, 0], 0.3, 'N1');
+  const b = traceItem(3, [10, 0, 10, 10], 0.3, 'N1');
+  const drill = { t: 'circ', L: 'DRILL', cls: 'drill', net: 'N1', cx: 10, cy: 0, r: 0.15, drill: 0.3, w: 0, fill: true, bb: [9.85, -0.15, 10.15, 0.15] };
+  const p = NB.buildProject({ model: model4([a, b, drill]), net: 'N1', stackup: stack });
+  assert.equal(p.project.vias.length, 1);
+  assert.deepEqual(p.project.vias[0].between, ['L3', 'L1']);
+  assert.equal(parseLength(p.project.vias[0].drill), 0.3);
+  assert.ok(parseLength(p.project.vias[0].antipad) > parseLength(p.project.vias[0].drill));
+  assert.ok(Math.abs(parseLength(p.project.vias[0].x) - 10) < 1e-9);
+  assert.ok(Math.abs(parseLength(p.project.vias[0].y)) < 1e-9);
+
+  // Without design drill geometry the fallback drill is used; adjacent layers need no antipad.
+  const c = traceItem(2, [10, 0, 10, 10], 0.3, 'N1');
+  const fallback = NB.buildProject({ model: model4([a, c]), net: 'N1', stackup: stack });
+  assert.equal(fallback.project.vias.length, 1);
+  assert.deepEqual(fallback.project.vias[0].between, ['L2', 'L1']);
+  assert.equal(parseLength(fallback.project.vias[0].drill), 0.4);
+  assert.equal(fallback.project.vias[0].antipad, undefined);
 });
 
 test('ELRS 3D projects pass the bundled NobuRF parser and rasteriser when tsx is available', {

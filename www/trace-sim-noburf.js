@@ -511,6 +511,157 @@
       pushShape(name, boardPoly);
     }
 
+    // Routed-path endpoints on different layers need a via to connect the
+    // exported copper; NobuRF models each via as a metal barrel between two
+    // copper layers. Cluster coincident endpoints across the selected path,
+    // including chains whose segments are not consecutive in path order.
+    const viaTol = Math.max(1e-4, cellMm * 0.5);
+    const endpointParts = [];
+    segments.forEach((seg, segIndex) => {
+      const info = traceLayerOf(seg.layer);
+      if (!info) return;
+      seg.parts.forEach((part, partIndex) => {
+        if (!part || part.length < 4) return;
+        endpointParts.push({
+          x: part[0], y: part[1], layer: seg.layer, si: info.si,
+          part, fromEnd: false, segIndex, partIndex,
+        });
+        const n = part.length;
+        endpointParts.push({
+          x: part[n - 2], y: part[n - 1], layer: seg.layer, si: info.si,
+          part, fromEnd: true, segIndex, partIndex,
+        });
+      });
+    });
+    const endpointClusters = [];
+    for (const ep of endpointParts) {
+      let cl = endpointClusters.find(c => Math.hypot(c.x - ep.x, c.y - ep.y) <= viaTol);
+      if (!cl) {
+        cl = { x: ep.x, y: ep.y, sis: new Set(), endpoints: [] };
+        endpointClusters.push(cl);
+      }
+      cl.sis.add(ep.si);
+      cl.endpoints.push(ep);
+      ep.cluster = cl;
+    }
+    for (const cl of endpointClusters) {
+      if (!cl.endpoints.length) continue;
+      let sx = 0, sy = 0;
+      for (const ep of cl.endpoints) { sx += ep.x; sy += ep.y; }
+      cl.x = sx / cl.endpoints.length;
+      cl.y = sy / cl.endpoints.length;
+    }
+
+    const findDesignDrill = (x, y) => {
+      const searchTol = Math.max(0.05, Math.min(0.5, cellMm * 1.5));
+      let bestNet = null, bestAny = null;
+      const better = (cand, cur) => !cur || cand.rank < cur.rank || (cand.rank === cur.rank && cand.d < cur.d);
+      for (const it of (Array.isArray(model.items) ? model.items : [])) {
+        if (!it || it.t !== 'circ') continue;
+        const isDrill = it.L === 'DRILL' || it.cls === 'drill';
+        if (isDrill && it.plated === false) continue;
+        const isViaPad = !isDrill && it.cls === 'via';
+        if (!isDrill && !isViaPad) continue;
+        let cx, cy;
+        if (Number.isFinite(num(it.cx)) && Number.isFinite(num(it.cy))) {
+          cx = num(it.cx) * k; cy = num(it.cy) * k;
+        } else if (Array.isArray(it.bb) && it.bb.length === 4 && it.bb.every(v => Number.isFinite(num(v)))) {
+          cx = (num(it.bb[0]) + num(it.bb[2])) / 2 * k;
+          cy = (num(it.bb[1]) + num(it.bb[3])) / 2 * k;
+        } else continue;
+        const d = Math.hypot(cx - x, cy - y);
+        if (d > searchTol) continue;
+        let dia = Number.isFinite(num(it.drill)) ? num(it.drill) * k : 0;
+        if (!(dia > 0) && Number.isFinite(num(it.r))) dia = num(it.r) * 2 * k;
+        if (!(dia > 0)) continue;
+        const cand = { d, dia, rank: isDrill ? 0 : 1 };
+        if (net != null && it.net === net && better(cand, bestNet)) bestNet = cand;
+        if (better(cand, bestAny)) bestAny = cand;
+      }
+      return bestNet || bestAny;
+    };
+
+    const vias = [];
+    const viaInfo = [];
+    let viaSeq = 0;
+    for (const cl of endpointClusters) {
+      if (cl.sis.size < 2) continue;
+      const layers = [...cl.sis].sort((a, b) => a - b);
+      const top = layers[0], bottom = layers[layers.length - 1];
+      if (top === bottom) continue;
+      const design = findDesignDrill(cl.x, cl.y);
+      let drill = design && design.dia > 0 ? design.dia : 0.4;
+      drill = Math.max(0.05, Math.min(2, round(drill, 4)));
+      const via = {
+        id: 'v' + (++viaSeq),
+        x: fmtLen(cl.x),
+        y: fmtLen(cl.y),
+        drill: fmtLen(drill),
+        between: ['L' + bottom, 'L' + top],
+      };
+      let antipadDia = 0;
+      if (Math.abs(bottom - top) > 1) {
+        // Clear any intervening plane/copper so the barrel does not short it.
+        antipadDia = round(Math.max(drill * 2, drill + 4 * cellMm), 4);
+        via.antipad = fmtLen(antipadDia);
+      }
+      vias.push(via);
+      viaInfo.push({
+        x: cl.x, y: cl.y, radius: drill / 2,
+        clearRadius: (antipadDia > 0 ? antipadDia : drill) / 2,
+      });
+    }
+    if (vias.length) warnings.push(`Added ${vias.length} via${vias.length === 1 ? '' : 's'} for routed layer transitions of the selected net.`);
+
+    // If the routed path returns to its start, its first/last endpoints are the
+    // same point; pick the two open ends of the endpoint graph instead.
+    let openEnds = null;
+    const rawStartPart = segments[0].parts[0];
+    const rawEndPart = segments[segments.length - 1].parts[segments[segments.length - 1].parts.length - 1];
+    const rawSame = rawStartPart && rawEndPart && rawStartPart.length >= 4 && rawEndPart.length >= 4 &&
+      Math.hypot(rawStartPart[0] - rawEndPart[rawEndPart.length - 2], rawStartPart[1] - rawEndPart[rawEndPart.length - 1]) <= viaTol;
+    const componentCount = (() => {
+      const parent = new Map();
+      const find = a => {
+        while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); }
+        return a;
+      };
+      const union = (a, b) => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent.set(ra, rb);
+      };
+      for (const cl of endpointClusters) parent.set(cl, cl);
+      const byPart = new Map();
+      for (const ep of endpointParts) {
+        const key = ep.segIndex + ':' + ep.partIndex;
+        if (!byPart.has(key)) byPart.set(key, []);
+        byPart.get(key).push(ep);
+      }
+      for (const eps of byPart.values()) {
+        if (eps.length >= 2) union(eps[0].cluster, eps[eps.length - 1].cluster);
+      }
+      const roots = new Set(endpointClusters.map(c => find(c)));
+      return roots.size;
+    })();
+    if (componentCount > 1 && segments.length > 1) {
+      warnings.push(`The selected net has ${componentCount} disconnected routed chain${componentCount === 1 ? '' : 's'} after layer vias; connections through component pads are not modelled in the 3D export.`);
+    }
+    if (rawSame) {
+      const open = endpointClusters
+        .filter(c => c.endpoints.length === 1)
+        .map(c => c.endpoints[0]);
+      if (open.length >= 2) {
+        let best = null, bestD = -1;
+        for (let i = 0; i < open.length; i++) {
+          for (let j = i + 1; j < open.length; j++) {
+            const d = Math.hypot(open[i].x - open[j].x, open[i].y - open[j].y);
+            if (d > bestD) { bestD = d; best = [open[i], open[j]]; }
+          }
+        }
+        if (best) openEnds = best;
+      }
+    }
+
     // Ports: one lumped port at each end of the routed path, placed strictly
     // inside the trace copper, at least 1.5 mesh cells in from the end.
     const ports = [];
@@ -581,6 +732,12 @@
         if (!traceCopperAt(cp.layer, x, y)) {
           warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) is not strictly inside the selected trace copper on design layer ${cp.layer}; it may not drive copper in the FDTD grid.`);
         }
+        for (const v of viaInfo) {
+          if (Math.hypot(x - v.x, y - v.y) <= v.clearRadius + cellMm * 0.5) {
+            warnings.push(`Port ${id} is within the clearance of a via at (${fmtLen(v.x)}, ${fmtLen(v.y)}); NobuRF may reject shared grid edges.`);
+            break;
+          }
+        }
         const dup = ports.find(p => Math.abs(num(p.x) - x) < 1e-6 && Math.abs(num(p.y) - y) < 1e-6);
         if (dup) {
           warnings.push(`Port ${id} shares a point with port ${dup.id}; two ports may not share a grid node, so ${id} was skipped.`);
@@ -591,44 +748,67 @@
         }
       });
     } else {
-      const autoDist = 1.5 * cellMm;
       const bendClear = 0.75 * cellMm;
-      const inwardCopper = (designLayer, part, fromEnd) => {
+      const nearViaRadius = pt => {
+        let r = 0;
+        for (const v of viaInfo) {
+          if (Math.hypot(v.x - pt[0], v.y - pt[1]) <= viaTol) r = Math.max(r, v.clearRadius);
+        }
+        return r;
+      };
+      const inwardCopper = end => {
+        const baseDist = Math.max(1.5 * cellMm, nearViaRadius([end.x, end.y]) + 1.5 * cellMm);
         let pt = null;
-        for (let k = 0; k <= 6; k++) {
-          const q = pointInward(part, fromEnd, autoDist + k * 0.5 * cellMm, bendClear);
+        for (let k = 0; k <= 12; k++) {
+          const q = pointInward(end.part, end.fromEnd, baseDist + k * 0.5 * cellMm, bendClear);
           if (!q) break;
           pt = q;
-          if (traceCopperAt(designLayer, q[0], q[1])) return { pt: q, inside: true };
+          if (traceCopperAt(end.layer, q[0], q[1])) return { pt: q, inside: true, baseDist };
         }
-        return { pt, inside: false };
+        return { pt, inside: false, baseDist };
       };
       const startSeg = segments[0];
       const endSeg = segments[segments.length - 1];
+      const regularEnd = (seg, fromEnd) => {
+        const part = fromEnd ? seg.parts[seg.parts.length - 1] : seg.parts[0];
+        if (!part || part.length < 4) return null;
+        const n = part.length;
+        return {
+          part, layer: seg.layer, fromEnd,
+          x: fromEnd ? part[n - 2] : part[0],
+          y: fromEnd ? part[n - 1] : part[1],
+        };
+      };
+      const end1 = openEnds ? {
+        part: openEnds[0].part, layer: openEnds[0].layer, fromEnd: openEnds[0].fromEnd,
+        x: openEnds[0].x, y: openEnds[0].y,
+      } : regularEnd(startSeg, false);
+      const end2 = openEnds ? {
+        part: openEnds[1].part, layer: openEnds[1].layer, fromEnd: openEnds[1].fromEnd,
+        x: openEnds[1].x, y: openEnds[1].y,
+      } : regularEnd(endSeg, true);
       let placedP1 = null;
-      const startPart = startSeg.parts[0];
-      if (startPart && startPart.length >= 4) {
-        const r = inwardCopper(startSeg.layer, startPart, false);
+      if (end1) {
+        const r = inwardCopper(end1);
         if (!r.pt) warnings.push('The routed path has no start point; the start port was skipped.');
         else {
           if (!r.inside) {
-            warnings.push(`Port p1 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${startSeg.layer}; it may not drive copper in the FDTD grid.`);
+            warnings.push(`Port p1 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${end1.layer}; it may not drive copper in the FDTD grid.`);
           }
-          if (addPort('p1', r.pt[0], r.pt[1], startSeg.layer)) placedP1 = r.pt;
+          if (addPort('p1', r.pt[0], r.pt[1], end1.layer)) placedP1 = r.pt;
           else warnings.push('Could not place the start port.');
         }
       } else warnings.push('The routed path has no start point; the start port was skipped.');
-      const endPart = endSeg.parts[endSeg.parts.length - 1];
-      if (endPart && endPart.length >= 4) {
-        let r = inwardCopper(endSeg.layer, endPart, true);
+      if (end2) {
+        let r = inwardCopper(end2);
         if (r.pt && placedP1 && samePortPoint(r.pt, placedP1)) {
           // Distinct endpoints can still give one point (a path that returns
           // to its start); walk further along the end trace until distinct.
           for (let k = 1; k <= 12; k++) {
-            const q = pointInward(endPart, true, autoDist + k * 0.5 * cellMm, bendClear);
+            const q = pointInward(end2.part, end2.fromEnd, r.baseDist + k * 0.5 * cellMm, bendClear);
             if (!q) break;
             if (!samePortPoint(q, placedP1)) {
-              r = { pt: q, inside: traceCopperAt(endSeg.layer, q[0], q[1]) };
+              r = { pt: q, inside: traceCopperAt(end2.layer, q[0], q[1]), baseDist: r.baseDist };
               break;
             }
           }
@@ -638,9 +818,9 @@
           warnings.push('The routed path ends where it starts; the second port was skipped (two ports may not share a grid node).');
         } else {
           if (!r.inside) {
-            warnings.push(`Port p2 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${endSeg.layer}; it may not drive copper in the FDTD grid.`);
+            warnings.push(`Port p2 (${fmtLen(r.pt[0])}, ${fmtLen(r.pt[1])}) is not strictly inside the selected trace copper on design layer ${end2.layer}; it may not drive copper in the FDTD grid.`);
           }
-          if (!addPort('p2', r.pt[0], r.pt[1], endSeg.layer)) warnings.push('Could not place the end port.');
+          if (!addPort('p2', r.pt[0], r.pt[1], end2.layer)) warnings.push('Could not place the end port.');
         }
       } else warnings.push('The routed path has no end point; the end port was skipped.');
     }
@@ -767,6 +947,7 @@
       board: { outline },
       geometry,
       ports,
+      ...(vias.length ? { vias } : {}),
       boundaries: {
         x_min: boundary(), x_max: boundary(),
         y_min: boundary(), y_max: boundary(),
