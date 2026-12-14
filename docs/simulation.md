@@ -280,7 +280,7 @@ Beyond the v1 draft above, the RF simulation feature now includes:
 
 ## 8b. Demo boards for RF testing (2026-12-14)
 
-Two open-source boards are bundled in the demo chooser:
+Three open-source boards are bundled in the demo chooser:
 
 - **AnyLeaf ELRS 2.4 GHz receiver** (MIT, `AnyLeaf/elrs-hardware`): 4-layer KiCad
   Gerbers, SX1280 radio, SE2431 LNA/PA/antenna switch, a 2450FM07D0034 chip antenna
@@ -289,6 +289,9 @@ Two open-source boards are bundled in the demo chooser:
 - **Olimex ESP32-EVB rev A** (Apache-2.0, `OLIMEX/ESP32-EVB`): 4-layer KiCad Gerbers
   with the ESP-WROOM-32 module and a LAN8710A Ethernet PHY; the RMII routes between
   them are IC-to-IC traces for signal-integrity and crosstalk testing.
+- **LibreVNA** (GPL-3.0, `jankae/LibreVNA`): 6-layer KiCad Gerbers for a 2-port,
+  100 kHz to 6 GHz USB vector network analyser. Dense mixed-signal layout with
+  controlled-impedance RF paths; a good multi-layer and RF/SI demo.
 
 ## 9. Integrated 3D full-wave and the analysis workspace (2026-12-14)
 

@@ -97,6 +97,30 @@
         "ESP32-EVB_Rev_A-NPTH.drl",
         "ESP32-EVB_Rev_A-PTH.drl"
       ]
+    },
+    {
+      "id": "librevna",
+      "name": "LibreVNA",
+      "meta": "KiCad Gerbers + Excellon \u00b7 6 copper layers \u00b7 2-port 6 GHz VNA",
+      "license": "GPL-3.0",
+      "source": "https://github.com/jankae/LibreVNA/tree/master/Hardware/Kicad/Production/Mar2024Production",
+      "files": [
+        "VNA-B_Cu.gbr",
+        "VNA-B_Mask.gbr",
+        "VNA-B_Paste.gbr",
+        "VNA-B_Silkscreen.gbr",
+        "VNA-Edge_Cuts.gbr",
+        "VNA-F_Cu.gbr",
+        "VNA-F_Mask.gbr",
+        "VNA-F_Paste.gbr",
+        "VNA-F_Silkscreen.gbr",
+        "VNA-In1_Cu.gbr",
+        "VNA-In2_Cu.gbr",
+        "VNA-In3_Cu.gbr",
+        "VNA-In4_Cu.gbr",
+        "VNA-NPTH.drl",
+        "VNA-PTH.drl"
+      ]
     }
   ]
 }
