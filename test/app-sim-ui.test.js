@@ -50,6 +50,37 @@ test('report supports optional validity, coupling, via and discontinuity section
   assert.match(js, /simChartKeys/);
 });
 
+test('3D full-wave is part of the dialog, not a separate NobuRF window', () => {
+  assert.match(html, /id="sim3dPanel"/);
+  assert.match(html, /data-sim-tab="fullwave"/);
+  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy']) {
+    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
+  }
+  const js3 = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
+  assert.doesNotMatch(js, /window\.open\('\/noburf\//, 'app-sim.js must not open the NobuRF workbench');
+  assert.match(js3, /id="sim3dRun"/);
+  assert.match(js3, /\/noburf\/camview\.html/, 'the bridge page is embedded in CAMView');
+  assert.match(js3, /TraceSimNoburf\.buildProject/);
+  assert.match(js3, /sim3dTouchstone/);
+  assert.match(html, /app-sim-3d\.js\?v=/);
+});
+
+test('the bridge build and iframe policy are wired', () => {
+  const docker = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
+  const nginx = fs.readFileSync(path.join(__dirname, '..', 'deploy', 'nginx.conf'), 'utf8');
+  const base = path.join(__dirname, '..', 'deploy', 'noburf-bridge');
+  for (const f of ['camview.html', 'camview_solver.ts', 'camview.vite.config.ts']) {
+    assert.ok(fs.existsSync(path.join(base, f)), `${f} missing from deploy/noburf-bridge`);
+  }
+  assert.match(docker, /noburf-bridge\/camview\.html/);
+  assert.match(docker, /camview\.vite\.config\.ts/);
+  assert.match(nginx, /frame-src 'self'/);
+  assert.match(nginx, /frame-ancestors 'self'/);
+  const bridge = fs.readFileSync(path.join(base, 'camview_solver.ts'), 'utf8');
+  assert.match(bridge, /startSolve/);
+  assert.match(bridge, /postMessage/);
+});
+
 test('script tags still load trace-sim before app-sim with cache-bust tokens', () => {
   const ts = html.match(/trace-sim\.js\?v=([\w]+)/);
   const sim = html.match(/app-sim\.js\?v=([\w]+)/);

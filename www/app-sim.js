@@ -9,9 +9,14 @@ const SIM_DEFAULTS = {
   fab: 'jlcpcb', stackPref: {}, portZ: 50, targetZ: 50, tolPct: 10,
   fminMHz: 1, fmaxGHz: 3, points: 200, roughUm: 0,
   couplePair: false, coupleGapMm: 0.18, deembedMm: 0,
+  s3d: { solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true },
 };
 let simSettings = Object.assign({}, SIM_DEFAULTS);
-try { simSettings = Object.assign({}, SIM_DEFAULTS, JSON.parse(localStorage.getItem(SIM_KEY) || '{}') || {}); } catch (e) { /* storage unavailable */ }
+try {
+  const stored = JSON.parse(localStorage.getItem(SIM_KEY) || '{}') || {};
+  simSettings = Object.assign({}, SIM_DEFAULTS, stored);
+  simSettings.s3d = Object.assign({}, SIM_DEFAULTS.s3d, stored.s3d || {});
+} catch (e) { simSettings = Object.assign({}, SIM_DEFAULTS, { s3d: Object.assign({}, SIM_DEFAULTS.s3d) }); }
 function simSaveSettings() { try { localStorage.setItem(SIM_KEY, JSON.stringify(simSettings)); } catch (e) { /* storage unavailable */ } }
 
 let simLast = null, simBusy = false;
@@ -49,6 +54,22 @@ function updateSimOptsNote() {
   ];
   if (+simSettings.deembedMm > 0) parts.push(`de-embed ${simSf(simSettings.deembedMm, 2)} mm`);
   el.textContent = parts.join(' · ');
+  simUpdateStackNote();
+}
+function simUpdateStackNote() {
+  const el = $('simStackNote');
+  if (!el) return;
+  if (!D) { el.textContent = ''; return; }
+  try {
+    const stack = simSelectedStack();
+    const fab = Board3DStackup.FABS[simSettings.fab] || Board3DStackup.FABS[stack.fab] || null;
+    el.textContent = (fab ? fab.name : simSettings.fab) + ' · ' + stack.name + (stack.verified ? '' : ' (nominal)');
+  } catch (e) { el.textContent = ''; }
+}
+
+function sim3dRefreshNote() {
+  if (typeof sim3dClearCache === 'function') sim3dClearCache();
+  if (typeof sim3dUpdateNote === 'function') sim3dUpdateNote();
 }
 
 function simTargetSpec() {
@@ -79,6 +100,7 @@ function simFillFabs(selectedFab) {
   sel.innerHTML = Object.entries(Board3DStackup.FABS).map(([k, v]) => `<option value="${simEsc(k)}">${simEsc(v.name)}</option>`).join('');
   sel.value = Board3DStackup.FABS[selectedFab] ? selectedFab : 'generic';
   simFillStacks(sel.value, null);
+  simUpdateStackNote();
 }
 function simFillStacks(fab, selectedId) {
   const sel = $('simStack'), n = simCopperCount(), all = Board3DStackup.presets(fab);
@@ -110,6 +132,7 @@ function simUpdateStackInfo() {
   const mismatch = s.copper !== n;
   el.className = 'sim-note' + (mismatch ? ' warn' : '');
   el.textContent = s.note + (mismatch ? ` This build has ${s.copper} copper layers; the design has ${n}.` : '');
+  sim3dRefreshNote();
 }
 
 function simBuildTargets(prefSpec) {
@@ -155,6 +178,7 @@ function simUpdateTargetInfo() {
     const ws = [...new Set(p.segments.map(s => simSf(s.widthMm, 3) + ' mm'))].join(', ');
     el.textContent = `${cols.length} segment${cols.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
   } catch (e) { el.textContent = e.message; }
+  sim3dRefreshNote();
 }
 
 function openSimDialog(target) {
@@ -183,31 +207,38 @@ function openSimDialog(target) {
   $('simGap').disabled = !$('simCouple').checked;
   $('simDeembed').value = simSettings.deembedMm;
   $('simMsg').textContent = '';
-  $('simReport').innerHTML = '';
+  $('simReport').innerHTML = '<div id="simPlaceholder" class="sim-placeholder"><b>No 2D result yet.</b> Pick a target and press <i>Run 2D analysis</i> — or open the <i>3D full-wave</i> tab to run a full-wave solve on the same target and stackup.</div>';
   simLast = null;
+  simActiveTab = 'summary';
   for (const id of ['simExportS2p', 'simExportHtml', 'simExportPng', 'simPrint']) $(id).disabled = true;
   if (!simBatchRunning) $('simBatchPanel').hidden = true;
   updateSimOptsNote();
+  if (typeof sim3dSyncSettings === 'function') sim3dSyncSettings();
+  simUpdateVerdict();
+  simShowTab('summary');
   if (!$('simDialog').open) $('simDialog').showModal();
-  $('simRun').focus();
+  const side = document.querySelector('#simDialog .sim-side');
+  if (side) side.scrollTop = 0;
+  $('simTarget').focus();
 }
 
 // ---------- report ----------
 function simChartKeys(r) {
-  const keys = ['sparam', 'loss', 'tdr', 'gd'];
+  const keys = ['sparam', 'smith', 'loss', 'tdr', 'gd'];
   const cp = r && r.coupling;
   if (cp && Array.isArray(cp.freq) && cp.freq.length) keys.push('xtalk');
   return keys;
 }
 function simReportBody(r, images) {
   const chartKeys = simChartKeys(r);
-  const charts = images
-    ? `<div class="sim-charts">${chartKeys.map(k => `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[k] || ''}" alt=""></figure>`).join('')}</div>`
-    : `<div class="sim-charts">${chartKeys.map(k => `<figure class="sim-chart-box"><canvas class="sim-chart" data-chart="${k}"></canvas></figure>`).join('')}</div>`;
+  const hasXt = chartKeys.includes('xtalk');
+  const box = k => images
+    ? `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[k] || ''}" alt=""></figure>`
+    : `<figure class="sim-chart-box"><canvas class="sim-chart" data-chart="${k}"></canvas></figure>`;
+  const grid = keys => `<div class="sim-charts">${keys.map(box).join('')}</div>`;
   const pathImage = images
     ? `<img class="sim-chart-img sim-path-img" src="${images.path || ''}" alt="Routed path segments">`
     : `<canvas class="sim-chart sim-path-chart" data-chart="path"></canvas>`;
-  const sw = r.sweep;
   const il = r.insertionLossDb, rl = r.returnLossDb;
   const title = r.net ? (/^net\b/i.test(r.net) ? r.net : `Net ${r.net}`) : 'Selected trace';
   const checks = (r.checks || []).map(c => `<li class="sim-check ${c.level}"><b>${simEsc(c.title)}</b> — ${simEsc(c.text)}</li>`).join('');
@@ -233,7 +264,6 @@ function simReportBody(r, images) {
   const cp = r.coupling;
   let couplingHtml = '';
   if (cp) {
-    const hasXt = chartKeys.includes('xtalk');
     couplingHtml = `<h3>Differential / coupling</h3>
     <p class="sim-sub">Edge-coupled pair at ${simSf(cp.gapMm, 2)} mm gap${cp.zDiff !== undefined && cp.zCommon !== undefined ? ` · Zdiff ${simSf(cp.zDiff, 1)} Ω · Zcommon ${simSf(cp.zCommon, 1)} Ω` : ''}${cp.kCoupling !== undefined ? ` · coupling k ${simSf(cp.kCoupling, 3)}` : ''}${hasXt ? ' · NEXT / FEXT vs frequency in the crosstalk chart' : ''}.</p>
     <div class="sim-cards">
@@ -273,7 +303,9 @@ function simReportBody(r, images) {
     return `<tr><td>${i + 1}</td><td><span class="sim-swatch" style="background:${simSegColor(i)}"></span></td><td>L${s.layer}</td><td>${simSf(s.widthMm, 3)}</td><td>${simSf(s.lengthMm, 2)}</td><td>${c ? simSf(c.z0, 2) : '—'}</td></tr>`;
   }).join('');
   const st = r.stackup;
+  const sec = (name, html) => `<section class="sim-sec" data-sec="${name}">${html}</section>`;
   return `<div class="sim-report-body">
+    ${sec('summary', `
     <h2>${simEsc(title)} — transmission-line report</h2>
     <p class="sim-sub">${simEsc(st.name)}${st.verified ? ' (published build)' : ' (nominal build)'} · port ${simSf(r.portZ, 0)} Ω · sweep ${simSf(r.fmin / 1e6, 3)} MHz – ${simSf(r.fmax / 1e9, 3)} GHz (${r.points} points) · copper roughness ${simSf(r.roughUm, 1)} µm</p>
     ${validityHtml}${deembedHtml}
@@ -285,30 +317,91 @@ function simReportBody(r, images) {
     </div>
     ${couplingHtml}
     <ul class="sim-checks">${checks}</ul>
-    ${viasHtml}${discHtml}
+    ${viasHtml}${discHtml}`)}
+    ${sec('sparams', `
+    <h3>S-parameters</h3>${grid(['sparam', 'smith'])}
+    <p class="sim-foot">|S21| and |S11| in dB on the left; the same S11 drawn on a Smith chart on the right (normalized to 50 Ω), coloured from the start to the end of the sweep. 2D quasi-TEM field solve per unique cross-section, wideband Debye dielectric dispersion, Hammerstad copper roughness.</p>`)}
+    ${sec('impedance', `
+    <h3>Impedance profile</h3>${grid(['tdr'])}
+    <p class="sim-foot">Time-domain reflectometry reconstructed from S11: impedance against distance along the routed path. The dashed line is the port impedance.</p>`)}
+    ${sec('loss', `
+    <h3>Loss and delay</h3>${grid(['loss', 'gd'])}
+    <p class="sim-foot">Loss at 1 GHz: conductor ${simSf(r.lossAt1GHz.cuDb, 2)} dB, dielectric ${simSf(r.lossAt1GHz.diDb, 2)} dB; at ${simSf(r.fmax / 1e9, 2)} GHz: conductor ${simSf(r.lossAtFmax.cuDb, 2)} dB, dielectric ${simSf(r.lossAtFmax.diDb, 2)} dB.</p>`)}
+    ${hasXt ? sec('coupling', `<h3>Crosstalk</h3>${grid(['xtalk'])}<p class="sim-foot">Near-end and far-end crosstalk against frequency for the coupled pair at ${simSf(cp.gapMm, 2)} mm gap.</p>`) : ''}
+    ${sec('tables', `
     <h3>Cross-sections</h3>
     <table class="sim-table"><thead><tr><th>Layer</th><th>Width mm</th><th>Type</th><th>h mm</th><th>εr</th><th>tanδ</th><th>Ref</th><th>Z₀ Ω</th><th>εeff</th><th>Delay ps/mm</th><th>Length mm</th></tr></thead><tbody>${csRows}</tbody></table>
     <h3>Path segments</h3>
     <table class="sim-table"><thead><tr><th>#</th><th>Colour</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table>
     <h3>Routed path</h3>${pathImage}
     <p class="sim-foot">Each colour is one path segment, matching the numbered rows above. Segments on different copper layers are overlaid; the shapes are the routed traces at their actual XY positions (not to exact visual scale).</p>
-    <h3>Frequency response</h3>${charts}
-    <p class="sim-foot">Loss at 1 GHz: conductor ${simSf(r.lossAt1GHz.cuDb, 2)} dB, dielectric ${simSf(r.lossAt1GHz.diDb, 2)} dB; at ${simSf(r.fmax / 1e9, 2)} GHz: conductor ${simSf(r.lossAtFmax.cuDb, 2)} dB, dielectric ${simSf(r.lossAtFmax.diDb, 2)} dB. 2D quasi-TEM field solve per unique cross-section, wideband Debye dielectric dispersion, Hammerstad copper roughness. ${vias.length ? 'Vias and via stubs are reported above with their quarter-wave resonance.' : 'Via barrels, via stubs, bends and pad discontinuities are not modelled in v1 (flagged above where relevant).'}</p>
-    <p class="sim-foot">${simEsc(st.note || '')}</p>
+    <p class="sim-foot">${simEsc(st.note || '')} ${vias.length ? 'Vias and via stubs are reported with their quarter-wave resonance.' : 'Via barrels, via stubs, bends and pad discontinuities are not modelled in the 2D path (flagged above where relevant).'}</p>`)}
   </div>`;
 }
-
+let simActiveTab = 'summary';
+function simVerdict(r) {
+  const checks = Array.isArray(r.checks) ? r.checks : [];
+  const warns = checks.filter(c => c.level === 'warn');
+  const val = r.validity;
+  const fv = val ? +val.fValidGHz : NaN;
+  const valBad = !!(val && (val.valid === false || (Number.isFinite(fv) && fv > 0 && r.fmax / 1e9 > fv + 1e-9)));
+  const pass = warns.length === 0 && !valBad;
+  const bits = [];
+  if (warns.length) bits.push(`${warns.length} check${warns.length > 1 ? 's' : ''} need${warns.length > 1 ? '' : 's'} review`);
+  if (valBad) bits.push('outside the quasi-TEM validity range');
+  if (!bits.length) bits.push('impedance, loss and model checks within limits');
+  return { pass, label: pass ? 'PASS' : 'REVIEW', detail: bits.join(' · ') };
+}
+function simUpdateVerdict() {
+  const el = $('simVerdict');
+  if (!el) return;
+  if (!simLast) { el.innerHTML = ''; el.hidden = true; return; }
+  const r = simLast, v = simVerdict(r);
+  const cp = r.coupling;
+  const chips = [
+    `<span class="sim-chip"><b>${simSf(r.crossSections[0] ? r.crossSections[0].z0 : 0, 1)} Ω</b> Z₀</span>`,
+    `<span class="sim-chip"><b>${simSf(r.insertionLossDb, 2)} dB</b> IL @ ${simSf(r.fmax / 1e9, 2)} GHz</span>`,
+    `<span class="sim-chip"><b>${simSf(r.returnLossDb, 1)} dB</b> RL</span>`,
+    `<span class="sim-chip"><b>${simSf(r.lengthMm, 1)} mm</b> path</span>`,
+  ];
+  if (cp && cp.zDiff !== undefined) chips.push(`<span class="sim-chip"><b>${simSf(cp.zDiff, 1)} Ω</b> Zdiff</span>`);
+  el.hidden = false;
+  el.className = 'sim-verdict ' + (v.pass ? 'pass' : 'warn');
+  el.innerHTML = `<span class="sim-badge ${v.pass ? 'pass' : 'warn'}">${v.label}</span><span class="sim-verdict-text">${simEsc(v.detail)}</span><span class="sim-chips">${chips.join('')}</span>`;
+  const coup = document.querySelector('#simTabs [data-sim-tab="coupling"]');
+  if (coup) coup.hidden = !(cp && Array.isArray(cp.freq) && cp.freq.length);
+}
+function simShowTab(name) {
+  simActiveTab = name;
+  for (const b of document.querySelectorAll('#simTabs [data-sim-tab]')) {
+    const on = b.dataset.simTab === name;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+  }
+  const rep = $('simReport'), p3 = $('sim3dPanel');
+  const full = name === 'fullwave';
+  if (rep) {
+    rep.hidden = full;
+    for (const sec of rep.querySelectorAll('.sim-sec')) sec.classList.toggle('on', sec.dataset.sec === name);
+  }
+  if (p3) p3.hidden = !full;
+  if (full && typeof sim3dOnShow === 'function') sim3dOnShow();
+}
 function simRenderReport() {
   const r = simLast;
   if (!r) return;
-  $('simReport').innerHTML = simReportBody(r, null);
   const ctx = $('simReport');
+  ctx.innerHTML = simReportBody(r, null);
+  // measure and draw every chart with all sections laid out, then apply the tab filter
+  ctx.classList.add('sim-all');
   const imgs = {};
   for (const cv of ctx.querySelectorAll('canvas[data-chart]')) {
     simDrawChart(cv, r);
     imgs[cv.dataset.chart] = cv.toDataURL('image/png');
   }
   r._chartImgs = imgs;
+  ctx.classList.remove('sim-all');
+  simUpdateVerdict();
+  simShowTab(simActiveTab === 'fullwave' ? 'fullwave' : 'summary');
 }
 
 // ---------- canvas charts ----------
@@ -495,6 +588,56 @@ function simDrawPath(cv, r) {
     g.fillText(txt, lx + bw / 2, ly + bh / 2 + 0.5);
   });
 }
+function simDrawSmith(cv, r) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(320, Math.round(cv.clientWidth || 760)), H = Math.max(190, Math.round(cv.clientHeight || 230));
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#14141c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#f0b429'; g.font = '600 13px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText('S11 — Smith chart', 62, 19);
+  const R = Math.max(40, Math.min(H - 70, W - 190) / 2);
+  const cx = 62 + R + Math.min(120, (W - 300 - 2 * R) / 2), cy = 34 + R;
+  const X = (gr, gi) => cx + gr * R, Y = (gr, gi) => cy - gi * R;
+  g.save();
+  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
+  g.strokeStyle = '#2d2d38'; g.lineWidth = 1;
+  for (const rr of [0.2, 0.5, 1, 2, 5]) {
+    const ox = rr / (1 + rr), rad = 1 / (1 + rr);
+    g.beginPath(); g.arc(X(ox), Y(0), rad * R, 0, Math.PI * 2); g.stroke();
+  }
+  for (const xx of [0.2, 0.5, 1, 2, 5]) {
+    for (const sgn of [1, -1]) {
+      const ox = 1, oy = sgn / xx, rad = 1 / Math.abs(xx);
+      g.beginPath(); g.arc(X(ox), Y(oy), rad * R, 0, Math.PI * 2); g.stroke();
+    }
+  }
+  g.restore();
+  g.strokeStyle = '#60606a'; g.lineWidth = 1.2; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.stroke();
+  g.fillStyle = '#9aa0aa'; g.font = '10px Segoe UI, Arial, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  for (const [lbl, gr] of [['0', -1], ['0.5', -1 / 3], ['1', 0], ['2', 1 / 3], ['∞', 1]]) g.fillText(lbl, cx + gr * R, cy + 6);
+  g.fillText('real part, normalized to 50 Ω', cx, cy + R + 10);
+  const sw = r.sweep;
+  let prev = null;
+  for (let i = 0; i < sw.freq.length; i++) {
+    let gr = sw.s11r[i] || 0, gi = sw.s11i[i] || 0;
+    const mag = Math.hypot(gr, gi);
+    if (mag > 0.995) { gr *= 0.995 / mag; gi *= 0.995 / mag; }
+    const x = X(gr), y = Y(gr, gi);
+    if (prev) {
+      const t = i / Math.max(1, sw.freq.length - 1);
+      g.strokeStyle = `hsl(${205 - 40 * t}, 80%, ${58 - 14 * t}%)`;
+      g.lineWidth = 2; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, y); g.stroke();
+    }
+    prev = [x, y];
+  }
+  if (prev) { g.fillStyle = '#f0b429'; g.beginPath(); g.arc(prev[0], prev[1], 3.2, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = '#9aa0aa'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+  g.fillText('start (blue) → end (amber)', 62, H - 18);
+}
 function simDrawChart(cv, r) {
   const sw = r.sweep, kind = cv.dataset.chart;
   const db = TraceSimLine.db;
@@ -541,6 +684,8 @@ function simDrawChart(cv, r) {
     const fr = simChartFrame(cv, `Crosstalk (gap ${simSf(c.gapMm, 2)} mm)`, 'Frequency', 'dB', xmin, xmax, ylo, yhi, true);
     fr.ymin = ylo; fr.ymax = yhi;
     simDrawSeries(fr, ser);
+  } else if (kind === 'smith') {
+    simDrawSmith(cv, r);
   } else {
     const ser = [{ name: 'Group delay ps', color: '#ffd166', x: sw.freq, y: sw.gdPs }];
     const [lo, hi] = simRange(ser, 0.1);
@@ -804,12 +949,14 @@ $('simRun').addEventListener('click', runSimulation);
 $('simFab').addEventListener('change', () => {
   simSettings.fab = $('simFab').value; simSaveSettings();
   simFillStacks(simSettings.fab, null);
+  simUpdateStackNote();
 });
 $('simStack').addEventListener('change', () => {
   const fab = $('simFab').value, id = $('simStack').value, n = simCopperCount();
   simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [fab + ':' + n]: id });
   simSaveSettings();
   simUpdateStackInfo();
+  simUpdateStackNote();
 });
 $('simTarget').addEventListener('change', simUpdateTargetInfo);
 for (const id of ['simPortZ', 'simTargetZ', 'simTol', 'simFmin', 'simFmax', 'simPoints', 'simRough', 'simGap', 'simDeembed']) $(id).addEventListener('change', () => {
@@ -887,34 +1034,29 @@ if ($('simCtx')) {
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#simCtx')) hideSimContext(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideSimContext(); });
-function simOpenNoburfIn3d() {
-  // Build a NobuRF project for the current target and pre-load it into the
-  // bundled workbench through its localStorage autosave (same origin).
-  if (typeof TraceSimNoburf === 'undefined') { window.open('/noburf/', '_blank', 'noopener'); return; }
-  let spec = simTargetSpec();
-  if (!spec && typeof simTargets !== 'undefined' && $('simTarget')) {
-    const t = simTargets[+$('simTarget').value];
-    if (t && (t.net || t.item)) spec = t.net ? { net: t.net, item: t.item } : { item: t.item, onlyItem: true };
-  }
-  if (!D || !spec) { window.open('/noburf/', '_blank', 'noopener'); return; }
-  try {
-    const stack = simSelectedStack();
-    const out = TraceSimNoburf.buildProject({
-      model: D, net: spec.net, item: spec.item, stackup: stack,
-      report: simLast && simLast.net === (spec.net || null) && !spec.onlyItem ? simLast : null,
-      options: {
-        portZ: simSettings.portZ, deembedMm: simSettings.deembedMm,
-        fmin: simSettings.fminMHz * 1e6, fmax: simSettings.fmaxGHz * 1e9, nFreq: 41,
-        name: (spec.net || 'trace') + ' RF',
-      },
-    });
-    const ok = TraceSimNoburf.openInWorkbench(out.project, (spec.net || 'trace') + '-noburf.json');
-    if (!ok) window.open('/noburf/', '_blank', 'noopener');
-  } catch (e) {
-    console.error('NobuRF project export failed:', e);
-    window.open('/noburf/', '_blank', 'noopener');
-  }
+function simOpen3dCheck() {
+  // The 3D full-wave solve is part of this dialog: same target, same stackup,
+  // same ports. It runs the bundled NobuRF engine behind a small same-origin
+  // bridge; its UI is CAMView's.
+  if (!D) { updateSimRibbonNote(); return; }
+  if (!$('simDialog').open) openSimDialog(simTargetSpec() || {});
+  simShowTab('fullwave');
 }
-$('btnNoburf').addEventListener('click', simOpenNoburfIn3d);
-$('simNoburf').addEventListener('click', simOpenNoburfIn3d);
+$('btnNoburf').addEventListener('click', simOpen3dCheck);
+$('simNoburf').addEventListener('click', simOpen3dCheck);
+const simTabsEl = $('simTabs');
+if (simTabsEl) {
+  simTabsEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-sim-tab]');
+    if (b && !b.hidden) simShowTab(b.dataset.simTab);
+  });
+  simTabsEl.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const vis = [...simTabsEl.querySelectorAll('[data-sim-tab]:not([hidden])')];
+    const i = vis.indexOf(document.activeElement);
+    if (i < 0) return;
+    const n = vis[(i + (e.key === 'ArrowRight' ? 1 : vis.length - 1)) % vis.length];
+    n.focus(); simShowTab(n.dataset.simTab); e.preventDefault(); e.stopPropagation();
+  });
+}
 updateSimOptsNote();

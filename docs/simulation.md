@@ -1,9 +1,10 @@
 # RF simulation tab — first draft
 
-Licence: CAMView is AGPL-3.0 from 2026-12-14. The 3D full-wave check is the bundled
-[NobuRF](https://github.com/Llompi/NobuRF-Public) workbench (`third_party/noburf`, pinned
-submodule, built into `/noburf/` by the Dockerfile); its source is in that submodule as
-AGPL-3.0 requires. The 2D trace report stays our own solver.
+Licence: CAMView is AGPL-3.0 from 2026-12-14. The 3D full-wave check runs the bundled
+[NobuRF](https://github.com/Llompi/NobuRF-Public) engine (`third_party/noburf`, pinned
+submodule, built into `/noburf/` by the Dockerfile) through a CAMView-owned headless bridge
+page; its source is in that submodule as AGPL-3.0 requires. The 2D trace report stays our
+own solver.
 
 Status: **draft v1 implemented** (2026-12-14). Scope: select one trace or net in CAMView and get a
 fast transmission-line report from ~1 MHz to a few GHz, using the actual Gerber
@@ -270,8 +271,32 @@ Beyond the v1 draft above, the RF simulation feature now includes:
   (`report.deembedMm`, `report.originalLengthMm`).
 - **Board-level batch**: **All nets…** simulates every routed net with the current options and
   shows a sortable table with Z₀, worst deviation, insertion loss and pass/warn, plus CSV.
-- **Seamless 3D hand-off**: `trace-sim-noburf.js` builds a NobuRF project for the selected
-  net/stackup (outline, copper geometry, stackup, two lumped ports, mesh/band) and writes it
-  into the bundled workbench's autosave (`localStorage` key `noburf.workbench.project`), then
-  opens `/noburf/`. The workbench loads pre-filled with the net. Source/AGPL-3.0 notes are at
-  the top of this document.
+- **Integrated 3D full-wave check**: `trace-sim-noburf.js` builds a NobuRF project for the
+  selected net/stackup (outline, copper geometry, stackup, two lumped ports, mesh/band) and
+  `www/app-sim-3d.js` sends it to a headless same-origin bridge page (`/noburf/camview.html`)
+  that runs the bundled NobuRF FDTD engine in a worker. The engine's own workbench UI is never
+  shown: setup, progress, S-parameters, Z_in, checks and `.s2p` export live in the RF simulation
+  dialog, in CAMView's own look. Source/AGPL-3.0 notes are at the top of this document.
+
+## 9. Integrated 3D full-wave and the analysis workspace (2026-12-14)
+
+The RF simulation tab is a small analysis workspace now:
+
+- **Setup sidebar** — Target, Stackup, Ports & sweep, and 3D full-wave (solver device, mesh cell,
+  air margins, mesh check). A live mesh estimate shows the projected cell count (nx×ny×nz) and
+  warns when the cut-out is too large; solves above 25 million cells are refused with a hint to
+  enlarge the cell or pick a shorter trace.
+- **Result tabs** — Summary (verdict badge + KPI chips + checks, vias, discontinuities),
+  S-parameters (dB + a Smith chart of S11), Impedance & TDR, Loss & delay, Coupling (when a
+  coupled pair was solved), Tables & path (cross-sections, path segments, routed path image), and
+  3D full-wave.
+- **Verdict bar** — PASS/REVIEW from the model checks and validity envelope, with Z₀, insertion
+  loss, return loss, path length and Zdiff chips.
+- **3D full-wave tab** — run/stop, progress bar (mesh size, step, energy decay), solver/grid/
+  checks cards, |S11|/|S21| and Z_in charts, optional 2D overlay, full-wave check list and a 3D
+  Touchstone export. The bridge protocol is `ready` / `solve` / `progress` / `done` / `error` /
+  `cancelled` messages between the dialog and `/noburf/camview.html`; the bridge source is in
+  `deploy/noburf-bridge/` and is copied into the NobuRF build by the Dockerfile (the submodule
+  stays a clean upstream checkout).
+- The standalone NobuRF workbench page is still built at `/noburf/` for advanced project editing,
+  but CAMView no longer opens it from the RF simulation flow.
