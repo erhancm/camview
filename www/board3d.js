@@ -27,7 +27,7 @@ import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261214b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
-const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace;
+const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
 
 // ---------------------------------------------------------------- settings
@@ -77,6 +77,7 @@ const settings = (() => {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
   const o = Object.assign({}, defaults, s);
+  if (o.spaceMouse === undefined) o.spaceMouse = true;
   o.light = Object.assign({}, LIGHTS.studio, s.light || {});
   delete o.name;
   return o;
@@ -111,6 +112,8 @@ for (const c of [perspCam, orthoCam]) c.up.set(0, 0, 1);
 let camera = settings.projection === 'ortho' ? orthoCam : perspCam;
 let orthoHalf = 50; // half the height orthoCam shows at zoom 1
 const controls = new TrackControls(camera, canvas);
+// 3Dconnexion SpaceMouse (WebHID): pan, zoom and orbit the view with the cap
+const spaceMouse = SM ? new SM.Input() : null;
 
 // lights: one main light (directional or spot), an even fill, the studio reflections
 const key = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -1823,7 +1826,7 @@ function resize() {
     requestRender();
   }
 }
-let active = false, looping = false, stale = true;
+let active = false, looping = false, stale = true, loopPrev = 0;
 function loop(now) {
   if (!active) { looping = false; return; }
   requestAnimationFrame(loop);
@@ -1842,7 +1845,29 @@ function loop(now) {
       dirty = true;
     }
   }
-  controls.autoRotate = settings.spin && !tween && !controls.rotLocked;
+  // SpaceMouse: the board follows the cap (pan right/down, push/pull zoom, tilt/twist turn)
+  const dt = Math.min(0.05, Math.max(0.001, (now - loopPrev) / 1000));
+  loopPrev = now;
+  let spaceMoving = false;
+  if (spaceMouse) {
+    const m = spaceMouse.step(dt);
+    if (m) {
+      spaceMoving = true;
+      if (tween) { tween = null; flipTo = Math.round(flipNow); setFlip(flipTo); updateViewButtons(); }
+      controls.stop();
+      if (m.pan[0] || m.pan[1]) controls.pan(m.pan[0], m.pan[1]);
+      if (m.zoom !== 1) {
+        const r = canvas.getBoundingClientRect();
+        controls.zoomAt(m.zoom, r.left + r.width / 2, r.top + r.height / 2);
+      }
+      if (!controls.rotLocked) {
+        const v = new THREE.Vector3(m.rot[0], m.rot[1], m.rot[2]), angle = v.length();
+        if (angle > 1e-6) { v.multiplyScalar(1 / angle).applyQuaternion(camera.quaternion); controls.turn(v, -angle); }
+      }
+      dirty = true;
+    }
+  }
+  controls.autoRotate = settings.spin && !tween && !controls.rotLocked && !spaceMoving;
   if (!tween && controls.update()) dirty = true;
   if (controls.autoRotate) dirty = true;
   detailTick(now);
@@ -2312,6 +2337,38 @@ $('rngExplode').addEventListener('input', e => {
 });
 $('btnShot').addEventListener('click', screenshot);
 $('btnStep').addEventListener('click', openStepDialog);
+// SpaceMouse: connect/disconnect through WebHID; previously granted devices reopen with the 3D view
+const btnSpaceMouse = $('btnSpaceMouse');
+let spaceMouseError = '';
+function syncSpaceMouseUI() {
+  const ok = !!(spaceMouse && spaceMouse.connected);
+  btnSpaceMouse.classList.toggle('on', ok);
+  btnSpaceMouse.setAttribute('aria-pressed', String(ok));
+  if (!SM || !SM.supported()) {
+    btnSpaceMouse.disabled = true;
+    btnSpaceMouse.title = 'SpaceMouse needs WebHID: open this page in desktop Chrome or Edge';
+    return;
+  }
+  btnSpaceMouse.disabled = false;
+  btnSpaceMouse.title = ok
+    ? 'SpaceMouse connected: ' + spaceMouse.name + ' — click to disconnect'
+    : spaceMouseError || 'Connect a 3Dconnexion SpaceMouse to pan, zoom and turn the 3D view (WebHID)';
+}
+if (spaceMouse) spaceMouse.onChange = syncSpaceMouseUI;
+syncSpaceMouseUI();
+btnSpaceMouse.addEventListener('click', async () => {
+  if (!spaceMouse) return;
+  if (spaceMouse.connected) {
+    settings.spaceMouse = false; saveSettings();
+    await spaceMouse.disconnect();
+    return;
+  }
+  settings.spaceMouse = true; saveSettings();
+  try { await spaceMouse.connect(); spaceMouseError = ''; }
+  catch (e) { console.warn('SpaceMouse:', e); spaceMouseError = 'Could not open the SpaceMouse: ' + ((e && e.message) || e) + ' — close any driver app holding it and click again'; }
+  syncSpaceMouseUI();
+});
+if (spaceMouse && settings.spaceMouse) spaceMouse.resume().then(ok => { if (ok) syncSpaceMouseUI(); });
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -2709,6 +2766,7 @@ window.CAMView3DView = {
   capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
+  spaceMouse,
   setRotLock: on => { controls.rotLocked = !!on; if (on) controls.stop(); },
   grooves: () => board && { n: (board.grooves || []).length, half: U.pcbGrooveHalf.value, web: grooveU.pcbWeb.value, tan: grooveU.pcbVTan.value, span: grooveU.pcbEdgeSpan.value.toArray(), list: board.grooves },
   // a V-cut panel's router slots in the board's shape: capsules, wall pieces, which set of cut textures is live
