@@ -3,6 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+const G = require('../www/gerber.js');
 const SIM = require('../www/trace-sim.js');
 const SU = require('../www/board3d-stackup.js');
 const NB = require('../www/trace-sim-noburf.js');
@@ -129,13 +132,17 @@ test('buildProject converts a selected trace and stackup into a NobuRF project',
     assert.equal(p.reference_impedance_ohm, 50);
     assert.equal(p.deembed, undefined);
   }
-  assert.ok(Math.abs(parseLength(project.ports[0].x)) < 1e-9);
+  // Auto ports sit strictly inside the copper, ~1.5 mesh cells in from each
+  // routed end (the trace is narrowed to 2 cells: 0.296 / 2 = 0.148 mm).
+  assert.ok(Math.abs(parseLength(project.ports[0].x) - 0.222) < 1e-9);
   assert.ok(Math.abs(parseLength(project.ports[0].y)) < 1e-9);
-  assert.ok(Math.abs(parseLength(project.ports[1].x) - 50) < 1e-9);
+  assert.ok(Math.abs(parseLength(project.ports[1].x) - 49.778) < 1e-9);
   assert.ok(Math.abs(parseLength(project.ports[1].y)) < 1e-9);
 
   // Mesh, boundaries and analysis defaults.
-  assert.equal(project.mesh.cell, '0.2 mm');
+  assert.equal(project.mesh.cell, '0.148 mm');
+  assert.ok(warnings.some(w => /Mesh cell narrowed/.test(w)));
+  assert.ok(!warnings.some(w => /capped at/.test(w)), 'nothing essential is capped');
   assert.deepEqual(project.mesh.air_margin_cells, { xy: 6, below: 12, above: 20 });
   for (const f of ['x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max']) {
     assert.deepEqual(project.boundaries[f], { type: 'pml', cells: 8 });
@@ -227,8 +234,9 @@ test('options control margin, mesh, ports, band and stop criteria', () => {
 test('other copper items are included inside the crop box and capped', () => {
   const t = traceItem(1, [0, 0, 20, 0], 0.296, 'N1');
   const pour = { t: 'poly', L: 1, pts: [5, -1, 15, -1, 15, 1, 5, 1], w: 0, cls: 'copper', net: 'GND', fill: true, bb: [5, -1, 15, 1] };
+  const pour2 = { t: 'poly', L: 1, pts: [2, 2, 4, 2, 4, 4, 2, 4], w: 0, cls: 'copper', net: 'GND', fill: true, bb: [2, 2, 4, 4] };
   const outside = { t: 'poly', L: 1, pts: [500, 500, 520, 500, 520, 520], w: 0, fill: true, bb: [500, 500, 520, 520] };
-  const M = model4([t, pour, outside]);
+  const M = model4([t, pour, pour2, outside]);
   const stack = SU.pick('jlcpcb', 4);
   const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack });
   const shapes = project.geometry.L1;
@@ -240,7 +248,17 @@ test('other copper items are included inside the crop box and capped', () => {
   assert.ok(!shapes.some(s => s.polygon.some(p => parseLength(p[0]) > 100)), 'far away copper is outside the crop box');
 
   const capped = NB.buildProject({ model: M, net: 'N1', stackup: stack, options: { maxShapes: 1 } });
-  assert.equal(capped.project.geometry.L1.filter(s => s.id).length + capped.project.geometry.L2.filter(s => s.id).length, 1);
+  assert.ok(capped.project.geometry.L2.length >= 1, 'ground plane survives the optional-copper cap');
+  assert.ok(capped.project.geometry.L1.some(s => {
+    const xs = s.polygon.map(p => parseLength(p[0]));
+    return Math.min(...xs) <= 0.001 && Math.max(...xs) >= 19.999;
+  }), 'the selected trace is complete under the cap');
+  // The trace, one optional pour and the ground are present; the second pour is dropped.
+  const l1 = capped.project.geometry.L1.filter(s => {
+    const xs = s.polygon.map(p => parseLength(p[0]));
+    return Math.min(...xs) >= 4.9 && Math.max(...xs) <= 15.1;
+  });
+  assert.equal(l1.length, 1, 'one optional pour fits the cap');
   assert.ok(capped.warnings.some(w => /capped at 1 shapes/i.test(w)));
 });
 
@@ -351,4 +369,155 @@ test('a stackup with two dielectric materials in one gap is kept per layer and c
   const er = (0.1 * 3.48 + (t.t - 0.1) * 4.6) / t.t;
   assert.ok(Math.abs(spec.er - er) < 0.01, `thickness-weighted Dk ${spec.er} vs ${er}`);
   assert.ok(Math.abs(spec.h - t.t) < 1e-9);
+});
+
+// ---------- bundled AnyLeaf ELRS 2.4 GHz receiver regression ----------
+let elrsCache = null;
+function elrsModel() {
+  if (elrsCache) return elrsCache;
+  const dir = path.join(__dirname, '..', 'www', 'demos');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'demos.json'), 'utf8'));
+  const p = manifest.projects.find(x => x.id === 'elrs-rx');
+  assert.ok(p, 'elrs-rx demo is in the manifest');
+  elrsCache = G.buildDesign(p.files.map(f => ({
+    name: f,
+    text: fs.readFileSync(path.join(dir, p.id, f), 'latin1'),
+  })));
+  return elrsCache;
+}
+function pointInPoly(poly, x, y, margin = 0) {
+  let inside = false, dmin = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[j], [bx, by] = poly[i];
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    dmin = Math.min(dmin, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+  }
+  return inside && dmin > margin;
+}
+function polyAreaAbs(poly) {
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(s / 2);
+}
+function projectCopperAt(project, layer, x, y) {
+  for (const s of project.geometry[layer] || []) {
+    if (s.op !== 'add') continue;
+    const poly = s.polygon.map(p => [parseLength(p[0]), parseLength(p[1])]);
+    if (pointInPoly(poly, x, y, 1e-5)) return true;
+  }
+  return false;
+}
+function fullBoardLayers(project) {
+  const outline = project.board.outline.map(p => [parseLength(p[0]), parseLength(p[1])]);
+  const boardArea = polyAreaAbs(outline);
+  const out = new Set();
+  for (const [name, shapes] of Object.entries(project.geometry)) {
+    for (const s of shapes) {
+      const poly = s.polygon.map(p => [parseLength(p[0]), parseLength(p[1])]);
+      if (Math.abs(polyAreaAbs(poly) - boardArea) < 1e-2) out.add(name);
+    }
+  }
+  return out;
+}
+
+test('ELRS demo Net 1 and Net 20 build complete, port-safe 3D projects', () => {
+  const M = elrsModel();
+  const stack = SU.pick('jlcpcb', 4);
+  for (const netName of ['Net 1', 'Net 20']) {
+    const path = SIM.collectPath(M, { net: netName });
+    const { project, warnings } = NB.buildProject({ model: M, net: netName, stackup: stack });
+    const cell = parseLength(project.mesh.cell);
+
+    // Both demo nets are two-port paths.
+    assert.equal(project.ports.length, 2, `${netName}: two ports`);
+    assert.ok(project.ports[0].x !== project.ports[1].x || project.ports[0].y !== project.ports[1].y,
+      `${netName}: ports are distinct`);
+
+    // Ports are not placed on the exact routed endpoints; they sit inward.
+    const firstPart = path.segments[0].parts[0];
+    const lastPart = path.segments[path.segments.length - 1].parts[path.segments[path.segments.length - 1].parts.length - 1];
+    const endpoints = [
+      [firstPart[0], firstPart[1]],
+      [lastPart[lastPart.length - 2], lastPart[lastPart.length - 1]],
+    ];
+    for (const port of project.ports) {
+      const x = parseLength(port.x), y = parseLength(port.y);
+      const minEnd = Math.min(...endpoints.map(e => Math.hypot(x - e[0], y - e[1])));
+      assert.ok(minEnd >= cell * 0.75, `${netName} ${port.id}: inward of the routed end (${minEnd.toFixed(3)} mm)`);
+    }
+
+    // Every port lies strictly inside copper on both layers it connects.
+    const grounds = fullBoardLayers(project);
+    assert.ok(grounds.size >= 1, `${netName}: at least one full-board ground plane`);
+    for (const port of project.ports) {
+      const x = parseLength(port.x), y = parseLength(port.y);
+      assert.ok(port.between.some(l => grounds.has(l)), `${netName} ${port.id}: references a ground plane`);
+      for (const layer of port.between) {
+        assert.ok(projectCopperAt(project, layer, x, y),
+          `${netName} ${port.id}: copper on ${layer} at (${x}, ${y})`);
+      }
+    }
+
+    // The selected trace is complete even though ELRS Net 1 has > 400 trace
+    // shapes; only optional other-net copper may be capped.
+    const traceShapes = Object.entries(project.geometry)
+      .filter(([name]) => !grounds.has(name))
+      .reduce((n, [, shapes]) => n + shapes.length, 0);
+    assert.ok(traceShapes > 0, `${netName}: selected trace shapes present`);
+    if (netName === 'Net 1') {
+      assert.ok(traceShapes > 400, `${netName}: selected trace not truncated at 400 shapes (${traceShapes})`);
+      assert.ok(project.geometry.L4.length >= 100, `${netName}: L4 trace copper complete`);
+    }
+    assert.ok(!warnings.some(w => /Geometry was capped at .*some copper was left out/.test(w)),
+      `${netName}: no bogus total-cap warning`);
+    assert.ok(!warnings.some(w => /is not strictly inside|Could not place|no start point|no end point|ends where it starts/.test(w)),
+      `${netName}: no port placement warnings`);
+
+    // The project only uses keys the NobuRF schema declares.
+    const schema = schemaProjectKeys();
+    for (const k of Object.keys(project)) assert.ok(schema.keys.includes(k), `unknown key ${k}`);
+    for (const k of schema.required) assert.ok(Object.prototype.hasOwnProperty.call(project, k), `missing ${k}`);
+  }
+});
+
+test('ELRS 3D projects pass the bundled NobuRF parser and rasteriser when tsx is available', {
+  skip: !process.env.NOBURF_TSX && !fs.existsSync(path.join(__dirname, '..', 'third_party', 'noburf', 'node_modules', '.bin', 'tsx')),
+}, () => {
+  const root = path.join(__dirname, '..', 'third_party', 'noburf');
+  const schemaFile = path.join(root, 'src', 'project', 'schema.ts');
+  const rasterFile = path.join(root, 'src', 'project', 'rasterise.ts');
+  if (!fs.existsSync(schemaFile) || !fs.existsSync(rasterFile)) return; // submodule not checked out
+  const tsx = process.env.NOBURF_TSX || path.join(root, 'node_modules', '.bin', 'tsx');
+  const M = elrsModel();
+  const stack = SU.pick('jlcpcb', 4);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'camview-noburf-'));
+  const url = p => require('node:url').pathToFileURL(p).href;
+  const script = path.join(tmp, 'check.ts');
+  fs.writeFileSync(script, [
+    "import { readFileSync } from 'node:fs';",
+    `import { parseProject } from ${JSON.stringify(url(schemaFile))};`,
+    `import { rasterise } from ${JSON.stringify(url(rasterFile))};`,
+    "const doc = JSON.parse(readFileSync(process.argv[2], 'utf8'));",
+    "const project = parseProject(doc);",
+    "const out = rasterise(project);",
+    "if (!out.model.ports.length) throw new Error('no ports placed');",
+    "console.log('ok');",
+  ].join('\n'));
+  try {
+    for (const netName of ['Net 1', 'Net 20']) {
+      const { project } = NB.buildProject({ model: M, net: netName, stackup: stack });
+      const json = path.join(tmp, netName.replace(/\s+/g, '') + '.json');
+      fs.writeFileSync(json, JSON.stringify(project));
+      const r = spawnSync(tsx, [script, json], { cwd: root, encoding: 'utf8', timeout: 180000 });
+      assert.equal(r.status, 0, `${netName} NobuRF validation failed: ${r.stderr || r.stdout}`);
+      assert.match(r.stdout, /ok/);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
