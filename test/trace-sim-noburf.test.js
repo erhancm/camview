@@ -570,3 +570,19 @@ test('ELRS 3D projects pass the bundled NobuRF parser and rasteriser when tsx is
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('auto UI ports at coincident path endpoints are re-placed at distinct open ends', () => {
+  const stack = SU.pick('jlcpcb', 4);
+  const M = elrsModel();
+  const { project, warnings } = NB.buildProject({
+    model: M, net: 'Net 20', stackup: stack,
+    options: { ports: [
+      { x: 143.75, y: -102.05, layer: 4, ref: 3, z: 50, enabled: true, auto: true },
+      { x: 143.75, y: -102.05, layer: 1, ref: 2, z: 50, enabled: true, auto: true },
+    ] },
+  });
+  assert.equal(project.ports.length, 2);
+  const [p1, p2] = project.ports.map(p => [parseLength(p.x), parseLength(p.y)]);
+  assert.ok(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) > 0.2, 'ports are on distinct open ends');
+  assert.ok(!warnings.some(w => /not strictly inside|shares a point/.test(w)), 'no port placement warnings');
+});
