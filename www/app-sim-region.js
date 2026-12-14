@@ -6,6 +6,7 @@
   let ov = null, rect = null, badge = null, active = null;
   let start = null, moved = false, dialogWasOpen = false;
   let prevTarget = null;
+  let pickHook = null;
 
   function unit() { return (typeof D !== 'undefined' && D) ? unitMM(D.units) : 1; }
   function ensure() {
@@ -59,6 +60,12 @@
     ov.hidden = true;
     rect.hidden = true;
     active = null;
+    if (pickHook) {
+      const cb = pickHook; pickHook = null;
+      try { cb(next || null); } catch (err) { /* the picker must not break the page */ }
+      dialogWasOpen = false;
+      return;
+    }
     const shouldOpen = dialogWasOpen || !!(next && next.region);
     if (shouldOpen) {
       const dlg = document.getElementById('simDialog');
@@ -199,5 +206,11 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
   window.simStartRegionDraw = function () { begin('region'); };
   window.simStartPortPick = function (which) { begin(which === 2 ? 'port2' : 'port1'); };
+  // Pick with a caller-owned completion callback (used by the RF studio, which
+  // reopens itself instead of the classic dialog).
+  window.simPickThen = function (mode, cb) {
+    pickHook = typeof cb === 'function' ? cb : null;
+    begin(mode === 'region' ? 'region' : mode === 'port2' || mode === 2 ? 'port2' : 'port1');
+  };
   window.simPickActive = function () { return active; };
 })();

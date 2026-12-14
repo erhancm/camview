@@ -387,3 +387,75 @@ a **region** target:
 
 The 2D quasi-TEM report stays single-line; on a region target the dialog disables Run 2D and
 points to the 3D full-wave tab.
+
+---
+
+## 5. RF Simulation Studio (integrated window)
+
+The Simulate ribbon button (and the trace context menu) now opens a full-window
+studio instead of the old setup dialog. The classic report dialog is still
+reachable from the studio's *Classic report…* action.
+
+Layout: setup on the left, visualisation tabs in the middle, live insights on
+the right.
+
+**Target & isolation.** Pick a trace, net or RF area. *Draw RF area…* uses the
+board picker. *Isolate cut-out* calls `trace-sim-cutout.js` to crop the model
+around the routed path with a configurable margin (default 5 mm), keeping every
+layer definition and clipping strokes, polygons, holes and drills to the box.
+The cropped model can be the active simulation model for fast analysis on big
+boards.
+
+**Stackup Studio.** `app-stackup-studio.js` + `stackup-designer.js` +
+`pcb-materials.js`: 34 substrate materials (FR-4 families, Isola FR408HR,
+I-Speed, IS680, Panasonic Megtron 4/6/7, Rogers RO4003C/RO4350B/RO3003/3006/
+3010, RT/duroid 5880/5870/6002/6010.2, Taconic TLY-5/TSM-DS3/RF-35, Arlon 25N/
+35N, Nelco N7000-2, polyimide, BT, PTFE/hydrocarbon, low-cost composites) with
+Dk/Df at their test frequency, Tg, CTE, moisture, cost tier and source note.
+Build a symmetric stack from a material, add/remove/reorder layers, edit
+thickness, Dk and Df, make it symmetric, validate, import/export JSON, and
+solve trace width for a target impedance (microstrip, stripline or CPWG) with a
+width sweep. *Apply to RF studio* saves it as a custom stackup.
+
+**Transmission-line recognition.** `trace-sim-types.js` catalogues 22 line
+topologies and detects the likely one from the design layer, stackup reference
+planes, solder mask, same-layer copper edges (coplanar grounds/coupled pairs)
+and nearby drills. Large ground pours are reported as a nearby pour and the
+trace defaults to microstrip; CPWG remains a listed candidate. The type can be
+forced manually; *coated/embedded microstrip*, *stripline*, *CPWG/CPW* and the
+coupled variants map onto the 2D solver (`trace-sim.js` `applyLineOverride`),
+and width, height, Dk and gap can be overridden in the studio.
+
+**Visualisations.**
+
+- *Fields*: `sim-viz-fields.js` solves the 2D Laplace problem on a graded grid
+  for microstrip, coated/embedded microstrip, stripline, asymmetric stripline,
+  CPWG/CPW, slotline, edge-coupled and broadside-coupled sections; draws the
+  substrate, copper, mask, dimensions, |E|/Ex/Ey/potential heatmap,
+  equipotentials and E-field vectors, plus a compact version in the overview.
+- *S-parameters* and *Reflection*: `sim-viz-charts.js` premium Smith chart,
+  log-frequency magnitude plots, polar S11 and TDR with tolerance band.
+- *Loss & delay*: conductor/dielectric loss split and group delay.
+- *Waveguide*: `trace-sim-waveguide.js` rectangular TE/TM mode catalogue
+  (WR-90 to WR-10 presets), animated 3D waveguide with mode field, mode slice,
+  dispersion (λg and wave impedance) and a standing-wave/reflection profile
+  from the simulated S11.
+- *Radiation*: `sim-viz-radiation.js` normalises the 3D solver's far-field
+  cuts, synthesises a 3D grid when only E/H cuts are available, and draws a
+  software-rendered 3D lobe, polar cuts and beam metrics (directivity, HPBW,
+  front-to-back).
+- *3D full-wave*: the existing NobuRF panel is moved into the studio tab and
+  keeps its settings, ports, field cuts and far-field output.
+
+**Sweep & model options** add temperature, linear/log sweep, wideband Debye
+dispersion on/off, coupled-pair gap, de-embed and roughness; the 2D solver
+passes `tempC`, `dispersion` and `sweepLog` through `trace-sim.js`.
+
+The right rail shows the verdict, key figures, stackup preview and a live RF
+calculator (VSWR ↔ return loss, width for Z0 via the stackup designer, guided
+wavelength). Exports: Touchstone `.s2p`, HTML report, PNG of the current view.
+All new modules are UMD and covered by Node tests (`sim-studio.test.js`,
+`trace-sim-types.test.js`, `trace-sim-cutout.test.js`, `pcb-materials.test.js`,
+`stackup-designer.test.js`, `sim-viz-fields.test.js`,
+`sim-viz-charts.test.js`, `sim-viz-radiation.test.js`,
+`trace-sim-waveguide.test.js`).

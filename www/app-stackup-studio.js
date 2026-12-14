@@ -1,0 +1,522 @@
+'use strict';
+// CAMView — Stackup Studio window.
+// A full stackup configurator: material library, layer editor, symmetric
+// build tools, validation, impedance width solver and width sweep.
+
+(function () {
+  let dlg = null, st = null, inited = false;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const f3 = v => Number.isFinite(+v) ? (+v).toFixed(3) : '–';
+
+  function norm(stack) {
+    const s = JSON.parse(JSON.stringify(stack || {}));
+    s.layers = Array.isArray(s.layers) ? s.layers : [];
+    let ci = 0;
+    for (const l of s.layers) {
+      l.t = +l.t > 0 ? +l.t : 0.001;
+      if (l.kind === 'copper') { l.index = ++ci; l.name = 'L' + ci + (ci === 1 ? ' top' : ''); }
+      else { if (!l.kind) l.kind = 'core'; if (!l.name) l.name = l.kind === 'core' ? 'Core' : 'Prepreg'; if (l.er == null) l.er = 4.4; if (l.tand == null) l.tand = 0.02; if (!l.material) l.material = l.kind === 'core' ? 'FR-4 core' : 'FR-4 prepreg'; }
+    }
+    const last = s.layers.filter(l => l.kind === 'copper').pop();
+    if (last && ci > 1) last.name = 'L' + ci + ' bottom';
+    s.copper = ci;
+    s.erFreq = s.erFreq ?? 1;
+    if (!s.name) s.name = 'Custom stackup';
+    if (!s.id) s.id = 'custom-' + Date.now().toString(36);
+    return s;
+  }
+  function total(s) { return (s.layers || []).reduce((a, l) => a + (+l.t || 0), 0); }
+  function cuNums(s) { return (s.layers || []).filter(l => l.kind === 'copper').length; }
+  function summary(s) {
+    const tot = total(s), n = cuNums(s), warnings = [];
+    const L = s.layers || [];
+    if (n < 2) warnings.push('At least two copper layers are needed for a reference plane.');
+    for (let i = 1; i < L.length; i++) if (L[i].kind === 'copper' && L[i - 1].kind === 'copper') warnings.push(`L${L[i].index}: two copper layers are adjacent (no dielectric between).`);
+    for (let i = 0; i < L.length; i++) if (L[i].kind !== 'copper') {
+      const above = L.slice(0, i).some(x => x.kind === 'copper'), below = L.slice(i + 1).some(x => x.kind === 'copper');
+      if (!above || !below) warnings.push(`Dielectric at row ${i + 1} is outside the copper stack.`);
+    }
+    const half = Math.floor(L.length / 2);
+    let sym = L.length % 2 === 1 || L.length % 2 === 0;
+    if (L.length % 2 === 1) sym = L[0].kind === 'copper';
+    else { sym = true; for (let i = 0; i < half; i++) { const a = L[i], b = L[L.length - 1 - i]; if (a.kind !== b.kind) { sym = false; break; } } }
+    if (!sym) warnings.push('The build is not symmetric (top vs bottom layer kinds differ) — can cause board warpage.');
+    return { tot, n, warnings, symmetric: sym };
+  }
+  function matById(id) { return typeof PCBMaterials !== 'undefined' && PCBMaterials.byId ? PCBMaterials.byId(id) : null; }
+  function materialList() {
+    if (typeof PCBMaterials === 'undefined') return [];
+    const q = (st.matQuery || '').trim().toLowerCase();
+    const fam = st.matFamily || 'all';
+    let list = PCBMaterials.MATERIALS || [];
+    if (fam !== 'all') list = list.filter(m => m.family === fam);
+    if (q) list = list.filter(m => (m.name + ' ' + m.manufacturer + ' ' + (m.use || '') + ' ' + m.family).toLowerCase().includes(q));
+    return list;
+  }
+  function fromMaterial(matId, copperLayers = 4, thicknessMm = 1.6) {
+    const mat = matById(matId) || (typeof PCBMaterials !== 'undefined' ? PCBMaterials.MATERIALS[0] : null);
+    if (!mat) return null;
+    const n = Math.max(2, Math.min(16, Math.round(copperLayers)));
+    const outer = 0.035, inner = 0.0175;
+    const cuTotal = 2 * outer + (n - 2) * inner;
+    const dl = Math.max(0.05, (thicknessMm - cuTotal) / (n - 1));
+    const layers = [];
+    for (let i = 0; i < n; i++) {
+      const outerL = i === 0 || i === n - 1;
+      layers.push({ kind: 'copper', t: outerL ? outer : inner, weight: outerL ? '1 oz' : '0.5 oz' });
+      if (i < n - 1) {
+        const core = (i % 2 === 0);
+        layers.push({ kind: core ? 'core' : 'prepreg', t: dl, material: mat.name, er: mat.er, tand: mat.tand });
+      }
+    }
+    return norm({
+      id: 'custom-' + mat.id + '-' + n + 'L', fab: (typeof simSettings !== 'undefined' && simSettings.fab) || 'custom',
+      name: mat.name + ' ' + n + '-layer ' + thicknessMm + ' mm', thickness: thicknessMm, verified: false,
+      erFreq: mat.testFreqGHz || 1, mask: { t: 0.0152, er: 3.8, tand: 0.02 },
+      note: `Custom ${n}-layer stackup on ${mat.name} (Dk ${mat.er}, Df ${mat.tand} at ${mat.testFreqGHz || 1} GHz). Built in Stackup Studio; layer split is a starting point — edit thicknesses below.`,
+      layers,
+    });
+  }
+  function makeSymmetric(s0) {
+    const s = JSON.parse(JSON.stringify(s0));
+    const L = s.layers;
+    const cuIdx = L.map((l, i) => l.kind === 'copper' ? i : -1).filter(i => i >= 0);
+    if (cuIdx.length < 3) return s;
+    // Mirror the upper half around the centre copper (odd count) or the middle dielectric (even).
+    const cut = Math.ceil(L.length / 2);
+    const top = L.slice(0, cut);
+    let bottom = top.slice().reverse().map(l => Object.assign({}, l));
+    if (L.length % 2 === 0 && top[top.length - 1].kind === 'copper') {
+      // even length and middle is between copper layers: mirror top excluding the last copper
+      const half = top.slice(0, -1);
+      bottom = top.slice().reverse().concat(half.slice().reverse());
+    }
+    s.layers = top.concat(bottom);
+    // For even copper counts the mirror must not duplicate the centre copper.
+    if (s.layers.filter(l => l.kind === 'copper').length !== cuIdx.length && cuIdx.length % 2 === 0) {
+      const mid = Math.floor(s.layers.length / 2);
+      if (s.layers[mid].kind === 'copper') s.layers.splice(mid, 1);
+    }
+    return norm(s);
+  }
+  function ops(s, op, idx) {
+    const x = JSON.parse(JSON.stringify(s));
+    if (op === 'up' && idx > 0) { [x.layers[idx - 1], x.layers[idx]] = [x.layers[idx], x.layers[idx - 1]]; }
+    else if (op === 'down' && idx < x.layers.length - 1) { [x.layers[idx + 1], x.layers[idx]] = [x.layers[idx], x.layers[idx + 1]]; }
+    else if (op === 'del') {
+      if (x.layers[idx].kind === 'copper' && cuNums(x) <= 2) return x;
+      x.layers.splice(idx, 1);
+    } else if (op === 'addDiel') {
+      const ref = x.layers[idx] && x.layers[idx].kind !== 'copper' ? x.layers[idx] : { material: 'FR-4', er: 4.4, tand: 0.02 };
+      x.layers.splice(idx + 1, 0, { kind: 'prepreg', t: 0.05, material: ref.material || 'FR-4', er: ref.er ?? 4.4, tand: ref.tand ?? 0.02, name: 'Prepreg' });
+    } else if (op === 'addCu') {
+      const last = x.layers[x.layers.length - 1];
+      if (last && last.kind === 'copper') {
+        x.layers.push({ kind: 'core', t: 0.2, material: 'FR-4 core', er: 4.4, tand: 0.02, name: 'Core' });
+        x.layers.push({ kind: 'copper', t: 0.035, weight: '1 oz' });
+      }
+    }
+    return norm(x);
+  }
+
+  function markup() {
+    return `<dialog id="stackupStudio" aria-labelledby="sssTitle">
+      <header class="sss-top">
+        <h2 id="sssTitle">Stackup Studio</h2>
+        <small>Material library · layer editor · impedance solver</small>
+        <span class="grow"></span>
+        <button type="button" id="sssApply" class="primary">Apply to RF studio</button>
+        <button type="button" id="sssClose">Close</button>
+      </header>
+      <div class="sss-body">
+        <aside class="sss-pane" aria-label="Material library">
+          <h3>Material library</h3>
+          <div class="sss-filters"><input id="sssMatSearch" type="search" placeholder="Search Dk, Df, name, vendor…"></div>
+          <select id="sssMatFamily" style="width:100%;margin-bottom:6px"></select>
+          <p class="sss-note" id="sssMatHint">Click a material to apply it to the selected dielectric layer (or choose the default for new layers).</p>
+          <div class="sss-mat-list" id="sssMatList"></div>
+        </aside>
+        <section class="sss-center">
+          <div class="sss-toolbar">
+            <select id="sssBuildCu" title="Copper count for the quick build"><option value="2">2-layer</option><option value="4" selected>4-layer</option><option value="6">6-layer</option><option value="8">8-layer</option><option value="10">10-layer</option></select>
+            <input id="sssBuildT" type="number" step="0.05" min="0.2" max="10" value="1.6" title="Finished thickness mm" style="width:78px">
+            <button type="button" id="sssBuild" title="Build a symmetric stackup from the selected material">Build from material</button>
+            <span style="flex:1"></span>
+            <button type="button" id="sssAddDiel">+ dielectric</button>
+            <button type="button" id="sssAddCu">+ copper</button>
+            <button type="button" id="sssSym" title="Mirror the upper half onto the lower half">Make symmetric</button>
+            <button type="button" id="sssImport">Import…</button>
+            <button type="button" id="sssExport">Export</button>
+            <input id="sssFile" type="file" accept=".json,application/json" hidden>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+            <span style="color:#8c98ab;font-size:11px">Name</span>
+            <input id="sssName" type="text" style="flex:1;min-width:180px">
+            <span id="sssBadge" style="font-size:10.5px;color:#8c98ab"></span>
+          </div>
+          <div style="overflow:auto">
+            <table class="sss-table" id="sssTable"></table>
+          </div>
+          <p class="sss-note">Thickness, material, Dk and Df are per layer. Click a dielectric row to select it, then pick a material from the library. Edits apply to the 2D field solver and the 3D model.</p>
+        </section>
+        <aside class="sss-pane" aria-label="Stackup summary and impedance">
+          <h3>Stackup</h3>
+          <canvas id="sssPreview"></canvas>
+          <div id="sssSummary" style="margin-top:9px"></div>
+          <div id="sssWarnings"></div>
+          <div class="sss-zbox">
+            <h3 style="margin-bottom:6px">Impedance solver</h3>
+            <div class="row"><span>Layer</span><select id="sssZLayer"></select></div>
+            <div class="row"><span>Type</span><select id="sssZType"><option value="auto">Auto (stack position)</option><option value="microstrip">Microstrip</option><option value="stripline">Stripline</option><option value="cpwg">Grounded CPW</option></select></div>
+            <div class="row"><span>Target Z₀</span><input id="sssZZ" type="number" value="50" min="10" max="200" step="1"><span>Ω</span></div>
+            <div class="row"><span>Gap s</span><input id="sssZGap" type="number" value="0.2" min="0.02" max="5" step="0.01"><span>mm</span></div>
+            <button type="button" id="sssZSolve" class="primary" style="width:100%;margin-top:5px">Solve trace width</button>
+            <div class="sss-zres" id="sssZRes">—</div>
+            <canvas id="sssSweep"></canvas>
+            <p class="sss-note">Width sweep: Z₀ vs trace width on the selected layer. Uses the same 2D cross-section solver as the RF studio.</p>
+          </div>
+        </aside>
+      </div>
+    </dialog>`;
+  }
+
+  function open(opts) {
+    if (!inited) init();
+    let base = null;
+    try { base = (typeof stSelectedStack === 'function' ? stSelectedStack() : null) || (window.stStudio && null); } catch (e) { base = null; }
+    if (!base && typeof simSettings !== 'undefined' && window.Board3DStackup) base = Board3DStackup.pick(simSettings.fab || 'jlcpcb', typeof simCopperCount === 'function' ? simCopperCount() : 4);
+    st.stack = norm(base || { layers: [] });
+    st.selected = -1;
+    st.matId = (PCBMaterials && PCBMaterials.MATERIALS[0] ? PCBMaterials.MATERIALS[0].id : '');
+    fillFamilies();
+    if (!dlg.open) dlg.showModal();
+    renderAll();
+  }
+  function init() {
+    inited = true;
+    if (!dlg) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = markup();
+      dlg = wrap.firstElementChild;
+      document.body.appendChild(dlg);
+    }
+    st = { stack: null, selected: -1, matQuery: '', matFamily: 'all', matId: '' };
+    $('sssClose').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('cancel', e => { e.preventDefault(); dlg.close(); });
+    $('sssMatSearch').addEventListener('input', () => { st.matQuery = $('sssMatSearch').value; renderMaterials(); });
+    $('sssMatFamily').addEventListener('change', () => { st.matFamily = $('sssMatFamily').value; renderMaterials(); });
+    $('sssMatList').addEventListener('click', e => {
+      const row = e.target.closest('[data-mat]');
+      if (!row) return;
+      const id = row.dataset.mat; const mat = matById(id);
+      st.matId = id;
+      if (mat) {
+        let idx = st.selected;
+        if (idx < 0 || !st.stack.layers[idx] || st.stack.layers[idx].kind === 'copper') {
+          idx = st.stack.layers.findIndex(l => l.kind !== 'copper');
+          st.selected = idx;
+        }
+        if (idx >= 0 && st.stack.layers[idx] && st.stack.layers[idx].kind !== 'copper') {
+          const l = st.stack.layers[idx];
+          l.material = mat.name; l.er = mat.er; l.tand = mat.tand;
+          st.stack = norm(st.stack);
+          renderTable(); renderSummary(); renderPreview(); renderMaterials();
+          const hint = $('sssMatHint'); if (hint) hint.textContent = `Applied ${mat.name} to ${l.name || 'dielectric'} (Dk ${mat.er}, Df ${mat.tand}).`;
+        } else {
+          const hint = $('sssMatHint'); if (hint) hint.textContent = `Selected ${mat.name} — used by "Build from material" and new dielectric layers. Click a dielectric row to apply it directly.`;
+          renderMaterials(); if (st.selected < 0) renderSummary();
+        }
+      }
+    });
+    $('sssBuild').addEventListener('click', () => {
+      const n = +$('sssBuildCu').value || 4, t = +$('sssBuildT').value || 1.6;
+      const built = fromMaterial(st.matId, n, t);
+      if (built) { st.stack = built; st.selected = -1; renderAll(); }
+    });
+    $('sssAddDiel').addEventListener('click', () => {
+      let idx = st.selected;
+      if (idx < 0) { idx = Math.max(0, st.stack.layers.length - 2); }
+      st.stack = ops(st.stack, 'addDiel', idx); st.selected = Math.min(idx + 1, st.stack.layers.length - 1); renderAll();
+    });
+    $('sssAddCu').addEventListener('click', () => { st.stack = ops(st.stack, 'addCu', 0); renderAll(); });
+    $('sssSym').addEventListener('click', () => { st.stack = makeSymmetric(st.stack); renderAll(); });
+    $('sssImport').addEventListener('click', () => $('sssFile').click());
+    $('sssFile').addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        try {
+          const obj = JSON.parse(String(rd.result));
+          const s = obj.stackup || obj.stack || obj;
+          if (!s || !Array.isArray(s.layers)) throw new Error('Not a stackup JSON file');
+          st.stack = norm(s); st.selected = -1; renderAll();
+        } catch (err) { alert('Could not import: ' + (err.message || err)); }
+      };
+      rd.readAsText(f); e.target.value = '';
+    });
+    $('sssExport').addEventListener('click', () => {
+      const payload = JSON.stringify({ schema: 'camview.stackup.v1', stackup: st.stack }, null, 2);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+      a.download = String(st.stack.id || 'stackup').replace(/[^\w.-]+/g, '_') + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1200);
+    });
+    $('sssName').addEventListener('input', () => { st.stack.name = $('sssName').value; renderSummary(); });
+    $('sssTable').addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.sssIdx === undefined) return;
+      const i = +t.dataset.sssIdx, f = t.dataset.f;
+      if (!st.stack.layers[i]) return;
+      if (f === 'material') {
+        const mat = materialList().find(m => m.name === t.value) || matById(t.value);
+        st.stack.layers[i].material = t.value;
+        if (mat) { st.stack.layers[i].er = mat.er; st.stack.layers[i].tand = mat.tand; }
+        renderTable(); renderPreview(); renderSummary();
+        return;
+      }
+      const v = +t.value;
+      if (!Number.isFinite(v)) return;
+      if (f === 't') st.stack.layers[i].t = Math.max(0.0005, v);
+      else if (f === 'er') st.stack.layers[i].er = v;
+      else if (f === 'tand') st.stack.layers[i].tand = v;
+      renderSummary(); renderPreview();
+    });
+    $('sssTable').addEventListener('change', e => {
+      const t = e.target;
+      if (t.dataset.sssIdx === undefined) return;
+      const i = +t.dataset.sssIdx;
+      if (t.dataset.f === 'weight') {
+        const map = { '0.5 oz': 0.0175, '1 oz': 0.035, '2 oz': 0.07, '3 oz': 0.105 };
+        if (map[t.value] != null) st.stack.layers[i].t = map[t.value];
+        st.stack.layers[i].weight = t.value;
+        renderTable(); renderSummary(); renderPreview();
+      }
+    });
+    $('sssTable').addEventListener('click', e => {
+      const act = e.target.closest('[data-sss-act]');
+      if (act) {
+        const i = +act.dataset.sssAct === -1 ? 0 : 0; // placeholder
+      }
+      const op = e.target.closest('[data-sss-op]');
+      if (op) {
+        const i = +op.dataset.sssOp;
+        st.stack = ops(st.stack, op.dataset.sssOp2 || op.dataset.op, i);
+        renderAll(); return;
+      }
+      const row = e.target.closest('tr[data-sss-row]');
+      if (row && !e.target.closest('input,select,button')) {
+        st.selected = +row.dataset.sssRow; renderTable(); renderSummary();
+      }
+    });
+    $('sssApply').addEventListener('click', applyToStudio);
+    $('sssZSolve').addEventListener('click', solveWidth);
+    $('sssZLayer').addEventListener('change', () => { solveWidth(); });
+    $('sssZType').addEventListener('change', () => { solveWidth(); });
+    $('sssZZ').addEventListener('change', () => { solveWidth(); });
+    $('sssZGap').addEventListener('change', () => { solveWidth(); });
+    window.openStackupStudio = open;
+    window.getStackupStudio = () => st && st.stack;
+  }
+
+  function fillFamilies() {
+    const sel = $('sssMatFamily');
+    if (!sel || typeof PCBMaterials === 'undefined') return;
+    const fams = PCBMaterials.families ? PCBMaterials.families() : [];
+    sel.innerHTML = '<option value="all">All families</option>' + fams.map(f => `<option value="${esc(f.id)}">${esc(f.name)} (${f.materials.length})</option>`).join('');
+    sel.value = st.matFamily || 'all';
+  }
+  function renderMaterials() {
+    const box = $('sssMatList');
+    if (!box || typeof PCBMaterials === 'undefined') { if (box) box.innerHTML = '<p class="sss-note">Material library not loaded.</p>'; return; }
+    const list = materialList();
+    box.innerHTML = list.map(m => `<div class="sss-mat${m.id === st.matId ? ' on' : ''}" data-mat="${esc(m.id)}">
+      <b><span class="sw" style="background:${esc(m.color || '#4a7fa6')}"></span>${esc(m.name)}</b>
+      <span>${esc(m.manufacturer || '')} · ${esc(m.use || '')}</span>
+      <span class="nums">Dk ${m.er} · Df ${m.tand} @ ${m.testFreqGHz || 1} GHz · Tg ${m.tgC != null ? m.tgC + '°C' : '–'} · ${'$'.repeat(Math.max(1, Math.min(5, m.costTier || 1)))}</span>
+    </div>`).join('') || '<p class="sss-note">No materials match that filter.</p>';
+  }
+  function renderTable() {
+    const tb = $('sssTable');
+    if (!tb) return;
+    const L = st.stack.layers || [];
+    const mats = typeof PCBMaterials !== 'undefined' ? PCBMaterials.MATERIALS : [];
+    const head = '<thead><tr><th>#</th><th>Kind</th><th>Material</th><th>t (mm)</th><th>Dk εr</th><th>Df tanδ</th><th>Cu</th><th></th></tr></thead>';
+    const rows = L.map((l, i) => {
+      const cu = l.kind === 'copper';
+      const sel = st.selected === i;
+      const color = cu ? '#c9772e' : l.kind === 'core' ? '#3d6d8c' : '#4f7f5a';
+      const matCell = cu ? '<span style="color:#b9bdc4">copper</span>'
+        : `<select data-sss-idx="${i}" data-f="material" title="Substrate material">
+             ${mats.map(m => `<option value="${esc(m.name)}"${m.name === l.material ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
+             ${mats.some(m => m.name === l.material) ? '' : `<option value="${esc(l.material || '')}" selected>${esc(l.material || 'custom')}</option>`}
+           </select>`;
+      const num = (f, v, step, extra = '') => `<input type="number" data-sss-idx="${i}" data-f="${f}" value="${v}" step="${step}" min="0" ${extra}>`;
+      const weightSel = cu ? `<select data-sss-idx="${i}" data-f="weight">${['0.5 oz', '1 oz', '2 oz', '3 oz'].map(w => `<option${w === l.weight ? ' selected' : ''}>${w}</option>`).join('')}</select>` : '–';
+      return `<tr data-sss-row="${i}" class="${cu ? 'cu' : (sel ? 'sel' : '')}" style="${sel ? 'background:#122438' : ''}">
+        <td><span class="dot" style="background:${color}"></span>${cu ? (l.name || 'L' + l.index) : (l.kind === 'core' ? 'Core' : 'Prepreg')}</td>
+        <td>${esc(l.kind)}</td>
+        <td>${matCell}</td>
+        <td>${num('t', (+l.t).toFixed(4), cu ? '0.0005' : '0.005')}</td>
+        <td>${cu ? '–' : num('er', l.er ?? 4.4, '0.01')}</td>
+        <td>${cu ? '–' : num('tand', l.tand ?? 0.02, '0.001')}</td>
+        <td>${weightSel}</td>
+        <td class="ops">
+          <button type="button" data-sss-op="${i}" data-op="up" title="Move up">↑</button>
+          <button type="button" data-sss-op="${i}" data-op="down" title="Move down">↓</button>
+          ${cu ? '' : `<button type="button" data-sss-op="${i}" data-op="addDiel" title="Add dielectric after">+</button>`}
+          <button type="button" data-sss-op="${i}" data-op="del" title="Delete">✕</button>
+        </td></tr>`;
+    }).join('');
+    tb.innerHTML = head + `<tbody>${rows}</tbody>`;
+  }
+  function renderSummary() {
+    const s = st.stack, sm = summary(s);
+    const box = $('sssSummary'), warn = $('sssWarnings'), badge = $('sssBadge');
+    if ($('sssName')) $('sssName').value = s.name || '';
+    if (badge) badge.textContent = /^custom-/.test(String(s.id)) ? 'custom stackup' : (s.verified ? 'published build' : 'nominal build');
+    if (box) {
+      const kv = (k, v) => `<div class="sss-kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
+      box.innerHTML = kv('Copper layers', sm.n) + kv('Laminate', sm.tot.toFixed(3) + ' mm') +
+        kv('With mask', (sm.tot + (s.mask ? 2 * s.mask.t : 0)).toFixed(3) + ' mm') +
+        kv('Symmetric', sm.symmetric ? 'yes' : 'no') + kv('Dielectric layers', s.layers.filter(l => l.kind !== 'copper').length) +
+        kv('Dk range', (() => { const e = s.layers.filter(l => l.kind !== 'copper').map(l => +l.er); return e.length ? Math.min(...e).toFixed(2) + ' – ' + Math.max(...e).toFixed(2) : '–'; })());
+    }
+    if (warn) warn.innerHTML = sm.warnings.map(w => `<p class="sss-warn">⚠ ${esc(w)}</p>`).join('');
+    const zl = $('sssZLayer');
+    if (zl) {
+      const n = sm.n, cur = zl.value;
+      zl.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i + 1}">L${i + 1}${i === 0 ? ' top' : i === n - 1 ? ' bottom' : ''}</option>`).join('');
+      if (cur && +cur <= n) zl.value = cur;
+    }
+    if (st.sweep) renderSweep();
+  }
+  function renderPreview() {
+    const cv = $('sssPreview');
+    if (!cv) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(220, Math.round(cv.clientWidth || 250)), H = Math.max(180, Math.round(cv.clientHeight || 300));
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0b0f16'; g.fillRect(0, 0, W, H);
+    const L = st.stack.layers || [];
+    const tot = Math.max(0.01, total(st.stack));
+    const pad = 12, labelW = 96;
+    const scale = (H - 2 * pad) / tot;
+    let y = pad;
+    L.forEach((l, i) => {
+      const h = Math.max(2, (+l.t || 0) * scale);
+      const col = l.kind === 'copper' ? '#c9772e' : l.kind === 'core' ? '#3d6d8c' : '#4f7f5a';
+      const grad = g.createLinearGradient(pad, 0, W - labelW, 0);
+      grad.addColorStop(0, col); grad.addColorStop(1, l.kind === 'copper' ? '#e2a15f' : col);
+      g.fillStyle = grad;
+      g.fillRect(pad, y, W - pad - labelW, h);
+      if (st.selected === i) { g.strokeStyle = '#4cc2ff'; g.lineWidth = 1.5; g.strokeRect(pad - 1, y - 1, W - pad - labelW + 2, h + 2); }
+      g.fillStyle = '#8c98ab'; g.font = '9px ui-monospace, monospace'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillText((l.kind === 'copper' ? (l.name || 'Cu') : (l.material || l.kind)).slice(0, 14), W - labelW + 5, y + h / 2);
+      y += h;
+    });
+    g.strokeStyle = '#35435c'; g.lineWidth = 1; g.strokeRect(pad, pad, W - pad - labelW, H - 2 * pad);
+  }
+  function stackSpec(layer) {
+    if (typeof TraceSim === 'undefined') return null;
+    try {
+      let spec = TraceSim.layerSpec(st.stack, layer, cuNums(st.stack), 0.2);
+      const type = $('sssZType') ? $('sssZType').value : 'auto';
+      if (type !== 'auto') spec = TraceSim.applyLineOverride(spec, { lineType: type, lineParams: { gap: +(($('sssZGap') || {}).value || 0.2) } });
+      return spec;
+    } catch (e) { return null; }
+  }
+  function zAt(layer, width) {
+    const spec = stackSpec(layer); if (!spec) return null;
+    spec.w = width;
+    try { return TraceSim.crossSection(spec, { quality: 0.45 }); } catch (e) { return null; }
+  }
+  function solveWidth() {
+    const layer = +($('sssZLayer') ? $('sssZLayer').value : 1) || 1;
+    const target = +($('sssZZ') ? $('sssZZ').value : 50) || 50;
+    const out = $('sssZRes');
+    if (typeof TraceSim === 'undefined') { if (out) out.textContent = 'Solver not loaded.'; return; }
+    let lo = 0.02, hi = 6, best = null;
+    if (out) out.textContent = 'Solving…';
+    try {
+      for (let it = 0; it < 18; it++) {
+        const mid = (lo + hi) / 2;
+        const r = zAt(layer, mid);
+        if (!r) { lo = hi = mid; break; }
+        best = { w: mid, r };
+        if (r.Z0 > target) lo = mid; else hi = mid;
+        if (Math.abs(r.Z0 - target) < 0.3) break;
+      }
+      if (best && out) {
+        const r = best.r;
+        out.innerHTML = `w = <b>${best.w.toFixed(4)} mm</b><br>Z₀ = ${stF(r.Z0, 2)} Ω · εeff = ${stF(r.epsEff, 3)}<br>delay = ${stF(r.delayPsMm, 3)} ps/mm`;
+      } else if (out) out.textContent = 'Could not solve on this layer (needs reference planes).';
+    } catch (e) { if (out) out.textContent = 'Failed: ' + (e.message || e); }
+    st.sweepDirty = true;
+    renderSweep();
+  }
+  function renderSweep() {
+    const cv = $('sssSweep');
+    if (!cv || typeof TraceSim === 'undefined') return;
+    const g0 = cv.getContext('2d');
+    const W0 = cv.clientWidth || 250, H0 = cv.clientHeight || 170;
+    if (!g0 || W0 < 2 || H0 < 2) return;
+    if (st.sweepDirty) {
+      const layer = +($('sssZLayer') ? $('sssZLayer').value : 1) || 1;
+      const ws = [], zs = [];
+      try {
+        for (let i = 0; i < 17; i++) {
+          const w = 0.05 + i * 0.12;
+          const r = zAt(layer, w);
+          if (r && Number.isFinite(r.Z0)) { ws.push(w); zs.push(r.Z0); }
+        }
+      } catch (e) { /* skip */ }
+      st.sweep = ws.length ? { ws, zs, target: +($('sssZZ') ? $('sssZZ').value : 50) || 50 } : null;
+      st.sweepDirty = false;
+    }
+    if (!st.sweep) {
+      cv.width = W0; cv.height = H0; g0.fillStyle = '#0c1017'; g0.fillRect(0, 0, W0, H0);
+      g0.fillStyle = '#8c98ab'; g0.font = '11px Segoe UI, Arial'; g0.textAlign = 'center';
+      g0.fillText('Press "Solve trace width" for the sweep', W0 / 2, H0 / 2);
+      return;
+    }
+    const { ws, zs, target } = st.sweep;
+    if (typeof SimVizCharts !== 'undefined') {
+      try {
+        SimVizCharts.sweep(cv, { x: ws, y: zs, xLabel: 'Width mm', yLabel: 'Z₀ Ω', series: [{ name: 'Z₀', y: zs, color: '#4cc2ff' }, { name: 'Target', y: ws.map(() => target), color: '#f0b429', dashed: true }] });
+        return;
+      } catch (e) { /* fallback */ }
+    }
+    cv.width = W0; cv.height = H0; g0.fillStyle = '#0c1017'; g0.fillRect(0, 0, W0, H0);
+    const zmin = Math.min(...zs), zmax = Math.max(...zs);
+    g0.strokeStyle = '#4cc2ff'; g0.lineWidth = 1.6; g0.beginPath();
+    ws.forEach((w, i) => { const x = 12 + (W0 - 24) * i / (ws.length - 1); const y = 12 + (H0 - 24) * (1 - (zs[i] - zmin) / Math.max(1e-6, zmax - zmin)); if (!i) g0.moveTo(x, y); else g0.lineTo(x, y); });
+    g0.stroke();
+  }
+  function renderAll() { renderMaterials(); renderTable(); renderSummary(); renderPreview(); }
+
+  function applyToStudio() {
+    const s = norm(st.stack);
+    s.id = /^custom-/.test(String(s.id)) ? s.id : 'custom-' + Date.now().toString(36);
+    s.fab = (typeof simSettings !== 'undefined' && simSettings.fab) || s.fab || 'custom';
+    if (!/^Custom/.test(String(s.name || ''))) s.name = 'Custom — ' + (s.name || 'stackup');
+    s.verified = false;
+    s.thickness = Math.round((total(s) + (s.mask ? 2 * s.mask.t : 0)) * 1000) / 1000;
+    s.note = `Custom stackup from Stackup Studio: ${s.copper} copper layers, ${s.layers.length} layers, ${total(s).toFixed(2)} mm laminate. Per-layer material, Dk and Df as edited; accuracy depends on the values entered.`;
+    if (typeof simSettings !== 'undefined') {
+      const list = Array.isArray(simSettings.customStacks) ? simSettings.customStacks.slice() : [];
+      const at = list.findIndex(x => x.id === s.id);
+      if (at >= 0) list[at] = s; else list.push(s);
+      simSettings.customStacks = list;
+      simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [s.fab + ':' + s.copper]: s.id });
+      if (typeof simSaveSettings === 'function') simSaveSettings();
+    }
+    // refresh the classic dialog and the RF studio stack selectors
+    try { if (typeof simFillStacks === 'function') simFillStacks(s.fab, s.id); } catch (e) { /* ignore */ }
+    if (typeof window.stRefreshStackup === 'function') window.stRefreshStackup(s.fab, s.id);
+    dlg.close();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();

@@ -1429,7 +1429,7 @@ function simExportPng() {
 }
 
 // ---------- wiring ----------
-$('btnSimulate').addEventListener('click', () => openSimDialog());
+$('btnSimulate').addEventListener('click', () => (window.stOpenStudio ? window.stOpenStudio() : openSimDialog()));
 $('simClose').addEventListener('click', () => $('simDialog').close());
 $('simDialog').addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.stopPropagation(); }
@@ -1499,7 +1499,7 @@ $('info').addEventListener('click', e => {
   if (!a || !D) return;
   e.preventDefault();
   const spec = simTargetSpec();
-  openSimDialog(spec || {});
+  if (window.stOpenStudio) window.stOpenStudio(spec || {}); else openSimDialog(spec || {});
 });
 
 // right-click a trace (or its net) -> Simulate
@@ -1526,7 +1526,7 @@ cv.addEventListener('contextmenu', e => {
 if ($('simCtx')) {
   $('simCtx').querySelector('button').addEventListener('click', () => {
     const t = simCtxTarget; hideSimContext();
-    if (t) openSimDialog(t);
+    if (t) { if (window.stOpenStudio) window.stOpenStudio(t); else openSimDialog(t); }
   });
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#simCtx')) hideSimContext(); }, true);
@@ -1536,6 +1536,7 @@ function simOpen3dCheck() {
   // same ports. It runs the bundled NobuRF engine behind a small same-origin
   // bridge; its UI is CAMView's.
   if (!D) { updateSimRibbonNote(); return; }
+  if (window.stOpenStudioTab) { window.stOpenStudioTab(simTargetSpec() || {}, 'fullwave'); return; }
   if (!$('simDialog').open) openSimDialog(simTargetSpec() || {});
   simShowTab('fullwave');
 }

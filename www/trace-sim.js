@@ -212,15 +212,59 @@
   // ---------- cross-section solve (cached) ----------
   const cache = new Map();
   function clearCache() { cache.clear(); }
+  // Manual transmission-line override from the RF studio. The solver supports
+  // microstrip (with optional mask), stripline and grounded coplanar; the other
+  // catalogued types are mapped onto the closest supported model.
+  const LINE_OVERRIDES = {
+    microstrip: 'microstrip', 'coated-microstrip': 'microstrip', 'embedded-microstrip': 'microstrip',
+    'inverted-microstrip': 'microstrip', 'edge-coupled-microstrip': 'microstrip',
+    'edge-coupled-coated-microstrip': 'microstrip', 'differential-microstrip': 'microstrip',
+    stripline: 'stripline', 'asymmetric-stripline': 'stripline', 'offset-stripline': 'stripline',
+    'edge-coupled-stripline': 'stripline', 'broadside-coupled-stripline': 'stripline',
+    'differential-stripline': 'stripline',
+    cpwg: 'cpwg', gcpw: 'cpwg', 'grounded-cpw': 'cpwg', 'conductor-backed-cpw': 'cpwg',
+    cpw: 'cpwg', slotline: 'cpwg',
+  };
+  function applyLineOverride(spec, opts) {
+    const type = opts && opts.lineType ? String(opts.lineType) : '';
+    if (!type) return spec;
+    const mapped = LINE_OVERRIDES[type];
+    if (!mapped) return spec;
+    const p = (opts && opts.lineParams) || {};
+    const out = Object.assign({}, spec);
+    out.requestedType = type;
+    if (mapped === 'stripline') {
+      if (out.hAbove == null) { out.hAbove = out.h ?? 0.2; out.hBelow = out.h ?? 0.2; }
+      out.erAbove = out.erAbove ?? out.er; out.erBelow = out.erBelow ?? out.er;
+      out.type = 'stripline';
+    } else if (mapped === 'cpwg') {
+      out.type = 'cpwg';
+      out.h = out.h ?? out.hBelow ?? 0.2;
+      const g = Number(p.gap);
+      out.gap = Number.isFinite(g) && g > 0 ? g : (Number(out.gap) > 0 ? +out.gap : 0.2);
+    } else {
+      out.type = 'microstrip';
+      out.h = out.h ?? out.hBelow ?? 0.2;
+    }
+    if (Number.isFinite(+p.h) && +p.h > 0) {
+      if (mapped === 'stripline') { out.hAbove = +p.h; out.hBelow = +p.h; } else out.h = +p.h;
+    }
+    if (Number.isFinite(+p.er) && +p.er > 1) { out.er = +p.er; if (mapped === 'stripline') { out.erAbove = +p.er; out.erBelow = +p.er; } }
+    if (Number.isFinite(+p.gap) && +p.gap > 0) out.gap = +p.gap;
+    if (Number.isFinite(+p.w) && +p.w > 0) out.w = +p.w;
+    return out;
+  }
   function crossSection(spec, opts = {}) {
     const quality = opts.quality ?? 1;
     const key = JSON.stringify([spec.type, round(spec.w, 6), round(spec.t, 6), round(spec.h ?? spec.hBelow ?? 0, 6),
       round(spec.hAbove ?? 0, 6), round(spec.er, 4), round(spec.erBelow ?? 0, 4), round(spec.erAbove ?? 0, 4),
-      spec.mask ? [round(spec.mask.t, 6), round(spec.mask.er, 4)] : null, quality]);
+      spec.mask ? [round(spec.mask.t, 6), round(spec.mask.er, 4)] : null, round(spec.gap ?? 0, 6), quality]);
     if (cache.has(key)) return cache.get(key);
     let res;
     if (spec.type === 'stripline') {
       res = Cross.stripline({ w: spec.w, t: spec.t, hBelow: spec.hBelow, hAbove: spec.hAbove, erBelow: spec.erBelow, erAbove: spec.erAbove, quality });
+    } else if (spec.type === 'cpwg') {
+      res = Cross.cpwg({ w: spec.w, gap: spec.gap ?? 0.2, h: spec.h, t: spec.t, er: spec.er, mask: spec.mask, quality });
     } else {
       res = Cross.microstrip({ w: spec.w, h: spec.h, t: spec.t, er: spec.er, mask: spec.mask, quality });
     }
@@ -233,6 +277,11 @@
     const out = new Array(n);
     const r = fmax / fmin;
     for (let i = 0; i < n; i++) out[i] = fmin * Math.pow(r, i / (n - 1));
+    return out;
+  }
+  function linspace(fmin, fmax, n) {
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) out[i] = fmin + (fmax - fmin) * i / Math.max(1, n - 1);
     return out;
   }
   const nearestIndex = (freq, f) => {
@@ -923,7 +972,7 @@
       const key = s.layer + '|' + round(s.widthMm, 4);
       let entry = specs.get(key);
       if (!entry) {
-        const spec = layerSpec(stackup, s.layer, designMax, s.widthMm);
+        const spec = applyLineOverride(layerSpec(stackup, s.layer, designMax, s.widthMm), opts);
         const cross = crossSection(spec, opts);
         const row = {
           key, layer: s.layer, type: spec.type, widthMm: s.widthMm, tMm: spec.t,
@@ -931,7 +980,9 @@
           er: spec.er, tand: spec.tand, f0: spec.f0,
           referenceLayer: spec.referenceLayer, referenceName: spec.referenceName,
           mask: spec.mask || null, lengthMm: 0,
-          h: spec.type === 'microstrip' ? spec.h : spec.hAbove + spec.t + spec.hBelow,
+          h: spec.type === 'microstrip' ? spec.h : spec.type === 'cpwg' ? spec.h : spec.hAbove + spec.t + spec.hBelow,
+          gap: spec.gap,
+          requestedType: spec.requestedType || spec.type,
         };
         entry = { spec, cross, row };
         specs.set(key, entry);
@@ -941,7 +992,7 @@
       const seg = {
         lengthMm: s.lengthMm, widthMm: s.widthMm, tMm: entry.cross.tMm, layer: s.layer,
         cross: entry.cross, er: entry.spec.er, tand: entry.spec.tand, f0: entry.spec.f0,
-        roughUm, tempC,
+        roughUm, tempC, dispersion: opts.dispersion !== false,
       };
       simSegs.push(seg);
       segMeta.push(entry);
@@ -951,7 +1002,7 @@
     const vias = collectVias(model, path, stackup, designMax, opts, fmin, fmax);
     const elements = buildElements(simSegs, vias);
 
-    const freqs = logspace(fmin, fmax, points);
+    const freqs = opts.sweepLog === false ? linspace(fmin, fmax, points) : logspace(fmin, fmax, points);
     const sweep = vias.length
       ? sweepElements(elements, freqs, { portZ, roughUm, tempC })
       : Line.sweep(simSegs, freqs, { portZ, roughUm, tempC });
@@ -1061,7 +1112,7 @@
       segments: pathSegs,
       crossSections: crossRows,
       sweep, tdr: tdrObj, checks,
-      portZ, fmin, fmax, points, roughUm, tempC, targetZ, tolerancePct,
+      portZ, fmin, fmax, points, roughUm, tempC, targetZ, tolerancePct, dispersion: opts.dispersion !== false, sweepLog: opts.sweepLog !== false,
       stackup: { id: stackup.id, name: stackup.name, fab: stackup.fab, verified: stackup.verified, note: stackup.note, thickness: stackup.thickness },
       designCopper: designMax,
       lossAt1GHz: lossAt(i1), lossAtFmax: lossAt(iMax),
@@ -1096,5 +1147,5 @@
     return lines.join('\n') + '\n';
   }
 
-  return { simulate, collectPath, layerSpec, crossSection, clearCache, touchstone, logspace, copperPositions, dielectricBetween };
+  return { simulate, collectPath, layerSpec, applyLineOverride, crossSection, clearCache, touchstone, logspace, copperPositions, dielectricBetween };
 });

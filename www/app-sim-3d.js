@@ -1102,6 +1102,8 @@
     return lines.join('\n') + '\n';
   }
   window.sim3dTouchstone = sim3dTouchstone;
+  window.sim3dGetResult = () => result;
+  window.sim3dDrawFarField = sim3dDrawFarField;
 
   // ---------- settings wiring ----------
   for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {

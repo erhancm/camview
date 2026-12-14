@@ -36,6 +36,16 @@ Vivaldi, patch, Yagi-Uda, log-periodic, Moxon, bowtie and NFC antennas,
 antenna arrays and baluns. Every card shows its characteristics, licence and
 source link.
 
+## RF Simulation Studio
+
+The Simulate ribbon tab opens a full-window RF workbench: auto-detected or
+manually chosen transmission-line type (microstrip, stripline, CPWG, coupled
+pairs and more), a Stackup Studio with a 34-material substrate library and
+impedance width solver, trace cut-out isolation for large boards, 2D
+cross-section field maps, Smith charts, TDR, guided-wave/waveguide animations,
+3D far-field radiation lobes and the bundled 3D full-wave solver. See
+`docs/simulation.md` §5.
+
 ## A quick tour
 
 ### Zoom in all the way
