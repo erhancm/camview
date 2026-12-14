@@ -24,6 +24,7 @@ function simSaveSettings() { try { localStorage.setItem(SIM_KEY, JSON.stringify(
 
 let simLast = null, simBusy = false;
 let simTargets = [], simSelectedItem = null, simCtxTarget = null;
+let simRegion = null; // { x0, y0, x1, y1 } mm — RF structure target (filters, antennas)
 let simBatchRows = [], simBatchRunning = false, simBatchCancel = false, simBatchSortBy = 'net';
 
 const simEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -115,7 +116,8 @@ function simStackList(fab) {
 function simFillStacks(fab, selectedId) {
   const sel = $('simStack'), n = simCopperCount(), all = simStackList(fab);
   const prefId = selectedId || (simSettings.stackPref || {})[fab + ':' + n];
-  const def = all.find(s => s.id === prefId) || Board3DStackup.pick(fab, n);
+  const rfSingle = fab === 'rf' && n === 1;
+  const def = all.find(s => s.id === prefId) || (rfSingle ? all[0] : Board3DStackup.pick(fab, n));
   sel.innerHTML = '';
   const group = (label, list) => {
     if (!list.length) return;
@@ -130,7 +132,8 @@ function simFillStacks(fab, selectedId) {
   const custom = all.filter(s => /^custom-/.test(String(s.id)));
   group('Custom', custom);
   if (!all.some(s => s.id === def.id)) group('For this board', [def]);
-  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, all.filter(s => s.copper === n && !/^custom-/.test(String(s.id))));
+  if (rfSingle) group('RF laminate + bottom ground', all.filter(s => s.copper >= 2 && !/^custom-/.test(String(s.id))));
+  else group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, all.filter(s => s.copper === n && !/^custom-/.test(String(s.id))));
   group('Other layer counts', all.filter(s => s.copper !== n && !/^custom-/.test(String(s.id))));
   sel.value = def.id;
   simUpdateStackInfo();
@@ -145,7 +148,11 @@ function simUpdateStackInfo() {
   const mismatch = s.copper !== n;
   const total = Board3DStackup.total(s);
   el.className = 'sim-note' + (mismatch ? ' warn' : '');
-  el.textContent = s.note + (mismatch ? ` This build has ${s.copper} copper layers; the design has ${n}.` : '');
+  el.textContent = s.note + (mismatch
+    ? (n === 1 && s.copper >= 2
+      ? ` This Gerber has one copper layer: the build adds ${s.copper - 1} bottom ground plane${s.copper > 2 ? 's' : ''} for the 3D model.`
+      : ` This build has ${s.copper} copper layers; the design has ${n}.`)
+    : '');
   if (tot) tot.textContent = `${total.toFixed(2)} mm` + (s.mask ? ` + mask` : '');
   simRefreshPorts(false);
   simUpdateTopology();
@@ -175,7 +182,8 @@ function simStackToDesign(si, stackCu, maxL) {
 function simRefLayerDefault(layer, stack) {
   const stackCu = ((stack && stack.layers) || []).filter(l => l.kind === 'copper').length;
   const maxL = simCopperCount();
-  if (stackCu < 2 || maxL < 2) return layer;
+  if (stackCu < 2) return layer;
+  if (maxL < 2) return 2; // single-layer Gerber: the build supplies the bottom ground
   let si;
   try { si = TraceSimNoburf.designToStackIndex(+layer, maxL, stackCu); } catch (e) { si = Math.min(Math.max(+layer, 1), stackCu); }
   let refSi = si === 1 ? 2 : si - 1;
@@ -185,9 +193,11 @@ function simRefLayerDefault(layer, stack) {
 function simTargetKey() {
   const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
   if (!t) return '';
+  if (t.type === 'region') return 'region:' + [t.region.x0, t.region.y0, t.region.x1, t.region.y1].map(v => (+v).toFixed(4)).join(':');
   return t.type === 'net' ? 'net:' + t.net : 'item:' + [t.item && t.item.L, t.item && t.item.w, t.item && t.item.pts && t.item.pts.length, t.item && t.item.pts && t.item.pts[0], t.item && t.item.pts && t.item.pts[1]].join(':');
 }
 function simAutoPorts(t, stack) {
+  if (t.type === 'region') return simAutoRegionPorts(t, stack);
   const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
   if (!p.segments.length) throw new Error('The target has no routed path to place ports on.');
   // Collect the endpoints of every routed piece. A simple line has two open
@@ -229,6 +239,79 @@ function simAutoPorts(t, stack) {
     layer: +e.layer, ref: simRefLayerDefault(e.layer, stack), z: +(simSettings.portZ || 50),
   });
   return { key: simTargetKey(), stackId: stack.id, p1: mk(e1), p2: Object.assign(mk(e2), { enabled: true }) };
+}
+
+// Region targets have no routed path: suggest one port on the copper closest to
+// the left edge of the area and one on the copper closest to the right edge.
+function simRegionCopper(t) {
+  const rg = t && t.region;
+  if (!rg || !D) return [];
+  const k = unitMM(D.units), eps = 1e-6;
+  const x0 = Math.min(rg.x0, rg.x1), x1 = Math.max(rg.x0, rg.x1);
+  const y0 = Math.min(rg.y0, rg.y1), y1 = Math.max(rg.y0, rg.y1);
+  const out = [];
+  for (const it of D.items || []) {
+    if (!it || it.t !== 'poly' || it.neg || !it.pts || it.pts.length < 4) continue;
+    const L = D.layers && D.layers[it.L];
+    if (!L || !L.copper || L.pseudo) continue;
+    const bb = it.bb;
+    if (!Array.isArray(bb) || bb.length !== 4 || !bb.every(Number.isFinite)) continue;
+    const bx0 = bb[0] * k, by0 = bb[1] * k, bx1 = bb[2] * k, by1 = bb[3] * k;
+    if (bx1 < x0 - eps || bx0 > x1 + eps || by1 < y0 - eps || by0 > y1 + eps) continue;
+    out.push(it);
+  }
+  return out;
+}
+
+function simAutoRegionPorts(t, stack) {
+  const rg = t.region;
+  if (!rg) throw new Error('The RF area has no bounds.');
+  const items = simRegionCopper(t);
+  if (!items.length) throw new Error('No copper found inside the RF area.');
+  const k = unitMM(D.units);
+  const layerOf = it => (+it.L);
+  const midY = (Math.min(rg.y0, rg.y1) + Math.max(rg.y0, rg.y1)) / 2;
+  const spanY = Math.max(1e-6, Math.abs(rg.y1 - rg.y0));
+  const band = items.filter(it => {
+    const cy = (it.bb[1] + it.bb[3]) * k / 2;
+    return Math.abs(cy - midY) <= spanY * 0.3;
+  });
+  const candidates = band.length ? band : items;
+  // Pick the copper island whose left edge is furthest left, and the one whose
+  // right edge is furthest right; each port sits on the edge midpoint of that island.
+  let left = null, right = null, lb = null, rb = null;
+  for (const it of candidates) {
+    const b = [it.bb[0] * k, it.bb[1] * k, it.bb[2] * k, it.bb[3] * k];
+    if (!lb || b[0] < lb[0]) { lb = b; left = it; }
+    if (!rb || b[2] > rb[2]) { rb = b; right = it; }
+  }
+  const edgeY = (it, xEdge) => {
+    const kk = unitMM(D.units);
+    const ys = [];
+    const xs = [];
+    for (let n = 0; n + 1 < it.pts.length; n += 2) {
+      xs.push(it.pts[n] * kk); ys.push(it.pts[n + 1] * kk);
+    }
+    const span = Math.max(1e-6, Math.max(...xs) - Math.min(...xs));
+    const near = [];
+    for (let n = 0; n < xs.length; n++) if (Math.abs(xs[n] - xEdge) < 0.05 * span + 0.01) near.push(ys[n]);
+    if (!near.length) return (Math.min(...ys) + Math.max(...ys)) / 2;
+    return (Math.min(...near) + Math.max(...near)) / 2;
+  };
+  const mk = (it, side, id) => {
+    const layer = layerOf(it);
+    // sit a little inside the copper so the lumped port lands on a solid grid node
+    const inset = Math.min(0.25, Math.max(0.05, (lb[2] - lb[0]) * 0.1));
+    const x = side === 'left' ? Math.max(rg.x0, lb[0] + inset) : Math.min(rg.x1, rb[2] - inset);
+    const y = edgeY(it, side === 'left' ? lb[0] : rb[2]);
+    return {
+      auto: true, x: +x.toFixed(4), y: +y.toFixed(4),
+      layer, ref: simRefLayerDefault(layer, stack), z: +(simSettings.portZ || 50),
+      enabled: true,
+    };
+  };
+  const stackId = stack.id;
+  return { key: simTargetKey(), stackId, p1: mk(left, 'left', 1), p2: mk(right, 'right', 2) };
 }
 function simFillPortSelect(sel, value) {
   if (!sel) return;
@@ -327,12 +410,48 @@ function simPortsForBuild() {
   return out;
 }
 
+// Set one port from a board click (the region/port picker hands over snapped
+// copper coordinates in mm).
+function simSetPort(idx, pos) {
+  if (!simPorts) return;
+  const id = 'p' + idx;
+  const p = simPorts[id];
+  if (!p) return;
+  const stack = simSelectedStack();
+  const layer = Number.isFinite(+pos.layer) ? +pos.layer : p.layer;
+  p.x = +(+pos.x).toFixed(4);
+  p.y = +(+pos.y).toFixed(4);
+  p.layer = layer;
+  p.ref = simRefLayerDefault(layer, stack);
+  p.auto = false;
+  if (idx === 2) p.enabled = true;
+  if (simSettings.ports) simSettings.ports[simPorts.key] = { p1: simPorts.p1, p2: simPorts.p2 };
+  simSaveSettings();
+  simRenderPorts();
+  sim3dRefreshNote();
+  const msg = $('simMsg');
+  if (msg && $('simDialog') && $('simDialog').open) msg.textContent = `P${idx} set to (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) mm on ${simLayerName(layer)}.`;
+}
+
 // ---------- topology & reference plane summary ----------
 function simUpdateTopology() {
   const el = $('simTopologyNote');
   if (!el) return;
   const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
   if (!D || !t) { el.textContent = ''; return; }
+  if (t.type === 'region') {
+    try {
+      const items = simRegionCopper(t);
+      const layers = [...new Set(items.map(it => +it.L))].sort((a, b) => a - b);
+      const r = t.region;
+      const w = Math.abs(r.x1 - r.x0), h = Math.abs(r.y1 - r.y0);
+      const stack = simSelectedStack();
+      const stackCu = ((stack && stack.layers) || []).filter(l => l.kind === 'copper').length;
+      el.textContent = `RF area ${simSf(w, 2)} × ${simSf(h, 2)} mm · ${items.length} copper item${items.length === 1 ? '' : 's'} on layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
+        (stackCu >= 2 ? ' · reference plane from the stackup' : ' · no reference plane in this stackup');
+    } catch (e) { el.textContent = ''; }
+    return;
+  }
   try {
     const stack = simSelectedStack();
     const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
@@ -474,8 +593,18 @@ function ssWire() {
 
 function simBuildTargets(prefSpec) {
   if (!D) { simTargets = []; $('simTarget').innerHTML = '<option value="-1">No design open</option>'; return; }
+  if (prefSpec && prefSpec.region) simRegion = {
+    x0: Math.min(prefSpec.region.x0, prefSpec.region.x1), x1: Math.max(prefSpec.region.x0, prefSpec.region.x1),
+    y0: Math.min(prefSpec.region.y0, prefSpec.region.y1), y1: Math.max(prefSpec.region.y0, prefSpec.region.y1),
+  };
+  if (prefSpec && prefSpec.clearRegion) simRegion = null;
   simTargets = [];
   const h = [];
+  if (simRegion) {
+    const r = simRegion;
+    simTargets.push({ type: 'region', region: Object.assign({}, r), label: `RF area ${simSf(Math.abs(r.x1 - r.x0), 2)} × ${simSf(Math.abs(r.y1 - r.y0), 2)} mm` });
+    h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
+  }
   const item = state.selItem, netPref = prefSpec && prefSpec.net;
   const selectedOnly = prefSpec && prefSpec.onlyItem && prefSpec.item;
   if (selectedOnly || (item && simTraceLike(item))) {
@@ -487,12 +616,13 @@ function simBuildTargets(prefSpec) {
     simTargets.push({ type: 'net', net: n.net, label: `${n.net} — ${simSf(n.len, 1)} mm, ${n.layers.size} layer${n.layers.size > 1 ? 's' : ''}` });
     h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
-  if (!simTargets.length) h.push('<option value="-1">No routed traces found (pads/pours are not traces)</option>');
+  if (!simTargets.length) h.push('<option value="-1">No routed traces found (use RF area for pads/pours/filters)</option>');
   $('simTarget').innerHTML = h.join('');
   // default: the net of the selection, else the single item
   let pick = 0;
+  if (simRegion && prefSpec && prefSpec.region) pick = 0;
   const wantNet = netPref || (item && item.net) || null;
-  if (wantNet && !selectedOnly) {
+  if (!(simRegion && prefSpec && prefSpec.region) && wantNet && !selectedOnly) {
     const i = simTargets.findIndex(t => t.type === 'net' && t.net === wantNet);
     if (i >= 0) pick = i;
   }
@@ -503,6 +633,16 @@ function simUpdateTargetInfo() {
   const el = $('simTargetInfo');
   const t = simTargets[+$('simTarget').value] || null;
   if (!t) { el.textContent = ''; return; }
+  if (t.type === 'region') {
+    const r = t.region;
+    el.textContent = `Region ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
+    if ($('simRun')) { $('simRun').disabled = true; $('simRun').title = 'The 2D path solver needs a routed trace; use the 3D full-wave tab for an RF area.'; }
+    simRefreshPorts(false);
+    simUpdateTopology();
+    sim3dRefreshNote();
+    return;
+  }
+  if ($('simRun')) { $('simRun').disabled = false; $('simRun').title = ''; }
   try {
     const p = TraceSim.collectPath(D, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true });
     const cols = [];
@@ -525,10 +665,15 @@ function openSimDialog(target) {
   simSelectedItem = (target && target.item) || state.selItem || null;
   // target select uses the live selection + any target passed in
   const tn = target && (target.net || (target.item && target.item.net));
-  simFillFabs(simSettings.fab);
-  const pref = target
-    ? { net: tn, item: target.item || null, onlyItem: !!(target.item && !tn) }
-    : (simTargetSpec() || {});
+  // A single-layer Gerber needs a build with a bottom reference plane for the
+  // 3D model; default to the RF laminate presets unless the user picked a fab.
+  const fabDefault = simCopperCount() === 1 && simSettings.fab === 'jlcpcb' ? 'rf' : simSettings.fab;
+  simFillFabs(fabDefault);
+  const pref = target && target.region
+    ? { region: target.region, clearRegion: false }
+    : target
+      ? { net: tn, item: target.item || null, onlyItem: !!(target.item && !tn), clearRegion: !simRegion }
+      : Object.assign({}, simTargetSpec() || {}, { clearRegion: false });
   simBuildTargets(pref);
   if (tn) {
     const i = simTargets.findIndex(t => t.type === 'net' && t.net === tn);
@@ -556,7 +701,8 @@ function openSimDialog(target) {
   simRefreshPorts(false);
   simUpdateTopology();
   simUpdateVerdict();
-  simShowTab('summary');
+  const curTarget = simTargets[+$('simTarget').value];
+  simShowTab(curTarget && curTarget.type === 'region' ? 'fullwave' : 'summary');
   if (!$('simDialog').open) $('simDialog').showModal();
   const side = document.querySelector('#simDialog .sim-side');
   if (side) side.scrollTop = 0;
@@ -1083,6 +1229,11 @@ async function runSimulation() {
   $('simReport').innerHTML = '';
   const t = simTargets[+$('simTarget').value];
   if (!t) { $('simMsg').textContent = 'Select a net or trace to simulate.'; return; }
+  if (t.type === 'region') {
+    $('simMsg').textContent = 'An RF area is a coupled structure: the 2D path solver only handles single traces. Opening the 3D full-wave tab — press Run 3D solve there.';
+    simShowTab('fullwave');
+    return;
+  }
   const o = simReadOptions();
   const bad = simValidateOptions(o);
   if (bad) { $('simMsg').textContent = bad; return; }

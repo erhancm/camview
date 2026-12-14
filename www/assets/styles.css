@@ -829,3 +829,9 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 /* notches and rounded corners in landscape */
 #chrome { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 #status { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+
+/* RF area / port picking overlay */
+#simPickOverlay{position:absolute;inset:0;z-index:60;cursor:crosshair;background:rgba(6,8,14,.18);touch-action:none}
+#simPickRect{position:absolute;border:1.5px dashed #f0b429;background:rgba(240,180,41,.12);pointer-events:none}
+#simPickBadge{position:absolute;padding:3px 7px;background:#11131a;color:#f0b429;border:1px solid #f0b42966;border-radius:4px;font:12px/1.3 sans-serif;pointer-events:none;white-space:nowrap}
+.sim-pick-btn{padding:2px 7px;font-size:11px;margin-left:6px}

@@ -351,3 +351,39 @@ The RF simulation tab is a small analysis workspace now:
   project builder does not request; the dialog states that and shows Ez/current maps instead.
 - The standalone NobuRF workbench page is still built at `/noburf/` for advanced project editing,
   but CAMView no longer opens it from the RF simulation flow.
+
+## 10. RF structures: simulating a region, not a net (2026-12-14)
+
+Planar filters and antennas are not single routed nets: a coupled-line filter is several
+unconnected copper strips that couple through the substrate. CAMView now simulates them as
+a **region** target:
+
+- **Draw RF area…** in the RF simulation dialog (or **RF area…** in the Simulate ribbon) puts
+  a pick overlay on the board. Drag a rectangle around the filter/antenna; all copper inside
+  is exported as metal, including floating islands and pours, clipped to the box. Negative
+  polarity is reported and skipped; a region box is the board cut-out.
+- `trace-sim-noburf.buildProject({ region: { x0, y0, x1, y1 }, model, stackup, options })`
+  takes millimetres, requires at least two enabled ports, maps design copper to stack copper,
+  adds full-board ground on adjacent stack layers, and sets a mesh feature warning when the
+  cell is coarser than half the smallest copper feature. Region projects also return
+  `stats: { copperShapes, layers }`. Conformal copper (`mesh.conformal`) is enabled for
+  region exports from the UI (slanted/curved edges are common in filters).
+- **RF laminates** fab presets (`Board3DStackup.presets('rf')`): RO4350B 0.254 mm,
+  RO4003C 0.508 mm, FR-4 1.6 mm, built with two copper layers by
+  `Board3DStackup.rfStackup(material, opts)`. `withGroundPlane(stackup, opts)` adds a bottom
+  reference plane to a one-copper stack. A single-layer Gerber (common for microstrip
+  filters made for an external ground) defaults the dialog to the RF laminates fab and maps
+  its one design layer to L1 over an L2 ground.
+- **Ports** work by board click: **Pick…** next to P1/P2 snaps to the nearest copper edge
+  and steps 0.2 mm into the metal, setting the signal layer. With a region target, the
+  auto ports pick the left-most and right-most copper islands near the middle of the area
+  and sit 0.25 mm inside the ends. `simSetPort` stores them like any manual port, so the
+  same ports feed the 3D export.
+- **Results**: the 3D full-wave tab adds **filter metrics** from
+  `www/trace-sim-filter.js` (f0, −3 dB bandwidth, insertion loss, return loss, worst in-band
+  RL) and can overlay a measured `.s1p`/`.s2p` (magnitude curves plus S21 RMS/max error).
+  `parseTouchstone`, `groupDelay`, `filterMetrics` and `compareTouchstones` are pure UMD
+  modules with tests in `test/trace-sim-filter.test.js`.
+
+The 2D quasi-TEM report stays single-line; on a region target the dialog disables Run 2D and
+points to the 3D full-wave tab.

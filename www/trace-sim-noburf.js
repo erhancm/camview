@@ -22,6 +22,7 @@
   const HANDOFF_KEY = 'noburf.workbench.project';
   const FR4 = { er: 4.4, tand: 0.02 };
   const DEFAULT_MAX_SHAPES = 400;
+  const DEFAULT_MAX_SHAPES_REGION = 4000;
   // A trace narrower than ~1.5 mesh cells can fall between grid nodes after
   // NobuRF's nearest-line snap, and its copper may not span a port node. Keep
   // it at least two cells wide when the mesh budget allows.
@@ -313,7 +314,229 @@
   }
 
   // ---------- project builder ----------
+  // ---------- region (RF structure) export ----------
+  // A region target is a box around a piece of copper structure, typically
+  // polygon-only Gerber copper with no netlist (coupled-line filters, printed
+  // antennas). All copper inside the box is modelled, floating islands
+  // included; the box is the board cut-out and adjacent stack layers become
+  // full reference planes. Manual ports are required.
+  function buildRegionProject(input) {
+    const model = input.model;
+    const stackup = input.stackup;
+    const options = input.options || {};
+    if (!model) throw new Error('No design is open.');
+    if (!stackup) throw new Error('Choose a stackup for the NobuRF export.');
+    const warnings = [];
+    const k = mmPerUnit(model.units);
+    const r = input.region;
+    const vals = r && typeof r === 'object' ? [num(r.x0), num(r.y0), num(r.x1), num(r.y1)] : [NaN, NaN, NaN, NaN];
+    if (!vals.every(Number.isFinite)) throw new Error('Region export needs input.region = {x0, y0, x1, y1} in millimetres.');
+    const rg = {
+      x0: Math.min(vals[0], vals[2]), y0: Math.min(vals[1], vals[3]),
+      x1: Math.max(vals[0], vals[2]), y1: Math.max(vals[1], vals[3]),
+    };
+    if (!(rg.x1 - rg.x0 > 1e-9) || !(rg.y1 - rg.y0 > 1e-9)) throw new Error('Region export needs a non-empty rectangle.');
+    const rawPorts = Array.isArray(options.ports)
+      ? options.ports.filter(p => p && p.enabled !== false && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
+      : null;
+    if (!rawPorts || rawPorts.length < 2) throw new Error('Region export needs at least two enabled ports in options.ports (x, y, layer, ref, z).');
+
+    const designMax = (Object.values(model.layers || {}).filter(l => l && l.copper && !l.pseudo).length || model.maxLayer || 1);
+    const built = buildStackup(stackup, options, warnings);
+    const { stack, materials, copperNames, stackCu } = built;
+    const dToStack = d => {
+      const n = num(d);
+      if (!Number.isFinite(n)) return null;
+      return designToStackIndex(n, designMax, stackCu);
+    };
+    const traceLayerOf = dl => {
+      const si = dToStack(dl);
+      return (si && si >= 1 && si <= stackCu) ? { si, name: 'L' + si } : null;
+    };
+    const marginMm = Number.isFinite(num(options.marginMm)) && num(options.marginMm) >= 0 ? num(options.marginMm) : 0;
+    const rect = { x0: rg.x0 - marginMm, y0: rg.y0 - marginMm, x1: rg.x1 + marginMm, y1: rg.y1 + marginMm };
+    const boardPoly = [[rect.x0, rect.y0], [rect.x1, rect.y0], [rect.x1, rect.y1], [rect.x0, rect.y1]];
+    const outline = boardPoly.map(p => [fmtLen(p[0]), fmtLen(p[1])]);
+
+    const air = options.airMarginCells || {};
+    const airCell = (v, d) => {
+      const n = num(v);
+      return Number.isFinite(n) ? Math.max(1, Math.min(1000, Math.round(n))) : d;
+    };
+    const pmlCells = (() => {
+      const n = num(options.pmlCells);
+      return Number.isFinite(n) ? Math.max(1, Math.min(64, Math.round(n))) : 8;
+    })();
+    const boundary = () => ({ type: 'pml', cells: pmlCells });
+    const cellMm = Number.isFinite(num(options.cellMm)) && num(options.cellMm) > 0 ? num(options.cellMm) : 0.2;
+
+    const geometry = {};
+    for (const cn of copperNames) geometry[cn] = [];
+    const maxShapes = Number.isFinite(num(options.maxShapes)) && num(options.maxShapes) >= 0 ? Math.floor(num(options.maxShapes)) : 4000;
+    let shapeSeq = 0, shapeCount = 0, truncated = false;
+    const pushShape = (layer, poly) => {
+      if (!geometry[layer]) return false;
+      if (shapeCount >= maxShapes) { truncated = true; return false; }
+      const clean = cleanPoly(poly);
+      if (clean.length < 3 || Math.abs(polyArea(clean)) < 1e-12) return false;
+      const rounded = clean.map(p => [round(p[0], 4), round(p[1], 4)]);
+      if (Math.abs(polyArea(rounded)) < 1e-9) return false;
+      geometry[layer].push({ id: 's' + (++shapeSeq), op: 'add', polygon: rounded.map(p => [fmtLen(p[0]), fmtLen(p[1])]) });
+      shapeCount++;
+      return true;
+    };
+    const copperOf = L => !!(model.layers && model.layers[L] && model.layers[L].copper && !model.layers[L].pseudo);
+    const boxOf = it => {
+      let x0, y0, x1, y1;
+      if (Array.isArray(it.bb) && it.bb.length === 4 && it.bb.every(v => Number.isFinite(num(v)))) {
+        x0 = num(it.bb[0]) * k; y0 = num(it.bb[1]) * k; x1 = num(it.bb[2]) * k; y1 = num(it.bb[3]) * k;
+      } else {
+        const pts = flatPairs(it.pts, k);
+        if (!pts.length) return null;
+        x0 = Infinity; y0 = Infinity; x1 = -Infinity; y1 = -Infinity;
+        for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+        const h = (num(it.w) > 0 ? num(it.w) * k : 0) / 2;
+        x0 -= h; y0 -= h; x1 += h; y1 += h;
+      }
+      return { x0, y0, x1, y1 };
+    };
+
+    const usedTraceLayers = new Map();
+    let minFeatureMm = Infinity;
+    const warnedLayers = new Set();
+    for (const it of (Array.isArray(model.items) ? model.items : [])) {
+      if (!it || !copperOf(it.L)) continue;
+      if (it.neg) { warnings.push(`Negative copper on design layer ${it.L} was skipped; the region export does not subtract knockout regions.`); continue; }
+      if (it.t !== 'poly') continue;
+      const info = traceLayerOf(it.L);
+      if (!info) {
+        if (!warnedLayers.has(it.L)) { warnedLayers.add(it.L); warnings.push(`Copper on design layer ${it.L} has no matching stackup copper layer; skipped.`); }
+        continue;
+      }
+      const bb = boxOf(it);
+      if (!bb) continue;
+      if (bb.x1 < rect.x0 || bb.x0 > rect.x1 || bb.y1 < rect.y0 || bb.y0 > rect.y1) continue;
+      const pts = flatPairs(it.pts, k);
+      if (pts.length < 2) continue;
+      const w = num(it.w) * k;
+      const polys = [];
+      if (it.fill || !(w > 0)) { if (pts.length >= 3) polys.push(pts); }
+      else { for (let i = 0; i + 1 < pts.length; i++) { const sr = strokeRect(pts[i], pts[i + 1], w); if (sr.length) polys.push(sr); } }
+      for (const poly of polys) {
+        const clipped = clipPolyRect(poly, rect);
+        if (clipped.length < 3) continue;
+        if (pushShape(info.name, clipped)) {
+          usedTraceLayers.set(it.L, info);
+          let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
+          for (const p of clipped) { fx0 = Math.min(fx0, p[0]); fx1 = Math.max(fx1, p[0]); fy0 = Math.min(fy0, p[1]); fy1 = Math.max(fy1, p[1]); }
+          const fullBoard = fx0 <= rect.x0 + 1e-9 && fx1 >= rect.x1 - 1e-9 && fy0 <= rect.y0 + 1e-9 && fy1 >= rect.y1 - 1e-9;
+          if (!fullBoard) { const short = Math.min(fx1 - fx0, fy1 - fy0); if (short > 0 && short < minFeatureMm) minFeatureMm = short; }
+        }
+        if (truncated) break;
+      }
+      if (truncated) break;
+    }
+    if (!usedTraceLayers.size) throw new Error('The region contains no copper to export.');
+    if (truncated) warnings.push(`Geometry was capped at ${maxShapes} shapes.`);
+    if (Number.isFinite(minFeatureMm) && minFeatureMm > 0 && cellMm > 0.5 * minFeatureMm) {
+      const half = Math.max(0.01, minFeatureMm / 2);
+      warnings.push(`Mesh cell ${fmtLen(cellMm)} is too coarse for the smallest copper feature ${fmtLen(minFeatureMm)} on the signal layers; use ${fmtLen(half)} (half the feature) or finer.`);
+    }
+
+    const groundLayers = new Map();
+    for (const info of usedTraceLayers.values()) {
+      for (const adj of [info.si - 1, info.si + 1]) {
+        if (adj < 1 || adj > stackCu) continue;
+        const name = 'L' + adj;
+        if (!groundLayers.has(name)) groundLayers.set(name, adj);
+      }
+    }
+    for (const [d] of usedTraceLayers) {
+      const info = traceLayerOf(d);
+      if (info && groundLayers.has(info.name)) {
+        warnings.push(`Copper layer ${info.name} carries both a trace and an adjacent reference plane; ground omitted there.`);
+        groundLayers.delete(info.name);
+      }
+    }
+    for (const name of groundLayers.keys()) pushShape(name, boardPoly);
+
+    const ports = [];
+    const portZ = Number.isFinite(num(options.portZ)) && num(options.portZ) > 0 ? num(options.portZ) : 50;
+    const deembedMm = Number.isFinite(num(options.deembedMm)) && num(options.deembedMm) > 0 ? num(options.deembedMm) : 0;
+    const signalDesignLayers = [...usedTraceLayers.keys()];
+    const addPort = (id, x, y, designLayer, refDesignLayer, zOhm) => {
+      const info = traceLayerOf(designLayer);
+      if (!info) return false;
+      const si = info.si;
+      let refSi;
+      if (designMax <= 1) refSi = si === 1 ? 2 : 1;
+      else if (Number.isFinite(num(refDesignLayer))) refSi = dToStack(refDesignLayer);
+      else refSi = si === 1 ? 2 : si - 1;
+      if (!refSi || refSi === si || refSi < 1 || refSi > stackCu) return false;
+      const traceName = 'L' + si, refName = 'L' + refSi;
+      const between = si > refSi ? [traceName, refName] : [refName, traceName];
+      const z = Number.isFinite(num(zOhm)) && num(zOhm) > 0 ? num(zOhm) : portZ;
+      const p = { id, x: fmtLen(x), y: fmtLen(y), between, reference_impedance_ohm: round(z, 3) };
+      if (deembedMm > 0) p.deembed = { length: fmtLen(deembedMm) };
+      ports.push(p);
+      return true;
+    };
+    rawPorts.slice(0, 4).forEach((cp, i) => {
+      const id = 'p' + (i + 1);
+      const x = num(cp.x), y = num(cp.y);
+      let portLayer = cp.layer;
+      if ((portLayer === undefined || portLayer === null || portLayer === '' || !Number.isFinite(num(portLayer))) && signalDesignLayers.length === 1) portLayer = signalDesignLayers[0];
+      if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) lies outside the board cut-out.`);
+      if (!addPort(id, x, y, portLayer, cp.ref, cp.z)) warnings.push(`Port ${id} could not be placed on design layer ${portLayer == null || portLayer === '' ? 'auto' : portLayer} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
+    });
+    if (ports.length > 1 && ports[0].x === ports[1].x && ports[0].y === ports[1].y) warnings.push('P1 and P2 are on the same point; two ports may not share a grid node.');
+    if (ports.length < 2) throw new Error('Region export needs at least two ports on a valid signal copper layer with a reference plane.');
+
+    const toGhz = (hz, d) => { const x = num(hz); return Number.isFinite(x) && x > 0 ? x / 1e9 : d; };
+    let fMinGhz = options.f_min_ghz !== undefined ? num(options.f_min_ghz) : options.fmin !== undefined ? toGhz(options.fmin, 0.1) : options.fMinHz !== undefined ? toGhz(options.fMinHz, 0.1) : 0.1;
+    let fMaxGhz = options.f_max_ghz !== undefined ? num(options.f_max_ghz) : options.fmax !== undefined ? toGhz(options.fmax, 3) : options.fMaxHz !== undefined ? toGhz(options.fMaxHz, 3) : 3;
+    if (!Number.isFinite(fMinGhz)) fMinGhz = 0.1;
+    if (!Number.isFinite(fMaxGhz)) fMaxGhz = 3;
+    fMinGhz = Math.max(0.01, Math.min(1000, round(fMinGhz, 6)));
+    fMaxGhz = Math.max(0.01, Math.min(1000, round(fMaxGhz, 6)));
+    if (fMaxGhz <= fMinGhz) throw new Error(`f_max_ghz (${fMaxGhz}) must be above f_min_ghz (${fMinGhz}).`);
+    let nFreq = options.nFreq !== undefined ? options.nFreq : options.n_freq;
+    nFreq = Number.isFinite(num(nFreq)) ? Math.round(num(nFreq)) : 41;
+    nFreq = Math.max(2, Math.min(10000, nFreq));
+    const stopIn = options.stop || {};
+    const energy = (() => { const v = stopIn.energy_decay_db !== undefined ? stopIn.energy_decay_db : options.energyDecayDb; const n = num(v); return Number.isFinite(n) ? Math.max(1, Math.min(200, n)) : 40; })();
+    const maxSteps = (() => { const v = stopIn.max_steps !== undefined ? stopIn.max_steps : options.maxSteps; const n = num(v); return Number.isFinite(n) ? Math.max(1, Math.min(10000000, Math.round(n))) : 20000; })();
+    const lossRefRaw = options.lossReferenceGhz !== undefined ? options.lossReferenceGhz : stackup.erFreq;
+    const lossRef = (() => { const n = num(lossRefRaw); return Number.isFinite(n) && n > 0 ? Math.max(0.01, Math.min(1000, round(n, 6))) : 1; })();
+    const rawName = String(options.name != null ? options.name : 'camview region').replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'camview region';
+
+    const project = {
+      noburf_project: 1,
+      name: rawName,
+      variables: {},
+      materials,
+      stackup: stack,
+      board: { outline },
+      geometry,
+      ports,
+      boundaries: { x_min: boundary(), x_max: boundary(), y_min: boundary(), y_max: boundary(), z_min: boundary(), z_max: boundary() },
+      mesh: {
+        cell: fmtLen(cellMm),
+        ...(options.conformal ? { conformal: true } : {}),
+        air_margin_cells: { xy: airCell(air.xy, 6), below: airCell(air.below, 12), above: airCell(air.above, 20) },
+      },
+      analysis: {
+        f_min_ghz: fMinGhz, f_max_ghz: fMaxGhz, n_freq: nFreq, loss_reference_ghz: lossRef,
+        stop: { energy_decay_db: round(energy, 3), max_steps: maxSteps },
+      },
+      outputs: { zin_at_ghz: [] },
+    };
+    if (designMax !== stackCu) warnings.push(`Design has ${designMax} copper layers and the stackup has ${stackCu}; top and bottom design layers are mapped to the outer copper layers.`);
+    return { project, warnings, stats: { copperShapes: shapeCount, layers: copperNames.filter(n => geometry[n] && geometry[n].length > 0) } };
+  }
+
   function buildProject(input = {}) {
+    if (input.region !== undefined && input.region !== null) return buildRegionProject(input);
     const model = input.model;
     const stackup = input.stackup;
     const report = input.report || null;
