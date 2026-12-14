@@ -67,3 +67,56 @@ test('the stripline solve matches conformal mapping and moves with er', () => {
   const za = T.stripline({ w, t, hBelow: h, hAbove: h, erBelow: 4.0, erAbove: 4.6 });
   assert.ok(za.epsEff > 4.0 && za.epsEff < 4.6, 'asymmetric eps ' + za.epsEff);
 });
+
+// ---------------------------------------------------------------------------
+// Grounded coplanar waveguide (CPWG)
+// ---------------------------------------------------------------------------
+
+// Wadell CPWG closed form (Transmission Line Design Handbook, p.79):
+//   k = w/(w+2g),  k1 = tanh(pi w/4h) / tanh(pi (w+2g)/4h)
+//   R  = K(k')K(k1) / (K(k)K(k1'))
+//   eps_eff = (1 + er R) / (1 + R)
+//   Z0 = 60 pi / sqrt(eps_eff) / (K(k)/K(k') + K(k1)/K(k1'))
+// The optional copper-thickness correction widens the trace and narrows the
+// slot by about t/2 each side; it is a first-order estimate only.
+function cpwgRef(w, gap, h, er, t = 0) {
+  const we = w + t / 2, ge = Math.max(gap - t / 2, 1e-6);
+  const b = we + 2 * ge, k = we / b, kp = Math.sqrt(1 - k * k);
+  const k1 = Math.tanh(Math.PI * we / (4 * h)) / Math.tanh(Math.PI * b / (4 * h));
+  const k1p = Math.sqrt(1 - k1 * k1);
+  const R = ellipK(kp) / ellipK(k) * ellipK(k1) / ellipK(k1p);
+  const ee = (1 + er * R) / (1 + R);
+  const z = 60 * Math.PI / Math.sqrt(ee) / (ellipK(k) / ellipK(kp) + ellipK(k1) / ellipK(k1p));
+  return { Z0: z, epsEff: ee };
+}
+
+test('CPWG matches the Wadell closed form and the thickness trend', () => {
+  const thin = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.001 });
+  const refThin = cpwgRef(0.3, 0.2, 0.2, 4.4, 0.001);
+  assert.strictEqual(thin.type, 'cpwg');
+  assert.ok(Math.abs(thin.Z0 - refThin.Z0) / refThin.Z0 < 0.03,
+    `thin CPWG ${thin.Z0.toFixed(2)} vs ${refThin.Z0.toFixed(2)}`);
+  assert.ok(Math.abs(thin.epsEff - refThin.epsEff) / refThin.epsEff < 0.02);
+  assert.ok(thin.delayPsMm > 4 && thin.delayPsMm < 9);
+
+  const fab = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035 });
+  const refFab = cpwgRef(0.3, 0.2, 0.2, 4.4, 0.035);
+  assert.ok(Math.abs(fab.Z0 - refFab.Z0) / refFab.Z0 < 0.03,
+    `CPWG 35um ${fab.Z0.toFixed(2)} vs ${refFab.Z0.toFixed(2)}`);
+  assert.ok(fab.Z0 > 45 && fab.Z0 < 60, 'plausible 50-ohm class CPWG, got ' + fab.Z0);
+  assert.ok(fab.Z0 < thin.Z0, 'copper thickness lowers the impedance');
+  assert.ok(fab.epsEff > 1 && fab.epsEff < 4.4);
+
+  const masked = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035, mask: { t: 0.0152, er: 3.8 } });
+  assert.ok(masked.Z0 < fab.Z0, 'solder mask slightly lowers CPWG Z0');
+  assert.ok(masked.epsEff > fab.epsEff, 'mask raises eps_eff above air');
+});
+
+test('CPWG solve uses the graded grid and converges with quality', () => {
+  const g = T.cpwgGrid({ w: 0.3, gap: 0.2, h: 0.2, t: 0.035, er: 4.4 });
+  assert.ok(g.copper.length > 0 && g.groundCopper.length > 0);
+  assert.ok(g.Nx > 40 && g.Ny > 20);
+  const a = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035, quality: 1 });
+  const b = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035, quality: 2 });
+  assert.ok(Math.abs(a.Z0 - b.Z0) / a.Z0 < 0.02, 'quality refinement moves Z0 < 2 %');
+});

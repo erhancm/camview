@@ -280,8 +280,8 @@ Boards in the screenshots and bundled demos: Bus Pirate v3.6a by Dangerous
 Prototypes (CC BY-SA 3.0), Arduino Uno (CC BY-SA), and the Gerber example and StickHub designs
 published by Ucamco. The exploded board is the `video` demo from
 [KiCad](https://gitlab.com/kicad/code/kicad) (GPL). Triangulation by [earcut](https://github.com/mapbox/earcut)
-(ISC). 3D rendering by [three.js](https://threejs.org) (MIT).
+(ISC). 3D rendering by [three.js](https://threejs.org) (MIT). The optional 3D RF check is [NobuRF](https://github.com/Llompi/NobuRF-Public), bundled under AGPL-3.0 (source in `third_party/noburf`).
 
 ## License
 
-[MIT](LICENSE)
+[AGPL-3.0](LICENSE) — Copyright (c) 2026 Erhan.

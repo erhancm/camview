@@ -1,0 +1,279 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const SIM = require('../www/trace-sim.js');
+const SU = require('../www/board3d-stackup.js');
+const NB = require('../www/trace-sim-noburf.js');
+
+function traceItem(L, pts, w, net, cls = 'trace') {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]);
+    y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+  }
+  const h = w / 2;
+  return { t: 'poly', L, pts, w, cls, net, fill: false, bb: [x0 - h, y0 - h, x1 + h, y1 + h] };
+}
+function model4(items, extra = {}) {
+  const layers = {};
+  for (let k = 1; k <= 4; k++) layers[k] = { num: k, copper: true, name: 'L' + k, type: 'ROUTING' };
+  layers.BOARD = { num: 'BOARD', pseudo: true };
+  layers.DRILL = { num: 'DRILL', pseudo: true };
+  const nets = { N1: { name: 'N1', pins: new Set(), bb: [0, 0, 50, 50] } };
+  return Object.assign({ units: 1, unit: 'mm', maxLayer: 4, layers, items, nets, parts: {} }, extra);
+}
+function reportFor(model, stack, net, extra = {}) {
+  SIM.clearCache();
+  return SIM.simulate(Object.assign({ model, stackup: stack, net, points: 10, fmax: 1e9, quality: 0.4 }, extra));
+}
+function lengthNumbers(project) {
+  const vals = [];
+  for (const l of project.stackup) if (l.type === 'dielectric' || l.thickness !== undefined) vals.push(l.thickness);
+  vals.push(project.mesh.cell);
+  for (const p of project.ports) {
+    vals.push(p.x, p.y);
+    if (p.deembed) vals.push(p.deembed.length);
+  }
+  for (const [lx, ly] of project.board.outline) vals.push(lx, ly);
+  for (const shapes of Object.values(project.geometry)) {
+    for (const s of shapes) for (const [x, y] of s.polygon) vals.push(x, y);
+  }
+  return vals;
+}
+function parseLength(s) {
+  return parseFloat(s);
+}
+function schemaProjectKeys() {
+  const file = path.join(__dirname, '..', 'third_party', 'noburf', 'src', 'project', 'schema.ts');
+  const text = fs.readFileSync(file, 'utf8');
+  const m = text.match(/export interface Project \{([\s\S]*?)\n\}/);
+  assert.ok(m, 'Project interface found in schema.ts');
+  const keys = [];
+  const required = [];
+  for (const line of m[1].split('\n')) {
+    const mm = line.match(/^  ([A-Za-z_][A-Za-z0-9_]*)(\?)?:/);
+    if (!mm) continue;
+    keys.push(mm[1]);
+    if (!mm[2]) required.push(mm[1]);
+  }
+  return { keys, required };
+}
+
+test('buildProject converts a selected trace and stackup into a NobuRF project', () => {
+  const t = traceItem(1, [0, 0, 50, 0], 0.296, 'N1');
+  const M = model4([t]);
+  const stack = SU.pick('jlcpcb', 4);
+  const report = reportFor(M, stack, 'N1');
+  const { project, warnings } = NB.buildProject({ model: M, net: 'N1', stackup: stack, report });
+  assert.ok(Array.isArray(warnings));
+
+  assert.equal(project.noburf_project, 1);
+  assert.equal(project.name, 'camview N1');
+
+  // Top-level keys match the schema interface: no unknown keys, all required present.
+  const schema = schemaProjectKeys();
+  for (const k of Object.keys(project)) assert.ok(schema.keys.includes(k), `unknown top-level key ${k}`);
+  for (const k of schema.required) assert.ok(Object.prototype.hasOwnProperty.call(project, k), `missing required key ${k}`);
+
+  // Stackup: bottom to top, one layer per preset layer, copper named L1..L4.
+  assert.equal(project.stackup.length, stack.layers.length);
+  const copper = project.stackup.filter(l => l.type === 'copper');
+  const dielectrics = project.stackup.filter(l => l.type === 'dielectric');
+  assert.equal(copper.length, 4);
+  assert.deepEqual(copper.map(l => l.name), ['L4', 'L3', 'L2', 'L1']);
+  assert.ok(dielectrics.every(l => l.thickness && / mm$/.test(l.thickness)));
+  assert.equal(project.stackup[0].type, 'copper');
+  assert.equal(project.stackup[project.stackup.length - 1].type, 'copper');
+  for (let i = 1; i < project.stackup.length; i++) {
+    assert.notEqual(project.stackup[i].type, project.stackup[i - 1].type, 'copper and dielectric alternate');
+  }
+  for (const d of dielectrics) {
+    const mat = project.materials[d.material];
+    assert.ok(mat, `material ${d.material} is declared`);
+    assert.equal(typeof mat.eps_r, 'number');
+    assert.equal(typeof mat.tan_delta, 'number');
+  }
+  for (const c of copper) assert.equal(c.material, 'copper');
+
+  // Geometry: every copper layer has an entry; trace on L1, ground on L2.
+  assert.deepEqual(Object.keys(project.geometry).sort(), ['L1', 'L2', 'L3', 'L4']);
+  assert.ok(project.geometry.L1.length >= 1, 'trace copper on L1');
+  assert.ok(project.geometry.L1.every(s => s.op === 'add'));
+  assert.ok(project.geometry.L1.some(s => s.polygon.length >= 4));
+  assert.ok(project.geometry.L2.length >= 1, 'reference plane on L2');
+  const allShapes = Object.values(project.geometry).flat();
+  const ids = allShapes.map(s => s.id);
+  assert.equal(new Set(ids).size, ids.length, 'shape ids are unique');
+  for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,32}$/);
+
+  // Board outline is a rectangle around the trace plus the 3 mm margin.
+  assert.equal(project.board.outline.length, 4);
+  const xs = project.board.outline.map(p => parseLength(p[0]));
+  const ys = project.board.outline.map(p => parseLength(p[1]));
+  assert.ok(Math.min(...xs) <= -3, 'left margin');
+  assert.ok(Math.max(...xs) >= 53, 'right margin');
+  assert.ok(Math.min(...ys) <= -3, 'bottom margin');
+  assert.ok(Math.max(...ys) >= 3, 'top margin');
+
+  // Ports: one at each end, between layers that exist in the stackup.
+  const copperNames = copper.map(l => l.name);
+  assert.equal(project.ports.length, 2);
+  assert.deepEqual(project.ports.map(p => p.id), ['p1', 'p2']);
+  assert.deepEqual(project.ports[0].between, ['L2', 'L1']);
+  for (const p of project.ports) {
+    assert.equal(p.between.length, 2);
+    assert.notEqual(p.between[0], p.between[1]);
+    for (const name of p.between) assert.ok(copperNames.includes(name), `${name} is a stackup copper layer`);
+    assert.equal(p.reference_impedance_ohm, 50);
+    assert.equal(p.deembed, undefined);
+  }
+  assert.ok(Math.abs(parseLength(project.ports[0].x)) < 1e-9);
+  assert.ok(Math.abs(parseLength(project.ports[0].y)) < 1e-9);
+  assert.ok(Math.abs(parseLength(project.ports[1].x) - 50) < 1e-9);
+  assert.ok(Math.abs(parseLength(project.ports[1].y)) < 1e-9);
+
+  // Mesh, boundaries and analysis defaults.
+  assert.equal(project.mesh.cell, '0.2 mm');
+  assert.deepEqual(project.mesh.air_margin_cells, { xy: 6, below: 12, above: 20 });
+  for (const f of ['x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max']) {
+    assert.deepEqual(project.boundaries[f], { type: 'pml', cells: 8 });
+  }
+  assert.equal(project.analysis.f_min_ghz, 0.1);
+  assert.equal(project.analysis.f_max_ghz, 3);
+  assert.equal(project.analysis.n_freq, 41);
+  assert.equal(project.analysis.loss_reference_ghz, 1);
+  assert.equal(project.analysis.stop.energy_decay_db, 40);
+  assert.equal(project.analysis.stop.max_steps, 20000);
+  assert.deepEqual(project.outputs.zin_at_ghz, []);
+
+  // Every length in the project is a string with a unit.
+  for (const s of lengthNumbers(project)) {
+    assert.equal(typeof s, 'string');
+    assert.match(s, /^-?\d+(\.\d+)? mm$/);
+  }
+});
+
+test('inner-layer traces get ground planes on both neighbouring copper layers', () => {
+  const t = traceItem(2, [0, 0, 30, 0], 0.2, 'N1');
+  const M = model4([t]);
+  const stack = SU.pick('jlcpcb', 4);
+  const report = reportFor(M, stack, 'N1');
+  const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack, report });
+  assert.ok(project.geometry.L2.length >= 1, 'trace on L2');
+  assert.ok(project.geometry.L1.length >= 1, 'ground on L1');
+  assert.ok(project.geometry.L3.length >= 1, 'ground on L3');
+  assert.equal(project.geometry.L4.length, 0, 'L4 is a bare layer');
+  assert.deepEqual(project.ports[0].between, ['L2', 'L1']);
+  for (const p of project.ports) {
+    for (const name of p.between) assert.ok(['L1', 'L2', 'L3', 'L4'].includes(name));
+  }
+});
+
+test('options control margin, mesh, ports, band and stop criteria', () => {
+  const t = traceItem(1, [10, 20, 40, 20], 0.15, 'N1');
+  const M = model4([t]);
+  const stack = SU.pick('jlcpcb', 4);
+  const { project, warnings } = NB.buildProject({
+    model: M, net: 'N1', stackup: stack,
+    options: {
+      name: 'Trace X', marginMm: 5, cellMm: 0.1, portZ: 75, deembedMm: 2,
+      fmin: 100e6, fmax: 1e9, nFreq: 21,
+      airMarginCells: { xy: 2, below: 3, above: 4 },
+      stop: { energy_decay_db: 50, max_steps: 5000 },
+      zinAtGhz: [0.5, 5],
+      pmlCells: 6,
+    },
+  });
+  assert.equal(project.name, 'Trace X');
+  assert.equal(project.mesh.cell, '0.1 mm');
+  assert.deepEqual(project.mesh.air_margin_cells, { xy: 2, below: 3, above: 4 });
+  assert.deepEqual(project.boundaries.x_min, { type: 'pml', cells: 6 });
+  assert.equal(project.ports.length, 2);
+  assert.equal(project.ports[0].reference_impedance_ohm, 75);
+  assert.deepEqual(project.ports[0].deembed, { length: '2 mm' });
+  assert.equal(project.analysis.f_min_ghz, 0.1);
+  assert.equal(project.analysis.f_max_ghz, 1);
+  assert.equal(project.analysis.n_freq, 21);
+  assert.equal(project.analysis.stop.energy_decay_db, 50);
+  assert.equal(project.analysis.stop.max_steps, 5000);
+  assert.deepEqual(project.outputs.zin_at_ghz, [0.5], 'out-of-band zin frequency is dropped');
+  assert.ok(warnings.some(w => /outside the .* GHz band/.test(w)));
+  const xs = project.board.outline.map(p => parseLength(p[0]));
+  assert.ok(Math.min(...xs) < 10 - 5, '5 mm margin on the left');
+
+  // A narrow trace narrows the default 0.2 mm cell to half its width.
+  const narrow = NB.buildProject({ model: model4([traceItem(1, [0, 0, 10, 0], 0.1, 'N1')]), net: 'N1', stackup: stack });
+  assert.equal(narrow.project.mesh.cell, '0.05 mm');
+  assert.ok(narrow.warnings.some(w => /narrowed/i.test(w)));
+});
+
+test('other copper items are included inside the crop box and capped', () => {
+  const t = traceItem(1, [0, 0, 20, 0], 0.296, 'N1');
+  const pour = { t: 'poly', L: 1, pts: [5, -1, 15, -1, 15, 1, 5, 1], w: 0, cls: 'copper', net: 'GND', fill: true, bb: [5, -1, 15, 1] };
+  const outside = { t: 'poly', L: 1, pts: [500, 500, 520, 500, 520, 520], w: 0, fill: true, bb: [500, 500, 520, 520] };
+  const M = model4([t, pour, outside]);
+  const stack = SU.pick('jlcpcb', 4);
+  const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack });
+  const shapes = project.geometry.L1;
+  assert.ok(shapes.length >= 2, 'trace plus the nearby pour');
+  assert.ok(shapes.some(s => {
+    const xs = s.polygon.map(p => parseLength(p[0]));
+    return Math.min(...xs) >= 4.9 && Math.max(...xs) <= 15.1;
+  }), 'the nearby pour is present');
+  assert.ok(!shapes.some(s => s.polygon.some(p => parseLength(p[0]) > 100)), 'far away copper is outside the crop box');
+
+  const capped = NB.buildProject({ model: M, net: 'N1', stackup: stack, options: { maxShapes: 1 } });
+  assert.equal(capped.project.geometry.L1.filter(s => s.id).length + capped.project.geometry.L2.filter(s => s.id).length, 1);
+  assert.ok(capped.warnings.some(w => /capped at 1 shapes/i.test(w)));
+});
+
+test('handoff is safe in Node and stores the workbench autosave entry with localStorage', () => {
+  const t = traceItem(1, [0, 0, 20, 0], 0.296, 'N1');
+  const M = model4([t]);
+  const stack = SU.pick('jlcpcb', 4);
+  const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack });
+
+  assert.equal(NB.handoff(project, 'trace.noburf.json'), false, 'Node without localStorage returns false');
+
+  const map = new Map();
+  const previous = Object.prototype.hasOwnProperty.call(globalThis, 'localStorage') ? globalThis.localStorage : undefined;
+  globalThis.localStorage = {
+    setItem(k, v) { map.set(k, String(v)); },
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    removeItem(k) { map.delete(k); },
+  };
+  try {
+    assert.equal(NB.handoff(project, 'trace.noburf.json'), true);
+    assert.ok(map.has(NB.HANDOFF_KEY));
+    assert.equal(NB.HANDOFF_KEY, 'noburf.workbench.project');
+    const entry = JSON.parse(map.get(NB.HANDOFF_KEY));
+    assert.equal(entry.fileName, 'trace.noburf.json');
+    assert.deepEqual(entry.doc, project);
+    assert.deepEqual(entry.saved, project);
+
+    // Default file name comes from the project name.
+    map.clear();
+    assert.equal(NB.handoff(project), true);
+    const entry2 = JSON.parse(map.get(NB.HANDOFF_KEY));
+    assert.equal(entry2.fileName, project.name + '.noburf.json');
+  } finally {
+    if (previous !== undefined) globalThis.localStorage = previous;
+    else delete globalThis.localStorage;
+  }
+  assert.equal(NB.handoff(project, 'x'), false, 'restored Node state has no localStorage');
+});
+
+test('projectText is pretty JSON and round-trips without cycles', () => {
+  const t = traceItem(1, [0, 0, 20, 0], 0.296, 'N1');
+  const M = model4([t]);
+  const stack = SU.pick('jlcpcb', 4);
+  const { project } = NB.buildProject({ model: M, net: 'N1', stackup: stack });
+  const text = NB.projectText(project);
+  assert.equal(typeof text, 'string');
+  assert.ok(text.includes('\n  "noburf_project": 1'), 'pretty printed');
+  const parsed = JSON.parse(text);
+  assert.deepEqual(parsed, project);
+  assert.equal(JSON.stringify(project).length > 0, true);
+});
