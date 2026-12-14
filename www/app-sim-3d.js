@@ -190,8 +190,9 @@
     if (!D) throw new Error('No design is open.');
     const opts = simReadOptions();
     const stack = simSelectedStack();
+    const model = (typeof window.stStudioModel === 'function' && window.stStudioModel()) || D;
     const def = TraceSimNoburf.buildProject({
-      model: D,
+      model,
       region: t.type === 'region' ? t.region : undefined,
       net: t.type === 'net' ? t.net : (t.item && t.item.net),
       item: t.type === 'item' ? t.item : null,
@@ -233,6 +234,7 @@
       simSettings.fab, $3('simStack') ? $3('simStack').value : '', stackSig, portSig,
       o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
       s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove,
+      (typeof window.stStudioCutoutSig === 'function' ? window.stStudioCutoutSig() : ''),
       s3d.farField ? ('ff:' + farFieldFreq(o)) : 'noff'].join('|');
   }
   function estimateProject(p) {

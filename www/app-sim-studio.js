@@ -83,7 +83,7 @@ function stMarkup() {
             <div class="st-row"><label>Margin X (mm)</label><input id="stCutMargin" type="number" min="0.1" max="100" step="0.5" value="5"></div>
             <div class="st-row"><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="stIsolate"> Simulate the cut-out only</label></div>
             <div class="st-btnrow"><button type="button" id="stCutApply">Isolate cut-out</button><button type="button" id="stCutClear" disabled>Clear</button></div>
-            <p class="st-note" id="stCutInfo">Cut out the board around the selected trace, keeping every layer and drill inside the margin — for fast analysis on large boards.</p>
+            <p class="st-note" id="stCutInfo">Cut out the board around the selected trace, keeping every layer and drill inside the margin — used by the 2D solver and the 3D full-wave model.</p>
           </div>
         </div>
       </details>
@@ -416,7 +416,7 @@ function stSyncFromSettings() {
   chk('stFieldEqui', stSettings.fieldEqui !== false); chk('stFieldVec', stSettings.fieldVec !== false); chk('stFieldMask', stSettings.fieldMask !== false);
   const cutClear = stEl('stCutClear'); if (cutClear) cutClear.disabled = !stCutout;
   const cutInfo = stEl('stCutInfo');
-  if (cutInfo && !stCutout) cutInfo.textContent = 'Cut out the board around the selected trace, keeping every layer and drill inside the margin — for fast analysis on large boards.';
+  if (cutInfo && !stCutout) cutInfo.textContent = 'Cut out the board around the selected trace, keeping every layer and drill inside the margin — used by the 2D solver and the 3D full-wave model.';
   if (cutInfo && stCutout) stUpdateCutInfo();
 }
 
@@ -1240,7 +1240,7 @@ function stCalcLambda() {
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
   if (!el) return;
-  if (!stCutout) { el.className = 'st-note'; el.textContent = 'Cut out the board around the selected trace, keeping every layer and drill inside the margin — for fast analysis on large boards.'; return; }
+  if (!stCutout) { el.className = 'st-note'; el.textContent = 'Cut out the board around the selected trace, keeping every layer and drill inside the margin — used by the 2D solver and the 3D full-wave model.'; return; }
   const s = stCutout.summary || {};
   el.className = 'st-note ok';
   el.textContent = `Cut-out ${stF(s.rectMm ? (s.rectMm[2] - s.rectMm[0]) : 0, 2)} × ${stF(s.rectMm ? (s.rectMm[3] - s.rectMm[1]) : 0, 2)} mm · ${s.kept} item${s.kept === 1 ? '' : 's'} kept (${s.clipped || 0} clipped, ${s.removed || 0} removed). ` +
@@ -1261,6 +1261,7 @@ function stApplyCutout() {
     const iso = stEl('stIsolate'); if (iso) iso.checked = true;
     const clr = stEl('stCutClear'); if (clr) clr.disabled = false;
     stUpdateCutInfo();
+    if (typeof sim3dClearCache === 'function') sim3dClearCache();
     stDetectLine(); stFieldCompute(true); stLast = null;
     stStatus('busy', 'Cut-out applied'); stRun2D();
   } catch (e) {
@@ -1272,6 +1273,7 @@ function stClearCutout() {
   const iso = stEl('stIsolate'); if (iso) iso.checked = false;
   const clr = stEl('stCutClear'); if (clr) clr.disabled = true;
   stUpdateCutInfo();
+  if (typeof sim3dClearCache === 'function') sim3dClearCache();
   stDetectLine(); stFieldCompute(true); stLast = null;
   if (stCurrentTarget() && stCurrentTarget().type !== 'region') stRun2D();
 }
@@ -1547,6 +1549,8 @@ function stInit() {
   };
   window.stCloseStudio = stClose;
   window.stToggleStudio = () => { const d = stEl('simStudio'); if (d && d.open) stClose(); else stOpen(); };
+  window.stStudioModel = () => (stCutout && stSettings.isolate ? stCutout.model : null);
+  window.stStudioCutoutSig = () => (stCutout && stSettings.isolate ? JSON.stringify(stCutout.summary && stCutout.summary.rectMm || stCutout.rect) : 'no-cut');
   window.stRefreshStackup = function (fab, id) {
     const dl = stEl('simStudio');
     if (!dl || !dl.open) return;
