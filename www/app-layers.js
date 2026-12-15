@@ -188,6 +188,7 @@ function syncLayerChecks() {
 const PAL = ['#000000', '#000080', '#008000', '#008080', '#800000', '#800080', '#808000', '#808080', '#c0c0c0', '#0000ff', '#00ff00', '#00ffff', '#ff0000', '#ff00ff', '#ffff00', '#ffffff',
   '#e05050', '#4a7cff', '#e0a030', '#40c060', '#c060e0', '#30c0c0', '#f0f0f0', '#d8b0ff', '#b0b0a0', '#7f8fbf', '#ff8c00', '#ff69b4', '#ffd700', '#8fbc8f', '#a0522d', '#6a5acd'];
 let palSel = '#ff0000', dcVisOnly = false;
+let dcFocus = { r: 1, c: 1 };
 const COLOR_KEY = 'padsAsciiViewer.displayColors.v1';
 const COMPARISON_COLOR_KEY = 'padsAsciiViewer.displayColors.comparison.v1';
 const colorStorageKey = (id = activeVariant) => id === 'comparison' ? COMPARISON_COLOR_KEY : COLOR_KEY;
@@ -217,25 +218,50 @@ function paintRow(l, c = palSel) { for (const t of OBJ_TYPES) paintCell(l, t.k, 
 function buildColorGrid() {
   const g = $('dcGrid');
   const ls = gridLayers().filter(l => !dcVisOnly || l.vis);
-  let h = '<thead><tr><th>#</th><th style="min-width:150px">Layers / object types</th>';
-  for (const t of OBJ_TYPES) h += `<th class="vt" data-k="${t.k}" title="Click: paint the whole column with the selected color"><div>${t.name}</div></th>`;
+  const cols = OBJ_TYPES.length;
+  dcFocus = DCGridKeys.clamp(dcFocus.r, dcFocus.c, ls.length, cols);
+  const prev = document.activeElement;
+  const focusKey = prev && g.contains(prev) ? gridFocusKey(prev, g) : null;
+  const tab = (r, c) => (r === dcFocus.r && c === dcFocus.c ? '0' : '-1');
+  let h = '<thead><tr><th role="columnheader">#</th><th role="columnheader" style="min-width:150px">Layers / object types</th>';
+  OBJ_TYPES.forEach((t, i) => {
+    h += `<th class="vt" role="columnheader" data-k="${t.k}" data-r="0" data-c="${i + 1}" tabindex="-1" aria-label="${esc(DCGridKeys.columnLabel(t.name))}" title="Click: paint the whole column with the selected color"><div>${t.name}</div></th>`;
+  });
   h += `</tr><tr><th><input type="checkbox" id="dcVisOnly" ${dcVisOnly ? 'checked' : ''} title="List only enabled layers" aria-label="List only enabled layers"></th><th style="text-align:right;padding-right:6px;font-weight:normal">Visible only / types on</th>`;
   for (const t of OBJ_TYPES) { const tc = LayerLabels.typeCheckbox(t); h += `<th><input type="checkbox" data-tk="${t.k}" ${state.typeVis[t.k] ? 'checked' : ''} title="${esc(tc.title)}" aria-label="${esc(tc.label)}"></th>`; }
-  h += '</tr></thead><tbody>';
-  for (const l of ls) {
-    const lc = LayerLabels.layerCheckbox(l);
-    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="${esc(lc.title)}" aria-label="${esc(lc.label)}"></td><td class="nm" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
-    for (const t of OBJ_TYPES) {
-      const c = l.oc[t.k], n = (l.tc || {})[t.k] || 0;
-      h += `<td class="c${n ? '' : ' empty'}" data-k="${t.k}" style="${c ? 'background:' + c : ''}" title="${esc(l.name)} – ${t.name}: ${n} item(s)${c ? '' : ' (hidden)'}">${c ? '' : '×'}</td>`;
-    }
+  h += '</thead><tbody>';
+  ls.forEach((l, i) => {
+    const r = i + 1, lc = LayerLabels.layerCheckbox(l);
+    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="${esc(lc.title)}" aria-label="${esc(lc.label)}"></td><td class="nm" role="rowheader" data-r="${r}" data-c="0" tabindex="${tab(r, 0)}" aria-label="${esc(DCGridKeys.rowLabel(LayerLabels.layerName(l)))}" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
+    OBJ_TYPES.forEach((t, j) => {
+      const c = l.oc[t.k], n = (l.tc || {})[t.k] || 0, cc = j + 1;
+      h += `<td class="c${n ? '' : ' empty'}" role="gridcell" data-k="${t.k}" data-r="${r}" data-c="${cc}" tabindex="${tab(r, cc)}" aria-label="${esc(DCGridKeys.cellLabel(LayerLabels.layerName(l), t.name, n, c))}" style="${c ? 'background:' + c : ''}" title="${esc(l.name)} – ${t.name}: ${n} item(s)${c ? '' : ' (hidden)'}">${c ? '' : '×'}</td>`;
+    });
     h += '</tr>';
-  }
+  });
   g.innerHTML = h + '</tbody>';
+  if (focusKey) { const rf = g.querySelector(focusKey); if (rf) rf.focus(); }
   // pin the checkbox row directly below the (variable-height) column titles
   const top = g.tHead.rows[0].offsetHeight;
   for (const th of g.tHead.rows[1].cells) th.style.top = top + 'px';
   buildOther();
+}
+// A stable selector for whatever had focus inside the grid, so rebuilding the
+// markup (every paint does) does not drop the keyboard user back to the page.
+function gridFocusKey(el, g) {
+  if (el.id) return '#' + el.id;
+  if (el.dataset.tk) return '[data-tk="' + el.dataset.tk + '"]';
+  if (el.dataset.r != null) return '[data-r="' + el.dataset.r + '"][data-c="' + el.dataset.c + '"]';
+  if (el.type === 'checkbox' && el.closest('tr[data-l]')) return '[data-l="' + el.closest('tr').dataset.l + '"] input[type="checkbox"]';
+  return null;
+}
+function focusGridCell(pos) {
+  const g = $('dcGrid'), el = g.querySelector('[data-r="' + pos.r + '"][data-c="' + pos.c + '"]');
+  if (!el) return;
+  for (const node of g.querySelectorAll('[data-r][data-c]')) node.tabIndex = -1;
+  el.tabIndex = 0;
+  dcFocus = pos;
+  el.focus();
 }
 function buildOther() {
   const box = $('dcOther'); box.innerHTML = '';
@@ -256,6 +282,8 @@ function buildOther() {
 }
 $('dcGrid').addEventListener('click', e => {
   const t = e.target, tr = t.closest('tr'), th = t.closest('th.vt');
+  const cc = t.closest && t.closest('[data-r][data-c]');
+  if (cc) dcFocus = { r: +cc.dataset.r, c: +cc.dataset.c };
   if (t.id === 'dcVisOnly') { dcVisOnly = t.checked; return buildColorGrid(); }
   if (t.dataset.tk) { state.typeVis[t.dataset.tk] = t.checked; return syncLayerChecks(); }
   if (th) { for (const l of gridLayers()) paintCell(l, th.dataset.k); return syncLayerChecks(); }
@@ -275,6 +303,41 @@ function dcGridContext(target) {
   syncLayerChecks();
   return true;
 }
+$('dcGrid').addEventListener('keydown', e => {
+  const cell = e.target.closest && e.target.closest('[data-r][data-c]');
+  if (!cell) return;
+  const act = DCGridKeys.actionFor(e);
+  if (!act) return;
+  const pos = { r: +cell.dataset.r, c: +cell.dataset.c };
+  const ls = gridLayers().filter(l => !dcVisOnly || l.vis);
+  if (act.type === 'move') {
+    const next = DCGridKeys.move(pos, act.key, ls.length, OBJ_TYPES.length);
+    if (!next) return;
+    e.preventDefault();
+    return focusGridCell(next);
+  }
+  e.preventDefault();
+  const kind = DCGridKeys.targetType(pos.r, pos.c);
+  const mode = act.type === 'hide' ? 'off' : palSel;
+  let msg;
+  if (kind === 'column') {
+    const t = OBJ_TYPES[pos.c - 1];
+    if (!t) return;
+    for (const l of gridLayers()) paintCell(l, t.k, mode);
+    msg = DCGridKeys.announce('column', '', t.name, mode);
+  } else if (kind === 'row') {
+    const l = D.layers[ls[pos.r - 1].num];
+    paintRow(l, mode);
+    msg = DCGridKeys.announce('row', LayerLabels.layerName(l), '', mode);
+  } else {
+    const l = D.layers[ls[pos.r - 1].num], t = OBJ_TYPES[pos.c - 1];
+    paintCell(l, t.k, mode);
+    msg = DCGridKeys.announce('cell', LayerLabels.layerName(l), t.name, mode);
+  }
+  dcFocus = pos;
+  dcMsg(msg);
+  syncLayerChecks();
+});
 $('dcGrid').addEventListener('contextmenu', e => { if (dcGridContext(e.target)) e.preventDefault(); });
 if (window.Gestures) window.Gestures.onLongPress($('dcGrid'), (x, y, target) => dcGridContext(target));
 function colorConfig() {
