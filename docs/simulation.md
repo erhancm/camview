@@ -363,9 +363,13 @@ a **region** target:
   is exported as metal, including floating islands and pours, clipped to the box. Negative
   polarity is reported and skipped; a region box is the board cut-out.
 - `trace-sim-noburf.buildProject({ region: { x0, y0, x1, y1 }, model, stackup, options })`
-  takes millimetres, requires at least two enabled ports, maps design copper to stack copper,
-  adds full-board ground on adjacent stack layers, and sets a mesh feature warning when the
-  cell is coarser than half the smallest copper feature. Region projects also return
+  takes millimetres, requires one to four enabled ports (one for a single-ended antenna with
+  P2 off, two for a coupled filter), maps design copper to stack copper, adds full-board
+  ground on adjacent stack layers, and sets a mesh feature warning when the cell is coarser
+  than half the smallest copper feature. The gap scan ignores copper pairs that touch,
+  overlap or contain each other (a Gerber zone fill exported together with its outline is one
+  conductor, not a gap), so a patch is not forced onto a tiny mesh cell by its own outline.
+  Region projects also return
   `stats: { copperShapes, layers }`. Conformal copper (`mesh.conformal`) is enabled for
   region exports from the UI (slanted/curved edges are common in filters).
 - **RF laminates** fab presets (`Board3DStackup.presets('rf')`): RO4350B 0.254 mm,
@@ -376,9 +380,11 @@ a **region** target:
   its one design layer to L1 over an L2 ground.
 - **Ports** work by board click: **Pick…** next to P1/P2 snaps to the nearest copper edge
   and steps 0.2 mm into the metal, setting the signal layer. With a region target, the
-  auto ports pick the left-most and right-most copper islands near the middle of the area
-  and sit 0.25 mm inside the ends. `simSetPort` stores them like any manual port, so the
-  same ports feed the 3D export.
+  auto ports ignore full-board reference planes and tiny launch pads, choose the copper
+  layer carrying the main structure, and place P1/P2 on the left-most and right-most signal
+  islands, a little inside the ends. For a single-ended antenna, turn P2 off and pick P1 on
+  the feed. `simSetPort` stores them like any manual port, so the same ports feed the 3D
+  export.
 - **Results**: the 3D full-wave tab adds **filter metrics** from
   `www/trace-sim-filter.js` (f0, −3 dB bandwidth, insertion loss, return loss, worst in-band
   RL) and can overlay a measured `.s1p`/`.s2p` (magnitude curves plus S21 RMS/max error).
@@ -449,7 +455,16 @@ and width, height, Dk and gap can be overridden in the studio.
 
 **Sweep & model options** add temperature, linear/log sweep, wideband Debye
 dispersion on/off, coupled-pair gap, de-embed and roughness; the 2D solver
-passes `tempC`, `dispersion` and `sweepLog` through `trace-sim.js`.
+passes `tempC`, `dispersion` and `sweepLog` through `trace-sim.js`. The Studio
+sweep, port impedance and selected stackup are also what the 3D builder uses.
+
+**Solver budget and excitation** are in the 3D full-wave setup. *Excitation* is
+**All ports** (the full S matrix, one run per port) or **P1 only** (one run:
+S11 and S21 are measured, S12 = S21 by reciprocity, S22 is unavailable — useful
+for verifying a filter in half the time). *Energy decay* (default 40 dB) and
+*Max steps* (default 20000) trade accuracy for time; a run that stops first
+reports an approximate result and a warning. A single-port antenna automatically
+takes one run, and its far field is requested at the chosen far-field frequency.
 
 The right rail shows the verdict, key figures, stackup preview and a live RF
 calculator (VSWR ↔ return loss, width for Z0 via the stackup designer, guided

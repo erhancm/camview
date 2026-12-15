@@ -144,11 +144,15 @@ function stMarkup() {
             <label>Air below <input id="st3dAirBelow" type="number" min="1" max="200" step="1" value="12"></label>
             <label>Air above <input id="st3dAirAbove" type="number" min="1" max="200" step="1" value="20"></label>
             <label>Mesh check <select id="st3dAccuracy"><option value="off">Off</option><option value="check">Finer mesh</option><option value="refine">Two refinements</option></select></label>
+            <label>Excitation <select id="st3dExcite" title="Excite every port (full S matrix) or only P1 (S11/S21; S22 unavailable; faster)"><option value="all">All ports</option><option value="p1">P1 only</option></select></label>
+            <label>Energy decay (dB) <input id="st3dDecay" type="number" min="5" max="80" step="1" value="40" title="Stop each run once the energy has decayed by this many dB; lower is faster, less accurate"></label>
+            <label>Max steps <input id="st3dMaxSteps" type="number" min="100" max="2000000" step="1000" value="20000" title="Hard cap on FDTD time steps per run; lower is faster"></label>
             <label style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dCuts"> Record 3D field cuts</label>
             <label style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dFarField"> Far field pattern &amp; gain</label>
             <label style="grid-column:1/-1">Far-field freq (GHz) <input id="st3dFarFieldFreq" type="number" min="0.01" step="0.05" style="width:100%"></label>
           </div>
           <p class="st-note" id="st3dMeshNote"></p>
+          <p class="st-note" id="st3dExciteNote">P1 only excites P1 and is for S11/S21 verification; S22 is unavailable (S12 = S21 by reciprocity) — use All ports when S22 is needed. Lower decay or max steps cut the solve time at some accuracy cost.</p>
         </div>
       </details>
     </aside>
@@ -466,13 +470,15 @@ function stSync3dFromOld() {
   const chk = (id, v) => { const el = stEl(id); if (el) el.checked = !!v; };
   set('st3dSolver', s3d.solver || 'auto'); set('st3dCell', s3d.cellMm ?? 0.2); set('st3dAirXy', s3d.airXy ?? 6);
   set('st3dAirBelow', s3d.airBelow ?? 12); set('st3dAirAbove', s3d.airAbove ?? 20); set('st3dAccuracy', s3d.accuracy || 'off');
+  set('st3dExcite', s3d.excite === 'p1' ? 'p1' : 'all');
+  set('st3dDecay', s3d.energyDecayDb ?? 40); set('st3dMaxSteps', s3d.maxSteps ?? 20000);
   chk('st3dCuts', s3d.cuts); chk('st3dFarField', s3d.farField); set('st3dFarFieldFreq', s3d.farFieldGHz ?? '');
   const note = stEl('st3dMeshNote');
   if (note && stEl('sim3dMeshNote')) note.textContent = stEl('sim3dMeshNote').textContent;
   stUpdateMeshHint();
 }
 function stPush3dToOld() {
-  const map = { st3dSolver: 'sim3dSolver', st3dCell: 'sim3dCell', st3dAirXy: 'sim3dAirXy', st3dAirBelow: 'sim3dAirBelow', st3dAirAbove: 'sim3dAirAbove', st3dAccuracy: 'sim3dAccuracy', st3dCuts: 'sim3dCuts', st3dFarField: 'sim3dFarField', st3dFarFieldFreq: 'sim3dFarFieldFreq' };
+  const map = { st3dSolver: 'sim3dSolver', st3dCell: 'sim3dCell', st3dAirXy: 'sim3dAirXy', st3dAirBelow: 'sim3dAirBelow', st3dAirAbove: 'sim3dAirAbove', st3dAccuracy: 'sim3dAccuracy', st3dExcite: 'sim3dExcite', st3dDecay: 'sim3dDecay', st3dMaxSteps: 'sim3dMaxSteps', st3dCuts: 'sim3dCuts', st3dFarField: 'sim3dFarField', st3dFarFieldFreq: 'sim3dFarFieldFreq' };
   for (const [a, b] of Object.entries(map)) {
     const src = stEl(a), dst = stEl(b);
     if (!src || !dst) continue;
@@ -1463,7 +1469,7 @@ function stWire() {
   });
 
   // 3D setup
-  for (const id of ['st3dSolver', 'st3dCell', 'st3dAirXy', 'st3dAirBelow', 'st3dAirAbove', 'st3dAccuracy', 'st3dCuts', 'st3dFarField', 'st3dFarFieldFreq']) {
+  for (const id of ['st3dSolver', 'st3dCell', 'st3dAirXy', 'st3dAirBelow', 'st3dAirAbove', 'st3dAccuracy', 'st3dExcite', 'st3dDecay', 'st3dMaxSteps', 'st3dCuts', 'st3dFarField', 'st3dFarFieldFreq']) {
     $(id).addEventListener('change', () => { stPush3dToOld(); stSync3dFromOld(); });
   }
 

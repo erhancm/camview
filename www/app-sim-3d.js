@@ -11,6 +11,7 @@
   const DEFAULTS = {
     solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true,
     cuts: false, farField: false, farFieldGHz: null,
+    energyDecayDb: 40, maxSteps: 20000, excite: 'all',
   };
   window.SIM3D_DEFAULTS = DEFAULTS;
 
@@ -54,6 +55,9 @@
     set('sim3dAirBelow', s3d.airBelow);
     set('sim3dAirAbove', s3d.airAbove);
     set('sim3dAccuracy', s3d.accuracy);
+    set('sim3dExcite', s3d.excite === 'p1' ? 'p1' : 'all');
+    set('sim3dDecay', s3d.energyDecayDb);
+    set('sim3dMaxSteps', s3d.maxSteps);
     check('sim3dCuts', s3d.cuts);
     check('sim3dFarField', s3d.farField);
     const ff = $3('sim3dFarFieldFreq');
@@ -72,6 +76,9 @@
     s3d.airBelow = Math.round(num('sim3dAirBelow', DEFAULTS.airBelow, 1, 200));
     s3d.airAbove = Math.round(num('sim3dAirAbove', DEFAULTS.airAbove, 1, 200));
     s3d.accuracy = $3('sim3dAccuracy') ? $3('sim3dAccuracy').value : 'off';
+    s3d.excite = $3('sim3dExcite') && $3('sim3dExcite').value === 'p1' ? 'p1' : 'all';
+    s3d.energyDecayDb = Math.round(num('sim3dDecay', DEFAULTS.energyDecayDb, 5, 80));
+    s3d.maxSteps = Math.round(num('sim3dMaxSteps', DEFAULTS.maxSteps, 100, 2000000));
     s3d.cuts = !!($3('sim3dCuts') && $3('sim3dCuts').checked);
     s3d.farField = !!($3('sim3dFarField') && $3('sim3dFarField').checked);
     const ff = $3('sim3dFarFieldFreq');
@@ -185,12 +192,29 @@
     const f = Number.isFinite(v) && v > 0 ? v : fmax;
     return +Math.min(fmax, Math.max(fmin, f)).toFixed(6);
   }
+  function studioOpen() {
+    if (typeof document === 'undefined') return false;
+    const dlg = document.getElementById('simStudio');
+    return !!(dlg && dlg.open);
+  }
+  // The 3D panel is shared by the classic dialog and the RF Studio. Studio has
+  // its own Sweep & model and stackup controls; read those while it is open,
+  // otherwise the classic dialog's hidden inputs would silently supply 1–3 GHz.
+  function sweepOptions() {
+    if (studioOpen() && typeof stReadOpts === 'function') return stReadOpts();
+    return simReadOptions();
+  }
+  function activeStack() {
+    if (studioOpen() && typeof stSelectedStack === 'function') return stSelectedStack();
+    return simSelectedStack();
+  }
   function buildProject(t) {
     if (typeof TraceSimNoburf === 'undefined') throw new Error('trace-sim-noburf.js is not loaded.');
     if (!D) throw new Error('No design is open.');
-    const opts = simReadOptions();
-    const stack = simSelectedStack();
+    const opts = sweepOptions();
+    const stack = activeStack();
     const model = (typeof window.stStudioModel === 'function' && window.stStudioModel()) || D;
+    const farFieldGhz = s3d.farField ? farFieldFreq(opts) : null;
     const def = TraceSimNoburf.buildProject({
       model,
       region: t.type === 'region' ? t.region : undefined,
@@ -211,12 +235,23 @@
         ports: typeof simPortsForBuild === 'function' ? simPortsForBuild() : null,
         // Field maps and Z_in are reported at up to three frequencies across the band.
         zinAtGhz: bandFreqs(opts),
+        // A 1-port region (antenna) asks for far field just like a 2-port one.
+        far_field_ghz: farFieldGhz !== null ? [farFieldGhz] : undefined,
+        // Solver budget: lower decay/steps cut the solve time at some accuracy cost.
+        stop: { energy_decay_db: s3d.energyDecayDb, max_steps: s3d.maxSteps },
       },
     });
-    // Far field is an optional output; the builder core stays untouched.
-    if (s3d.farField) {
+    // The region builder carries far_field_ghz from options; path projects do
+    // not know about it, so add the optional output there as before.
+    if (farFieldGhz !== null) {
       if (!def.project.outputs || typeof def.project.outputs !== 'object') def.project.outputs = {};
-      def.project.outputs.far_field_ghz = [farFieldFreq(opts)];
+      if (!Array.isArray(def.project.outputs.far_field_ghz)) def.project.outputs.far_field_ghz = [farFieldGhz];
+    }
+    // Exciting only P1 still measures S21 at P2 (and S12 = S21 by reciprocity),
+    // but the S22 column is unavailable; All ports keeps the full matrix.
+    if (s3d.excite === 'p1' && def.project.ports && def.project.ports.length > 1) {
+      def.project.analysis = def.project.analysis || {};
+      def.project.analysis.excite = [def.project.ports[0].id];
     }
     return def;
   }
@@ -224,16 +259,17 @@
   const MESH_WARN = 1e6, MESH_BLOCK = 6e6;
   let cachedDef = null, cachedKey = '';
   function projectKey(t) {
-    const o = simReadOptions();
-    let stackSig = '';
-    try { const st = simSelectedStack(); stackSig = st.id + ':' + JSON.stringify(st.layers); } catch (e) { /* no stack yet */ }
+    const o = sweepOptions();
+    let stackSig = '', stackId = '';
+    try { const st = activeStack(); stackSig = st.id + ':' + JSON.stringify(st.layers); stackId = st.id; } catch (e) { /* no stack yet */ }
     let portSig = '';
     try { portSig = JSON.stringify(typeof simPortsForBuild === 'function' ? simPortsForBuild() : null); } catch (e) { /* no ports yet */ }
     const regionSig = t.type === 'region' && t.region ? [t.region.x0, t.region.y0, t.region.x1, t.region.y1].join(':') : '';
     return [t.type, t.net || '', regionSig, t.item ? (t.item.L + ':' + t.item.w + ':' + (t.item.pts ? t.item.pts.length : 0)) : '',
-      simSettings.fab, $3('simStack') ? $3('simStack').value : '', stackSig, portSig,
+      simSettings.fab, stackId, stackSig, portSig,
       o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
       s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove,
+      s3d.energyDecayDb, s3d.maxSteps, s3d.excite,
       (typeof window.stStudioCutoutSig === 'function' ? window.stStudioCutoutSig() : ''),
       s3d.farField ? ('ff:' + farFieldFreq(o)) : 'noff'].join('|');
   }
@@ -323,7 +359,7 @@
       const choice = s3d.solver === 'cpu' ? 'cpu' : 'auto';
       const accuracy = s3d.accuracy || 'off';
       setRunningUI(true);
-      progress = { run: 0, runs: 1, step: 0, maxSteps: 0, decayDb: null, targetDb: 40, stage: 'solving' };
+      progress = { run: 0, runs: 1, step: 0, maxSteps: 0, decayDb: null, targetDb: s3d.energyDecayDb, stage: 'solving' };
       renderProgress();
       post({
         type: 'solve', id, projectText: JSON.stringify(def.project), method, choice, accuracy,
@@ -653,11 +689,12 @@
     if (!result) {
       el.innerHTML = (running || building)
         ? `<div class="sim3d-msg"><b>Solving…</b> The mesh is built and stepped in time; large boards can take minutes, and the first GPU run compiles the kernels.</div>`
-        : `<div class="sim-placeholder"><b>No 3D result yet.</b> Press <i>Run 3D solve</i> to build a small board cut-out around the target (outline, copper, stackup, two lumped ports, mesh and band) and solve it with the full-wave FDTD engine. The 2D analysis stays available on its tabs.</div>` + builtWarningsHtml();
+        : `<div class="sim-placeholder"><b>No 3D result yet.</b> Press <i>Run 3D solve</i> to build a small board cut-out around the target (outline, copper, stackup, one or two lumped ports, mesh and band) and solve it with the full-wave FDTD engine. The 2D analysis stays available on its tabs.</div>` + builtWarningsHtml();
       return;
     }
     const r = result;
     const n = (r.portIds || []).length;
+    const tsExt = sim3dTouchstoneExt(r);
     const freqs = (r.s && r.s.fGHz) || [];
     const fmin = freqs.length ? freqs[0] : 0, fmax = freqs.length ? freqs[freqs.length - 1] : 1;
     const warnings = (r.warnings || []);
@@ -723,7 +760,7 @@
       <div class="sim3d-tools">
         <label class="sim3d-check"><input type="checkbox" id="sim3dCompare" ${s3d.compare ? 'checked' : ''}> Overlay the 2D transmission-line result</label>
         <span class="grow"></span>
-        <button type="button" id="sim3dExportS2p">Download 3D .s2p</button>
+        <button type="button" id="sim3dExportS2p" title="Download the full-wave Touchstone file (.${tsExt})">Download 3D .${tsExt}</button>
         <button type="button" id="sim3dExportCsv">Download CSV</button>
         <button type="button" id="sim3dExportFieldsCsv">Download fields CSV</button>
       </div>
@@ -768,7 +805,8 @@
     if (exp) exp.addEventListener('click', () => {
       const text = sim3dTouchstone(r);
       if (!text) return;
-      simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.s2p', new Blob([text], { type: 'text/plain;charset=utf-8' }));
+      const ext = sim3dTouchstoneExt(r);
+      simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.' + ext, new Blob([text], { type: 'text/plain;charset=utf-8' }));
     });
     const csvB = $3('sim3dExportCsv');
     if (csvB) csvB.addEventListener('click', () => {
@@ -1081,10 +1119,18 @@
   }
 
   // Touchstone from the full-wave S matrix (GHz, real/imaginary, 50 Ω from the port Z0).
+  function sim3dPortCount(r) {
+    const ids = (r && r.portIds) || [];
+    if (ids.length) return Math.min(2, Math.max(1, ids.length));
+    const re = r && r.s && r.s.re;
+    return Array.isArray(re) && re.length ? Math.min(2, Math.max(1, re.length)) : 1;
+  }
+  // 1-port results (antennas) are .s1p Touchstone files; 2-port filters stay .s2p.
+  function sim3dTouchstoneExt(r) { return sim3dPortCount(r) === 1 ? 's1p' : 's2p'; }
   function sim3dTouchstone(r) {
     const s = r && r.s;
     if (!s || !s.fGHz || !s.re) return '';
-    const n = Math.min(2, (r.portIds || []).length);
+    const n = sim3dPortCount(r);
     const z0 = Array.isArray(r.z0) && Number.isFinite(+r.z0[0]) ? +r.z0[0] : 50;
     const lines = [`! ${r.projectName || 'CAMView 3D'} — NobuRF full-wave`, `# GHz S RI R ${z0}`];
     for (let m = 0; m < s.fGHz.length; m++) {
@@ -1104,11 +1150,12 @@
     return lines.join('\n') + '\n';
   }
   window.sim3dTouchstone = sim3dTouchstone;
+  window.sim3dTouchstoneExt = sim3dTouchstoneExt;
   window.sim3dGetResult = () => result;
   window.sim3dDrawFarField = sim3dDrawFarField;
 
   // ---------- settings wiring ----------
-  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
+  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dExcite', 'sim3dDecay', 'sim3dMaxSteps', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
     const el = $3(id);
     if (el) el.addEventListener('change', readSettings);
   }
