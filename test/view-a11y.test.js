@@ -152,3 +152,15 @@ test('3D canvas is marked up and its label refreshed by board3d.js', () => {
   assert.match(b3d, /scheduleViewAltText\(\);/);
   assert.match(b3d, /function updateViewAltText/);
 });
+
+test('axis gizmo canvas is decorative and the view keys cover it', () => {
+  const gizmo = html.match(/<canvas id="gizmo"[^>]*>/);
+  assert.ok(gizmo, 'gizmo canvas is present');
+  assert.match(gizmo[0], /aria-hidden="true"/);
+  assert.doesNotMatch(gizmo[0], /aria-label=|tabindex=/, 'pointer-only canvas is neither named nor a keyboard stop');
+  // The labelled buttons beside it and the T/B/A/H keys are the accessible path.
+  assert.match(html, /id="g_home"[^>]*aria-label="Home view"/);
+  assert.match(html, /id="g_roll"[^>]*aria-label="Turn the view 90 degrees"/);
+  assert.match(b3d, /if \(k === 't'\) goTo\('top'\); else if \(k === 'b'\) goTo\('bottom'\); else if \(k === 'a' \|\| k === 'f'\) goTo\('angled'\); else if \(k === 'h'\) goTo\('home'\);/);
+  assert.match(b3d, /\$\('g_home'\)\.addEventListener\('click', \(\) => goTo\('home'\)\)/);
+});

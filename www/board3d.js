@@ -1522,6 +1522,10 @@ function setProjection(p) {
 // that side; click the end already facing you to look from the opposite side.
 // Drag it to turn the view like the board. Above it: Home and a 90° turn about
 // the line of sight.
+// The canvas is pointer-only, so it is hidden from assistive tech: it has no
+// keyboard path and its drawing cannot be named usefully. The labelled buttons
+// around it (Home, Turn) and the Top / Bottom / Angled buttons plus the
+// T / B / A / H keys are the equivalent names and controls.
 const gz = $('gizmo'), gctx = gz.getContext('2d');
 const GZ = { S: 120, r: 38, ball: 10, nball: 7.5 }; // CSS pixels
 const AXES = [
