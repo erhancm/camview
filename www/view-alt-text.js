@@ -116,7 +116,16 @@
     return bits.join('; ') + '.';
   }
 
-  const api = { viewText, exportText, stackupText, sweepText, view3dText };
+  // Value text for the Explode slider (#rngExplode). The range runs 0..400 and
+  // each step is one percent, so a screen reader would otherwise read a bare
+  // number with no unit and no hint whether the board is still whole. Same
+  // wording the scene description uses.
+  function explodeValueText(pct) {
+    const n = Math.max(0, Math.min(400, Math.round(+pct) || 0));
+    return n === 0 ? '0%, assembled' : `${n}%, exploded`;
+  }
+
+  const api = { viewText, exportText, stackupText, sweepText, view3dText, explodeValueText };
   root.ViewAltText = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

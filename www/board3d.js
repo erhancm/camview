@@ -1347,10 +1347,15 @@ function placeLabels() {
 }
 async function setExplode(v, animate) {
   explodeTarget = Math.max(0, Math.min(EXPLODE_MAX, v));
-  $('rngExplode').value = Math.round(explodeTarget * 100);
-  $('outExplode').textContent = Math.round(explodeTarget * 100) + '%';
+  const pct = Math.round(explodeTarget * 100);
+  const rng = $('rngExplode'), V = typeof window !== 'undefined' && window.ViewAltText;
+  rng.value = pct;
+  // the slider's own value text: a bare 0..400 number would leave a screen
+  // reader without the percent unit or the assembled/exploded state
+  if (V) rng.setAttribute('aria-valuetext', V.explodeValueText(pct));
+  $('outExplode').textContent = pct + '%';
   if (explodeTarget > 0) await ensureExplode();
-  if (!animate) { explode = explodeTarget; layoutExplode(); }
+  if (!animate) { explode = explodeTarget; layoutExplode(); scheduleViewAnnounce(); }
 }
 
 // ---------------------------------------------------------------- status
@@ -1923,7 +1928,12 @@ function loop(now) {
   if (Math.abs(explodeTarget - explode) > 1e-3) {
     const r0 = frameRadius(explode);
     explode += (explodeTarget - explode) * 0.18;
-    if (Math.abs(explodeTarget - explode) <= 1e-3) explode = explodeTarget;
+    if (Math.abs(explodeTarget - explode) <= 1e-3) {
+      explode = explodeTarget;
+      // settled: the E key (and any non-slider path) gets the final stack spoken;
+      // a focused slider already reads its own value text, so skip that repeat
+      if (document.activeElement !== $('rngExplode')) scheduleViewAnnounce();
+    }
     layoutExplode();
     // the camera backs off as the stack grows (and comes back as it closes), so it stays framed as it was
     if (!tween) {
