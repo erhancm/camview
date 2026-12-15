@@ -158,6 +158,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .hd-keys td:first-child { white-space: nowrap; width: 150px; }
 .hd-keys tr.sub td { padding-top: 14px; color: var(--rb-fg2); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; border-bottom-color: #3a3a3a; }
 
+/* phone: the fixed 240 px topic column would leave ~60 px for the text, so
+   stack the list above the topic instead */
+@media (max-width: 700px) {
+  .hd-main { flex-direction: column; }
+  .hd-nav { width: auto; max-height: 34%; border-right: 0; border-bottom: 1px solid #333; }
+  .hd-body { padding: 14px 16px 18px; }
+}
+
 /* --- guided tour --- */
 #coachRing { position: fixed; z-index: 70; border-radius: 6px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(0, 0, 0, .55); pointer-events: none; transition: all .25s ease; }
 #coach { position: fixed; z-index: 71; width: 320px; padding: 14px 16px 12px; background: #2c2c2c; border: 1px solid #4a4a4a; border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .6); font: 13px/1.5 var(--rb-font); color: var(--rb-fg); transition: left .25s ease, top .25s ease; }
@@ -221,6 +229,9 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   #ribbon .rb-body { display: none; }
   #ribbon.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: 44px; z-index: 30; height: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
   #ribbon.peek .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 6px; }
-  #ribbon.peek .rb-panel.on .rb-group { height: auto; }
+  #ribbon.peek .rb-panel.on .rb-group { height: auto; max-width: 100%; }
+  /* wide rows (3D look selects, the simulate buttons) wrap inside the peek
+     panel instead of running past its right edge */
+  #ribbon.peek .rb-panel.on .rb-items { flex-wrap: wrap; }
   #ribbon.peek .rb-btn.lg { height: 66px; }
 }
