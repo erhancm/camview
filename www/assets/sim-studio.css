@@ -314,10 +314,29 @@
 #stackupStudio .sss-actions button { flex: 1; }
 
 /* responsive */
-@media (max-width: 1180px) {
+@media (max-width: 1264px) {
   #simStudio .st-body { grid-template-columns: 290px minmax(0, 1fr); }
   #simStudio .st-right { display: none; }
   #stackupStudio .sss-body { grid-template-columns: 210px minmax(0, 1fr) 250px; }
+}
+@media (max-width: 1179px) {
+  /* Stackup Studio: the three desktop panes become one scrolling column —
+     layer editor, material library, then summary + impedance solver */
+  #stackupStudio[open] { display: flex; flex-direction: column; }
+  #stackupStudio .sss-top { height: auto; flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
+  #stackupStudio .sss-top small { display: none; }
+  #stackupStudio .sss-body {
+    display: flex; flex-direction: column; flex: 1 1 auto; height: auto;
+    min-height: 0; overflow-y: auto;
+  }
+  #stackupStudio .sss-center, #stackupStudio .sss-pane {
+    flex: 0 0 auto; overflow: visible; border-right: 0; padding: 12px;
+  }
+  #stackupStudio .sss-center { order: 1; }
+  #stackupStudio .sss-pane { order: 2; border-top: 1px solid var(--st-line); }
+  #stackupStudio .sss-pane:last-child { order: 3; border-left: 0; }
+  #stackupStudio .sss-mat-list { max-height: 240px; overflow-y: auto; }
+  #stackupStudio #sssPreview { height: 230px; }
 }
 @media (max-width: 860px) {
   #simStudio .st-body { grid-template-columns: minmax(0, 1fr); position: relative; }
@@ -353,23 +372,6 @@
   #simStudio .st-top-actions { order: 4; flex-wrap: wrap; }
   #simStudio .st-top-actions .st-close { margin-left: auto; }
   #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
-  /* Stackup Studio: the three desktop panes become one scrolling column —
-     layer editor, material library, then summary + impedance solver */
-  #stackupStudio[open] { display: flex; flex-direction: column; }
-  #stackupStudio .sss-top { height: auto; flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
-  #stackupStudio .sss-top small { display: none; }
-  #stackupStudio .sss-body {
-    display: flex; flex-direction: column; flex: 1 1 auto; height: auto;
-    min-height: 0; overflow-y: auto;
-  }
-  #stackupStudio .sss-center, #stackupStudio .sss-pane {
-    flex: 0 0 auto; overflow: visible; border-right: 0; padding: 12px;
-  }
-  #stackupStudio .sss-center { order: 1; }
-  #stackupStudio .sss-pane { order: 2; border-top: 1px solid var(--st-line); }
-  #stackupStudio .sss-pane:last-child { order: 3; border-left: 0; }
-  #stackupStudio .sss-mat-list { max-height: 240px; overflow-y: auto; }
-  #stackupStudio #sssPreview { height: 230px; }
   /* keep the layer name in view while the wide editor table scrolls sideways */
   #stackupStudio .sss-table th:first-child, #stackupStudio .sss-table td:first-child {
     position: sticky; left: 0; z-index: 1; background: var(--st-bg);
@@ -398,7 +400,8 @@
 }
 
 /* stackup studio table density */
-#stackupStudio .sss-table select { max-width: 150px; padding: 3px 4px; }
-#stackupStudio .sss-table input[type=number] { width: 66px; padding: 3px 5px; }
+#stackupStudio .sss-table-wrap { overflow: auto; }
+#stackupStudio .sss-table select { max-width: 140px; padding: 3px 4px; }
+#stackupStudio .sss-table input[type=number] { width: 60px; padding: 3px 5px; }
 #stackupStudio .sss-table td { padding: 3px 5px; }
-#stackupStudio .sss-table .ops button { padding: 1px 4px; margin: 0 1px 0 0; font-size: 10px; }
+#stackupStudio .sss-table .ops button { padding: 1px 3px; margin: 0 1px 0 0; font-size: 10px; }

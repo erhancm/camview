@@ -144,7 +144,7 @@ test('studio tables scroll sideways on phones instead of clipping their right co
   assert.ok(css.includes('#simStudio .st-table-wrap { max-width: 100%; overflow-x: auto;'), 'wrapper scrolls horizontally');
 });
 
-test('Stackup Studio stacks its panes on phones and never hides the impedance solver', () => {
+test('Stackup Studio stacks its panes before the layer table clips and never hides the impedance solver', () => {
   const css = read('assets/sim-studio.css');
   assert.ok(!css.includes('#stackupStudio .sss-pane:last-child { display: none; }'), 'summary/solver pane is not removed at tablet widths');
   assert.ok(css.includes('#stackupStudio .sss-body { grid-template-columns: 210px minmax(0, 1fr) 250px; }'), 'tablet keeps all three panes');
@@ -154,4 +154,15 @@ test('Stackup Studio stacks its panes on phones and never hides the impedance so
   assert.ok(css.includes('#stackupStudio .sss-table .ops button { min-width: 26px; min-height: 26px;'), 'row buttons are touch sized');
   const markup = read('app-stackup-studio.js');
   assert.ok(markup.includes('aria-label="Stackup summary and impedance"'), 'solver pane stays in the dialog markup');
+});
+
+test('Stackup Studio desktop table fits its wrapper without horizontal scrolling', () => {
+  const css = read('assets/sim-studio.css');
+  const markup = read('app-stackup-studio.js');
+  assert.ok(markup.includes('<div class="sss-table-wrap">'), 'layer table has a named scroll wrapper');
+  assert.ok(css.includes('#stackupStudio .sss-table-wrap { overflow: auto; }'));
+  assert.ok(css.includes('@media (max-width: 1264px)'), 'three compact panes only where the table fits');
+  assert.ok(css.includes('@media (max-width: 1179px)'), 'narrower desktops stack the panes instead of clipping the delete button');
+  assert.ok(css.includes('#stackupStudio .sss-table select { max-width: 140px; padding: 3px 4px; }'));
+  assert.ok(css.includes('#stackupStudio .sss-table input[type=number] { width: 60px; padding: 3px 5px; }'));
 });

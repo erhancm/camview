@@ -155,7 +155,7 @@
             <input id="sssName" type="text" style="flex:1;min-width:180px">
             <span id="sssBadge" style="font-size:10.5px;color:#8c98ab"></span>
           </div>
-          <div style="overflow:auto">
+          <div class="sss-table-wrap">
             <table class="sss-table" id="sssTable"></table>
           </div>
           <p class="sss-note">Thickness, material, Dk and Df are per layer. Click a dielectric row to select it, then pick a material from the library. Edits apply to the 2D field solver and the 3D model.</p>
