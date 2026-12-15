@@ -213,10 +213,26 @@ function simAutoPorts(t, stack) {
     }
   }
   if (!ends.length) throw new Error('The target has no routed endpoints to place ports on.');
-  const clusters = [];
+  // Group coincident piece ends. A dense pour net can have thousands of open
+  // ends, so a spatial grid replaces the all-clusters scan (which was O(n²) and
+  // dominated the studio's open time). Tolerance stays 0.0001 mm.
+  const clusters = [], grid = new Map(), cell = 2e-3;
   for (const e of ends) {
-    let c = clusters.find(q => Math.hypot(q.x - e.x, q.y - e.y) <= 1e-4);
-    if (!c) { c = { x: e.x, y: e.y, ends: [] }; clusters.push(c); }
+    const cx = Math.floor(e.x / cell), cy = Math.floor(e.y / cell);
+    let c = null;
+    for (let ix = cx - 1; ix <= cx + 1 && !c; ix++) for (let iy = cy - 1; iy <= cy + 1 && !c; iy++) {
+      const list = grid.get(ix + ',' + iy);
+      if (!list) continue;
+      for (const q of list) if (Math.hypot(q.x - e.x, q.y - e.y) <= 1e-4) { c = q; break; }
+    }
+    if (!c) {
+      c = { x: e.x, y: e.y, ends: [] };
+      clusters.push(c);
+      const key = cx + ',' + cy;
+      let list = grid.get(key);
+      if (!list) grid.set(key, list = []);
+      list.push(c);
+    }
     c.ends.push(e);
   }
   for (const c of clusters) {

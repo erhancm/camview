@@ -88,3 +88,48 @@ test('radion/field/waveguide modules expose their documented APIs', () => {
   assert.ok(require('../www/sim-viz-radiation.js').normalizeFarField);
   assert.ok(require('../www/trace-sim-waveguide.js').rectModes);
 });
+
+test('sim-worker runs TraceSim.simulate and reports errors back', () => {
+  const vm = require('node:vm');
+  const received = [];
+  const ctx = {
+    console, performance,
+    self: { location: { search: '' }, postMessage: m => received.push(m) },
+  };
+  ctx.importScripts = (...files) => {
+    const api = {
+      'trace-sim-cross.js': 'TraceSimCross', 'trace-sim-coupled.js': 'TraceSimCoupled',
+      'trace-sim-line.js': 'TraceSimLine', 'trace-sim-via.js': 'TraceSimVia',
+      'board3d-stackup.js': 'Board3DStackup', 'trace-sim.js': 'TraceSim',
+    };
+    for (const f of files) {
+      const name = String(f).split('?')[0];
+      assert.ok(api[name], 'worker imports ' + name);
+      ctx[api[name]] = require(path.join(root, name));
+    }
+  };
+  vm.runInNewContext(read('sim-worker.js'), ctx);
+  const M = model4([traceItem(1, [0, 0, 10, 0], 0.3, 'N1')]);
+  const stack = SU.pick('generic', 4);
+  ctx.self.onmessage({ data: { cmd: 'simulate', id: 11, args: { model: M, stackup: stack, net: 'N1', fmin: 1e6, fmax: 1e9, points: 3 } } });
+  assert.equal(received.length, 1);
+  assert.equal(received[0].id, 11);
+  assert.equal(received[0].ok, true);
+  assert.equal(received[0].result.net, 'N1');
+  ctx.self.onmessage({ data: { cmd: 'simulate', id: 12, args: { model: M, stackup: stack, net: 'missing', fmin: 1e6, fmax: 1e9, points: 3 } } });
+  assert.equal(received.length, 2);
+  assert.equal(received[1].ok, false);
+  assert.match(received[1].error, /no routed trace/i);
+  ctx.self.onmessage({ data: { cmd: 'other', id: 13 } });
+  assert.equal(received.length, 2, 'unknown commands are ignored');
+});
+
+test('studio posts the solve to the worker and keeps a synchronous fallback', () => {
+  const studio = read('app-sim-studio.js');
+  assert.ok(studio.includes("new Worker(stSimWorkerUrl())"), 'studio starts the worker');
+  assert.ok(studio.includes('stSimModel('), 'studio strips layer DOM refs before posting');
+  assert.ok(studio.includes('TraceSim.simulate(args)'), 'page-thread fallback is kept');
+  assert.ok(studio.includes('simCancelled'), 'closing the dialog cancels the job');
+  const three = read('app-sim-3d.js');
+  assert.ok(three.includes('stOpening'), '3D mesh estimate is skipped while the studio opens on a 2D tab');
+});

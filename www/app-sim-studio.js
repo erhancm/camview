@@ -23,7 +23,7 @@ try {
 } catch (e) { /* first run */ }
 function stSave() { try { localStorage.setItem(ST_KEY, JSON.stringify(stSettings)); } catch (e) { /* ignore */ } }
 
-let stLast = null, stLastKey = '', stBusy = false;
+let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
 let stCutout = null;              // { model, rect, summary }
 let stModel = null;               // detected / solved line type info
 let stGeom = null, stFieldSol = null;
@@ -288,6 +288,11 @@ function stOpen(pref) {
   if (!D) { updateSimRibbonNote(); return; }
   const dlg = stEl('simStudio');
   if (!dlg) return;
+  stOpening = true;
+  try { stOpenDialog(pref, dlg); }
+  finally { stOpening = false; }
+}
+function stOpenDialog(pref, dlg) {
   // target list is shared with the classic dialog (same ids/state)
   const targetPref = pref || (typeof simTargetSpec === 'function' ? (simTargetSpec() || {}) : {});
   try { simBuildTargets(Object.assign({ clearRegion: false }, targetPref)); } catch (e) { /* keep going */ }
@@ -314,6 +319,7 @@ function stClose() {
   if (stRadAnim) { try { stRadAnim(); } catch (e) { /* ignore */ } stRadAnim = null; }
   if (stWgAnim) { stWgAnim(); stWgAnim = null; }
   stReturn3dPanel();
+  if (stSimPending) stSimCancel();
   if (dlg && dlg.open) dlg.close();
 }
 
@@ -787,6 +793,79 @@ function stStatus(state, text) {
   if (el) el.className = 'st-status' + (state ? ' ' + state : '');
   if (t) t.textContent = text;
 }
+// The 2D sweep takes tens of seconds on a dense board, so it runs in
+// sim-worker.js (same TraceSim modules) and the page stays interactive. A
+// missing or broken worker falls back to solving on the page as before.
+let stSimWorker = null, stSimJob = 0, stSimPending = null;
+function stSimWorkerUrl() {
+  const tag = document.querySelector('script[src^="trace-sim.js"]');
+  const q = tag ? String(tag.getAttribute('src')).split('?')[1] : '';
+  return 'sim-worker.js' + (q ? '?' + q : '');
+}
+function stSimDropWorker(err) {
+  const p = stSimPending;
+  stSimPending = null;
+  if (stSimWorker) { try { stSimWorker.terminate(); } catch (e) { /* gone */ } stSimWorker = null; }
+  if (p) { p.finish(); p.reject(err); }
+}
+function stSimWorkerGet() {
+  if (stSimWorker) return stSimWorker;
+  if (typeof Worker === 'undefined') return null;
+  let w;
+  try { w = new Worker(stSimWorkerUrl()); }
+  catch (e) { console.warn('Simulation worker unavailable:', e); return null; }
+  w.onmessage = e => {
+    const m = e.data || {}, p = stSimPending;
+    if (!p || m.id !== p.id) return;
+    stSimPending = null;
+    p.finish();
+    if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || 'Simulation failed'));
+  };
+  w.onerror = e => {
+    const err = new Error((e && e.message) || 'Simulation worker failed');
+    err.simWorker = true;
+    stSimDropWorker(err);
+  };
+  stSimWorker = w;
+  return w;
+}
+function stSimModel(model) {
+  // The live model carries colour pickers on its layer records, which cannot
+  // cross a worker boundary. TraceSim only reads geometry, units and layer
+  // roles, so hand the worker a plain copy of those.
+  const layers = {};
+  for (const k of Object.keys(model.layers || {})) {
+    const src = model.layers[k] || {}, out = {};
+    for (const f of Object.keys(src)) {
+      const v = src[f];
+      if (typeof v === 'object' || typeof v === 'function') continue;
+      out[f] = v;
+    }
+    layers[k] = out;
+  }
+  return { units: model.units, maxLayer: model.maxLayer, layers, items: model.items, nets: model.nets, bb: model.bb };
+}
+function stSimStart(args, onTick) {
+  const w = stSimWorkerGet();
+  if (!w) return null;
+  const id = ++stSimJob;
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(onTick, 500);
+    stSimPending = { id, resolve, reject, finish() { clearInterval(timer); } };
+    try { w.postMessage({ cmd: 'simulate', id, args: Object.assign({}, args, { model: stSimModel(args.model) }) }); }
+    catch (e) {
+      // A model the worker cannot receive: fall back to the page thread.
+      const err = new Error(e && e.message ? e.message : 'Simulation worker post failed');
+      err.simWorker = true;
+      stSimDropWorker(err);
+    }
+  });
+}
+function stSimCancel() {
+  const err = new Error('cancelled');
+  err.simCancelled = true;
+  stSimDropWorker(err);
+}
 async function stRun2D() {
   if (stBusy) return;
   const t = stCurrentTarget();
@@ -817,8 +896,19 @@ async function stRun2D() {
   const btn = stEl('stRun'); if (btn) btn.disabled = true;
   const t0 = performance.now();
   await new Promise(r => setTimeout(r, 20));
+  const tick = () => stStatus('busy', `Solving… ${Math.round((performance.now() - t0) / 1000)} s`);
   try {
-    const r = TraceSim.simulate(args);
+    const job = stSimStart(args, tick);
+    let r = null;
+    if (job) {
+      try { r = await job; }
+      catch (e) {
+        if (e && e.simCancelled) return;
+        if (!(e && e.simWorker)) throw e;
+        console.warn('Simulation worker failed, solving on the page:', e);
+      }
+    }
+    if (!r) r = TraceSim.simulate(args);
     stLast = r;
     try { simLast = r; } catch (e) { /* shared var */ }
     stLastKey = stKeyFor(t);

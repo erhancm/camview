@@ -43,46 +43,62 @@
   }
 
   // Chain trace pieces end to end on a layer (endpoints within 0.01 mm).
+  // Endpoints are indexed once, so a net with n pieces costs O(n) instead of
+  // scanning every unused piece at every step (a 9k-piece pour net used to take
+  // seconds per call and the studio collects the same path several times).
   function chainPieces(pieces) {
     const kp = (x, y) => Math.round(x * 100) + ',' + Math.round(y * 100);
-    const used = new Set(), chains = [];
-    for (let s = 0; s < pieces.length; s++) {
-      if (used.has(s)) continue;
-      used.add(s);
+    const n = pieces.length;
+    const byStart = new Map(), byEnd = new Map();
+    const push = (map, key, i) => {
+      let list = map.get(key);
+      if (!list) { list = { items: [], pos: 0 }; map.set(key, list); }
+      list.items.push(i);
+    };
+    for (let i = 0; i < n; i++) {
+      const q = pieces[i].pts;
+      const sa = kp(q[0], q[1]), sb = kp(q[q.length - 2], q[q.length - 1]);
+      push(byStart, sa, i);
+      if (sb !== sa) push(byEnd, sb, i);
+    }
+    const used = new Uint8Array(n);
+    // Next unused piece touching `key`, lowest index first; an index that
+    // matches at both ends (closed loop) is consumed through byStart.
+    const take = (key, preferStart) => {
+      const A = byStart.get(key), B = byEnd.get(key);
+      for (;;) {
+        if (A) while (A.pos < A.items.length && used[A.items[A.pos]]) A.pos++;
+        if (B) while (B.pos < B.items.length && used[B.items[B.pos]]) B.pos++;
+        const av = A && A.pos < A.items.length ? A.items[A.pos] : Infinity;
+        const bv = B && B.pos < B.items.length ? B.items[B.pos] : Infinity;
+        if (av === Infinity && bv === Infinity) return null;
+        if (av < bv || (av === bv && preferStart)) { A.pos++; return { j: av, fromStart: true }; }
+        B.pos++;
+        return { j: bv, fromStart: false };
+      }
+    };
+    const chains = [];
+    for (let s = 0; s < n; s++) {
+      if (used[s]) continue;
+      used[s] = 1;
       const chain = [pieces[s]];
       // grow forward from the chain end
       for (;;) {
-        const last = chain[chain.length - 1];
-        const end = last.pts.length >= 2 ? [last.pts[last.pts.length - 2], last.pts[last.pts.length - 1]] : last.b;
-        const key = kp(end[0], end[1]);
-        let next = -1, rev = false;
-        for (let j = 0; j < pieces.length; j++) {
-          if (used.has(j)) continue;
-          const p = pieces[j], a = [p.pts[0], p.pts[1]], b = [p.pts[p.pts.length - 2], p.pts[p.pts.length - 1]];
-          if (kp(a[0], a[1]) === key) { next = j; rev = false; break; }
-          if (kp(b[0], b[1]) === key) { next = j; rev = true; break; }
-        }
-        if (next < 0) break;
-        used.add(next);
-        const p = pieces[next];
-        chain.push(rev ? Object.assign({}, p, { pts: reversePts(p.pts) }) : p);
+        const q = chain[chain.length - 1].pts;
+        const hit = take(kp(q[q.length - 2], q[q.length - 1]), true);
+        if (!hit) break;
+        used[hit.j] = 1;
+        const p = pieces[hit.j];
+        chain.push(hit.fromStart ? p : Object.assign({}, p, { pts: reversePts(p.pts) }));
       }
       // grow backward from the chain start
       for (;;) {
-        const first = chain[0];
-        const start = [first.pts[0], first.pts[1]];
-        const key = kp(start[0], start[1]);
-        let prev = -1, rev = false;
-        for (let j = 0; j < pieces.length; j++) {
-          if (used.has(j)) continue;
-          const p = pieces[j], a = [p.pts[0], p.pts[1]], b = [p.pts[p.pts.length - 2], p.pts[p.pts.length - 1]];
-          if (kp(b[0], b[1]) === key) { prev = j; rev = false; break; }
-          if (kp(a[0], a[1]) === key) { prev = j; rev = true; break; }
-        }
-        if (prev < 0) break;
-        used.add(prev);
-        const p = pieces[prev];
-        chain.unshift(rev ? Object.assign({}, p, { pts: reversePts(p.pts) }) : p);
+        const q = chain[0].pts;
+        const hit = take(kp(q[0], q[1]), false);
+        if (!hit) break;
+        used[hit.j] = 1;
+        const p = pieces[hit.j];
+        chain.unshift(hit.fromStart ? Object.assign({}, p, { pts: reversePts(p.pts) }) : p);
       }
       chains.push(chain);
     }

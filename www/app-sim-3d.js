@@ -298,6 +298,11 @@
   function updateMeshNote() {
     const el = $3('sim3dMeshNote');
     if (!el) return;
+    // Building the full-wave project costs seconds on a dense board. While the
+    // studio is opening on a 2D tab the mesh estimate is not on screen; the
+    // full-wave tab recomputes it through sim3dOnShow when it is shown.
+    if (typeof stOpening !== 'undefined' && stOpening &&
+        (typeof stSettings === 'undefined' || stSettings.tab !== 'fullwave')) return;
     const t = currentTarget();
     if (!D || !t) { el.textContent = ''; el.className = 'sim-note'; return; }
     try {
