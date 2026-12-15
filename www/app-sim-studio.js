@@ -354,6 +354,7 @@ function stUpdateTargetCard() {
   if (name) name.textContent = t.label;
   if (info) {
     if (t.type === 'region') info.textContent = `Box ${stF(Math.min(t.region.x0, t.region.x1))}–${stF(Math.max(t.region.x0, t.region.x1))} × ${stF(Math.min(t.region.y0, t.region.y1))}–${stF(Math.max(t.region.y0, t.region.y1))} mm`;
+    else if (pour) info.textContent = 'Plane-like copper — not a routed trace.';
     else {
       const old = stEl('simTargetInfo');
       info.textContent = old ? old.textContent : '';
