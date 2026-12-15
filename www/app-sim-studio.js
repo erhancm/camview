@@ -31,6 +31,7 @@ let stDetectInfo = null;
 let stAnim = null, stRadAnim = null, stWgAnim = null;
 let stPortsCache = '';
 let st3dMoved = false;
+let stOpener = null;              // element focused before the dialog opened (focus returns there)
 
 const stEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const stF = (v, d = 2) => Number.isFinite(+v) ? (+v).toFixed(d) : '–';
@@ -55,7 +56,7 @@ function stMarkup() {
         <label>Z (Ω) <input id="stP${n}Z" type="number" min="1" max="500" step="1"></label>
       </div>
     </div>`;
-  return `<dialog id="simStudio" aria-labelledby="stTitle">
+  return `<dialog id="simStudio" aria-label="RF Simulation Studio">
   <header class="st-top">
     <div class="st-brand"><span class="st-logo">⚡</span><div style="display:flex;flex-direction:column;line-height:1.15">RF Simulation Studio<small id="stTitle">Trace · Stackup · Fields · Waves · 3D</small></div></div>
     <div class="st-top-target">
@@ -311,7 +312,10 @@ function stOpenDialog(pref, dlg) {
   stRenderStackMini();
   stUpdateCalc();
   stSheet(false);
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    stOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    dlg.showModal();
+  }
   stSelectTab(stSettings.tab || 'overview', true);
   stFieldCompute(true);
   const tp = stCurrentTarget();
@@ -329,6 +333,14 @@ function stClose() {
   if (stSimPending) stSimCancel();
   stSheet(false);
   if (dlg && dlg.open) dlg.close();
+  stRestoreOpener();
+}
+
+// keyboard users land back on the control that opened the studio; the browser
+// moves focus to <body> when a modal dialog closes, so restore it after that
+function stRestoreOpener() {
+  const o = stOpener; stOpener = null;
+  if (o && o.isConnected && typeof o.focus === 'function') { try { o.focus(); } catch (e) { /* ignore */ } }
 }
 
 // ---------- setup sheet (phones) ----------
@@ -555,6 +567,22 @@ function stReturn3dPanel() {
 }
 
 // ---------- tabs ----------
+// Tabs are roving-tabindex buttons; give each one a matching tabpanel so screen
+// readers announce "tab 3 of 9, S-parameters" and know which panel it controls.
+function stWireTabSemantics() {
+  const dlg = stEl('simStudio');
+  if (!dlg) return;
+  for (const b of dlg.querySelectorAll('.st-tab')) {
+    const name = b.dataset.stTab;
+    const sec = dlg.querySelector('.st-sec[data-st-sec="' + name + '"]');
+    if (!sec) continue;
+    if (!b.id) b.id = 'stTab-' + name;
+    if (!sec.id) sec.id = 'stSec-' + name;
+    b.setAttribute('aria-controls', sec.id);
+    sec.setAttribute('role', 'tabpanel');
+    sec.setAttribute('aria-labelledby', b.id);
+  }
+}
 function stSelectTab(name, force) {
   if (!force && stSettings.tab === name) { /* still re-render */ }
   stSettings.tab = name; stSave();
@@ -1508,6 +1536,8 @@ function stWire() {
   $('stSheetClose').addEventListener('click', () => stSheet(false));
   $('stSheetScrim').addEventListener('click', () => stSheet(false));
   $('simStudio').addEventListener('cancel', e => { e.preventDefault(); stClose(); });
+  // the native close event fires after the browser has reset focus to <body>
+  $('simStudio').addEventListener('close', stRestoreOpener);
   $('simStudio').addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
@@ -1634,10 +1664,12 @@ function stWire() {
   // tabs
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('click', () => stSelectTab(b.dataset.stTab)));
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
     const all = [...document.querySelectorAll('#simStudio .st-tab:not([hidden])')];
     const i = all.indexOf(b);
-    const n = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    const n = e.key === 'Home' ? all[0] : e.key === 'End' ? all[all.length - 1]
+      : all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
     n.focus(); stSelectTab(n.dataset.stTab); e.preventDefault();
   }));
 
@@ -1722,6 +1754,7 @@ function stInit() {
   stClassicOpen = typeof openSimDialog === 'function' ? openSimDialog : null;
   stFillLineTypes();
   stWire();
+  stWireTabSemantics();
   window.stOpenStudio = stOpen;
   window.stOpenStudioTab = function (pref, tab) {
     stOpen(pref);

@@ -4,7 +4,7 @@
 // build tools, validation, impedance width solver and width sweep.
 
 (function () {
-  let dlg = null, st = null, inited = false;
+  let dlg = null, st = null, inited = false, st_opener = null;
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const f3 = v => Number.isFinite(+v) ? (+v).toFixed(3) : '–';
@@ -190,7 +190,10 @@
     st.selected = -1;
     st.matId = (PCBMaterials && PCBMaterials.MATERIALS[0] ? PCBMaterials.MATERIALS[0].id : '');
     fillFamilies();
-    if (!dlg.open) dlg.showModal();
+    if (!dlg.open) {
+      st_opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+      dlg.showModal();
+    }
     renderAll();
   }
   function init() {
@@ -204,11 +207,17 @@
     st = { stack: null, selected: -1, matQuery: '', matFamily: 'all', matId: '' };
     $('sssClose').addEventListener('click', () => dlg.close());
     dlg.addEventListener('cancel', e => { e.preventDefault(); dlg.close(); });
+    // return keyboard focus to whatever opened the dialog (the studio's Stackup button)
+    dlg.addEventListener('close', () => {
+      const o = st_opener; st_opener = null;
+      if (o && o.isConnected && typeof o.focus === 'function') { try { o.focus(); } catch (e) { /* ignore */ } }
+    });
     $('sssMatSearch').addEventListener('input', () => { st.matQuery = $('sssMatSearch').value; renderMaterials(); });
     $('sssMatFamily').addEventListener('change', () => { st.matFamily = $('sssMatFamily').value; renderMaterials(); });
     $('sssMatList').addEventListener('click', e => {
       const row = e.target.closest('[data-mat]');
       if (!row) return;
+      const keyboard = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#sssMatList .sss-mat'));
       const id = row.dataset.mat; const mat = matById(id);
       st.matId = id;
       if (mat) {
@@ -226,6 +235,11 @@
         } else {
           const hint = $('sssMatHint'); if (hint) hint.textContent = `Selected ${mat.name} — used by "Build from material" and new dielectric layers. Click a dielectric row to apply it directly.`;
           renderMaterials(); if (st.selected < 0) renderSummary();
+        }
+        // the list is re-rendered: keep keyboard focus on the card that was activated
+        if (keyboard) {
+          const again = [...$('sssMatList').children].find(el => el.dataset && el.dataset.mat === id);
+          if (again) again.focus();
         }
       }
     });
@@ -295,9 +309,13 @@
       }
     });
     $('sssTable').addEventListener('click', e => {
-      const act = e.target.closest('[data-sss-act]');
-      if (act) {
-        const i = +act.dataset.sssAct === -1 ? 0 : 0; // placeholder
+      const pick = e.target.closest('[data-sss-pick]');
+      if (pick) {
+        const i = +pick.dataset.sssPick;
+        st.selected = i; renderTable(); renderSummary();
+        const again = $('sssTable').querySelector('[data-sss-pick="' + i + '"]');
+        if (again) again.focus();
+        return;
       }
       const op = e.target.closest('[data-sss-op]');
       if (op) {
@@ -331,11 +349,11 @@
     const box = $('sssMatList');
     if (!box || typeof PCBMaterials === 'undefined') { if (box) box.innerHTML = '<p class="sss-note">Material library not loaded.</p>'; return; }
     const list = materialList();
-    box.innerHTML = list.map(m => `<div class="sss-mat${m.id === st.matId ? ' on' : ''}" data-mat="${esc(m.id)}">
+    box.innerHTML = list.map(m => `<button type="button" class="sss-mat${m.id === st.matId ? ' on' : ''}" data-mat="${esc(m.id)}" aria-pressed="${m.id === st.matId}">
       <b><span class="sw" style="background:${esc(m.color || '#4a7fa6')}"></span>${esc(m.name)}</b>
       <span>${esc(m.manufacturer || '')} · ${esc(m.use || '')}</span>
       <span class="nums">Dk ${m.er} · Df ${m.tand} @ ${m.testFreqGHz || 1} GHz · Tg ${m.tgC != null ? m.tgC + '°C' : '–'} · ${'$'.repeat(Math.max(1, Math.min(5, m.costTier || 1)))}</span>
-    </div>`).join('') || '<p class="sss-note">No materials match that filter.</p>';
+    </button>`).join('') || '<p class="sss-note">No materials match that filter.</p>';
   }
   function renderTable() {
     const tb = $('sssTable');
@@ -347,6 +365,12 @@
       const cu = l.kind === 'copper';
       const sel = st.selected === i;
       const color = cu ? '#c9772e' : l.kind === 'core' ? '#3d6d8c' : '#4f7f5a';
+      const label = cu ? (l.name || 'L' + l.index) : (l.kind === 'core' ? 'Core' : 'Prepreg');
+      // dielectric rows are selectable from the keyboard too: the layer name is a
+      // toggle button, so Enter/Space selects the row without a mouse
+      const nameCell = cu
+        ? `<td><span class="dot" style="background:${color}"></span>${label}</td>`
+        : `<td><span class="dot" style="background:${color}"></span><button type="button" class="sss-pick" data-sss-pick="${i}" aria-pressed="${sel}" aria-label="Select dielectric layer ${i + 1}${sel ? ' (selected)' : ''}">${label}</button></td>`;
       const matCell = cu ? '<span style="color:#b9bdc4">copper</span>'
         : `<select data-sss-idx="${i}" data-f="material" title="Substrate material">
              ${mats.map(m => `<option value="${esc(m.name)}"${m.name === l.material ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
@@ -355,7 +379,7 @@
       const num = (f, v, step, extra = '') => `<input type="number" data-sss-idx="${i}" data-f="${f}" value="${v}" step="${step}" min="0" ${extra}>`;
       const weightSel = cu ? `<select data-sss-idx="${i}" data-f="weight">${['0.5 oz', '1 oz', '2 oz', '3 oz'].map(w => `<option${w === l.weight ? ' selected' : ''}>${w}</option>`).join('')}</select>` : '–';
       return `<tr data-sss-row="${i}" class="${cu ? 'cu' : (sel ? 'sel' : '')}" style="${sel ? 'background:#122438' : ''}">
-        <td><span class="dot" style="background:${color}"></span>${cu ? (l.name || 'L' + l.index) : (l.kind === 'core' ? 'Core' : 'Prepreg')}</td>
+        ${nameCell}
         <td>${esc(l.kind)}</td>
         <td>${matCell}</td>
         <td>${num('t', (+l.t).toFixed(4), cu ? '0.0005' : '0.005')}</td>
@@ -363,10 +387,10 @@
         <td>${cu ? '–' : num('tand', l.tand ?? 0.02, '0.001')}</td>
         <td>${weightSel}</td>
         <td class="ops">
-          <button type="button" data-sss-op="${i}" data-op="up" title="Move up">↑</button>
-          <button type="button" data-sss-op="${i}" data-op="down" title="Move down">↓</button>
-          ${cu ? '' : `<button type="button" data-sss-op="${i}" data-op="addDiel" title="Add dielectric after">+</button>`}
-          <button type="button" data-sss-op="${i}" data-op="del" title="Delete">✕</button>
+          <button type="button" data-sss-op="${i}" data-op="up" title="Move up" aria-label="Move layer ${i + 1} up">↑</button>
+          <button type="button" data-sss-op="${i}" data-op="down" title="Move down" aria-label="Move layer ${i + 1} down">↓</button>
+          ${cu ? '' : `<button type="button" data-sss-op="${i}" data-op="addDiel" title="Add dielectric after" aria-label="Add dielectric after layer ${i + 1}">+</button>`}
+          <button type="button" data-sss-op="${i}" data-op="del" title="Delete" aria-label="Delete layer ${i + 1}">✕</button>
         </td></tr>`;
     }).join('');
     tb.innerHTML = head + `<tbody>${rows}</tbody>`;

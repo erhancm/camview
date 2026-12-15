@@ -278,6 +278,7 @@
 #stackupStudio h3 { margin: 0 0 8px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: #a9b7cb; }
 #stackupStudio .sss-mat-list { display: flex; flex-direction: column; gap: 5px; margin-top: 7px; }
 #stackupStudio .sss-mat {
+  display: block; width: 100%; text-align: left; color: inherit;
   padding: 7px 8px; border: 1px solid var(--st-line); border-radius: 7px; background: #10151e; cursor: pointer; transition: border-color .12s, background .12s;
 }
 #stackupStudio .sss-mat:hover { border-color: #3d5170; background: #141c29; }
@@ -401,6 +402,19 @@
 
 /* stackup studio table density */
 #stackupStudio .sss-table-wrap { overflow: auto; }
+/* the layer name doubles as the keyboard row selector: looks like plain text */
+#stackupStudio .sss-table .sss-pick {
+  background: none; border: 0; border-radius: 3px; padding: 0; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; text-decoration: underline dotted transparent;
+}
+#stackupStudio .sss-table .sss-pick:hover { background: none; color: var(--st-cyan); }
+#stackupStudio .sss-table .sss-pick[aria-pressed="true"] { color: var(--st-cyan); font-weight: 600; }
+
+/* visible keyboard focus in both studio dialogs */
+#simStudio :is(button, select, input, summary, [tabindex]):focus-visible,
+#stackupStudio :is(button, select, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--st-cyan); outline-offset: 1px;
+}
 #stackupStudio .sss-table select { max-width: 140px; padding: 3px 4px; }
 #stackupStudio .sss-table input[type=number] { width: 60px; padding: 3px 5px; }
 #stackupStudio .sss-table td { padding: 3px 5px; }
