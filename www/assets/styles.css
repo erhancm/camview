@@ -336,8 +336,9 @@
   .sim-placeholder { border: 1px dashed #3a3a48; border-radius: 5px; padding: 18px; color: #9aa0aa; font-size: 12px; line-height: 1.6; margin-top: 8px; }
   .sim-placeholder b { color: #e8e3d8; }
   .sim3d-head { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; }
+  .sim3d-head > div:first-child { min-width: 0; }
   .sim3d-head h3 { margin: 6px 0 4px; }
-  .sim3d-actions { display: flex; gap: 6px; padding-top: 6px; }
+  .sim3d-actions { display: flex; gap: 6px; padding-top: 6px; flex: 0 0 auto; }
   .sim3d-actions .sim-primary { background: #0e639c; border-color: #1177bb; color: #fff; }
   .sim3d-progress { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 11px; color: #9aa0aa; }
   .sim3d-progress[hidden] { display: none; }

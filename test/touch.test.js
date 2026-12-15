@@ -82,6 +82,14 @@ test('phone users can open the studio setup as a slide-up sheet', () => {
   assert.match(studio, /function stSheet\(on\) \{/);
 });
 
+test('the 3D full-wave Run button is not squeezed beside its description', () => {
+  assert.match(css, /\.sim3d-actions \{[^}]*flex: 0 0 auto;/);
+  const block = studioCss.slice(studioCss.indexOf('@media (max-width: 600px) {'));
+  assert.match(block, /#simStudio \.sim3d-head \{ flex-direction: column;/);
+  assert.match(block, /#simStudio \.sim3d-actions \{ width: 100%; padding-top: 0; \}/);
+  assert.match(block, /#simStudio \.sim3d-actions \.sim-primary \{ flex: 1 1 auto; \}/);
+});
+
 test('the one-time gesture hint is in the canvas and can be dismissed', () => {
   assert.match(html, /id="touchHint"[^>]*hidden/);
   assert.match(html, /id="touchHintX"/);

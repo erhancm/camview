@@ -359,6 +359,11 @@
   #simStudio .st-hero { grid-template-columns: minmax(0, 1fr); }
   #simStudio .st-charts { grid-template-columns: minmax(0, 1fr); }
   #simStudio .st-field-wrap { grid-template-columns: minmax(0, 1fr); }
+  /* the 3D full-wave header stacks so the Run button gets the full width
+     instead of being squeezed into a four-line column beside the text */
+  #simStudio .sim3d-head { flex-direction: column; gap: 4px; }
+  #simStudio .sim3d-actions { width: 100%; padding-top: 0; }
+  #simStudio .sim3d-actions .sim-primary { flex: 1 1 auto; }
 }
 
 /* stackup studio table density */
