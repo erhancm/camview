@@ -426,10 +426,11 @@ function drawExportPreview(moving) {
   const hin = expHover && expHover.t === 'in' && d.rows.find(q => q.id === expHover.id);
   const hout = expHover && expHover.t === 'out' && O.find(q => q.id === expHover.id);
   const used = hin && O.filter(o => o.ins.includes(hin));
-  let note = '';
+  let note = '', drawnN = 0;
   const solo = expSolo && (hout || hin || O.find(q => q.id === expSolo));
   if (solo) {
     // one layer on its own
+    drawnN = solo.nums.length;
     g.globalAlpha = 1;
     for (const n of solo.nums) put(expLayerBitmap(n, solo.ins ? solo : (used[0] || null)));
     note = (solo.ins ? solo.label + (expLive(solo) ? '' : ' (no layer assigned: not written)') : solo.label + (used.length ? '' : ' (not exported)')) + (solo.nums.length ? '' : ': no preview (no matching layer in the view)') + '.';
@@ -437,6 +438,7 @@ function drawExportPreview(moving) {
     // stacking: bottom side first, top side last, holes and outline on top
     const z = q => (q.kind === 'drill' || q.kind === 'outline' ? 3 : q.side === 'bottom' ? 0 : q.side === 'inner' ? 1 : 2);
     const shown = O.filter(q => q.nums.length).sort((a, b) => z(a) - z(b) || (a.kind === 'copper' ? b.idx - a.idx : 0));
+    drawnN = shown.length;
     const hiNums = hout ? hout.nums : hin ? hin.nums : null;
     const drawn = new Set();
     // the outline as a faint guide when it is not exported
@@ -464,6 +466,13 @@ function drawExportPreview(moving) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   const zoom = Math.round(F.s / F.fit * 100);
   $('expPrevNote').textContent = (zoom !== 100 ? 'Zoom ' + zoom + ' %. ' : '') + note;
+  if (typeof ViewAltText !== 'undefined') {
+    const label = ViewAltText.exportText({
+      hasData: true, panel: expScope() === 'panel', solo: solo ? solo.label : '', layerCount: drawnN,
+      format: S.format === 'odb' ? 'ODB++' : 'Gerber and Excellon', zoomPct: zoom, note,
+    });
+    if (c.getAttribute('aria-label') !== label) c.setAttribute('aria-label', label);
+  }
 }
 
 // ---- the panel's own layers in the layer map ----

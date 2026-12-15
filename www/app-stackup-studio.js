@@ -162,7 +162,7 @@
         </section>
         <aside class="sss-pane" aria-label="Stackup summary and impedance">
           <h3>Stackup</h3>
-          <canvas id="sssPreview"></canvas>
+          <canvas id="sssPreview" role="img" aria-label="Stackup drawing"></canvas>
           <div id="sssSummary" style="margin-top:9px"></div>
           <div id="sssWarnings"></div>
           <div class="sss-zbox">
@@ -173,7 +173,7 @@
             <div class="row"><span>Gap s</span><input id="sssZGap" type="number" value="0.2" min="0.02" max="5" step="0.01"><span>mm</span></div>
             <button type="button" id="sssZSolve" class="primary" style="width:100%;margin-top:5px">Solve trace width</button>
             <div class="sss-zres" id="sssZRes">—</div>
-            <canvas id="sssSweep"></canvas>
+            <canvas id="sssSweep" role="img" aria-label="Width sweep chart"></canvas>
             <p class="sss-note">Width sweep: Z₀ vs trace width on the selected layer. Uses the same 2D cross-section solver as the RF studio.</p>
           </div>
         </aside>
@@ -442,6 +442,15 @@
       y += h;
     });
     g.strokeStyle = '#35435c'; g.lineWidth = 1; g.strokeRect(pad, pad, W - pad - labelW, H - 2 * pad);
+    if (typeof ViewAltText !== 'undefined') {
+      const sm = summary(st.stack);
+      const label = ViewAltText.stackupText({
+        layerCount: L.length, copperCount: sm.n, thicknessMm: sm.tot,
+        maskMm: st.stack.mask ? +st.stack.mask.t || 0 : 0, symmetric: sm.symmetric,
+        selected: st.selected, warnings: sm.warnings.length,
+      });
+      if (cv.getAttribute('aria-label') !== label) cv.setAttribute('aria-label', label);
+    }
   }
   function stackSpec(layer) {
     if (typeof TraceSim === 'undefined') return null;
@@ -504,9 +513,17 @@
       cv.width = W0; cv.height = H0; g0.fillStyle = '#0c1017'; g0.fillRect(0, 0, W0, H0);
       g0.fillStyle = '#8c98ab'; g0.font = '11px Segoe UI, Arial'; g0.textAlign = 'center';
       g0.fillText('Press "Solve trace width" for the sweep', W0 / 2, H0 / 2);
+      if (typeof ViewAltText !== 'undefined') cv.setAttribute('aria-label', ViewAltText.sweepText({}));
       return;
     }
     const { ws, zs, target } = st.sweep;
+    if (typeof ViewAltText !== 'undefined') {
+      const label = ViewAltText.sweepText({
+        points: ws.length, layer: +(($('sssZLayer') || {}).value || 1) || 1, target,
+        wMin: ws[0], wMax: ws[ws.length - 1], zMin: Math.min(...zs), zMax: Math.max(...zs),
+      });
+      if (cv.getAttribute('aria-label') !== label) cv.setAttribute('aria-label', label);
+    }
     if (typeof SimVizCharts !== 'undefined') {
       try {
         SimVizCharts.sweep(cv, { x: ws, y: zs, xLabel: 'Width mm', yLabel: 'Z₀ Ω', series: [{ name: 'Z₀', y: zs, color: '#4cc2ff' }, { name: 'Target', y: ws.map(() => target), color: '#f0b429', dashed: true }] });

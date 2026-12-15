@@ -344,7 +344,7 @@
   <div class="splitter" id="splitLeft" role="separator" aria-orientation="vertical" aria-label="Resize left panel" title="Drag to resize the left panel · double-click to reset"></div>
   <div id="canvasWrap">
     <canvas id="glcv" aria-hidden="true"></canvas>
-    <canvas id="cv"></canvas>
+    <canvas id="cv" role="img" aria-label="Board view"></canvas>
     <button type="button" id="mobLeft" class="mobPane" aria-label="Show the layers pane" title="Layers">Layers</button>
     <button type="button" id="mobRight" class="mobPane" aria-label="Show the properties pane" title="Properties">Properties</button>
     <div id="touchHint" hidden role="note">
@@ -519,7 +519,7 @@
   <form method="dialog">
     <h2 id="expTitle">Export</h2>
     <div class="expBody">
-      <div class="expLeft"><canvas id="expPreview" title="Wheel: zoom · Drag: pan · Double-click: fit"></canvas>
+      <div class="expLeft"><canvas id="expPreview" role="img" aria-label="Export preview" aria-describedby="expPrevNote" title="Wheel: zoom · Drag: pan · Double-click: fit"></canvas>
         <div class="expBar">
           <button type="button" id="expZoomOut" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" id="expZoomIn" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" id="expFit" title="Fit the whole board or panel (0)">Fit</button>
           <span class="seg" role="group" aria-label="Layers in the preview"><button type="button" id="expShowAll" title="Every layer that goes out, stacked as on the board">All</button><button type="button" id="expShowOne" title="One layer on its own, nothing in front or behind it. Click a layer name to show it (←/→ or [ ]: previous/next)">One layer</button></span>
@@ -848,8 +848,9 @@
 <script src="spacemouse.js?v=20261214sm"></script>
 <script src="app.js?v=20261213tm"></script>
 <script src="app-odb.js?v=20261211pc"></script>
+<script src="view-alt-text.js?v=20261215bt1"></script>
 <script src="app-render.js?v=20261213tm"></script>
-<script src="app-gl.js?v=20261213to"></script>
+<script src="app-gl.js?v=20261215bt1"></script>
 <script src="app-open.js?v=20261213to"></script>
 <script src="app-import.js?v=20261214rf2"></script>
 <script src="app-testpoints.js?v=20261213to"></script>

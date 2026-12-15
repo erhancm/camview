@@ -319,6 +319,37 @@ function draw() {
   curInst = null; baseTransform();
   // measurement overlay
   if (state.measure) drawMeasureOverlay();
+  scheduleBoardAltText();
+}
+
+// ---- accessible name of the board view ----
+// Follows the same data the canvas shows: board size, visible layers, side, zoom,
+// selection. Throttled to one write per 200 ms so panning does not rewrite the
+// label on every animation frame.
+let boardAltTimer = 0;
+function scheduleBoardAltText() {
+  if (boardAltTimer) return;
+  boardAltTimer = setTimeout(() => { boardAltTimer = 0; updateBoardAltText(); }, 200);
+}
+function updateBoardAltText() {
+  if (typeof ViewAltText === 'undefined') return;
+  const bb = D && D.bb;
+  const layers = [];
+  if (D) for (const l of Object.values(D.layers || {})) if (l.vis) layers.push(l.name || String(l.num));
+  const selection = {};
+  if (state.selPart) selection.part = state.selPart;
+  else if (state.selNet) selection.net = state.selNet;
+  else if (state.selItem) selection.item = true;
+  else if (state.hiNets.size) selection.nets = state.hiNets.size;
+  const k = D ? unitMM(D.units) : 0;
+  const text = ViewAltText.viewText({
+    hasDesign: !!D,
+    widthMm: bb ? (bb[2] - bb[0]) * k : NaN,
+    heightMm: bb ? (bb[3] - bb[1]) * k : NaN,
+    panelCopies: panelOn && panelP ? (panelP.boards || []).length : 0,
+    layers, side: view.side, flipped: !!view.flip, zoom: view.s, unit: D && D.unit, selection,
+  });
+  if (cv.getAttribute('aria-label') !== text) cv.setAttribute('aria-label', text);
 }
 
 function lighten(hex) {

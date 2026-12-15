@@ -1,0 +1,83 @@
+'use strict';
+// Plain-language descriptions of the board view and its previews: the main 2D
+// canvas (#cv), the export preview (#expPreview) and the Stackup Studio drawings.
+// Used as the canvas aria-label so a screen reader can tell what is on screen.
+// Pure data in, string out — no DOM access.
+(function (root) {
+  const f = (v, d = 1) => Number.isFinite(+v) ? (+v).toFixed(d) : '–';
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const arr = a => (a ? Array.from(a) : []);
+  const trimDot = s => String(s || '').replace(/\.\s*$/, '');
+  const joinList = (list, max = 5) => {
+    const a = arr(list);
+    if (a.length <= max) return a.join(', ');
+    return a.slice(0, max).join(', ') + ` and ${a.length - max} more`;
+  };
+
+  // ----- main board view -----
+  function viewText(o) {
+    o = o || {};
+    if (!o.hasDesign) {
+      return 'Board view: no board is open. Open a Gerber, Excellon, ODB++ or archive file ' +
+        'and this description will name its size, visible layers, zoom and selection.';
+    }
+    const bits = [
+      `Board view of a ${f(o.widthMm, 1)} by ${f(o.heightMm, 1)} mm board` +
+        (o.panelCopies > 1 ? `, shown on a panel of ${o.panelCopies} copies` : ''),
+    ];
+    const layers = arr(o.layers);
+    bits.push(layers.length
+      ? `${plural(layers.length, 'layer', 'layers')} shown: ${joinList(layers)}`
+      : 'no layers are shown');
+    bits.push(`${o.side === 'bottom' ? 'bottom' : 'top'} side${o.flipped ? ', mirrored' : ''}`);
+    if (Number.isFinite(+o.zoom)) bits.push(`zoom ${f(o.zoom, 1)} px per ${o.unit || 'mm'}`);
+    const sel = o.selection || {};
+    if (sel.part) bits.push(`part ${sel.part} selected`);
+    else if (sel.net) bits.push(`net ${sel.net} selected`);
+    else if (sel.item) bits.push('one item selected');
+    else if (sel.nets > 0) bits.push(`${plural(sel.nets, 'net', 'nets')} highlighted`);
+    else bits.push('nothing selected');
+    return bits.join('; ') + '.';
+  }
+
+  // ----- export preview -----
+  function exportText(o) {
+    o = o || {};
+    if (!o.hasData) return 'Export preview: nothing to show until a board is open.';
+    const bits = ['Export preview'];
+    bits.push(o.solo
+      ? `one layer on its own, ${o.solo}`
+      : `${o.panel ? 'panel' : 'board'} layers stacked, bottom side first`);
+    if (o.layerCount) bits.push(`${plural(o.layerCount, 'layer', 'layers')} drawn`);
+    if (o.format) bits.push(`${o.format} output`);
+    if (o.zoomPct && o.zoomPct !== 100) bits.push(`zoomed to ${o.zoomPct} %`);
+    let s = bits.join('; ');
+    if (o.note) s += '. ' + trimDot(o.note);
+    return s + '.';
+  }
+
+  // ----- Stackup Studio: stack build preview -----
+  function stackupText(o) {
+    o = o || {};
+    const n = +(o.layerCount || 0), cu = +(o.copperCount || 0);
+    const bits = [`Stackup drawing of ${plural(n, 'layer', 'layers')} (${cu} copper), ` +
+      `${f(o.thicknessMm, 3)} mm laminate`];
+    if (o.maskMm) bits.push(`${f(o.thicknessMm + 2 * o.maskMm, 3)} mm including solder mask`);
+    if (o.symmetric === false) bits.push('not symmetric');
+    if (o.selected >= 0) bits.push(`row ${o.selected + 1} selected`);
+    if (o.warnings) bits.push(plural(o.warnings, 'warning', 'warnings'));
+    return bits.join('; ') + '.';
+  }
+
+  // ----- Stackup Studio: impedance width sweep -----
+  function sweepText(o) {
+    o = o || {};
+    if (!o.points) return 'Width sweep chart: press "Solve trace width" to plot Z₀ against trace width.';
+    return `Width sweep for L${o.layer}: Z₀ from ${f(o.zMin, 1)} to ${f(o.zMax, 1)} ohm over ` +
+      `${f(o.wMin, 2)} to ${f(o.wMax, 2)} mm trace width, against a ${f(o.target, 0)} ohm target.`;
+  }
+
+  const api = { viewText, exportText, stackupText, sweepText };
+  root.ViewAltText = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);
