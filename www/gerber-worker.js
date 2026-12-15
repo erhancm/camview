@@ -4,7 +4,7 @@
 // parsed and the nets messages let it finish the copper connectivity after the
 // board is already on screen. The page passes its gerber.js version as the query;
 // gerber.js and its parts (gerber-*.js) share that one ?v= tag in index.html.
-importScripts(...['gerber-util.js', 'gerber-transform.js', 'gerber-excellon.js', 'gerber-job.js', 'gerber-parse.js', 'gerber-nets.js', 'gerber.js'].map(f => f + self.location.search));
+importScripts(...['gerber-util.js', 'gerber-transform.js', 'gerber-excellon.js', 'gerber-job.js', 'gerber-aperture.js', 'gerber-parse.js', 'gerber-nets.js', 'gerber.js'].map(f => f + self.location.search));
 
 // ---------- connectivity cache ----------
 // Working out the copper connectivity is the slow part of a dense board and
