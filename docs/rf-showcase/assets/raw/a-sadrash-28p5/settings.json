@@ -1,0 +1,156 @@
+{
+  "url": "http://127.0.0.1:8123/",
+  "title": "CAMView — PCB fabrication data viewer",
+  "target": {
+    "type": "region",
+    "region": {
+      "x0": -0.7000013260321751,
+      "x1": 70.70000419678126,
+      "y0": -0.9999974773445903,
+      "y1": 70.69999989065762
+    },
+    "label": "RF area 71.40 × 71.70 mm"
+  },
+  "region": {
+    "x0": -0.7000013260321751,
+    "y0": -0.9999974773445903,
+    "x1": 70.70000419678126,
+    "y1": 70.69999989065762
+  },
+  "ports": {
+    "key": "region:-0.7000:-1.0000:70.7000:70.7000",
+    "stackId": "custom-mxojsbw3",
+    "p1": {
+      "auto": false,
+      "x": 35,
+      "y": 2,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": true
+    },
+    "p2": {
+      "auto": false,
+      "x": 53.35,
+      "y": 35,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": false
+    }
+  },
+  "stack": {
+    "id": "custom-mxojsbw3",
+    "fab": "rf",
+    "name": "Custom — FR-4 1.6 mm",
+    "copper": 2,
+    "thickness": 1.67,
+    "verified": false,
+    "erFreq": 1,
+    "mask": null,
+    "note": "Custom stackup: 2 copper layers, 3 layers, 1.67 mm laminate. Per-layer substrate material, Dk and Df as edited in CAMView; accuracy depends on the values entered.",
+    "layers": [
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 1,
+        "name": "L1 top"
+      },
+      {
+        "kind": "core",
+        "t": 1.6,
+        "material": "FR-4",
+        "er": 4.3,
+        "tand": 0.025,
+        "name": "Core"
+      },
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 2,
+        "name": "L2 bottom"
+      }
+    ]
+  },
+  "stackLabel": "Custom — FR-4 1.6 mm · custom",
+  "stackInfo": "Custom stackup: 2 copper layers, 3 layers, 1.67 mm laminate. Per-layer substrate material, Dk and Df as edited in CAMView; accuracy depends on the values entered.",
+  "stackTotal": "1.67 mm · 2 Cu",
+  "fab": "rf",
+  "stackId": "custom-mxojsbw3",
+  "sweep": {
+    "fminMHz": "2000",
+    "fmaxGHz": "3",
+    "points": "41",
+    "portZ": "50"
+  },
+  "solver3d": {
+    "cell": "0.5",
+    "airXy": "4",
+    "airBelow": "8",
+    "airAbove": "12",
+    "farField": true,
+    "farFieldFreq": "2.45",
+    "excite": "p1",
+    "decay": "20",
+    "maxSteps": "5000",
+    "cuts": false
+  },
+  "meshNote": "Mesh about 1.1 M cells (167×168×40) at 0.5 mm. Large: expect a long solve; a shorter trace item or a cell near the trace width is faster.",
+  "resultText": "No 3D result yet. Press Run 3D solve to build a small board cut-out around the target (outline, copper, stackup, one or two lumped ports, mesh and band) and solve it with the full-wave FDTD engine. The 2D analysis stays available on its tabs.",
+  "config": {
+    "name": "2.45 GHz patch — L 28.5 mm variant",
+    "kind": "antenna",
+    "stack": {
+      "fab": "rf",
+      "id": "rf-fr4-1.6",
+      "edits": [
+        {
+          "row": 1,
+          "field": "er",
+          "value": 4.3
+        },
+        {
+          "row": 1,
+          "field": "tand",
+          "value": 0.025
+        }
+      ]
+    },
+    "margin": 1,
+    "ports": {
+      "p1": {
+        "x": 35,
+        "y": 2,
+        "layer": 1,
+        "ref": 2,
+        "z": 50
+      },
+      "p2": null
+    },
+    "sweep": {
+      "fminMHz": 2000,
+      "fmaxGHz": 3,
+      "points": 41
+    },
+    "solver": {
+      "cell": 0.5,
+      "airXy": 4,
+      "airBelow": 8,
+      "airAbove": 12,
+      "farField": true,
+      "farFieldFreq": 2.45,
+      "excite": "p1",
+      "decay": 20,
+      "maxSteps": 5000
+    },
+    "measured": null,
+    "_drawnRegion": [
+      0.3,
+      0,
+      69.7,
+      69.7
+    ]
+  }
+}
