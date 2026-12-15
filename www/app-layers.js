@@ -188,6 +188,7 @@ function syncLayerChecks() {
 const PAL = ['#000000', '#000080', '#008000', '#008080', '#800000', '#800080', '#808000', '#808080', '#c0c0c0', '#0000ff', '#00ff00', '#00ffff', '#ff0000', '#ff00ff', '#ffff00', '#ffffff',
   '#e05050', '#4a7cff', '#e0a030', '#40c060', '#c060e0', '#30c0c0', '#f0f0f0', '#d8b0ff', '#b0b0a0', '#7f8fbf', '#ff8c00', '#ff69b4', '#ffd700', '#8fbc8f', '#a0522d', '#6a5acd'];
 let palSel = '#ff0000', dcVisOnly = false;
+let palTab = 0; // which palette swatch holds the group's tab stop
 let dcFocus = { r: 1, c: 1 };
 const COLOR_KEY = 'padsAsciiViewer.displayColors.v1';
 const COMPARISON_COLOR_KEY = 'padsAsciiViewer.displayColors.comparison.v1';
@@ -196,21 +197,58 @@ const layerKey = l => l.pseudo ? l.num : l.name;
 const gridLayers = () => Object.values(D.layers).filter(l => !l.pseudo && D.byLayer[l.num])
   .sort((a, b) => (!!b.copper - !!a.copper) || (a.num - b.num));
 
+// Palette order: × (hide), the 32 fixed colours, then the custom picker.
+const palIndexFor = c => c === 'off' ? 0 : (PAL.includes(c) ? PAL.indexOf(c) + 1 : PAL.length + 1);
+function selectPal(c, refocus) {
+  palSel = c; palTab = palIndexFor(c);
+  buildPalette();
+  if (!refocus) return;
+  const box = $('pal');
+  const el = palTab <= PAL.length ? box.querySelectorAll('button')[palTab] : box.querySelector('input');
+  if (el) el.focus();
+}
 function buildPalette() {
   const box = $('pal'); box.innerHTML = '';
-  const add = (c, cls, html = '') => {
-    const d = document.createElement('div'); d.className = 'sw ' + cls; d.innerHTML = html;
-    if (c && c !== 'off') d.style.background = c;
-    d.title = c === 'off' ? 'Hidden (×)' : c || 'Custom color…';
-    if (c === palSel) d.classList.add('sel');
-    box.appendChild(d); return d;
+  const tabIdx = Math.min(palTab, PAL.length);
+  const add = (c) => {
+    const i = box.children.length;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sw' + (c === 'off' ? ' off' : '');
+    b.textContent = c === 'off' ? '×' : '';
+    if (c !== 'off') b.style.background = c;
+    const label = SwatchA11y.paletteLabel(c);
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', c === palSel ? 'true' : 'false');
+    if (c === palSel) b.classList.add('sel');
+    b.tabIndex = i === tabIdx ? 0 : -1;
+    b.onclick = () => selectPal(c, true);
+    box.appendChild(b);
   };
-  add('off', 'off', '×').onclick = () => { palSel = 'off'; buildPalette(); };
-  for (const c of PAL) add(c, '').onclick = () => { palSel = c; buildPalette(); };
-  const cu = add(null, 'custom' + (PAL.includes(palSel) || palSel === 'off' ? '' : ' sel'), `<input type="color" value="${palSel === 'off' ? '#ff0000' : palSel}">`);
-  if (!PAL.includes(palSel) && palSel !== 'off') cu.style.background = palSel;
-  cu.querySelector('input').onchange = e => { palSel = e.target.value; buildPalette(); };
+  add('off');
+  for (const c of PAL) add(c);
+  const custom = !PAL.includes(palSel) && palSel !== 'off';
+  const cu = document.createElement('div');
+  cu.className = 'sw custom' + (custom ? ' sel' : '');
+  const inp = document.createElement('input');
+  inp.type = 'color'; inp.value = palSel === 'off' ? '#ff0000' : palSel;
+  inp.setAttribute('aria-label', custom ? 'Custom colour picker, current ' + palSel : 'Custom colour picker');
+  inp.onchange = e => selectPal(e.target.value, true);
+  cu.appendChild(inp);
+  if (custom) cu.style.background = palSel;
+  box.appendChild(cu);
 }
+// Arrow/Home/End move between palette swatches; Enter/Space come free from <button>.
+$('pal').addEventListener('keydown', e => {
+  const kids = [...$('pal').querySelectorAll('button')];
+  const i = kids.indexOf(e.target);
+  if (i < 0) return;
+  const n = SwatchA11y.nextPalIndex(i, e.key, kids.length, 17);
+  if (n === null) return;
+  e.preventDefault();
+  for (const k of kids) k.tabIndex = -1;
+  kids[n].tabIndex = 0; palTab = n; kids[n].focus();
+});
 // paint one grid cell with the selected palette color (or hide it)
 function paintCell(l, k, c = palSel) { l.oc[k] = c === 'off' ? null : c; if (c !== 'off') l.vis = true; }
 function paintRow(l, c = palSel) { for (const t of OBJ_TYPES) paintCell(l, t.k, c); if (c !== 'off') l.color = c; }
@@ -268,8 +306,17 @@ function buildOther() {
   const entry = (label, get, set, vis) => {
     const lb = document.createElement('label');
     lb.innerHTML = (vis ? `<input type="checkbox" ${vis.get() ? 'checked' : ''}>` : '') + `<span>${label}</span>`;
-    const sw = document.createElement('div'); sw.className = 'sw'; sw.style.background = get(); sw.title = 'Click: apply the selected color';
-    sw.onclick = () => { if (palSel === 'off') { if (vis) vis.set(false); } else { set(palSel); if (vis) vis.set(true); } syncLayerChecks(); };
+    if (vis) lb.querySelector('input').setAttribute('aria-label', 'Show or hide ' + label);
+    const sw = document.createElement('button');
+    sw.type = 'button'; sw.className = 'sw';
+    const paint = () => {
+      const c = get();
+      sw.style.background = c;
+      sw.title = SwatchA11y.otherTitle(label);
+      sw.setAttribute('aria-label', SwatchA11y.otherLabel(label, c));
+    };
+    paint();
+    sw.onclick = () => { if (palSel === 'off') { if (vis) vis.set(false); } else { set(palSel); if (vis) vis.set(true); } syncLayerChecks(); paint(); };
     if (vis) lb.querySelector('input').onchange = e => { vis.set(e.target.checked); syncLayerChecks(); };
     box.append(lb, sw);
   };

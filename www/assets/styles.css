@@ -176,6 +176,8 @@
   #pal .sw.off { background: #1e1e1e; color: #aaa; text-align: center; line-height: 14px; font-size: 12px; }
   #pal .sw input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
   #pal .sw.custom { background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); }
+  #pal .sw, #dcOther .sw { padding: 0; font: inherit; }
+  #pal .sw:focus-visible, #dcOther .sw:focus-visible { outline: 2px solid #f0b429; outline-offset: 1px; }
   #dcWrap { overflow: auto; max-height: 52vh; border: 1px solid #555; }
   #dcGrid { border-collapse: collapse; background: #1e1e1e; }
   #dcGrid th, #dcGrid td { border: 1px solid #3a3a3a; padding: 0; text-align: center; }
