@@ -77,6 +77,7 @@ function stMarkup() {
       <details class="st-sec-box" open><summary>Target &amp; isolation <span class="badge" id="stTargetBadge">trace</span></summary>
         <div class="st-sec-in">
           <div class="st-target-card"><span class="ic">🎯</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
+          <p class="st-note warn" id="stTargetWarn" hidden></p>
           <div class="st-btnrow"><button type="button" id="stDrawArea">Draw RF area…</button><button type="button" id="stPickTrace" title="Use the trace currently selected on the board">Use selection</button></div>
           <div style="margin-top:9px;padding-top:8px;border-top:1px solid #263042">
             <div style="font-size:11px;color:#9fb0c7;font-weight:600;margin-bottom:5px">Cut-out / isolate around trace</div>
@@ -309,9 +310,11 @@ function stOpenDialog(pref, dlg) {
   if (!dlg.open) dlg.showModal();
   stSelectTab(stSettings.tab || 'overview', true);
   stFieldCompute(true);
+  const tp = stCurrentTarget();
+  if (tp && tp.type === 'net' && tp.pour) stRenderOverviewPlaceholder(stPourNote(tp));
   // auto-run a 2D analysis for trace/net targets so the studio opens with data
-  const t = stCurrentTarget();
-  if (t && t.type !== 'region' && !stLast) setTimeout(() => stRun2D(), 120);
+  const t = tp;
+  if (t && t.type !== 'region' && !t.pour && !stLast) setTimeout(() => stRun2D(), 120);
 }
 function stClose() {
   const dlg = stEl('simStudio');
@@ -346,7 +349,8 @@ function stUpdateTargetCard() {
   const t = stCurrentTarget();
   const name = stEl('stTargetName'), info = stEl('stTargetInfo'), badge = stEl('stTargetBadge');
   if (!t) { if (name) name.textContent = 'No target'; if (info) info.textContent = 'Open a design and select a trace or net.'; return; }
-  if (badge) badge.textContent = t.type === 'region' ? 'RF area' : t.type === 'net' ? 'net' : 'trace';
+  const pour = !!(t.type === 'net' && t.pour);
+  if (badge) badge.textContent = t.type === 'region' ? 'RF area' : pour ? 'pour' : t.type === 'net' ? 'net' : 'trace';
   if (name) name.textContent = t.label;
   if (info) {
     if (t.type === 'region') info.textContent = `Box ${stF(Math.min(t.region.x0, t.region.x1))}–${stF(Math.max(t.region.x0, t.region.x1))} × ${stF(Math.min(t.region.y0, t.region.y1))}–${stF(Math.max(t.region.y0, t.region.y1))} mm`;
@@ -355,6 +359,21 @@ function stUpdateTargetCard() {
       info.textContent = old ? old.textContent : '';
     }
   }
+  const warn = stEl('stTargetWarn');
+  if (warn) {
+    warn.hidden = !pour;
+    warn.textContent = pour ? stPourNote(t) : '';
+  }
+  const run = stEl('stRun');
+  if (run && !stBusy) {
+    run.disabled = pour;
+    run.title = pour
+      ? 'A copper pour is not a single transmission line; pick a signal net or use 3D full-wave.'
+      : 'Run the 2D transmission-line analysis';
+  }
+}
+function stPourNote(t) {
+  return `${t.net} is a copper pour (${t.pieces} hatch segments, ${stF(t.lenMm / 1000, 1)} m of strokes). A single-line 2D model does not apply — pick a signal net, or model an area with the 3D full-wave solver.`;
 }
 function stFillFabs(selectedFab) {
   const sel = stEl('stFab');
@@ -615,6 +634,15 @@ function stDetectLine() {
     stModel = null;
     return;
   }
+  if (t.type === 'net' && t.pour) {
+    if (name) name.textContent = 'Copper pour';
+    if (conf) conf.textContent = '';
+    if (desc) desc.textContent = 'A copper pour is a plane, not a single conductor over a reference. Use the 3D full-wave solver on an RF area.';
+    if (reasons) reasons.innerHTML = '';
+    if (typeSel) typeSel.disabled = true;
+    stModel = null;
+    return;
+  }
   const model = stActiveModel();
   let path = null;
   try {
@@ -679,7 +707,7 @@ function stLineParams() {
 // ---------- field cross-section ----------
 function stSectionSpec() {
   const t = stCurrentTarget();
-  if (!t || t.type === 'region') return null;
+  if (!t || t.type === 'region' || (t.type === 'net' && t.pour)) return null;
   const model = stActiveModel();
   let path;
   try { path = TraceSim.collectPath(model, t.type === 'net' ? { net: t.net } : { item: t.item, onlyItem: true }); } catch (e) { return null; }
@@ -873,6 +901,10 @@ async function stRun2D() {
   if (t.type === 'region') {
     stStatus('warn', 'RF area — use 3D');
     stSelectTab('fullwave');
+    return;
+  }
+  if (t.type === 'net' && t.pour) {
+    stStatus('warn', 'Copper pour — pick a signal net');
     return;
   }
   const o = stReadOpts();
@@ -1463,10 +1495,16 @@ function stWire() {
     const old = $('simTarget');
     if (old) { old.value = $('stTarget').value; if (typeof simUpdateTargetInfo === 'function') simUpdateTargetInfo(); }
     stUpdateTargetCard();
-    stDetectLine(); stFieldCompute(true); stLast = null;
-    stRenderOverviewPlaceholder();
     const t = stCurrentTarget();
-    if (t && t.type !== 'region') stRun2D();
+    stLast = null;
+    stDetectLine(); stFieldCompute(true);
+    if (t && t.type === 'net' && t.pour) {
+      stRenderOverviewPlaceholder(stPourNote(t));
+      stStatus('warn', 'Copper pour — pick a signal net');
+      return;
+    }
+    stRenderOverviewPlaceholder();
+    if (t && t.type !== 'region' && !t.pour) stRun2D();
   });
   $('stPickTrace').addEventListener('click', () => {
     const spec = typeof simTargetSpec === 'function' ? simTargetSpec() : null;
@@ -1622,11 +1660,22 @@ function stWire() {
     if (typeof openSimDiffDialog === 'function') openSimDiffDialog(t ? { net: t.net, item: t.item } : {});
   });
 }
-function stRenderOverviewPlaceholder() {
-  const title = stEl('stOvTitle'), cards = stEl('stOvCards'), checks = stEl('stOvChecks');
-  if (title) title.textContent = 'Analysing…';
+function stRenderOverviewPlaceholder(note) {
+  const title = stEl('stOvTitle'), sub = stEl('stOvSub'), cards = stEl('stOvCards'), checks = stEl('stOvChecks');
+  if (title) title.textContent = note ? 'Not a transmission line' : 'Analysing…';
+  if (sub) sub.textContent = note || 'Pick a trace or net and press Run analysis. The studio solves the 2D cross-section from the real Gerber geometry and your stackup.';
   if (cards) cards.innerHTML = '';
   if (checks) checks.innerHTML = '';
+  const badge = stEl('stVerdictBadge'), vtext = stEl('stVerdictText'), stats = stEl('stRailStats');
+  if (badge) { badge.className = 'badge none'; badge.textContent = 'NO RESULT'; }
+  if (vtext) vtext.textContent = '';
+  if (stats) stats.innerHTML = '';
+  const cv = stEl('stOvMini');
+  if (cv) {
+    const g = cv.getContext('2d');
+    cv.width = cv.clientWidth || 400; cv.height = cv.clientHeight || 260;
+    if (g) { g.fillStyle = '#0c1017'; g.fillRect(0, 0, cv.width, cv.height); }
+  }
 }
 
 // ---------- init ----------
@@ -1660,7 +1709,7 @@ function stInit() {
     stUpdateStackInfo();
     stDetectLine(); stFieldCompute(true); stLast = null;
     const t = stCurrentTarget();
-    if (t && t.type !== 'region') stRun2D();
+    if (t && t.type !== 'region' && !t.pour) stRun2D();
   };
   window.stStudio = { open: stOpen, close: stClose, run: stRun2D, get result() { return stLast; }, get cutout() { return stCutout; }, detect: () => stDetectInfo, fields: () => ({ geom: stGeom, sol: stFieldSol }) };
 }

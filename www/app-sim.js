@@ -34,8 +34,7 @@ const simSegColor = i => SIM_SEG_COLORS[i % SIM_SEG_COLORS.length];
 const simCopperCount = () => D ? (Object.values(D.layers).filter(l => l.copper && !l.pseudo).length || D.maxLayer || 1) : 1;
 
 function simTraceLike(it) {
-  return !!(it && it.t === 'poly' && it.pts && it.pts.length >= 4 && !it.fill && !it.neg && it.w > 0 &&
-    D && D.layers && D.layers[it.L] && D.layers[it.L].copper && (!it.cls || /^(trace|line|copper)$/.test(it.cls)));
+  return SimTargets.traceLike(D, it);
 }
 
 function updateSimRibbonNote() {
@@ -87,16 +86,9 @@ function simTargetSpec() {
 
 function simListNetTargets() {
   if (!D) return [];
-  const k = unitMM(D.units), map = new Map();
-  for (const it of D.items) {
-    if (!it.net || !simTraceLike(it)) continue;
-    let e = map.get(it.net);
-    if (!e) { e = { net: it.net, len: 0, layers: new Set() }; map.set(it.net, e); }
-    let pts = it.pts, len = 0;
-    for (let i = 0; i + 3 < pts.length; i += 2) len += Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]) * k;
-    e.len += len; e.layers.add(it.L);
-  }
-  return [...map.values()].sort((a, b) => natCmp(a.net, b.net));
+  // Signal nets first, copper pours last, so a default pick is a real trace.
+  return SimTargets.netTargets(D, unitMM(D.units))
+    .sort((a, b) => (a.pour ? 1 : 0) - (b.pour ? 1 : 0) || natCmp(a.net, b.net));
 }
 
 function simFillFabs(selectedFab) {
@@ -710,7 +702,8 @@ function simBuildTargets(prefSpec) {
     h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
   for (const n of simListNetTargets()) {
-    simTargets.push({ type: 'net', net: n.net, label: `${n.net} — ${simSf(n.len, 1)} mm, ${n.layers.size} layer${n.layers.size > 1 ? 's' : ''}` });
+    const label = `${n.net} — ${simSf(n.len, 1)} mm, ${n.layers.size} layer${n.layers.size > 1 ? 's' : ''}${n.pour ? ' · pour' : ''}`;
+    simTargets.push({ type: 'net', net: n.net, label, pour: !!n.pour, pieces: n.pieces, lenMm: n.len });
     h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
   if (!simTargets.length) h.push('<option value="-1">No routed traces found (use RF area for pads/pours/filters)</option>');
@@ -734,6 +727,14 @@ function simUpdateTargetInfo() {
     const r = t.region;
     el.textContent = `Region ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
     if ($('simRun')) { $('simRun').disabled = true; $('simRun').title = 'The 2D path solver needs a routed trace; use the 3D full-wave tab for an RF area.'; }
+    simRefreshPorts(false);
+    simUpdateTopology();
+    sim3dRefreshNote();
+    return;
+  }
+  if (t.type === 'net' && t.pour) {
+    el.textContent = `${t.net} is a copper pour (${t.pieces} hatch segments, ${simSf(t.lenMm / 1000, 1)} m of strokes). A single-line transmission-line model does not apply — pick a signal net, or model the area in 3D full-wave.`;
+    if ($('simRun')) { $('simRun').disabled = true; $('simRun').title = 'A copper pour is not a single transmission line; pick a signal net or use the 3D full-wave tab.'; }
     simRefreshPorts(false);
     simUpdateTopology();
     sim3dRefreshNote();
@@ -1331,6 +1332,10 @@ async function runSimulation() {
     simShowTab('fullwave');
     return;
   }
+  if (t.type === 'net' && t.pour) {
+    $('simMsg').textContent = `${t.net} is a copper pour: a single-line transmission-line model does not apply. Pick a signal net, or use the 3D full-wave tab.`;
+    return;
+  }
   const o = simReadOptions();
   const bad = simValidateOptions(o);
   if (bad) { $('simMsg').textContent = bad; return; }
@@ -1411,8 +1416,11 @@ async function simStartBatch() {
   const bad = simValidateOptions(o);
   if (bad) { $('simMsg').textContent = bad; return; }
   simSaveOptions(o);
-  const nets = simListNetTargets();
-  if (!nets.length) { $('simMsg').textContent = 'No routed nets to simulate.'; return; }
+  const allNets = simListNetTargets();
+  const nets = allNets.filter(n => !n.pour);
+  const skipped = allNets.length - nets.length;
+  if (!allNets.length) { $('simMsg').textContent = 'No routed nets to simulate.'; return; }
+  if (!nets.length) { $('simMsg').textContent = `Only copper pours found (${allNets.length}) — a single-line 2D model does not apply.`; return; }
   if (!$('simDialog').open) openSimDialog();
   const stack = simSelectedStack();
   simBatchRunning = true; simBatchCancel = false; simBatchRows = [];
@@ -1457,9 +1465,10 @@ async function simStartBatch() {
   $('simBatchCsv').disabled = !simBatchRows.length;
   for (const id of ['simFab', 'simStack', 'simTarget']) $(id).disabled = false;
   simRenderBatchTable();
+  const skippedNote = skipped ? `, ${skipped} copper pour${skipped > 1 ? 's' : ''} skipped` : '';
   $('simBatchMsg').textContent = simBatchCancel
     ? `Cancelled after ${simBatchRows.length} of ${nets.length} nets.`
-    : `${simBatchRows.length} net${simBatchRows.length === 1 ? '' : 's'} solved — click a row to open its report.`;
+    : `${simBatchRows.length} net${simBatchRows.length === 1 ? '' : 's'} solved${skippedNote} — click a row to open its report.`;
 }
 
 // ---------- exports ----------
