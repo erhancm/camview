@@ -219,11 +219,12 @@ function buildColorGrid() {
   const ls = gridLayers().filter(l => !dcVisOnly || l.vis);
   let h = '<thead><tr><th>#</th><th style="min-width:150px">Layers / object types</th>';
   for (const t of OBJ_TYPES) h += `<th class="vt" data-k="${t.k}" title="Click: paint the whole column with the selected color"><div>${t.name}</div></th>`;
-  h += `</tr><tr><th><input type="checkbox" id="dcVisOnly" ${dcVisOnly ? 'checked' : ''} title="List only enabled layers"></th><th style="text-align:right;padding-right:6px;font-weight:normal">Visible only / types on</th>`;
-  for (const t of OBJ_TYPES) h += `<th><input type="checkbox" data-tk="${t.k}" ${state.typeVis[t.k] ? 'checked' : ''} title="Show ${esc(t.name)} on all layers"></th>`;
+  h += `</tr><tr><th><input type="checkbox" id="dcVisOnly" ${dcVisOnly ? 'checked' : ''} title="List only enabled layers" aria-label="List only enabled layers"></th><th style="text-align:right;padding-right:6px;font-weight:normal">Visible only / types on</th>`;
+  for (const t of OBJ_TYPES) { const tc = LayerLabels.typeCheckbox(t); h += `<th><input type="checkbox" data-tk="${t.k}" ${state.typeVis[t.k] ? 'checked' : ''} title="${esc(tc.title)}" aria-label="${esc(tc.label)}"></th>`; }
   h += '</tr></thead><tbody>';
   for (const l of ls) {
-    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="Layer on/off"></td><td class="nm" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
+    const lc = LayerLabels.layerCheckbox(l);
+    h += `<tr class="${l.vis ? '' : 'off'}" data-l="${esc(String(l.num))}"><td><input type="checkbox" ${l.vis ? 'checked' : ''} title="${esc(lc.title)}" aria-label="${esc(lc.label)}"></td><td class="nm" title="Click: paint the whole row with the selected color">${esc(l.num + '  ' + l.name)}</td>`;
     for (const t of OBJ_TYPES) {
       const c = l.oc[t.k], n = (l.tc || {})[t.k] || 0;
       h += `<td class="c${n ? '' : ' empty'}" data-k="${t.k}" style="${c ? 'background:' + c : ''}" title="${esc(l.name)} – ${t.name}: ${n} item(s)${c ? '' : ' (hidden)'}">${c ? '' : '×'}</td>`;
