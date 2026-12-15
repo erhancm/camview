@@ -1386,24 +1386,47 @@ function scheduleViewAltText() {
   if (viewAltTimer) return;
   viewAltTimer = setTimeout(() => { viewAltTimer = 0; updateViewAltText(); }, 200);
 }
+// The facts view3dText() turns into a sentence, read from the live scene.
+function viewAltState() {
+  if (!board) return { hasBoard: false };
+  const b = board, layers = [], all = Object.values(b.snap.model.layers || {});
+  for (const l of all) if (l.vis) layers.push(l.name || String(l.num));
+  _av.copy(camera.position).sub(controls.target);
+  const len = _av.length() || 1;
+  return { hasBoard: true, widthMm: b.Wmm, heightMm: b.Hmm,
+    panelCopies: b.snap.panel ? b.snap.panel.copies : 0,
+    thicknessMm: stackTotal(), copperCount: b.stack.copper,
+    side: flipNow >= 0.5 ? 'bottom' : 'top',
+    viewPolar: Math.acos(Math.max(-1, Math.min(1, _av.z / len))) * 180 / Math.PI,
+    explode, spin: !!settings.spin, layers, layerTotal: all.length };
+}
 function updateViewAltText() {
   const V = typeof window !== 'undefined' && window.ViewAltText;
   if (!V || !canvas) return;
-  let o = { hasBoard: !!board };
-  if (board) {
-    const b = board, layers = [], all = Object.values(b.snap.model.layers || {});
-    for (const l of all) if (l.vis) layers.push(l.name || String(l.num));
-    _av.copy(camera.position).sub(controls.target);
-    const len = _av.length() || 1;
-    o = { hasBoard: true, widthMm: b.Wmm, heightMm: b.Hmm,
-      panelCopies: b.snap.panel ? b.snap.panel.copies : 0,
-      thicknessMm: stackTotal(), copperCount: b.stack.copper,
-      side: flipNow >= 0.5 ? 'bottom' : 'top',
-      viewPolar: Math.acos(Math.max(-1, Math.min(1, _av.z / len))) * 180 / Math.PI,
-      explode, spin: !!settings.spin, layers, layerTotal: all.length };
-  }
-  const text = V.view3dText(o);
+  const text = V.view3dText(viewAltState());
   if (canvas.getAttribute('aria-label') !== text) canvas.setAttribute('aria-label', text);
+}
+
+// ---- spoken feedback after a keyboard look step ----
+// A screen reader does not re-announce the name of the focused canvas when it
+// changes, so the settled view is written to a polite live region instead.
+// Debounced so a held key (or a quick run of steps) is spoken once, after the
+// view stops moving; a tweened jump (X / Y) waits for the tween to finish.
+const VIEW_LIVE_DELAY = 600;
+let viewLiveTimer = 0, viewLiveText = '';
+function scheduleViewAnnounce() {
+  if (viewLiveTimer) clearTimeout(viewLiveTimer);
+  viewLiveTimer = setTimeout(announceView, VIEW_LIVE_DELAY);
+}
+function announceView() {
+  viewLiveTimer = 0;
+  if (tween) { viewLiveTimer = setTimeout(announceView, 120); return; }
+  const el = $('view3dLive'), V = typeof window !== 'undefined' && window.ViewAltText;
+  if (!el || !V) return;
+  const text = V.view3dText(viewAltState());
+  if (text === viewLiveText) return;
+  viewLiveText = text;
+  el.textContent = text;
 }
 
 // ---------------------------------------------------------------- camera
@@ -1609,6 +1632,7 @@ function applyKeyLook(e) {
     tween = null; controls.stop();
     controls.turn(new THREE.Vector3(a.axis[0], a.axis[1], a.axis[2]).applyQuaternion(camera.quaternion), THREE.MathUtils.degToRad(a.angleDeg));
   } else if (a.type === 'axis') lookAxis(a.axis, a.sign);
+  scheduleViewAnnounce();
   return true;
 }
 canvas.addEventListener('keydown', e => {

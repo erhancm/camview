@@ -79,3 +79,27 @@ test('board3d.js turns the camera for those keys and shows the focus ring', () =
   // the help entry names the keyboard path
   assert.match(help, /the arrows swing it around the board in 15° steps, Shift\+arrows turns it about the line of sight/);
 });
+
+test('a polite live region speaks the settled view after a look key', () => {
+  const live = html.match(/<p id="view3dLive"[^>]*><\/p>/);
+  assert.ok(live, 'the live region is present and starts empty');
+  assert.match(live[0], /class="sr-only"/);
+  assert.match(live[0], /role="status"/);
+  assert.match(live[0], /aria-live="polite"/);
+  assert.match(live[0], /aria-atomic="true"/);
+  // it sits outside the aria-hidden overlays
+  assert.ok(html.indexOf('id="view3dLive"') < html.indexOf('<div id="labels" aria-hidden="true">'));
+
+  // the same facts that feed the canvas label feed the announcement
+  assert.match(b3d, /function viewAltState\(\)/);
+  assert.match(b3d, /const text = V\.view3dText\(viewAltState\(\)\);/);
+  // only a look key schedules it, both turn and axis steps
+  assert.match(b3d, /else if \(a\.type === 'axis'\) lookAxis\(a\.axis, a\.sign\);\n  scheduleViewAnnounce\(\);\n  return true;/);
+  // debounced: a fresh key replaces the pending timer, so a held key speaks once
+  assert.match(b3d, /const VIEW_LIVE_DELAY = 600;/);
+  assert.match(b3d, /if \(viewLiveTimer\) clearTimeout\(viewLiveTimer\);\s+viewLiveTimer = setTimeout\(announceView, VIEW_LIVE_DELAY\);/);
+  // a tweened jump waits for the tween, and an unchanged view is not repeated
+  assert.match(b3d, /if \(tween\) \{ viewLiveTimer = setTimeout\(announceView, 120\); return; \}/);
+  assert.match(b3d, /if \(text === viewLiveText\) return;/);
+  assert.match(b3d, /el\.textContent = text;/);
+});
