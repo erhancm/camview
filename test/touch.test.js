@@ -69,6 +69,19 @@ test('the RF studio header wraps and its results stack on a phone', () => {
   assert.match(studioCss, /@media \(max-width: 600px\) \{[\s\S]*?#simStudio \.st-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });
 
+test('phone users can open the studio setup as a slide-up sheet', () => {
+  assert.match(studioCss, /#simStudio \.st-setup-btn, #simStudio \.st-sheet-bar, #simStudio \.st-sheet-scrim \{ display: none; \}/);
+  const block = studioCss.slice(studioCss.indexOf('@media (max-width: 860px) {\n  #simStudio .st-body'));
+  assert.match(block, /#simStudio \.st-setup-btn \{ display: inline-flex/);
+  assert.match(block, /#simStudio \.st-left \{[\s\S]*?transform: translateY\(102%\); visibility: hidden;/);
+  assert.match(studioCss, /#simStudio\.setupOpen \.st-left \{ transform: none; visibility: visible; \}/);
+  assert.match(studioCss, /#simStudio\.setupOpen \.st-sheet-scrim \{ display: block; \}/);
+  const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
+  assert.ok(studio.includes('id="stSetupToggle"'), 'top bar has the setup button');
+  assert.ok(studio.includes('id="stSetupPanel"'), 'setup panel has an id for aria-controls');
+  assert.match(studio, /function stSheet\(on\) \{/);
+});
+
 test('the one-time gesture hint is in the canvas and can be dismissed', () => {
   assert.match(html, /id="touchHint"[^>]*hidden/);
   assert.match(html, /id="touchHintX"/);

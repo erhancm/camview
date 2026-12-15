@@ -64,6 +64,7 @@ function stMarkup() {
     </div>
     <div class="st-status" id="stStatus"><span class="dot"></span><span id="stStatusText">Ready</span></div>
     <div class="st-top-actions">
+      <button type="button" id="stSetupToggle" class="st-setup-btn" aria-expanded="false" aria-controls="stSetupPanel" title="Target, stackup, transmission line and sweep settings">Setup</button>
       <button type="button" id="stRun" class="st-primary" title="Run the 2D transmission-line analysis">▶ Run analysis</button>
       <button type="button" id="stRun3d" class="st-run3d" title="Open and run the full-wave 3D solver">3D full-wave</button>
       <button type="button" id="stExportS2p" disabled title="Download Touchstone .s2p">.s2p</button>
@@ -73,7 +74,9 @@ function stMarkup() {
     </div>
   </header>
   <div class="st-body">
-    <aside class="st-left" aria-label="Simulation setup">
+    <div class="st-sheet-scrim" id="stSheetScrim"></div>
+    <aside class="st-left" id="stSetupPanel" aria-label="Simulation setup">
+      <div class="st-sheet-bar"><b>Simulation setup</b><button type="button" id="stSheetClose" aria-label="Close setup">Done</button></div>
       <details class="st-sec-box" open><summary>Target &amp; isolation <span class="badge" id="stTargetBadge">trace</span></summary>
         <div class="st-sec-in">
           <div class="st-target-card"><span class="ic">🎯</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
@@ -307,6 +310,7 @@ function stOpenDialog(pref, dlg) {
   stDetectLine();
   stRenderStackMini();
   stUpdateCalc();
+  stSheet(false);
   if (!dlg.open) dlg.showModal();
   stSelectTab(stSettings.tab || 'overview', true);
   stFieldCompute(true);
@@ -323,7 +327,21 @@ function stClose() {
   if (stWgAnim) { stWgAnim(); stWgAnim = null; }
   stReturn3dPanel();
   if (stSimPending) stSimCancel();
+  stSheet(false);
   if (dlg && dlg.open) dlg.close();
+}
+
+// ---------- setup sheet (phones) ----------
+// Below 860 px the setup panel leaves the layout and becomes a slide-up sheet
+// behind the "Setup" button in the top bar.
+function stSheet(on) {
+  const dlg = stEl('simStudio');
+  if (!dlg) return;
+  const was = dlg.classList.contains('setupOpen');
+  dlg.classList.toggle('setupOpen', !!on);
+  const btn = stEl('stSetupToggle');
+  if (btn) btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (was && !on && btn && btn.offsetParent) btn.focus();
 }
 
 // ---------- target / stackup helpers ----------
@@ -1483,8 +1501,19 @@ function stWire() {
   const $ = stEl;
   // top
   $('stClose').addEventListener('click', stClose);
+  $('stSetupToggle').addEventListener('click', () => {
+    const dlg = $('simStudio');
+    stSheet(!(dlg && dlg.classList.contains('setupOpen')));
+  });
+  $('stSheetClose').addEventListener('click', () => stSheet(false));
+  $('stSheetScrim').addEventListener('click', () => stSheet(false));
   $('simStudio').addEventListener('cancel', e => { e.preventDefault(); stClose(); });
-  $('simStudio').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); } });
+  $('simStudio').addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    const dlg = $('simStudio');
+    if (dlg && dlg.classList.contains('setupOpen')) { e.preventDefault(); stSheet(false); }
+  });
   $('stRun').addEventListener('click', stRun2D);
   $('stRun3d').addEventListener('click', () => { stSelectTab('fullwave'); stMove3dPanel(); });
   $('stExportS2p').addEventListener('click', stExportS2p);
