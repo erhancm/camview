@@ -36,12 +36,15 @@
   #glcv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; }
   #glcv[hidden] { display: none; }
   #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
-  #drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: #888; font-size: 16px; pointer-events: none; text-align: center; overflow: auto; }
+  /* Centred with auto margins, not justify-content: center. Flex centring of a
+     child taller than its scroll container overflows above the scroll origin,
+     which is unreachable: the welcome heading and button were cut off. */
+  #drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-start; flex-direction: column; gap: 8px; color: #888; font-size: 16px; pointer-events: none; text-align: center; overflow: auto; }
   #drop.drag { background: rgba(14, 99, 156, .25); color: #fff; }
   #drop.drag .welcome { display: none; }
-  #drop .dropHint { display: none; color: #fff; font-size: 20px; }
+  #drop .dropHint { display: none; color: #fff; font-size: 20px; margin: auto; }
   #drop.drag .dropHint { display: block; }
-  #drop .welcome { max-width: 780px; padding: 28px 32px; pointer-events: auto; }
+  #drop .welcome { max-width: 780px; padding: 28px 32px; margin: auto; pointer-events: auto; }
   #drop .welcome h1 { margin: 0; color: #fff; font-size: 32px; font-weight: 600; letter-spacing: .5px; }
   #drop .welcome .wSub { margin: 8px 0 18px; color: #bbb; font-size: 15px; line-height: 1.5; }
   #drop .welcome .welcomeImport { padding: 9px 22px; background: #0e639c; color: #fff; border: 1px solid #1177bb; border-radius: 4px; font: inherit; font-size: 15px; cursor: pointer; }
