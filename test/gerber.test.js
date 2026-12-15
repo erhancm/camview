@@ -212,6 +212,73 @@ test('honours a NON-PLATED tool comment over the filename', () => {
   assert.equal(d.items[0].plated, false);
 });
 
+test('reads Gerber X2 plating attributes from an Excellon header', () => {
+  const text = [
+    'M48',
+    '; #@! TF.FileFunction,NonPlated,1,2,NPTH',
+    'METRIC,TZ',
+    '; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill',
+    'T1C2.000',
+    '%',
+    'G90',
+    'G05',
+    'T1',
+    'X1000Y2000',
+    'M30',
+  ].join('\n');
+  // The filename says plated: the attributes inside the file decide.
+  const d = G.parseExcellon(text, 'board-PTH.drl', true);
+  assert.equal(d.attrs.FileFunction, 'NonPlated,1,2,NPTH');
+  assert.equal(d.items.length, 1);
+  assert.equal(d.items[0].plated, false);
+});
+
+test('flags mixed plating per tool in a single drill file', () => {
+  const text = [
+    'M48',
+    '; #@! TF.FileFunction,MixedPlating,1,2',
+    'METRIC,TZ',
+    '; #@! TA.AperFunction,Plated,PTH,ComponentDrill',
+    'T1C0.700',
+    '; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill',
+    'T2C2.000',
+    '%',
+    'G90',
+    'G05',
+    'T1',
+    'X1000Y2000',
+    'T2',
+    'X3000Y4000',
+    'T2',
+    'X5000Y6000',
+    'M30',
+  ].join('\n');
+  const d = G.parseExcellon(text, 'board.drl', true);
+  assert.equal(d.items.length, 3);
+  assert.deepEqual(d.items.map(it => it.plated), [true, false, false]);
+  assert.deepEqual(d.warnings, []);
+});
+
+test('a mixed-plating drill file keeps its per-hole plating in the design', () => {
+  const gerber = (x, y) => [
+    '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',
+    `X${x}Y${y}D03*`, 'M02*',
+  ].join('\n');
+  const entries = [
+    { name: 'top.gtl', text: gerber(0, 0) },
+    { name: 'holes.drl', text: [
+      'M48', '; #@! TF.FileFunction,MixedPlating,1,2', 'METRIC,TZ',
+      '; #@! TA.AperFunction,Plated,PTH,ComponentDrill', 'T1C0.700',
+      '; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill', 'T2C2.000',
+      '%', 'G90', 'G05', 'T1', 'X5000Y5000', 'T2', 'X9000Y9000', 'M30',
+    ].join('\n') },
+  ];
+  const M = G.buildDesign(entries);
+  const holes = M.items.filter(it => it.L === 'DRILL');
+  assert.equal(holes.length, 2);
+  assert.deepEqual(holes.map(h => h.plated), [true, false]);
+});
+
 test('builds a two-copper design with masks, outline and drill', () => {
   const gerber = (x, y) => [
     '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*',

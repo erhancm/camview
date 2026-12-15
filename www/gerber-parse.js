@@ -512,6 +512,18 @@
     let tool = null, tools = {}, x = 0, y = 0;
     let route = null, routeMode = false, currentOp = 1;
     let plated = !!isPlated;
+    // Pooling X2 attributes in the drill header: CAM tools state the plating
+    // there (TF.FileFunction,Plated/NonPlated/MixedPlating) and per tool
+    // (TA.AperFunction,Plated/NonPlated). One file can mix both kinds of hole,
+    // so every tool carries its own flag and the file value is the default.
+    const attrs = {};
+    const toolPlated = {};
+    let pendingToolPlated = null;
+    const platedFor = t => (t !== null && toolPlated[t] !== undefined ? toolPlated[t] : plated);
+    // A TA.AperFunction line describes the aperture defined on the next line.
+    function assignToolPlating(id) {
+      if (pendingToolPlated !== null) { toolPlated[id] = pendingToolPlated; pendingToolPlated = null; }
+    }
 
     const scale = () => unit;
     function parseCoord(s, axis) {
@@ -531,17 +543,17 @@
     function addHit(px, py) {
       if (!(tool && tools[tool] > 0)) { warn('Drill hit before a tool was selected.'); return; }
       const d = tools[tool] * scale();
-      items.push({ t: 'circ', cx: px, cy: py, r: d / 2, w: 0, fill: true, drill: d, plated });
+      items.push({ t: 'circ', cx: px, cy: py, r: d / 2, w: 0, fill: true, drill: d, plated: platedFor(tool) });
     }
     function addSlot(x1, y1, x2, y2) {
       if (!(tool && tools[tool] > 0)) { warn('Slot before a tool was selected.'); return; }
       const d = tools[tool] * scale();
       if (Math.hypot(x2 - x1, y2 - y1) < 1e-9) { addHit(x1, y1); return; }
-      items.push({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated });
+      items.push({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
     }
     function finishRoute() {
       if (route && route.length >= 4) {
-        items.push({ t: 'poly', pts: route.slice(), w: tools[tool] * scale(), closed: false, fill: false, drill: tools[tool] * scale(), plated });
+        items.push({ t: 'poly', pts: route.slice(), w: tools[tool] * scale(), closed: false, fill: false, drill: tools[tool] * scale(), plated: platedFor(tool) });
       }
       route = null; routeMode = false;
     }
@@ -554,7 +566,7 @@
       if (/^M71\b/.test(line)) { unit = 1; unitKnown = true; return; }
       if (/^M72\b/.test(line)) { unit = MM_PER_INCH; unitKnown = true; return; }
       const tf = /^T(\d+).*?C([0-9.]+)/i.exec(line);
-      if (tf) { tools[+tf[1]] = parseFloat(tf[2]); return; }
+      if (tf) { tools[+tf[1]] = parseFloat(tf[2]); assignToolPlating(+tf[1]); return; }
       if (/^T\d+\s*$/.test(line)) { inHeader = false; handleBodyLine(line); return; }
       if (/^M30\b/.test(line)) { inHeader = false; return; }
       // Header but unknown: ignore (FMAT, ICI, VER, DETECT, ...)
@@ -580,6 +592,7 @@
         tool = +tm[1] || null;
         const cm = /C([0-9.]+)/i.exec(line);
         if (tool && cm) tools[tool] = parseFloat(cm[1]);
+        if (tool) assignToolPlating(tool);
         if (tool && !(tool in tools)) warn('Tool T' + tm[1] + ' used without a definition.');
         return;
       }
@@ -627,13 +640,30 @@
           if (/^(NON[-_ ]?PLATED|NPTH|NON[-_ ]?CONDUCTIVE)$/i.test(v)) plated = false;
           else if (/^(PLATED|PTH)$/i.test(v)) plated = true;
         }
+        // Gerber X2 header attributes ("#@!" lines from KiCad 8+ and other
+        // CAM tools). NonPlated wins over Plated inside a token list because
+        // "nonplated" contains "plated".
+        const xa = /^;\s*#@!\s*(TF|TA)\.([A-Za-z]+),(.*)$/.exec(line);
+        if (xa) {
+          const toks = xa[3].split(',').map(v => v.trim().toLowerCase());
+          const nonPlated = toks.some(v => v === 'nonplated' || v === 'non-plated' || v === 'npth');
+          const isPlated = !nonPlated && toks.some(v => v === 'plated' || v === 'pth');
+          if (xa[1] === 'TF' && xa[2] === 'FileFunction') {
+            attrs.FileFunction = xa[3].trim();
+            if (nonPlated) plated = false;
+            else if (isPlated) plated = true; // MixedPlating keeps the default
+          } else if (xa[1] === 'TA' && xa[2] === 'AperFunction') {
+            if (nonPlated) pendingToolPlated = false;
+            else if (isPlated) pendingToolPlated = true;
+          }
+        }
         continue;
       }
       if (inHeader) { handleHeaderLine(line); continue; }
       handleBodyLine(line);
     }
     if (!unitKnown) { unit = MM_PER_INCH; warn('Excellon has no unit statement; assuming inch.'); }
-    return { name, items, warnings, unit, bounds: unionBB(items.map(it => bboxOf(it))) };
+    return { name, items, warnings, unit, attrs, bounds: unionBB(items.map(it => bboxOf(it))) };
   }
 
   // ---------- Gerber job file ----------

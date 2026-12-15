@@ -84,8 +84,12 @@
       if (report) report(fi, files.length, f.name);
       const kind = fileKind(f.name, f.text);
       if (kind === 'excellon') {
-        const info = classifyFile(f.name, null, null);
-        const drill = parseExcellon(f.text, f.name, info.plated !== false);
+        // The filename is only the fallback: the file's own X2 attributes
+        // (TF.FileFunction, TA.AperFunction) say what kind of drill file it is
+        // and which holes are plated.
+        const guess = classifyFile(f.name, null, null);
+        const drill = parseExcellon(f.text, f.name, guess.plated !== false);
+        const info = classifyFile(f.name, drill.attrs, null, null);
         if (drill.items.length) parsed.push({ name: f.name, src: srcIdx.get(f), kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings });
         else warn(f.name + ': no drill hits found.');
       } else if (kind === 'gerber') {
