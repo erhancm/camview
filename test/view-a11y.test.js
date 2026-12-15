@@ -145,7 +145,8 @@ test('3D view description names panel copies and reports angle degrees in fives'
 });
 
 test('3D canvas is marked up and its label refreshed by board3d.js', () => {
-  assert.match(html, /<canvas id="view" role="img" tabindex="0" aria-label="3D view of the board"><\/canvas>/);
+  // interactive since item 028 (arrow-key look controls): application, not img
+  assert.match(html, /<canvas id="view" role="application" tabindex="0" aria-label="3D view of the board" aria-roledescription="3D board viewer" aria-describedby="view3dKeys"/);
   assert.match(b3d, /window\.ViewAltText/);
   assert.match(b3d, /view3dText\(o\)/);
   assert.match(b3d, /canvas\.setAttribute\('aria-label', text\)/);

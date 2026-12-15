@@ -1588,6 +1588,33 @@ function lookAlong(e) {
   const up = (e.a.n === 'Z' ? AXES[1].v : AXES[2].v).clone().applyQuaternion(_gq);
   animateTo({ target: controls.target.clone(), q: quatFrom(dir, up), dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
 }
+// straight at the board from one end of a board axis: the X / Y keys (Shift
+// for the opposite end), without the gizmo's click-again-to-turn-over
+function lookAxis(axis, sign) {
+  const a = AXES.find(x => x.n === axis.toUpperCase());
+  if (!a) return;
+  boardRoot.getWorldQuaternion(_gq);
+  const dir = a.v.clone().multiplyScalar(sign).applyQuaternion(_gq);
+  const up = (a.n === 'Z' ? AXES[1] : AXES[2]).v.clone().applyQuaternion(_gq);
+  animateTo({ target: controls.target.clone(), q: quatFrom(dir, up), dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
+}
+// One keyboard look step: the arrows swing about the camera, Shift rolls it
+// about the line of sight, X / Y jump to a straight view (view3d-keys.js).
+function applyKeyLook(e) {
+  const K = typeof window !== 'undefined' && window.View3dKeys;
+  const a = K && K.keyAction(e.key, e.shiftKey);
+  if (!a) return false;
+  if (a.type === 'turn') {
+    if (controls.rotLocked) return false;
+    tween = null; controls.stop();
+    controls.turn(new THREE.Vector3(a.axis[0], a.axis[1], a.axis[2]).applyQuaternion(camera.quaternion), THREE.MathUtils.degToRad(a.angleDeg));
+  } else if (a.type === 'axis') lookAxis(a.axis, a.sign);
+  return true;
+}
+canvas.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (applyKeyLook(e)) e.preventDefault();
+});
 // turn the view a quarter about the line of sight, clockwise on screen
 function rollView(ccw) {
   const base = tween ? tween.to.q : camera.quaternion;
@@ -2811,7 +2838,7 @@ window.CAMView3DView = {
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   exportStep, lastStep: () => lastStep, stepBusy: () => stepBusy,
-  goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), rollView, rebuild, setProjection, setExplode,
+  goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), lookAxis, rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack
   projectSheet: (x, y, L) => { const g = explodeGroup.children.find(g => String(g.userData.layer.L) === String(L)); if (!g) return null; const v = new THREE.Vector3((x - board.cx) * board.k, (y - board.cy) * board.k, 0).applyMatrix4(g.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },

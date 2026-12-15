@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261215wl1">
+<link rel="stylesheet" href="assets/styles.css?v=20261216wl2">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261213t1">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261215ss4">
 </head>
@@ -352,7 +352,8 @@
       <button type="button" id="touchHintX" aria-label="Dismiss the touch help">×</button>
     </div>
     <div id="view3d">
-      <canvas id="view" role="img" tabindex="0" aria-label="3D view of the board"></canvas>
+      <canvas id="view" role="application" tabindex="0" aria-label="3D view of the board" aria-roledescription="3D board viewer" aria-describedby="view3dKeys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight X Y Shift+X Shift+Y T B A H"></canvas>
+      <p id="view3dKeys" class="sr-only">Arrow keys swing the view around the board in 15° steps; Shift with an arrow turns it about the line of sight. X and Y look at the board straight from its +X and +Y ends, Shift+X and Shift+Y from the −X and −Y ends. T, B, A and H jump to the top, bottom, angled and home views.</p>
       <div id="labels" aria-hidden="true"></div>
       <div id="gizmo3d">
         <button id="g_home" title="Home: the angled overview, top side up (H)" aria-label="Home view"><svg viewBox="0 0 16 16"><path d="M8 2 1.5 7.5H3.5V14h3.2v-4h2.6v4h3.2V7.5h2z"/></svg></button>
@@ -849,6 +850,7 @@
 <script src="app.js?v=20261213tm"></script>
 <script src="app-odb.js?v=20261211pc"></script>
 <script src="view-alt-text.js?v=20261215bt2"></script>
+<script src="view3d-keys.js?v=20261216k1"></script>
 <script src="app-render.js?v=20261213tm"></script>
 <script src="app-gl.js?v=20261215bt1"></script>
 <script src="app-open.js?v=20261213to"></script>
@@ -870,7 +872,7 @@
 <script src="app-panel.js?v=20261213d0"></script>
 <script src="app-panel-ui.js?v=20261213d0"></script>
 <script src="app-export.js?v=20261213cb"></script>
-<script src="app-help.js?v=20261215dp1"></script>
+<script src="app-help.js?v=20261216dp2"></script>
 <script src="app-ribbon.js?v=20261213t1"></script>
 <script src="app-boot.js?v=20261210c"></script>
 </body>

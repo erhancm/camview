@@ -480,6 +480,10 @@ body.loading, body.loading * { cursor: progress !important; }
 body.mode3d #view3d { display: block; }
 body.mode3d #cv, body.mode3d #glcv { visibility: hidden; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+/* the canvas takes the keyboard (arrows, Shift+arrows, X / Y): show the focus */
+#view:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+/* text for screen readers only: the 3D view's key help */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #labels[hidden] { display: none; }
 #labels .lbl { position: absolute; transform: translate(10px, -50%); white-space: nowrap; font-size: 11px; color: #e8e8e8; text-shadow: 0 1px 2px #000, 0 0 4px #000; display: flex; align-items: center; gap: 6px; }
