@@ -86,6 +86,18 @@
       const v = ap && ap.params && ap.params[idx];
       return v === undefined ? def : v;
     }
+    // Move a plain object (a stored block child) by dx/dy. Used when a block
+    // aperture is flashed: its contents are stored once, at the definition
+    // origin, and copied to every flash.
+    function shiftItem(it, dx, dy) {
+      const c = Object.assign({}, it);
+      if (c.t === 'circ') { c.cx += dx; c.cy += dy; }
+      else if (c.pts) c.pts = c.pts.map((v, i) => v + (i % 2 ? dy : dx));
+      if (c.holes) c.holes = c.holes.map(h => h.map((v, i) => v + (i % 2 ? dy : dx)));
+      if (c.wx !== undefined) { c.wx += dx; c.wy += dy; }
+      if (c.bb) c.bb = bboxOf(c);
+      return c;
+    }
     function flashItems(ap, px, py) {
       if (!ap) { warn('Flash without a selected aperture ignored.'); return []; }
       const k = scale();
@@ -112,6 +124,13 @@
           const d = apValue(ap, 0), n = Math.max(3, Math.round(apValue(ap, 1, 3))), rot = apValue(ap, 2, 0);
           if (!(d > 0)) return [];
           return holed({ t: 'poly', pts: regularPolygon(px, py, n, d * k, rot), w: 0, closed: true, fill: true }, 3);
+        }
+        case 'BLOCK': {
+          // Block aperture (%AB): the stored children were drawn at the block
+          // origin, so a flash simply translates each of them to (px, py).
+          const out = [];
+          for (const c of ap.children || []) out.push(shiftItem(c, px, py));
+          return out;
         }
         default: {
           const macro = ap.macro;
@@ -297,6 +316,31 @@
       sr = null;
     }
 
+    // Area blocks (%ABD<n>*% … %AB*%): collect the objects drawn between the
+    // markers into an aperture of type BLOCK, so a later flash of that D-code
+    // stamps the whole group at the flash point (nests to any depth).
+    const abStack = [];
+    function openAB(d) {
+      if (region) finishRegion();
+      closeSR();
+      abStack.push({ d, start: items.length, attrs: Object.assign({}, pendingAper) });
+      pendingAper = {};
+    }
+    function closeAB() {
+      const b = abStack.pop();
+      if (!b) { warn('Area block end (AB) without a start; ignored.'); return; }
+      if (region) finishRegion();
+      closeSR();
+      const children = items.splice(b.start).map(it => {
+        const c = Object.assign({}, it);
+        // object/component attributes belong to the flash, not the definition
+        delete c.net; delete c.comp; delete c.place;
+        return c;
+      });
+      if (!b.d) { warn('Area block without a D-code; ignored.'); return; }
+      apertures[b.d] = { d: b.d, type: 'BLOCK', params: [], attrs: b.attrs, macro: null, children };
+    }
+
     for (const tok of tokens(text)) {
       let body = tok.body.trim();
       if (!body) continue;
@@ -368,8 +412,12 @@
           } else if (/^AS/.test(b)) {
             const m = /^ASA([01])B([01])/.exec(b);
             if (m && (+m[1] || +m[2])) warn('Axis select AS' + b.slice(2) + ' is not applied.');
+          } else if (/^ABD?(\d+)$/.test(b)) {
+            openAB(+(/^ABD?(\d+)$/.exec(b)[1]));
+          } else if (/^AB\*?$/.test(b)) {
+            closeAB();
           } else if (/^AB/.test(b)) {
-            warn('Area block (AB) is not supported; ignored.');
+            warn('Unrecognised area block statement "' + b + '" ignored.');
           } else if (/^LM/.test(b)) {
             if (!/^LMN$/.test(b)) warn('Layer mirror LM' + b.slice(2) + ' is not applied.');
           } else if (/^LR/.test(b)) {
@@ -477,11 +525,15 @@
       } else if (op === 3) {
         for (const it of flashItems(current, x, y)) {
           const fn = current ? String(current.attrs.AperFunction || '') : '';
-          it.cls = /via/i.test(fn) ? 'via' : 'pad';
-          if (it.cls === 'via') it.via = current.type;
-          it.shape = current ? current.type : '';
-          it.size = current ? apValue(current, 0) * scale() : 0;
-          it.wx = x; it.wy = y;
+          const isBlock = !!current && current.type === 'BLOCK';
+          // a block's children carry their own class/shape/size/position from
+          // the definition; plain apertures get theirs from the flash
+          it.cls = it.cls || (/via/i.test(fn) ? 'via' : 'pad');
+          if (it.cls === 'via') it.via = it.via || current.type;
+          it.shape = it.shape || (current ? current.type : '');
+          it.size = it.size || (current ? apValue(current, 0) * scale() : 0);
+          if (isBlock) { if (it.wx === undefined) { it.wx = x; it.wy = y; } }
+          else { it.wx = x; it.wy = y; }
           if (fn) it.fn = fn; // aperture function (X2), e.g. FiducialPad,Local
           // X3 component layer: the ComponentMain flash is the placement (refdes, rotation, value, footprint …)
           if (/^ComponentMain/i.test(fn) && obj.C) it.place = Object.assign({}, obj, { x, y });
@@ -491,7 +543,7 @@
     }
     if (region) finishRegion();
     closeSR();
-    if (!sawContent) warn('No drawable Gerber objects found.');
+    if (!items.length) warn('No drawable Gerber objects found.');
 
     return {
       name, items, attrs, warnings, aperFunctions: [...aperFunctions],

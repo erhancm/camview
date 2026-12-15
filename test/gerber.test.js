@@ -382,6 +382,19 @@ test('step-and-repeat copies its block on the grid', () => {
   assert.deepEqual(g.warnings, []);
 });
 
+test('translates a block aperture on each flash', () => {
+  const text = [
+    '%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', '%ADD11C,0.5*%',
+    '%ABD20*%', 'D10*', 'X1000000Y0D03*', 'X2000000Y0D03*', '%AB*%',
+    'D20*', 'X5000000Y5000000D03*', 'M02*',
+  ].join('\n');
+  const g = G.parseGerber(text, 'ab.gbr');
+  assert.deepEqual(g.warnings, []);
+  assert.deepEqual(g.items.map(it => [it.cx, it.cy, it.r].join()).sort(), [
+    [6, 5, 0.5].join(), [7, 5, 0.5].join(),
+  ]);
+});
+
 test('shows a lone, anonymous .gbr as copper', () => {
   const text = ['%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*', 'X0Y0D03*', 'M02*'].join('\n');
   const M = G.buildDesign([{ name: 'board.gbr', text }]);
