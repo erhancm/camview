@@ -4,15 +4,16 @@
  * Loaded as a classic script (window.GerberParse) and via require() in Node. */
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
-  const api = factory(root.GerberUtil || req('./gerber-util.js'));
+  const api = factory(root.GerberUtil || req('./gerber-util.js'), root.GerberTransform || req('./gerber-transform.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.GerberParse = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil, GerberTransform) {
   'use strict';
   const {
     EPS, MM_PER_INCH, TAU, bboxOf, circlePts, evalExpr, rectPts, regularPolygon, ringPts, rotatePts,
     stadiumPts, tokens, unionBB
   } = GerberUtil;
+  const { isIdentity, imageMatrix, objectMatrix, applyItem } = GerberTransform;
 
   // ---------- Gerber parser ----------
   function parseGerber(text, name) {
@@ -23,6 +24,12 @@
     let region = false, contour = [], regionNeg = false;
     let polarity = 'dark', current = null, pendingAper = {}, obj = {};
     let imageNeg = false;
+    // Deprecated image transforms (MI/SF/OF/IR/AS) apply to the whole image in
+    // the order fixed by the spec (MI, SF, OF, IR, AS), not in file order.
+    // LM/LR/LS are per-object aperture transforms about the flash point.
+    const img = { miA: 0, miB: 0, sfA: 1, sfB: 1, ofA: 0, ofB: 0, ir: 0, swap: false };
+    const objXf = { mirX: false, mirY: false, rot: 0, scale: 1 };
+    let imgM; // cached image matrix: undefined = stale, null = identity
     let sawContent = false, macroWarned = false, nonRoundWarn = false;
     const aperFunctions = new Set();
     const warn = m => { if (warnings.length < 80 && !warnings.includes(m)) warnings.push(m); };
@@ -98,6 +105,14 @@
       if (c.wx !== undefined) { c.wx += dx; c.wy += dy; }
       if (c.bb) c.bb = bboxOf(c);
       return c;
+    }
+    // Cached image matrix from the MI/SF/OF/IR/AS state (null until set).
+    function imageXf() {
+      if (imgM === undefined) {
+        const m = imageMatrix(img, scale());
+        imgM = isIdentity(m) ? null : m;
+      }
+      return imgM;
     }
     function flashItems(ap, px, py) {
       if (!ap) { warn('Flash without a selected aperture ignored.'); return []; }
@@ -256,6 +271,8 @@
       }
     }
     function emit(it) {
+      const m = imageXf();
+      if (m) applyItem(it, m);
       it.bb = bboxOf(it);
       let neg = region ? (regionNeg || polarity === 'clear') : polarity === 'clear';
       if (it.off) { neg = !neg; delete it.off; }
@@ -269,7 +286,7 @@
       if (pts.length < 4) return;
       // A zero-width aperture is technically invalid but common on outline
       // layers (Eagle .gko); draw a hairline rather than dropping the outline.
-      const w = strokeWidth(ap);
+      const w = strokeWidth(ap) * objXf.scale;
       emit({ t: 'poly', pts, w: w > 0 ? w : 0, closed: false, fill: false, cls: 'trace' });
     }
     function finishRegion() {
@@ -395,24 +412,28 @@
           } else if (/^IP/.test(b)) {
             if (/NEG/.test(b)) imageNeg = true;
           } else if (/^OF/.test(b)) {
-            const m = /^OFA([+-]?[0-9.]+)B([+-]?[0-9.]+)/.exec(b);
-            if (m && (Math.abs(+m[1]) > EPS || Math.abs(+m[2]) > EPS)) warn('Image offset OF' + m[1] + 'B' + m[2] + ' is not applied.');
+            const m = /^OF(?:A([+-]?[0-9.]+))?(?:B([+-]?[0-9.]+))?/.exec(b);
+            if (m) { img.ofA = m[1] !== undefined ? +m[1] : 0; img.ofB = m[2] !== undefined ? +m[2] : 0; imgM = undefined; }
+            else warn('Unrecognised image offset "' + b + '" ignored.');
           } else if (/^SF/.test(b)) {
-            // SF A1B1 is the default and a no-op; only a real scale matters.
-            const m = /^SFA([+-]?[0-9.]+)(?:B([+-]?[0-9.]+))?/.exec(b);
-            const a = m ? +m[1] : 1, bb = m && m[2] !== undefined ? +m[2] : a;
-            if (Math.abs(a - 1) > EPS || Math.abs(bb - 1) > EPS) warn('Image scale SF' + (m ? m[1] + 'B' + bb : '') + ' is not applied.');
+            const m = /^SF(?:A([+-]?[0-9.]+))?(?:B([+-]?[0-9.]+))?/.exec(b);
+            if (m) {
+              img.sfA = m[1] !== undefined ? +m[1] : 1;
+              img.sfB = m[2] !== undefined ? +m[2] : 1;
+              imgM = undefined;
+            }
           } else if (/^MI/.test(b)) {
             // MI A0B0 means no mirror. Many CAM tools still emit it.
-            const m = /^MIA([01]?)B?([01]?)/.exec(b);
-            const a = m && m[1] === '1' ? 1 : 0, bb = m && m[2] === '1' ? 1 : 0;
-            if (a || bb) warn('Image mirror MI' + b.slice(2) + ' is not applied.');
+            const m = /^MI(?:A([01]))?(?:B([01]))?/.exec(b);
+            if (m) { img.miA = m[1] === '1' ? 1 : 0; img.miB = m[2] === '1' ? 1 : 0; imgM = undefined; }
+            else warn('Unrecognised image mirror "' + b + '" ignored.');
           } else if (/^IR/.test(b)) {
             const m = /^IR([+-]?[0-9.]+)/.exec(b);
-            if (m && Math.abs(+m[1]) > EPS) warn('Image rotation IR' + m[1] + ' is not applied.');
+            if (m) { img.ir = +m[1]; imgM = undefined; }
+            else warn('Unrecognised image rotation "' + b + '" ignored.');
           } else if (/^AS/.test(b)) {
-            const m = /^ASA([01])B([01])/.exec(b);
-            if (m && (+m[1] || +m[2])) warn('Axis select AS' + b.slice(2) + ' is not applied.');
+            if (/^ASAYBX/.test(b)) { img.swap = true; imgM = undefined; }
+            else if (!/^ASAXBY/.test(b)) warn('Unrecognised axis select "' + b + '" ignored.');
           } else if (/^ABD?(\d+)$/.test(b)) {
             openAB(+(/^ABD?(\d+)$/.exec(b)[1]));
           } else if (/^AB\*?$/.test(b)) {
@@ -420,13 +441,15 @@
           } else if (/^AB/.test(b)) {
             warn('Unrecognised area block statement "' + b + '" ignored.');
           } else if (/^LM/.test(b)) {
-            if (!/^LMN$/.test(b)) warn('Layer mirror LM' + b.slice(2) + ' is not applied.');
+            const m = /^LM(N|X|Y|XY)$/.exec(b);
+            if (m) { objXf.mirX = /X/.test(m[1]); objXf.mirY = /Y/.test(m[1]); }
+            else warn('Unrecognised layer mirror "' + b + '" ignored.');
           } else if (/^LR/.test(b)) {
             const m = /^LR([+-]?[0-9.]+)/.exec(b);
-            if (m && Math.abs(+m[1]) > EPS) warn('Layer rotation LR' + m[1] + ' is not applied.');
+            if (m) objXf.rot = +m[1];
           } else if (/^LS/.test(b)) {
-            const m = /^LS([+-]?[0-9.]+)/.exec(b);
-            if (m && Math.abs(+m[1] - 1) > EPS) warn('Layer scale LS' + m[1] + ' is not applied.');
+            const m = /^LS([0-9.]+)/.exec(b);
+            if (m) objXf.scale = +m[1];
           } else if (/^AM/.test(b)) {
             // handled above, but be tolerant of a malformed block
           } else {
@@ -524,7 +547,9 @@
           else warn('Arc with zero I/J or radius ignored.');
         }
       } else if (op === 3) {
+        const om = objectMatrix(objXf, x, y);
         for (const it of flashItems(current, x, y)) {
+          if (om) applyItem(it, om);
           const fn = current ? String(current.attrs.AperFunction || '') : '';
           const isBlock = !!current && current.type === 'BLOCK';
           // a block's children carry their own class/shape/size/position from
@@ -552,6 +577,9 @@
       const bg = { t: 'poly', pts: rectPts((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, bb[2] - bb[0], bb[3] - bb[1]), w: 0, closed: true, fill: true, cls: 'copper' };
       bg.bb = bboxOf(bg);
       items.unshift(bg);
+    }
+    if (Math.abs(img.sfA - img.sfB) > EPS && (img.sfA !== 1 || img.sfB !== 1)) {
+      warn('Non-uniform image scale (SF) is approximated on curves and stroke widths.');
     }
     if (!items.length) warn('No drawable Gerber objects found.');
 

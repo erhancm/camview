@@ -533,13 +533,40 @@ test('assembles a P-CAD layer set (4 copper, inner layers, outline, docs)', () =
   assert.equal(M.warnings.length, 0);
 });
 
-test('ignores identity image transforms but warns on real ones', () => {
-  const base = (xf) => [
-    '%FSLAX33Y33*%', '%MOMM*%', ...xf, '%ADD10C,0.5*%', 'D10*', 'X0Y0D03*', 'M02*',
-  ].join('\n');
-  const identity = G.parseGerber(base(['%SFA1.000B1.000*%', '%MIA0B0*%', '%IR0*%', '%IPPOS*%']), 'id.gbr');
-  assert.equal(identity.warnings.length, 0);
-  const scaled = G.parseGerber(base(['%SFA2.000B2.000*%', '%MIA1B0*%']), 'sf.gbr');
-  assert.ok(scaled.warnings.some(w => /Image scale/.test(w)));
-  assert.ok(scaled.warnings.some(w => /Image mirror/.test(w)));
+test('applies deprecated image transforms in spec order (MI, SF, OF, IR, AS)', () => {
+  const base = (xf, body) => ['%FSLAX33Y33*%', '%MOMM*%', ...xf, '%ADD10C,0.5*%', ...body, 'M02*'].join('\n');
+  const flash = (x, y) => ['D10*', `X${x}Y${y}D03*`];
+  const centre = g => { const it = g.items.find(i => i.t === 'circ'); return [it.cx, it.cy, it.r]; };
+  // Commands given in reverse order still execute MI -> SF -> OF -> IR:
+  // (1,0) -> mirror A (-1,0) -> scale 2 (-2,0) -> offset A1 (-1,0) -> rotate 90 (0,-1)
+  const g = G.parseGerber(base(['%IR90*%', '%OFA1B0*%', '%SFA2B2*%', '%MIA1B0*%'], flash(1000, 0)), 'xf.gbr');
+  let [cx, cy, r] = centre(g);
+  near(cx, 0, 1e-6); near(cy, -1, 1e-6); near(r, 0.5, 1e-6); // SF also scales the pad
+  assert.equal(g.warnings.length, 0);
+  // AS AYBX swaps the axes
+  const sw = G.parseGerber(base(['%ASAYBX*%'], flash(1000, 2000)), 'as.gbr');
+  [cx, cy] = centre(sw); near(cx, 2, 1e-6); near(cy, 1, 1e-6);
+  // OF alone moves without touching the pad size
+  const of = G.parseGerber(base(['%OFA1.5B-2*%'], flash(0, 0)), 'of.gbr');
+  [cx, cy, r] = centre(of); near(cx, 1.5, 1e-6); near(cy, -2, 1e-6); near(r, 0.25, 1e-6);
+  // MI B flips top to bottom, A flips left to right
+  const my = G.parseGerber(base(['%MIA0B1*%'], flash(1000, 2000)), 'mi.gbr');
+  [cx, cy] = centre(my); near(cx, 1, 1e-6); near(cy, -2, 1e-6);
+  assert.ok(!my.warnings.some(w => /not applied/.test(w)));
+});
+
+test('applies LM/LR/LS object transforms to flashes', () => {
+  const g = (xf, body) => G.parseGerber(['%FSLAX33Y33*%', '%MOMM*%', ...xf, ...body, 'M02*'].join('\n'), 'obj.gbr');
+  // a 2x1 rectangle rotated 90 degrees about its flash point becomes 1x2
+  const rot = g(['%LR90*%'], ['%ADD10R,2.000X1.000*%', 'D10*', 'X0Y0D03*']);
+  near(rot.items[0].bb[2] - rot.items[0].bb[0], 1, 1e-6);
+  near(rot.items[0].bb[3] - rot.items[0].bb[1], 2, 1e-6);
+  // scaled by 2, it becomes 4x2
+  const scl = g(['%LS2*%'], ['%ADD10R,2.000X1.000*%', 'D10*', 'X0Y0D03*']);
+  near(scl.items[0].bb[2] - scl.items[0].bb[0], 4, 1e-6);
+  near(scl.items[0].bb[3] - scl.items[0].bb[1], 2, 1e-6);
+  // LM Y mirrors an off-centre triangle top to bottom
+  const mir = g(['%LMY*%'], ['%ADD10P,2.000X3X30*%', 'D10*', 'X0Y0D03*']);
+  near(mir.items[0].bb[1], -0.5, 1e-6); near(mir.items[0].bb[3], 1, 1e-6);
+  assert.ok(!rot.warnings.some(w => /not applied/.test(w)));
 });
