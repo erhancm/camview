@@ -319,7 +319,8 @@
   // polygon-only Gerber copper with no netlist (coupled-line filters, printed
   // antennas). All copper inside the box is modelled, floating islands
   // included; the box is the board cut-out and adjacent stack layers become
-  // full reference planes. Manual ports are required.
+  // full reference planes. One to four manual ports are required: a coupled
+  // filter uses two, while a single-ended antenna uses one (P2 off).
   function buildRegionProject(input) {
     const model = input.model;
     const stackup = input.stackup;
@@ -339,7 +340,7 @@
     const rawPorts = Array.isArray(options.ports)
       ? options.ports.filter(p => p && p.enabled !== false && Number.isFinite(num(p.x)) && Number.isFinite(num(p.y)))
       : null;
-    if (!rawPorts || rawPorts.length < 2) throw new Error('Region export needs at least two enabled ports in options.ports (x, y, layer, ref, z).');
+    if (!rawPorts || rawPorts.length < 1) throw new Error('Region export needs at least one enabled port in options.ports (x, y, layer, ref, z).');
 
     const designMax = (Object.values(model.layers || {}).filter(l => l && l.copper && !l.pseudo).length || model.maxLayer || 1);
     const built = buildStackup(stackup, options, warnings);
@@ -402,8 +403,7 @@
     };
 
     const usedTraceLayers = new Map();
-    const regionPolys = new Map(); // layer name -> polygons in mm, for gap checking
-    let minFeatureMm = Infinity;
+    const regionShapes = new Map(); // layer name -> copper shapes in mm, for gap/feature checks
     const warnedLayers = new Set();
     for (const it of (Array.isArray(model.items) ? model.items : [])) {
       if (!it || !copperOf(it.L)) continue;
@@ -428,12 +428,13 @@
         if (clipped.length < 3) continue;
         if (pushShape(info.name, clipped)) {
           usedTraceLayers.set(it.L, info);
-          if (!regionPolys.has(info.name)) regionPolys.set(info.name, []);
-          regionPolys.get(info.name).push(clipped);
           let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
           for (const p of clipped) { fx0 = Math.min(fx0, p[0]); fx1 = Math.max(fx1, p[0]); fy0 = Math.min(fy0, p[1]); fy1 = Math.max(fy1, p[1]); }
           const fullBoard = fx0 <= rect.x0 + 1e-9 && fx1 >= rect.x1 - 1e-9 && fy0 <= rect.y0 + 1e-9 && fy1 >= rect.y1 - 1e-9;
-          if (!fullBoard) { const short = Math.min(fx1 - fx0, fy1 - fy0); if (short > 0 && short < minFeatureMm) minFeatureMm = short; }
+          if (!regionShapes.has(info.name)) regionShapes.set(info.name, []);
+          regionShapes.get(info.name).push({
+            poly: clipped, bb: [fx0, fy0, fx1, fy1], fullBoard, redundant: false,
+          });
         }
         if (truncated) break;
       }
@@ -444,7 +445,10 @@
     // Smallest edge-to-edge gap between distinct copper islands on each signal
     // layer. Coupled filters live or die by this gap: a cell wider than about
     // one gap cannot represent the coupling, so narrow the cell automatically
-    // (the same way the net path narrows for narrow traces).
+    // (the same way the net path narrows for narrow traces). Copper that
+    // touches, overlaps or contains another shape is one conductor, not a gap:
+    // KiCad Gerbers often carry a filled region plus a stroke tracing its
+    // outline, and a naive edge distance between those gives a fake 0.127 mm gap.
     const segDist = (a, b, c, d) => {
       const pt = (p, q, r) => {
         const vx = r[0] - q[0], vy = r[1] - q[1], wx = p[0] - q[0], wy = p[1] - q[1];
@@ -454,11 +458,74 @@
       };
       return Math.min(pt(a, c, d), pt(b, c, d), pt(c, a, b), pt(d, a, b));
     };
+    const ORIENT_EPS = 1e-7;
+    const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const onSegment = (a, b, p) =>
+      p[0] >= Math.min(a[0], b[0]) - ORIENT_EPS && p[0] <= Math.max(a[0], b[0]) + ORIENT_EPS &&
+      p[1] >= Math.min(a[1], b[1]) - ORIENT_EPS && p[1] <= Math.max(a[1], b[1]) + ORIENT_EPS;
+    // 2 = proper crossing; 1 = touching/overlapping at edges or vertices; 0 = disjoint.
+    const segRelation = (a, b, c, d) => {
+      const o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+      if (((o1 > ORIENT_EPS && o2 < -ORIENT_EPS) || (o1 < -ORIENT_EPS && o2 > ORIENT_EPS)) &&
+          ((o3 > ORIENT_EPS && o4 < -ORIENT_EPS) || (o3 < -ORIENT_EPS && o4 > ORIENT_EPS))) return 2;
+      if (Math.abs(o1) <= ORIENT_EPS && onSegment(a, b, c)) return 1;
+      if (Math.abs(o2) <= ORIENT_EPS && onSegment(a, b, d)) return 1;
+      if (Math.abs(o3) <= ORIENT_EPS && onSegment(c, d, a)) return 1;
+      if (Math.abs(o4) <= ORIENT_EPS && onSegment(c, d, b)) return 1;
+      return 0;
+    };
+    const polyRelation = (p, q) => {
+      let rel = 0;
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], b = p[(i + 1) % p.length];
+        for (let j = 0; j < q.length; j++) {
+          const c = q[j], d = q[(j + 1) % q.length];
+          const r = segRelation(a, b, c, d);
+          if (r === 2) return 2;
+          if (r === 1) rel = 1;
+        }
+      }
+      // No edge crossing: one polygon inside the other counts as overlap too.
+      if (pointInPolygon(q, p[0][0], p[0][1], 0) || pointInPolygon(p, q[0][0], q[0][1], 0)) return 2;
+      return rel;
+    };
+    const bboxGap = (a, b) => {
+      const dx = Math.max(0, a[0] - b[2], b[0] - a[2]);
+      const dy = Math.max(0, a[1] - b[3], b[1] - a[3]);
+      return Math.hypot(dx, dy);
+    };
+    const bboxArea = bb => Math.max(0, bb[2] - bb[0]) * Math.max(0, bb[3] - bb[1]);
+    const bboxOverlapFrac = (a, b) => {
+      const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+      const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+      if (!(w > 0) || !(h > 0)) return 0;
+      const small = Math.min(bboxArea(a), bboxArea(b));
+      return small > 0 ? (w * h) / small : 0;
+    };
     let minGapMm = Infinity;
-    for (const polys of regionPolys.values()) {
-      for (let i = 0; i < polys.length; i++) {
-        for (let j = i + 1; j < polys.length; j++) {
-          const p = polys[i], q = polys[j];
+    for (const shapes of regionShapes.values()) {
+      for (let i = 0; i < shapes.length; i++) {
+        const si = shapes[i], p = si.poly;
+        for (let j = i + 1; j < shapes.length; j++) {
+          const sj = shapes[j], q = sj.poly;
+          const bg = bboxGap(si.bb, sj.bb);
+          if (bg <= 1e-9) {
+            const rel = polyRelation(p, q);
+            if (rel !== 0) {
+              // Overlapping copper is one conductor. A small shape that sits
+              // mostly on a much larger shape is duplicate copper (typically a
+              // 0.254 mm outline stroke over a filled region); do not let its
+              // thin dimension set the minimum feature size either.
+              if (bboxOverlapFrac(si.bb, sj.bb) >= 0.25) {
+                const ai = bboxArea(si.bb), aj = bboxArea(sj.bb);
+                if (ai >= 2 * aj) sj.redundant = true;
+                else if (aj >= 2 * ai) si.redundant = true;
+              }
+              continue;
+            }
+          } else if (bg >= minGapMm) {
+            continue; // polygons are at least bbox-gap apart; cannot lower minGapMm
+          }
           for (let a = 0; a < p.length; a++) {
             const p0 = p[a], p1 = p[(a + 1) % p.length];
             for (let c = 0; c < q.length; c++) {
@@ -468,6 +535,14 @@
             }
           }
         }
+      }
+    }
+    let minFeatureMm = Infinity;
+    for (const shapes of regionShapes.values()) {
+      for (const s of shapes) {
+        if (s.fullBoard || s.redundant) continue;
+        const short = Math.min(s.bb[2] - s.bb[0], s.bb[3] - s.bb[1]);
+        if (short > 0 && short < minFeatureMm) minFeatureMm = short;
       }
     }
     let autoNarrowed = false;
@@ -537,6 +612,10 @@
       ports.push(p);
       return true;
     };
+    if (rawPorts.length > 4) {
+      const extra = rawPorts.length - 4;
+      warnings.push(`Region export supports at most four enabled ports; ${extra} extra port${extra === 1 ? ' was' : 's were'} ignored.`);
+    }
     rawPorts.slice(0, 4).forEach((cp, i) => {
       const id = 'p' + (i + 1);
       const x = num(cp.x), y = num(cp.y);
@@ -545,8 +624,14 @@
       if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) warnings.push(`Port ${id} (${fmtLen(x)}, ${fmtLen(y)}) lies outside the board cut-out.`);
       if (!addPort(id, x, y, portLayer, cp.ref, cp.z)) warnings.push(`Port ${id} could not be placed on design layer ${portLayer == null || portLayer === '' ? 'auto' : portLayer} over reference ${cp.ref == null ? 'auto' : cp.ref}; skipped.`);
     });
-    if (ports.length > 1 && ports[0].x === ports[1].x && ports[0].y === ports[1].y) warnings.push('P1 and P2 are on the same point; two ports may not share a grid node.');
-    if (ports.length < 2) throw new Error('Region export needs at least two ports on a valid signal copper layer with a reference plane.');
+    for (let i = 0; i < ports.length; i++) {
+      for (let j = i + 1; j < ports.length; j++) {
+        if (ports[i].x === ports[j].x && ports[i].y === ports[j].y) {
+          warnings.push(`${ports[i].id.toUpperCase()} and ${ports[j].id.toUpperCase()} are on the same point; two ports may not share a grid node.`);
+        }
+      }
+    }
+    if (ports.length < 1) throw new Error('Region export needs at least one port on a valid signal copper layer with a reference plane.');
 
     const toGhz = (hz, d) => { const x = num(hz); return Number.isFinite(x) && x > 0 ? x / 1e9 : d; };
     let fMinGhz = options.f_min_ghz !== undefined ? num(options.f_min_ghz) : options.fmin !== undefined ? toGhz(options.fmin, 0.1) : options.fMinHz !== undefined ? toGhz(options.fMinHz, 0.1) : 0.1;
@@ -556,6 +641,20 @@
     fMinGhz = Math.max(0.01, Math.min(1000, round(fMinGhz, 6)));
     fMaxGhz = Math.max(0.01, Math.min(1000, round(fMaxGhz, 6)));
     if (fMaxGhz <= fMinGhz) throw new Error(`f_max_ghz (${fMaxGhz}) must be above f_min_ghz (${fMinGhz}).`);
+    // Far field is optional and only meaningful for an open structure such as
+    // an antenna; a single port (P2 off) is enough. CAMView passes the
+    // frequencies it wants in options.far_field_ghz.
+    const ffRaw = options.far_field_ghz !== undefined ? options.far_field_ghz : options.farFieldGhz;
+    const farFieldGhz = [];
+    if (ffRaw !== undefined && ffRaw !== null) {
+      for (const v of (Array.isArray(ffRaw) ? ffRaw : [ffRaw])) {
+        const f = num(v);
+        if (Number.isFinite(f) && f >= fMinGhz && f <= fMaxGhz) {
+          const r6 = round(f, 6);
+          if (!farFieldGhz.includes(r6)) farFieldGhz.push(r6);
+        } else warnings.push(`Skipped far_field_ghz ${v}: outside the ${fMinGhz}..${fMaxGhz} GHz band.`);
+      }
+    }
     let nFreq = options.nFreq !== undefined ? options.nFreq : options.n_freq;
     nFreq = Number.isFinite(num(nFreq)) ? Math.round(num(nFreq)) : 41;
     nFreq = Math.max(2, Math.min(10000, nFreq));
@@ -565,6 +664,8 @@
     const lossRefRaw = options.lossReferenceGhz !== undefined ? options.lossReferenceGhz : stackup.erFreq;
     const lossRef = (() => { const n = num(lossRefRaw); return Number.isFinite(n) && n > 0 ? Math.max(0.01, Math.min(1000, round(n, 6))) : 1; })();
     const rawName = String(options.name != null ? options.name : 'camview region').replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'camview region';
+    const outputs = { zin_at_ghz: [] };
+    if (farFieldGhz.length) outputs.far_field_ghz = farFieldGhz;
 
     const project = {
       noburf_project: 1,
@@ -585,7 +686,7 @@
         f_min_ghz: fMinGhz, f_max_ghz: fMaxGhz, n_freq: nFreq, loss_reference_ghz: lossRef,
         stop: { energy_decay_db: round(energy, 3), max_steps: maxSteps },
       },
-      outputs: { zin_at_ghz: [] },
+      outputs,
     };
     if (designMax !== stackCu) warnings.push(`Design has ${designMax} copper layers and the stackup has ${stackCu}; top and bottom design layers are mapped to the outer copper layers.`);
     return { project, warnings, stats: { copperShapes: shapeCount, layers: copperNames.filter(n => geometry[n] && geometry[n].length > 0) } };

@@ -586,3 +586,109 @@ test('auto UI ports at coincident path endpoints are re-placed at distinct open 
   assert.ok(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) > 0.2, 'ports are on distinct open ends');
   assert.ok(!warnings.some(w => /not strictly inside|shares a point/.test(w)), 'no port placement warnings');
 });
+
+// ---------- region (RF area) projects: 1..4 ports, budget and outputs ----------
+function regionModel() {
+  // A single patch island on L1 of a 4-layer design; the builder supplies L2 ground.
+  const patch = {
+    t: 'poly', L: 1, cls: 'copper', fill: true, w: 0, neg: false,
+    pts: [2, 2, 8, 2, 8, 8, 2, 8, 2, 2], bb: [2, 2, 8, 8],
+  };
+  return model4([patch]);
+}
+const regionBox = { x0: 0, y0: 0, x1: 10, y1: 10 };
+
+test('region project accepts one enabled port and carries far-field, stop and budget options', () => {
+  const stack = SU.pick('jlcpcb', 4);
+  const def = NB.buildProject({
+    model: regionModel(), stackup: stack, region: regionBox,
+    options: {
+      name: 'patch 1-port', cellMm: 0.5, fmin: 2e9, fmax: 3e9, nFreq: 21,
+      stop: { energy_decay_db: 25, max_steps: 500 },
+      far_field_ghz: [2.45],
+      // P2 switched off in the Studio; only P1 is enabled.
+      ports: [
+        { x: 2.25, y: 5, layer: 1, ref: 2, z: 50, enabled: true },
+        { x: 7.75, y: 5, layer: 1, ref: 2, z: 50, enabled: false },
+      ],
+    },
+  });
+  const p = def.project;
+  assert.equal(p.ports.length, 1, 'one enabled port is a valid 1-port region project');
+  assert.equal(p.ports[0].id, 'p1');
+  assert.deepEqual(p.ports[0].between, ['L2', 'L1']);
+  assert.deepEqual(p.outputs.far_field_ghz, [2.45], '1-port project carries far_field_ghz');
+  assert.equal(p.outputs.zin_at_ghz.length, 0);
+  assert.deepEqual(p.analysis.stop, { energy_decay_db: 25, max_steps: 500 });
+  assert.equal(p.analysis.excite, undefined, 'excite is set by CAMView, not the region builder');
+  assert.ok(p.geometry.L1.length >= 1, 'patch copper present');
+  assert.equal(p.geometry.L2.length, 1, 'bottom ground supplied');
+
+  // Without ports enabled the builder still reports the single-port minimum.
+  assert.throws(() => NB.buildProject({
+    model: regionModel(), stackup: stack, region: regionBox,
+    options: { ports: [{ x: 2.25, y: 5, layer: 1, ref: 2, z: 50, enabled: false }] },
+  }), /at least one enabled port/);
+
+  // Far-field frequencies outside the analysis band are dropped with a warning.
+  const band = NB.buildProject({
+    model: regionModel(), stackup: stack, region: regionBox,
+    options: {
+      cellMm: 0.5, fmin: 2e9, fmax: 3e9, nFreq: 21,
+      far_field_ghz: [2.45, 9.9],
+      ports: [{ x: 2.25, y: 5, layer: 1, ref: 2, z: 50 }],
+    },
+  });
+  assert.deepEqual(band.project.outputs.far_field_ghz, [2.45]);
+  assert.ok(band.warnings.some(w => /Skipped far_field_ghz 9\.9: outside the 2\.\.3 GHz band/.test(w)));
+});
+
+test('region project accepts one to four ports with coherent warnings', () => {
+  const stack = SU.pick('jlcpcb', 4);
+  const mk = (x, y) => ({ x, y, layer: 1, ref: 2, z: 50, enabled: true });
+  const build = ports => NB.buildProject({
+    model: regionModel(), stackup: stack, region: regionBox,
+    options: { cellMm: 0.5, fmin: 2e9, fmax: 3e9, nFreq: 21, ports },
+  });
+
+  // Four ports are exported; a fifth is ignored with a warning.
+  const four = build([mk(2.25, 5), mk(7.75, 5), mk(2.25, 3), mk(7.75, 3)]);
+  assert.equal(four.project.ports.length, 4);
+  assert.deepEqual(four.project.ports.map(p => p.id), ['p1', 'p2', 'p3', 'p4']);
+  assert.ok(!four.warnings.some(w => /at most four|same point/.test(w)));
+  const five = build([mk(2.25, 5), mk(7.75, 5), mk(2.25, 3), mk(7.75, 3), mk(5, 5)]);
+  assert.equal(five.project.ports.length, 4);
+  assert.ok(five.warnings.some(w => /at most four enabled ports; 1 extra port was ignored/.test(w)));
+
+  // One port alone produces no P1/P2 conflict warning; two ports on the same
+  // point still do (the old warning is kept for the 2-port filter case).
+  const one = build([mk(2.25, 5)]);
+  assert.equal(one.project.ports.length, 1);
+  assert.ok(!one.warnings.some(w => /same point/.test(w)));
+  const dup = build([mk(2.25, 5), mk(2.25, 5)]);
+  assert.equal(dup.project.ports.length, 2);
+  assert.ok(dup.warnings.some(w => /^P1 and P2 are on the same point/.test(w)));
+});
+
+test('region gap scan ignores overlapping duplicate copper but keeps real coupling gaps', () => {
+  const stack = SU.pick('jlcpcb', 4);
+  const region = { x0: 0, y0: 0, x1: 10, y1: 10 };
+  const ports = [{ x: 2.5, y: 5, layer: 1, ref: 2, z: 50 }, { x: 7.5, y: 5, layer: 1, ref: 2, z: 50 }];
+  const options = cellMm => ({ cellMm, fmin: 1e9, fmax: 2e9, nFreq: 11, ports });
+
+  // A filled region and a 0.254 mm stroke tracing its outline overlap: the
+  // inner half of the stroke lies on the fill, which is not a 0.127 mm gap.
+  const fill = { t: 'poly', L: 1, cls: 'copper', fill: true, w: 0, pts: [2, 2, 8, 2, 8, 8, 2, 8], bb: [2, 2, 8, 8] };
+  const stroke = { t: 'poly', L: 1, cls: 'copper', fill: false, w: 0.254, pts: [2, 2, 8, 2, 8, 8, 2, 8, 2, 2], bb: [1.873, 1.873, 8.127, 8.127] };
+  const overlap = NB.buildProject({ model: model4([fill, stroke]), stackup: stack, region, options: options(0.35) });
+  assert.equal(parseFloat(overlap.project.mesh.cell), 0.35, 'overlapping fill+outline keeps the requested 0.35 mm cell');
+  assert.ok(!overlap.warnings.some(w => /narrowed|copper gap|too coarse for the smallest copper feature/.test(w)),
+    'no fake gap or coarse-feature warning: ' + overlap.warnings.join(' | '));
+
+  // Two genuinely separate islands 0.2 mm apart still narrow a 0.5 mm cell.
+  const s1 = { t: 'poly', L: 1, cls: 'copper', fill: true, w: 0, pts: [2, 2, 4, 2, 4, 4, 2, 4], bb: [2, 2, 4, 4] };
+  const s2 = { t: 'poly', L: 1, cls: 'copper', fill: true, w: 0, pts: [4.2, 2, 6.2, 2, 6.2, 4, 4.2, 4], bb: [4.2, 2, 6.2, 4] };
+  const coupled = NB.buildProject({ model: model4([s1, s2]), stackup: stack, region, options: options(0.5) });
+  assert.ok(parseFloat(coupled.project.mesh.cell) < 0.4, 'cell narrowed for the 0.2 mm gap: ' + coupled.project.mesh.cell);
+  assert.ok(coupled.warnings.some(w => /Mesh cell narrowed.*0\.2 mm copper gap/.test(w)));
+});

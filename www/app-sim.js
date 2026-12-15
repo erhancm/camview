@@ -9,7 +9,7 @@ const SIM_DEFAULTS = {
   fab: 'jlcpcb', stackPref: {}, portZ: 50, targetZ: 50, tolPct: 10,
   fminMHz: 1, fmaxGHz: 3, points: 200, roughUm: 0,
   couplePair: false, coupleGapMm: 0.18, deembedMm: 0,
-  s3d: { solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true },
+  s3d: { solver: 'auto', cellMm: 0.2, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'off', compare: true, energyDecayDb: 40, maxSteps: 20000, excite: 'all' },
   customStacks: [], ports: {},
 };
 let simSettings = Object.assign({}, SIM_DEFAULTS);
@@ -263,27 +263,106 @@ function simRegionCopper(t) {
   return out;
 }
 
+// Bounding boxes for the copper inside a region, plus the design extent (board
+// outline when known, else all copper). A reference plane spans the board, not
+// just the drawn area, so the design extent tells it apart from signal islands
+// even when the area is loose.
+function simRegionPortBoxes(t) {
+  const rg = t && t.region;
+  if (!rg || !D) return null;
+  const k = unitMM(D.units);
+  const x0 = Math.min(rg.x0, rg.x1), x1 = Math.max(rg.x0, rg.x1);
+  const y0 = Math.min(rg.y0, rg.y1), y1 = Math.max(rg.y0, rg.y1);
+  const boxes = simRegionCopper(t).map(it => {
+    const b = [it.bb[0] * k, it.bb[1] * k, it.bb[2] * k, it.bb[3] * k];
+    const w = b[2] - b[0], h = b[3] - b[1];
+    return { it, x0: b[0], y0: b[1], x1: b[2], y1: b[3], w, h, area: Math.max(0, w) * Math.max(0, h), layer: +it.L };
+  });
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  // The design bbox follows the board outline when the design has one, so a
+  // stray copper artifact cannot make a ground plane look smaller than the board.
+  if (Array.isArray(D.bb) && D.bb.length >= 4 && D.bb.slice(0, 4).every(Number.isFinite)) {
+    bx0 = Math.min(D.bb[0], D.bb[2]) * k; bx1 = Math.max(D.bb[0], D.bb[2]) * k;
+    by0 = Math.min(D.bb[1], D.bb[3]) * k; by1 = Math.max(D.bb[1], D.bb[3]) * k;
+  } else {
+    for (const it of D.items || []) {
+      const L = D.layers && D.layers[it.L];
+      if (!it || it.neg || !L || !L.copper || L.pseudo) continue;
+      const bb = it.bb;
+      if (!Array.isArray(bb) || bb.length !== 4 || !bb.every(Number.isFinite)) continue;
+      bx0 = Math.min(bx0, bb[0] * k); by0 = Math.min(by0, bb[1] * k);
+      bx1 = Math.max(bx1, bb[2] * k); by1 = Math.max(by1, bb[3] * k);
+    }
+  }
+  return {
+    rg: { x0, y0, x1, y1, w: Math.max(1e-6, x1 - x0), h: Math.max(1e-6, y1 - y0) },
+    board: { w: bx1 - bx0, h: by1 - by0 },
+    boxes,
+  };
+}
+
 function simAutoRegionPorts(t, stack) {
   const rg = t.region;
   if (!rg) throw new Error('The RF area has no bounds.');
-  const items = simRegionCopper(t);
+  const info = simRegionPortBoxes(t);
+  const items = info ? info.boxes : [];
   if (!items.length) throw new Error('No copper found inside the RF area.');
-  const k = unitMM(D.units);
-  const layerOf = it => (+it.L);
-  const midY = (Math.min(rg.y0, rg.y1) + Math.max(rg.y0, rg.y1)) / 2;
-  const spanY = Math.max(1e-6, Math.abs(rg.y1 - rg.y0));
-  const band = items.filter(it => {
-    const cy = (it.bb[1] + it.bb[3]) * k / 2;
-    return Math.abs(cy - midY) <= spanY * 0.3;
+  const eps = 1e-6;
+  const covers = (b, w, h, frac) => w > eps && h > eps && b.w >= frac * w - eps && b.h >= frac * h - eps;
+  // 1. Full-board planes (the usual L2 ground) are never port islands. A
+  //    plane spans nearly the whole board in both axes; a patch that fills a
+  //    tightly drawn area is caught only by the region test below, where its
+  //    own layer can keep it.
+  let pool = items.filter(b => !covers(b, info.board.w, info.board.h, 0.90));
+  // 2. A region-filling pour is a plane unless it is the main copper on its
+  //    layer and no comparable signal island sits beside it. This keeps a
+  //    patch that fills a tightly drawn area, while a pour covering the area
+  //    beside real signal copper is dropped.
+  const layerMax = new Map();
+  for (const b of pool) layerMax.set(b.layer, Math.max(layerMax.get(b.layer) || 0, b.area));
+  const isRegionPlane = b => covers(b, info.rg.w, info.rg.h, 0.85);
+  const nearSignal = pool.filter(b => !isRegionPlane(b));
+  pool = pool.filter(b => {
+    if (!isRegionPlane(b)) return true;
+    if (b.area <= 0 || b.area < (layerMax.get(b.layer) || 0) - eps) return false;
+    return !nearSignal.some(q => q !== b && q.area >= 0.25 * b.area - eps);
   });
-  const candidates = band.length ? band : items;
-  // Pick the copper island whose left edge is furthest left, and the one whose
-  // right edge is furthest right; each port sits on the edge midpoint of that island.
-  let left = null, right = null, lb = null, rb = null;
-  for (const it of candidates) {
-    const b = [it.bb[0] * k, it.bb[1] * k, it.bb[2] * k, it.bb[3] * k];
-    if (!lb || b[0] < lb[0]) { lb = b; left = it; }
-    if (!rb || b[2] > rb[2]) { rb = b; right = it; }
+  // 3. Ignore tiny islands (launch pads, via pads) relative to the largest
+  //    remaining island on their own layer.
+  const byLayer = new Map();
+  for (const b of pool) {
+    const list = byLayer.get(b.layer);
+    if (list) list.push(b); else byLayer.set(b.layer, [b]);
+  }
+  let chosen = [], chosenMax = -1, chosenTotal = -1;
+  for (const [layer, list] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
+    const maxArea = Math.max(0, ...list.map(b => b.area));
+    if (!(maxArea > 0)) continue;
+    const main = list.filter(b => b.area >= 0.25 * maxArea - eps);
+    const total = main.reduce((s, b) => s + b.area, 0);
+    // The layer carrying the main structure wins; ties prefer more copper,
+    // then the lower (outer) copper layer.
+    if (maxArea > chosenMax + eps || (Math.abs(maxArea - chosenMax) <= eps && total > chosenTotal + eps)) {
+      chosen = main; chosenMax = maxArea; chosenTotal = total;
+    }
+  }
+  // 4. No clear signal layer (e.g. a ground pour sharing a layer with its
+  //    traces): fall back to the previous behaviour, all copper in the middle
+  //    band. P1/P2 can still be picked by hand.
+  const R = info.rg;
+  const midY = (R.y0 + R.y1) / 2;
+  const middle = b => Math.abs((b.y0 + b.y1) / 2 - midY);
+  let candidates = chosen;
+  if (!candidates.length) {
+    const band = items.filter(b => middle(b) <= R.h * 0.3);
+    candidates = band.length ? band : items;
+  }
+  // Leftmost island and rightmost island; ties prefer the one nearest the
+  // middle of the area so an array picks a central element.
+  let left = null, right = null;
+  for (const b of candidates) {
+    if (!left || b.x0 < left.x0 - eps || (Math.abs(b.x0 - left.x0) <= eps && middle(b) < middle(left))) left = b;
+    if (!right || b.x1 > right.x1 + eps || (Math.abs(b.x1 - right.x1) <= eps && middle(b) < middle(right))) right = b;
   }
   const edgeY = (it, xEdge) => {
     const kk = unitMM(D.units);
@@ -298,20 +377,19 @@ function simAutoRegionPorts(t, stack) {
     if (!near.length) return (Math.min(...ys) + Math.max(...ys)) / 2;
     return (Math.min(...near) + Math.max(...near)) / 2;
   };
-  const mk = (it, side, id) => {
-    const layer = layerOf(it);
+  const mk = (b, side) => {
+    const layer = b.layer;
     // sit a little inside the copper so the lumped port lands on a solid grid node
-    const inset = Math.min(0.25, Math.max(0.05, (lb[2] - lb[0]) * 0.1));
-    const x = side === 'left' ? Math.max(rg.x0, lb[0] + inset) : Math.min(rg.x1, rb[2] - inset);
-    const y = edgeY(it, side === 'left' ? lb[0] : rb[2]);
+    const inset = Math.min(0.25, Math.max(0.05, b.w * 0.1));
+    const x = side === 'left' ? Math.max(R.x0, b.x0 + inset) : Math.min(R.x1, b.x1 - inset);
+    const y = edgeY(b.it, side === 'left' ? b.x0 : b.x1);
     return {
       auto: true, x: +x.toFixed(4), y: +y.toFixed(4),
       layer, ref: simRefLayerDefault(layer, stack), z: +(simSettings.portZ || 50),
       enabled: true,
     };
   };
-  const stackId = stack.id;
-  return { key: simTargetKey(), stackId, p1: mk(left, 'left', 1), p2: mk(right, 'right', 2) };
+  return { key: simTargetKey(), stackId: stack.id, p1: mk(left, 'left'), p2: mk(right, 'right') };
 }
 function simFillPortSelect(sel, value) {
   if (!sel) return;
@@ -548,6 +626,9 @@ function ssApplyEdit() {
   simFillStacks(out.fab, out.id);
   simUpdateStackInfo();
   updateSimOptsNote();
+  // When the editor was opened from the RF Studio ("Edit layers"), refresh the
+  // open Studio stackup selector so it picks up the custom stack and re-solves.
+  if (typeof window !== 'undefined' && typeof window.stRefreshStackup === 'function') window.stRefreshStackup(out.fab, out.id);
 }
 function ssWire() {
   const tb = $('ssTable');
