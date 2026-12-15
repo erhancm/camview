@@ -655,7 +655,7 @@
     return `<div class="sim3d-farfield">
       <div class="sim3d-farhead"><h3>Far field</h3>${pick}</div>
       ${caveat}
-      <div class="sim3d-charts"><figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-farfield"></canvas></figure></div>
+      <div class="sim3d-charts"><figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-farfield" role="img" aria-label="Far-field E-plane and H-plane polar cuts"></canvas></figure></div>
       <div id="sim3dFarFacts">${factsHtml(farFieldFactsRows(entry, r))}</div>
       <div class="sim3d-farfoot"><button type="button" id="sim3dExportFarCsv">Download far-field CSV</button></div>
     </div>`;
@@ -745,9 +745,9 @@
         <p class="sim-note sim3d-viewhint">Drag to orbit · right-drag or Shift-drag to pan · wheel zooms at the cursor.</p>
       </div>
       <div class="sim3d-charts">
-        <figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-sparam"></canvas></figure>
-        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-smith"></canvas></figure>
-        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-zin"></canvas></figure>
+        <figure class="sim-chart-box sim3d-wide"><canvas class="sim-chart" data-chart="3d-sparam" role="img" aria-label="Full-wave S-parameters"></canvas></figure>
+        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-smith" role="img" aria-label="Full-wave S11 Smith chart"></canvas></figure>
+        <figure class="sim-chart-box"><canvas class="sim-chart" data-chart="3d-zin" role="img" aria-label="Input impedance at port 1"></canvas></figure>
       </div>
       ${fm ? `<h3>Filter metrics</h3>
       <div class="sim-cards" id="sim3dFilterCards">
@@ -781,6 +781,7 @@
       else if (cv.dataset.chart === '3d-zin') sim3dDrawZin(cv, r);
       else if (cv.dataset.chart === '3d-smith') sim3dDrawSmith(cv, r);
       else if (cv.dataset.chart === '3d-farfield') sim3dDrawFarField(cv, r);
+      labelChart(cv, r);
     }
 
     // Wire result controls.
@@ -846,7 +847,7 @@
       const facts = $3('sim3dFarFacts');
       if (facts) facts.innerHTML = factsHtml(farFieldFactsRows(entry, r));
       const cv = el.querySelector('canvas[data-chart="3d-farfield"]');
-      if (cv) sim3dDrawFarField(cv, r);
+      if (cv) { sim3dDrawFarField(cv, r); labelChart(cv, r); }
     });
 
     bindViewControls(r);
@@ -959,6 +960,15 @@
     const fr = simChartFrame(cv, title, 'Frequency (GHz)', yLabel, xmin, xmax, ymin === ymax ? ymin - 1 : ymin, ymax === ymin ? ymax + 1 : ymax, false);
     fr.ymin = ymin === ymax ? ymin - 1 : ymin; fr.ymax = ymax === ymin ? ymax + 1 : ymax;
     simDrawSeries(fr, series);
+  }
+  /** Mirror the drawn chart's figures into its aria-label; called after every redraw. */
+  function labelChart(cv, r) {
+    if (!cv || typeof SimAltText === 'undefined') return;
+    const kind = cv.dataset.chart || '';
+    const names = kind === '3d-sparam' ? sParams(r).map(s => s.name) : [];
+    const entry = kind === '3d-farfield' ? farFieldEntry(r) : null;
+    const measuredName = measured && names.some(n => /measured/i.test(n)) ? measured.name : '';
+    cv.setAttribute('aria-label', SimAltText.fullwave(r, kind, { names, entry, measuredName }));
   }
   function sim3dDrawSparam(cv, r) {
     const f = Array.from((r.s && r.s.fGHz) || []);

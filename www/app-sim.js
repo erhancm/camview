@@ -814,16 +814,21 @@ function simChartKeys(r) {
   if (cp && Array.isArray(cp.freq) && cp.freq.length) keys.push('xtalk');
   return keys;
 }
+function simChartLabel(r, k) {
+  if (k === 'path') return typeof SimAltText !== 'undefined' ? SimAltText.path2d(r) : 'Routed path segments';
+  return typeof SimAltText !== 'undefined' ? SimAltText.sweep2d(r, k) : 'Transmission-line result chart';
+}
 function simReportBody(r, images) {
   const chartKeys = simChartKeys(r);
   const hasXt = chartKeys.includes('xtalk');
+  const label = k => simEsc(simChartLabel(r, k));
   const box = k => images
-    ? `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[k] || ''}" alt=""></figure>`
-    : `<figure class="sim-chart-box"><canvas class="sim-chart" data-chart="${k}"></canvas></figure>`;
+    ? `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[k] || ''}" alt="${label(k)}"></figure>`
+    : `<figure class="sim-chart-box"><canvas class="sim-chart" data-chart="${k}" role="img" aria-label="${label(k)}"></canvas></figure>`;
   const grid = keys => `<div class="sim-charts">${keys.map(box).join('')}</div>`;
   const pathImage = images
-    ? `<img class="sim-chart-img sim-path-img" src="${images.path || ''}" alt="Routed path segments">`
-    : `<canvas class="sim-chart sim-path-chart" data-chart="path"></canvas>`;
+    ? `<img class="sim-chart-img sim-path-img" src="${images.path || ''}" alt="${label('path')}">`
+    : `<canvas class="sim-chart sim-path-chart" data-chart="path" role="img" aria-label="${label('path')}"></canvas>`;
   const il = r.insertionLossDb, rl = r.returnLossDb;
   const title = r.net ? (/^net\b/i.test(r.net) ? r.net : `Net ${r.net}`) : 'Selected trace';
   const checks = (r.checks || []).map(c => `<li class="sim-check ${c.level}"><b>${simEsc(c.title)}</b> — ${simEsc(c.text)}</li>`).join('');

@@ -150,10 +150,13 @@ function sdCard(accent, value, unit, label, sub) {
   return `<div class="sim-card" style="border-left-color:${accent}"><b>${sdEsc(value)}${unit ? `<small style="display:inline;font-size:12px"> ${sdEsc(unit)}</small>` : ''}</b>${sdEsc(label)}<small>${sdEsc(sub)}</small></div>`;
 }
 
+function sdChartLabel(r, key) {
+  return typeof SimAltText !== 'undefined' ? SimAltText.diff(r, key) : 'Differential pair chart';
+}
 function sdReportBody(r, images) {
   const fig = key => images
-    ? `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[key] || ''}" alt=""></figure>`
-    : `<figure class="sim-chart-box"><canvas class="sim-chart" data-sd-chart="${key}"></canvas></figure>`;
+    ? `<figure class="sim-chart-box"><img class="sim-chart-img" src="${images[key] || ''}" alt="${sdEsc(sdChartLabel(r, key))}"></figure>`
+    : `<figure class="sim-chart-box"><canvas class="sim-chart" data-sd-chart="${key}" role="img" aria-label="${sdEsc(sdChartLabel(r, key))}"></canvas></figure>`;
   const skewOk = !r.skewEstimated && r.skewPs != null && r.skewPs <= r.maxSkewPs;
   const zOk = r.maxSectionDeviationPct != null && r.maxSectionDeviationPct <= r.tolerancePct;
   const gapOk = r.gap.nominalMm != null && r.gap.nominalMm > 0 && r.gap.variationPct != null && r.gap.variationPct <= r.gapTolerancePct && !(r.gap.overlapLengthMm > 0);
