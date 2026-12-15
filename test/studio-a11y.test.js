@@ -70,8 +70,27 @@ test('RF studio announces solver status politely without per-second tick spam', 
   assert.match(css, /\.st-sr \{[^}]*position: absolute/);
 });
 
+test('RF studio chart canvases have text alternatives and live figures', () => {
+  const ids = ['stFieldCanvas', 'stBode', 'stSmith', 'stTdr', 'stPolar', 'stLoss', 'stGd',
+    'stWgCanvas', 'stWgDisp', 'stWgField', 'stWgWave', 'stRad3d', 'stRadPolar'];
+  for (const id of ids) {
+    assert.match(sim, new RegExp(`<canvas id="${id}"[^>]*role="img" aria-label="[^"]+"`), `${id} needs role=img and an aria-label`);
+  }
+  assert.match(sim, /function stChartA11y\(cv, text\)/);
+  assert.match(sim, /<canvas id="stPathChart"[^>]*role="img" aria-label="[^"]+"/);
+  // Key figures are mirrored into the alt text after each solve.
+  for (const call of ["stChartA11y(stEl('stBode')", "stChartA11y(stEl('stSmith')", "stChartA11y(stEl('stTdr')",
+    "stChartA11y(stEl('stPolar')", "stChartA11y(stEl('stLoss')", "stChartA11y(stEl('stGd')",
+    'stChartA11y(wgCv,', 'stChartA11y(dispCv,', 'stChartA11y(fieldCv,', 'stChartA11y(waveCv,',
+    'stChartA11y(cv, `3D far-field', 'stChartA11y(pol,']) {
+    assert.ok(sim.includes(call), 'missing live chart label: ' + call);
+  }
+  assert.match(sim, /TDR is reconstructed from S11 and spans/);
+  assert.match(sim, /stFieldQtyName\(qty\)/);
+});
+
 test('studio assets are cache-busted', () => {
   assert.match(html, /sim-studio\.css\?v=20261215ss4/);
-  assert.match(html, /app-sim-studio\.js\?v=20261215pp3/);
+  assert.match(html, /app-sim-studio\.js\?v=20261215pp4/);
   assert.match(html, /app-stackup-studio\.js\?v=20261215st5/);
 });

@@ -37,6 +37,9 @@ const stEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<':
 const stF = (v, d = 2) => Number.isFinite(+v) ? (+v).toFixed(d) : '–';
 const stEl = id => document.getElementById(id);
 const stQ = (sel, root) => (root || document).querySelector(sel);
+// Chart canvases are images to assistive tech: keep the alt text in sync with the data drawn.
+function stChartA11y(cv, text) { if (cv) cv.setAttribute('aria-label', text); }
+function stFieldQtyName(q) { return q === 'Ex' ? 'Ex component' : q === 'Ey' ? 'Ey component' : q === 'V' ? 'electric potential' : 'field magnitude |E|'; }
 
 // ---------- markup ----------
 function stMarkup() {
@@ -195,15 +198,15 @@ function stMarkup() {
             <span class="st-note" id="stFieldInfo" style="margin:0"></span>
           </div>
           <div class="st-field-wrap">
-            <canvas id="stFieldCanvas" class="st-canvas" style="height:440px"></canvas>
+            <canvas id="stFieldCanvas" class="st-canvas" style="height:440px" role="img" aria-label="Cross-section field map around the simulated trace"></canvas>
             <div class="st-panelbox"><h3>Mode / line parameters</h3><div id="stFieldParams" class="st-param-grid"></div><p class="st-note" id="stFieldNote"></p></div>
           </div>
         </section>
         <section class="st-sec" data-st-sec="sparams" id="stSecSparams">
           <h3>S-parameters <small>return loss, insertion loss, Smith chart</small></h3>
           <div class="st-charts">
-            <figure class="st-chart-box"><canvas id="stBode" class="st-chart"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stSmith" class="st-chart"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stBode" class="st-chart" role="img" aria-label="S21 insertion loss and S11 return loss vs frequency in dB"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stSmith" class="st-chart" role="img" aria-label="S11 plotted on a Smith chart"></canvas></figure>
           </div>
           <p class="st-foot" id="stSParamsFoot"></p>
         </section>
@@ -211,16 +214,16 @@ function stMarkup() {
           <h3>Reflection <small>TDR profile, polar S11, VSWR</small></h3>
           <div class="st-chips" id="stReflChips"></div>
           <div class="st-charts">
-            <figure class="st-chart-box"><canvas id="stTdr" class="st-chart"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stPolar" class="st-chart"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stTdr" class="st-chart" role="img" aria-label="TDR impedance profile along the line"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stPolar" class="st-chart" role="img" aria-label="Polar plot of the S11 reflection coefficient"></canvas></figure>
           </div>
-          <p class="st-foot">TDR is reconstructed from S11; the polar plot shows the reflection coefficient from the start to the end of the sweep.</p>
+          <p class="st-foot" id="stReflFoot">TDR is reconstructed from S11; the polar plot shows the reflection coefficient from the start to the end of the sweep.</p>
         </section>
         <section class="st-sec" data-st-sec="loss" id="stSecLoss">
           <h3>Loss &amp; delay <small>conductor vs dielectric, group delay</small></h3>
           <div class="st-charts">
-            <figure class="st-chart-box"><canvas id="stLoss" class="st-chart"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stGd" class="st-chart"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stLoss" class="st-chart" role="img" aria-label="Conductor and dielectric loss vs frequency in dB"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stGd" class="st-chart" role="img" aria-label="Group delay vs frequency in picoseconds"></canvas></figure>
           </div>
           <p class="st-foot" id="stLossFoot"></p>
         </section>
@@ -236,18 +239,18 @@ function stMarkup() {
             <button type="button" id="stWgUseLine" title="Use the simulated line's cut-off / band">Use my line</button>
           </div>
           <div class="st-charts">
-            <figure class="st-chart-box" style="grid-column:1/-1"><canvas id="stWgCanvas" class="st-chart wide"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stWgDisp" class="st-chart"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stWgField" class="st-chart"></canvas></figure>
-            <figure class="st-chart-box" style="grid-column:1/-1"><canvas id="stWgWave" class="st-chart"></canvas></figure>
+            <figure class="st-chart-box" style="grid-column:1/-1"><canvas id="stWgCanvas" class="st-chart wide" role="img" aria-label="3D view of the rectangular waveguide with its propagating mode"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stWgDisp" class="st-chart" role="img" aria-label="Waveguide dispersion: guided wavelength and wave impedance vs frequency"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stWgField" class="st-chart" role="img" aria-label="Field pattern of the selected waveguide mode"></canvas></figure>
+            <figure class="st-chart-box" style="grid-column:1/-1"><canvas id="stWgWave" class="st-chart" role="img" aria-label="Standing-wave profile along the simulated line"></canvas></figure>
           </div>
           <p class="st-foot" id="stWgInfo"></p>
         </section>
         <section class="st-sec" data-st-sec="radiation" id="stSecRadiation">
           <h3>Radiation <small>3D far-field pattern, polar cuts, beam metrics</small></h3>
           <div class="st-charts">
-            <figure class="st-chart-box"><canvas id="stRad3d" class="st-chart tall"></canvas></figure>
-            <figure class="st-chart-box"><canvas id="stRadPolar" class="st-chart tall"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stRad3d" class="st-chart tall" role="img" aria-label="3D far-field radiation pattern coloured by gain"></canvas></figure>
+            <figure class="st-chart-box"><canvas id="stRadPolar" class="st-chart tall" role="img" aria-label="Polar E-plane and H-plane far-field cuts"></canvas></figure>
           </div>
           <div class="st-cards" id="stRadCards"></div>
           <p class="st-foot" id="stRadNote">Radiation patterns come from the 3D full-wave solve. Enable "Far field" in the 3D setup and run the 3D solver for this target.</p>
@@ -778,6 +781,7 @@ function stFieldCompute(force) {
   stGeom = null; stFieldSol = null;
   if (!sec) {
     if (info) info.textContent = 'The field view needs a routed trace target.';
+    stChartA11y(cv, 'Field map unavailable: no routed trace target is selected.');
     if (cv) { const g = cv.getContext('2d'); const W = cv.clientWidth || 640, H = cv.clientHeight || 400; cv.width = W; cv.height = H; g.fillStyle = '#0c1017'; g.fillRect(0, 0, W, H); g.fillStyle = '#8c98ab'; g.font = '13px Segoe UI, Arial'; g.textAlign = 'center'; g.fillText('Select a trace or net for cross-section fields.', W / 2, H / 2); }
     return;
   }
@@ -797,11 +801,14 @@ function stFieldCompute(force) {
     stGeom = SimVizFields.buildSection(type, params, { stackup: stSelectedStack(), label: 'L' + sec.seg.layer });
     stFieldSol = SimVizFields.solveSection(stGeom, { quality: 0.85 });
     if (info) info.textContent = `${type} · w ${stF(spec.w, 3)} mm · h ${stF(spec.h ?? spec.hAbove, 3)} mm · εr ${stF(spec.er, 2)} · Z₀ ${stF(stFieldSol.z0, 1)} Ω`;
+    const qty = stEl('stFieldQty') ? stEl('stFieldQty').value : 'E';
+    stChartA11y(cv, `${type} cross-section field map of ${stFieldQtyName(qty)} around a ${stF(spec.w, 3)} mm wide conductor, dielectric height ${stF(spec.h ?? spec.hAbove, 3)} mm, εr ${stF(spec.er, 2)}, Z0 ${stF(stFieldSol.z0, 1)} ohm.`);
     stDrawField();
     stDrawMini();
     stRenderFieldParams(spec, stFieldSol);
   } catch (e) {
     if (info) info.textContent = 'Field solve failed: ' + (e.message || e);
+    stChartA11y(cv, 'Field map unavailable: the cross-section solve failed.');
   }
 }
 function stDrawField() {
@@ -1144,6 +1151,12 @@ function stRenderSParams() {
   if (!r) return;
   stChart('bode', stEl('stBode'), r);
   stChart('smith', stEl('stSmith'), r);
+  const sw = r.sweep, last = sw.freq.length - 1;
+  const s21 = sw.freq.map((_, i) => stDb(sw.s21r[i], sw.s21i[i]));
+  const s11 = sw.freq.map((_, i) => Math.max(-80, stDb(sw.s11r[i], sw.s11i[i])));
+  const best = Math.min.apply(null, s11), bestI = s11.indexOf(best);
+  stChartA11y(stEl('stBode'), `S-parameters from ${stF(sw.freq[0] / 1e9, 2)} to ${stF(sw.freq[last] / 1e9, 2)} GHz: S21 from ${stF(s21[0], 2)} to ${stF(s21[last], 2)} dB, S11 from ${stF(s11[0], 2)} to ${stF(s11[last], 2)} dB, best return loss ${stF(best, 1)} dB at ${stF(sw.freq[bestI] / 1e9, 2)} GHz.`);
+  stChartA11y(stEl('stSmith'), `Smith chart of S11 over ${sw.freq.length} frequency points, normalised to ${stF(r.portZ, 0)} ohm; the trace runs from ${stF(sw.freq[0] / 1e9, 2)} to ${stF(sw.freq[last] / 1e9, 2)} GHz.`);
   const foot = stEl('stSParamsFoot');
   if (foot) foot.textContent = `S21 and S11 in dB on the left; the same S11 on a Smith chart normalised to ${stF(r.portZ, 0)} Ω on the right, coloured from the start to the end of the sweep.`;
 }
@@ -1164,6 +1177,13 @@ function stRenderReflection() {
     `<span class="st-chip"><b>${stF(gamma, 3)}</b> |Γ|</span>`,
     `<span class="st-chip"><b>${stF(mismatch, 3)} dB</b> mismatch loss</span>`,
   ].join('');
+  const zd = (r.tdr && Array.isArray(r.tdr.z)) ? r.tdr.z.filter(Number.isFinite) : [];
+  const zMin = zd.length ? Math.min.apply(null, zd) : NaN, zMax = zd.length ? Math.max.apply(null, zd) : NaN;
+  const dist = (r.tdr && Array.isArray(r.tdr.distanceMm) && r.tdr.distanceMm.length) ? r.tdr.distanceMm[r.tdr.distanceMm.length - 1] : NaN;
+  stChartA11y(stEl('stTdr'), `TDR impedance profile over ${stF(dist, 1)} mm, spanning ${stF(zMin, 1)} to ${stF(zMax, 1)} ohm against a ${stF(r.portZ, 0)} ohm port.`);
+  stChartA11y(stEl('stPolar'), `Polar plot of S11 over the sweep: magnitude ${stF(gamma, 3)} (${stF(db, 1)} dB return loss) and ${stF(vswr, 2)} VSWR.`);
+  const foot = stEl('stReflFoot');
+  if (foot) foot.textContent = `TDR is reconstructed from S11 and spans ${stF(zMin, 1)}–${stF(zMax, 1)} Ω over ${stF(dist, 1)} mm; the polar plot shows the reflection coefficient from the start to the end of the sweep.`;
 }
 function stRenderLoss() {
   const r = stLast;
@@ -1174,6 +1194,11 @@ function stRenderLoss() {
   if (foot && r.lossAt1GHz && r.lossAtFmax) {
     foot.textContent = `At 1 GHz: conductor ${stF(r.lossAt1GHz.cuDb, 2)} dB, dielectric ${stF(r.lossAt1GHz.diDb, 2)} dB. At ${stF(r.fmax / 1e9, 2)} GHz: conductor ${stF(r.lossAtFmax.cuDb, 2)} dB, dielectric ${stF(r.lossAtFmax.diDb, 2)} dB.`;
   }
+  const gd = Array.isArray(r.sweep.gdPs) ? r.sweep.gdPs.filter(Number.isFinite) : [];
+  stChartA11y(stEl('stLoss'), r.lossAt1GHz && r.lossAtFmax
+    ? `Conductor and dielectric loss vs frequency. At 1 GHz conductor ${stF(r.lossAt1GHz.cuDb, 2)} dB and dielectric ${stF(r.lossAt1GHz.diDb, 2)} dB; at ${stF(r.fmax / 1e9, 2)} GHz ${stF(r.lossAtFmax.cuDb, 2)} dB and ${stF(r.lossAtFmax.diDb, 2)} dB.`
+    : 'Conductor and dielectric loss vs frequency in dB.');
+  stChartA11y(stEl('stGd'), gd.length ? `Group delay vs frequency from ${stF(gd[0], 1)} to ${stF(gd[gd.length - 1], 1)} ps, ranging ${stF(Math.min.apply(null, gd), 1)} to ${stF(Math.max.apply(null, gd), 1)} ps.` : 'Group delay vs frequency in picoseconds.');
 }
 function stRenderTables() {
   const r = stLast, box = stEl('stTables');
@@ -1192,10 +1217,15 @@ function stRenderTables() {
     <div class="st-table-wrap"><table class="st-table"><thead><tr><th>#</th><th>Colour</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table></div>
     ${vias ? `<h3>Vias</h3><div class="st-table-wrap"><table class="st-table"><thead><tr><th>Drill mm</th><th>Length mm</th><th>Stub mm</th><th>Resonance GHz</th><th>Loss @ fmax dB</th></tr></thead><tbody>${vias}</tbody></table></div>` : ''}
     <h3>Routed path</h3>
-    <canvas id="stPathChart" class="st-chart" data-chart="path" style="height:320px"></canvas>
+    <canvas id="stPathChart" class="st-chart" data-chart="path" style="height:320px" role="img" aria-label="Routed path sketch across layers"></canvas>
     <p class="st-foot">${stEsc((r.stackup && r.stackup.note) || '')}</p>`;
   const pc = stEl('stPathChart');
-  if (pc) { try { simLast = r; simDrawChart(pc, r); } catch (e) { /* ignore */ } }
+  if (pc) {
+    const segs = r.segments || [];
+    const zs = (r.crossSections || []).map(c => +c.z0).filter(Number.isFinite);
+    stChartA11y(pc, `Routed path sketch with ${segs.length} segment${segs.length === 1 ? '' : 's'} on ${[...new Set(segs.map(s => 'L' + s.layer))].join(', ') || 'copper'}` + (zs.length ? `, ${stF(Math.min.apply(null, zs), 1)} to ${stF(Math.max.apply(null, zs), 1)} ohm.` : '.'));
+    try { simLast = r; simDrawChart(pc, r); } catch (e) { /* ignore */ }
+  }
 }
 
 // ---------- waveguide tab ----------
@@ -1281,9 +1311,16 @@ function stRenderWaveguide() {
       });
     } catch (e) { /* ignore */ }
   }
-  if (info && m) {
+  if (m) {
     const lg = m.lambdaG_mm != null ? m.lambdaG_mm : NaN;
-    info.textContent = `${m.label || 'mode'} · fc ${stF(m.fcGHz, 3)} GHz · λc ${stF(m.lambdaC_mm, 2)} mm · at ${stF(f, 2)} GHz: λg ${stF(lg, 2)} mm · Zwave ${stF(m.Zwave, 1)} Ω · ${m.evanescent ? 'below cut-off (evanescent)' : 'propagating'}`;
+    if (info) info.textContent = `${m.label || 'mode'} · fc ${stF(m.fcGHz, 3)} GHz · λc ${stF(m.lambdaC_mm, 2)} mm · at ${stF(f, 2)} GHz: λg ${stF(lg, 2)} mm · Zwave ${stF(m.Zwave, 1)} Ω · ${m.evanescent ? 'below cut-off (evanescent)' : 'propagating'}`;
+    const mName = m.label || 'mode';
+    stChartA11y(wgCv, `3D view of a ${stF(a, 2)} by ${stF(b, 2)} mm rectangular waveguide carrying ${mName} at ${stF(f, 2)} GHz, ${m.evanescent ? 'below cut-off' : 'propagating'}.`);
+    stChartA11y(dispCv, `Dispersion for ${mName}: guided wavelength ${stF(lg, 2)} mm and wave impedance ${stF(m.Zwave, 1)} ohm at ${stF(f, 2)} GHz, cut-off ${stF(m.fcGHz, 3)} GHz.`);
+    stChartA11y(fieldCv, `Cross-section field pattern of the ${mName} mode at ${stF(f, 2)} GHz.`);
+    stChartA11y(waveCv, stLast
+      ? `Standing-wave profile along the line at ${stF(stLast.fmax / 1e9, 2)} GHz, reflection coefficient from the last 2D sweep.`
+      : 'Standing-wave profile unavailable: run the 2D analysis for a target first.');
   }
   const play = stEl('stWgPlay');
   if (play) {
@@ -1317,6 +1354,8 @@ function stRenderRadiation() {
   if (!got) {
     if (cards) cards.innerHTML = '';
     if (note) note.innerHTML = 'No far-field data yet. In the <b>3D full-wave</b> tab, tick <b>Far field pattern &amp; gain</b> and run the solve; the 3D lobe and polar cuts appear here.';
+    stChartA11y(cv, 'Far-field pattern not computed yet.');
+    stChartA11y(pol, 'Far-field polar cuts not computed yet.');
     [cv, pol].forEach(c => { if (!c) return; const g = c.getContext('2d'); const W = c.clientWidth || 500, H = c.clientHeight || 300; c.width = W; c.height = H; g.fillStyle = '#0c1017'; g.fillRect(0, 0, W, H); g.fillStyle = '#8c98ab'; g.font = '13px Segoe UI, Arial'; g.textAlign = 'center'; g.fillText('Far field not computed', W / 2, H / 2); });
     return;
   }
@@ -1331,6 +1370,9 @@ function stRenderRadiation() {
     if (cards) cards.innerHTML = card(stF(met.peakDirectivityDbi, 2), ' dBi', 'peak directivity', `θ ${stF(met.peakThetaDeg, 0)}°, φ ${stF(met.peakPhiDeg, 0)}°`) +
       card(stF(met.hpbwEPlaneDeg, 1), '°', 'E-plane HPBW', '') + card(stF(met.hpbwHPlaneDeg, 1), '°', 'H-plane HPBW', '') +
       card(stF(met.frontToBackDb, 1), ' dB', 'front-to-back', '');
+    const at = `at ${stF(entry.frequencyGHz, 3)} GHz`;
+    stChartA11y(cv, `3D far-field pattern ${at}: peak directivity ${stF(met.peakDirectivityDbi, 2)} dBi at theta ${stF(met.peakThetaDeg, 0)} degrees, phi ${stF(met.peakPhiDeg, 0)} degrees, front-to-back ${stF(met.frontToBackDb, 1)} dB.`);
+    stChartA11y(pol, `Polar far-field cuts ${at}: E-plane half-power beamwidth ${stF(met.hpbwEPlaneDeg, 1)} degrees, H-plane ${stF(met.hpbwHPlaneDeg, 1)} degrees, peak ${stF(met.peakDirectivityDbi, 2)} dBi.`);
   } catch (e) {
     if (note) note.textContent = 'Radiation visualisation failed: ' + (e.message || e);
   }
