@@ -1,0 +1,144 @@
+{
+  "url": "http://127.0.0.1:8123/",
+  "title": "CAMView — PCB fabrication data viewer",
+  "target": {
+    "type": "region",
+    "region": {
+      "x0": 64.87499877348166,
+      "x1": 135.12499843562603,
+      "y0": -135.12499843562603,
+      "y1": -64.87500016892781
+    },
+    "label": "RF area 70.25 × 70.25 mm"
+  },
+  "region": {
+    "x0": 64.87499877348166,
+    "y0": -135.12499843562603,
+    "x1": 135.12499843562603,
+    "y1": -64.87500016892781
+  },
+  "ports": {
+    "key": "region:64.8750:-135.1250:135.1250:-64.8750",
+    "stackId": "rf-fr4-1.6",
+    "p1": {
+      "auto": false,
+      "x": 100,
+      "y": -133,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": true
+    },
+    "p2": {
+      "auto": false,
+      "x": 123.615,
+      "y": -100,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": false
+    }
+  },
+  "stack": {
+    "id": "rf-fr4-1.6",
+    "fab": "rf",
+    "name": "FR-4 1.6 mm",
+    "copper": 2,
+    "thickness": 1.67,
+    "verified": false,
+    "erFreq": 1,
+    "mask": null,
+    "note": "FR-4 RF stackup: two copper layers (0.035 mm each) on 1.6 mm of FR-4 (Dk 4.4, Df 0.02 at 1 GHz).",
+    "layers": [
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 1,
+        "name": "L1 top"
+      },
+      {
+        "kind": "core",
+        "t": 1.6,
+        "material": "FR-4",
+        "er": 4.4,
+        "tand": 0.02,
+        "name": "Core"
+      },
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 2,
+        "name": "L2 bottom"
+      }
+    ]
+  },
+  "stackLabel": "FR-4 1.6 mm · nominal",
+  "stackInfo": "FR-4 RF stackup: two copper layers (0.035 mm each) on 1.6 mm of FR-4 (Dk 4.4, Df 0.02 at 1 GHz).",
+  "stackTotal": "1.67 mm · 2 Cu",
+  "fab": "rf",
+  "stackId": "rf-fr4-1.6",
+  "sweep": {
+    "fminMHz": "4000",
+    "fmaxGHz": "8",
+    "points": "61",
+    "portZ": "50"
+  },
+  "solver3d": {
+    "cell": "0.6",
+    "airXy": "4",
+    "airBelow": "8",
+    "airAbove": "12",
+    "farField": true,
+    "farFieldFreq": "5.8",
+    "excite": "p1",
+    "decay": "15",
+    "maxSteps": "3500",
+    "cuts": false
+  },
+  "meshNote": "Mesh about 0.8 M cells (142×142×39) at 0.6 mm.",
+  "resultText": "No 3D result yet. Press Run 3D solve to build a small board cut-out around the target (outline, copper, stackup, one or two lumped ports, mesh and band) and solve it with the full-wave FDTD engine. The 2D analysis stays available on its tabs.",
+  "config": {
+    "name": "5.8 GHz 2×2 patch array",
+    "kind": "antenna",
+    "stack": {
+      "fab": "rf",
+      "id": "rf-fr4-1.6"
+    },
+    "margin": 1,
+    "ports": {
+      "p1": {
+        "x": 100,
+        "y": -133,
+        "layer": 1,
+        "ref": 2,
+        "z": 50
+      },
+      "p2": null
+    },
+    "sweep": {
+      "fminMHz": 4000,
+      "fmaxGHz": 8,
+      "points": 61
+    },
+    "solver": {
+      "cell": 0.6,
+      "airXy": 4,
+      "airBelow": 8,
+      "airAbove": 12,
+      "farField": true,
+      "farFieldFreq": 5.8,
+      "excite": "p1",
+      "decay": 15,
+      "maxSteps": 3500
+    },
+    "measured": null,
+    "_drawnRegion": [
+      65.875,
+      -134.125,
+      134.125,
+      -65.875
+    ]
+  }
+}

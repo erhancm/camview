@@ -46,6 +46,11 @@ cross-section field maps, Smith charts, TDR, guided-wave/waveguide animations,
 3D far-field radiation lobes and the bundled 3D full-wave solver. See
 `docs/simulation.md` §5.
 
+The [CAMView RF Showcase report](docs/rf-showcase/report/CAMView-RF-Showcase.pdf)
+puts the Studio through five filters and five antennas, comparing each simulated
+board with its measured or published benchmark and recording the settings and raw
+exports under `docs/rf-showcase/`.
+
 ## A quick tour
 
 ### Zoom in all the way

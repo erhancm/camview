@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <defs>
+    <pattern id="dot" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.4" cy="1.4" r="1.05" fill="#1a2740"/>
+    </pattern>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0c111b"/><stop offset="0.55" stop-color="#0b0e14"/><stop offset="1" stop-color="#0a0d13"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.82" cy="0.12" r="0.7">
+      <stop offset="0" stop-color="#2f81f7" stop-opacity="0.22"/><stop offset="1" stop-color="#2f81f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCopper" cx="0.1" cy="0.95" r="0.7">
+      <stop offset="0" stop-color="#c9772e" stop-opacity="0.18"/><stop offset="1" stop-color="#c9772e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cu" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0b429"/><stop offset="1" stop-color="#c9772e"/>
+    </linearGradient>
+    <linearGradient id="sig" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f81f7"/><stop offset="1" stop-color="#4cc2ff"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <clipPath id="clip"><rect x="0" y="0" width="1600" height="1000"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1600" height="1000" fill="url(#bgGrad)"/>
+    <rect width="1600" height="1000" fill="url(#dot)" opacity="0.7"/>
+    <rect width="1600" height="1000" fill="url(#glowBlue)"/>
+    <rect width="1600" height="1000" fill="url(#glowCopper)"/>
+    <g transform="translate(70 118)">
+    <rect x="0" y="0" width="1460" height="700" rx="22" fill="#111826" stroke="#1e293b" stroke-width="2"/>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" fill="#8193ab" letter-spacing="1.4">
+      <text x="36" y="42">3D FULL-WAVE RESULT</text><text x="1424" y="42" text-anchor="end">S11 / S21 · SMITH · Zin · FILTER METRICS</text>
+    </g>
+    <line x1="36" y1="62" x2="1424" y2="62" stroke="#1e293b" stroke-width="1.5"/>
+    <!-- S-params chart -->
+    <g stroke="#162235" stroke-width="1.5" fill="none"><line x1="70" y1="110" x2="830" y2="110"/><line x1="70" y1="197.5" x2="830" y2="197.5"/><line x1="70" y1="285" x2="830" y2="285"/><line x1="70" y1="372.5" x2="830" y2="372.5"/><line x1="70" y1="460" x2="830" y2="460"/><line x1="70" y1="110" x2="70" y2="460"/><line x1="196.66666666666669" y1="110" x2="196.66666666666669" y2="460"/><line x1="323.33333333333337" y1="110" x2="323.33333333333337" y2="460"/><line x1="450" y1="110" x2="450" y2="460"/><line x1="576.6666666666667" y1="110" x2="576.6666666666667" y2="460"/><line x1="703.3333333333334" y1="110" x2="703.3333333333334" y2="460"/><line x1="830" y1="110" x2="830" y2="460"/></g><rect x="70" y="110" width="760" height="350" fill="none" stroke="#1e293b" stroke-width="1.5"/><text x="56" y="114" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#4b5b72">dB</text><text x="830" y="484" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#4b5b72">frequency (GHz)</text>
+    <path d="M70 300 C 150 300 180 250 230 172 C 270 128 290 128 320 170 C 360 250 400 430 470 440 L 830 440" fill="none" stroke="url(#sig)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M70 430 C 140 420 180 380 230 300 C 270 240 300 240 330 310 C 370 400 410 440 470 445 L 830 445" fill="none" stroke="#f0b429" stroke-width="3" stroke-dasharray="10 7" opacity="0.9"/>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#4cc2ff"><text x="70" y="102">S21</text></g>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#f0b429"><text x="118" y="102">S11</text></g>
+    <!-- Smith -->
+    <g transform="translate(900 110)">
+      <rect x="0" y="0" width="520" height="350" rx="12" fill="#0d131e" stroke="#1e293b"/>
+      <text x="22" y="32" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#8193ab" letter-spacing="1.2">SMITH CHART · S11</text>
+      <circle cx="240" cy="200" r="112" fill="none" stroke="#162235" stroke-width="2"/>
+      <circle cx="240" cy="200" r="55" fill="none" stroke="#162235" stroke-width="1.6"/>
+      <path d="M128 200 H352" stroke="#162235" stroke-width="1.6"/><path d="M240 88 V312" stroke="#162235" stroke-width="1.6"/>
+      <path d="M170 262 C 190 180 250 140 320 150 C 372 160 380 230 330 280 C 280 320 200 310 170 262Z" fill="none" stroke="#4cc2ff" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="330" cy="280" r="7" fill="#f0b429"/>
+    </g>
+    <!-- KPI cards -->
+    <g transform="translate(70 520)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#4cc2ff"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">CENTRE f0</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— GHz</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">peak S21 — dB</text>
+      </g><g transform="translate(320 520)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#4cc2ff"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">−3 dB BANDWIDTH</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— MHz</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">fLow–fHigh</text>
+      </g><g transform="translate(570 520)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#c9772e"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">INSERTION LOSS</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— dB</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">at f0</text>
+      </g><g transform="translate(70 606)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#8bd450"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">RETURN LOSS</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— dB</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">worst in band — dB</text>
+      </g><g transform="translate(320 606)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#c9772e"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">SOLVER CHECKS</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— / —</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">mesh check</text>
+      </g><g transform="translate(570 606)">
+        <rect x="0" y="0" width="228" height="70" rx="11" fill="#0d131e" stroke="#1e293b"/>
+        <rect x="0" y="0" width="4" height="70" rx="2" fill="#c9772e"/>
+        <text x="18" y="24" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10.5" fill="#8193ab" letter-spacing="1.1">MESH</text>
+        <text x="18" y="49" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="20" font-weight="700" fill="#e8eef7">— cells</text>
+        <text x="18" y="63" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="10" fill="#4b5b72">— × — × —</text>
+      </g>
+    <!-- 3D view placeholder -->
+    <g transform="translate(950 480)">
+      <rect x="0" y="0" width="530" height="196" rx="12" fill="#0d131e" stroke="#1e293b"/>
+      <text x="22" y="30" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="11.5" fill="#8193ab" letter-spacing="1.2">3D VIEW · FIELD OVERLAY</text>
+      <g transform="translate(265 112)">
+        <ellipse cx="0" cy="0" rx="170" ry="58" fill="#12233a" stroke="#2f81f7" stroke-opacity="0.6"/>
+        <ellipse cx="0" cy="0" rx="88" ry="30" fill="#173352" stroke="#4cc2ff" stroke-opacity="0.7"/>
+        <path d="M-130 0 H130 M0 -52 V52" stroke="#162235" stroke-width="1.5"/>
+        <path d="M-60 -20 C -20 -54 30 -54 70 -18 S 110 26 60 34 C 10 42 -40 26 -60 -20Z" fill="none" stroke="#4cc2ff" stroke-width="3.5" opacity="0.85"/>
+        <circle cx="-72" cy="20" r="6" fill="#f0b429"/><circle cx="74" cy="-16" r="6" fill="#f0b429"/>
+      </g>
+    </g>
+  </g>
+    <!-- brand header -->
+    <g transform="translate(46 40)">
+      <rect x="0" y="0" width="38" height="38" rx="8" fill="#10233c" stroke="#2f81f7" stroke-opacity="0.55"/>
+      <path d="M9 12h10v7h9M9 27h9l4-4h6" fill="none" stroke="#f0b429" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="9" cy="12" r="3.2" fill="#f0b429"/><circle cx="28" cy="19" r="3.2" fill="#f0b429"/>
+      <circle cx="9" cy="27" r="3.2" fill="#f0b429"/><circle cx="28" cy="23" r="3.2" fill="#f0b429"/>
+      <text x="54" y="18" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="21" font-weight="700" fill="#e8eef7" letter-spacing="0.2">CAMView</text>
+      <text x="54" y="36" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#8193ab" letter-spacing="1.4">RF SHOWCASE</text>
+    </g>
+    <g transform="translate(1554 40)">
+      <rect x="-196" y="2" width="196" height="32" rx="16" fill="#1a1520" stroke="#c9772e" stroke-opacity="0.6"/>
+      <circle cx="-174" cy="18" r="5" fill="#f0b429"/>
+      <text x="-160" y="23" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" font-weight="600" fill="#f3c97a" letter-spacing="1.6">PLACEHOLDER</text>
+    </g>
+    <!-- footer -->
+    <g transform="translate(46 908)">
+      <line x1="0" y1="0" x2="1508" y2="0" stroke="#1e293b" stroke-width="1.5"/>
+      <text x="0" y="40" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="30" font-weight="700" fill="#e8eef7" letter-spacing="-0.3">Results &amp; filter metrics</text>
+      <text x="0" y="68" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13.5" fill="#8193ab" letter-spacing="0.6">Placeholder artwork — replace with the 3D full-wave result, filter metrics and far-field facts. Expected: assets/screens/&lt;id&gt;-results.png</text>
+      <text x="1508" y="40" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" fill="#4b5b72" letter-spacing="1.4">SLOT · RESULT VIEW</text>
+      <text x="1508" y="68" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#4b5b72" letter-spacing="0.6">awaiting real asset</text>
+    </g>
+  </g>
+</svg>

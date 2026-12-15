@@ -163,9 +163,9 @@
     },
     {
       "id": "f-teray-5g",
-      "name": "5 GHz microstrip low-pass filter",
+      "name": "8 GHz microstrip low-pass filter",
       "meta": "Gerbers · 1 copper layer",
-      "specs": "Low-pass · 5 GHz cutoff · RO4350B · measured S-parameters",
+      "specs": "Low-pass · 8 GHz cutoff · RO4350B · measured S-parameters",
       "license": "MIT",
       "source": "https://github.com/TerayTech/microstrip_filters",
       "section": "filters",
@@ -182,9 +182,9 @@
     },
     {
       "id": "f-teray-8g",
-      "name": "8 GHz microstrip low-pass filter",
+      "name": "5 GHz microstrip low-pass filter",
       "meta": "Gerbers · 1 copper layer",
-      "specs": "Low-pass · 8 GHz cutoff · RO4350B · measured S-parameters",
+      "specs": "Low-pass · 5 GHz cutoff · RO4350B · measured S-parameters",
       "license": "MIT",
       "source": "https://github.com/TerayTech/microstrip_filters",
       "section": "filters",

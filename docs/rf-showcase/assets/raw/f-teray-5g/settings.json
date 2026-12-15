@@ -1,0 +1,153 @@
+{
+  "url": "http://127.0.0.1:8123/",
+  "title": "CAMView — PCB fabrication data viewer",
+  "target": {
+    "type": "region",
+    "region": {
+      "x0": 153.629,
+      "x1": 174.971,
+      "y0": 106.2565,
+      "y1": 121.2565
+    },
+    "label": "RF area 21.34 × 15.00 mm"
+  },
+  "region": {
+    "x0": 153.629,
+    "y0": 106.2565,
+    "x1": 174.971,
+    "y1": 121.2565
+  },
+  "ports": {
+    "key": "region:153.6290:106.2565:174.9710:121.2565",
+    "stackId": "rf-ro4350b-0.254",
+    "p1": {
+      "auto": false,
+      "x": 154.8,
+      "y": 113.62,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": true
+    },
+    "p2": {
+      "auto": false,
+      "x": 173.7,
+      "y": 113.62,
+      "layer": 1,
+      "ref": 2,
+      "z": 50,
+      "enabled": true
+    }
+  },
+  "stack": {
+    "id": "rf-ro4350b-0.254",
+    "fab": "rf",
+    "name": "RO4350B 0.254 mm",
+    "copper": 2,
+    "thickness": 0.324,
+    "verified": false,
+    "erFreq": 1,
+    "mask": null,
+    "note": "RO4350B RF stackup: two copper layers (0.035 mm each) on 0.254 mm of RO4350B (Dk 3.66, Df 0.0037 at 1 GHz).",
+    "layers": [
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 1,
+        "name": "L1 top"
+      },
+      {
+        "kind": "core",
+        "t": 0.254,
+        "material": "RO4350B",
+        "er": 3.66,
+        "tand": 0.0037,
+        "name": "Core"
+      },
+      {
+        "kind": "copper",
+        "t": 0.035,
+        "weight": "1 oz",
+        "index": 2,
+        "name": "L2 bottom"
+      }
+    ]
+  },
+  "stackLabel": "RO4350B 0.254 mm · nominal",
+  "stackInfo": "RO4350B RF stackup: two copper layers (0.035 mm each) on 0.254 mm of RO4350B (Dk 3.66, Df 0.0037 at 1 GHz). This Gerber has one copper layer: the build adds bottom ground for the 3D model.",
+  "stackTotal": "0.32 mm · 2 Cu",
+  "fab": "rf",
+  "stackId": "rf-ro4350b-0.254",
+  "sweep": {
+    "fminMHz": "500",
+    "fmaxGHz": "10",
+    "points": "81",
+    "portZ": "50"
+  },
+  "solver3d": {
+    "cell": "0.127",
+    "airXy": "4",
+    "airBelow": "8",
+    "airAbove": "12",
+    "farField": false,
+    "farFieldFreq": "",
+    "excite": "p1",
+    "decay": "40",
+    "maxSteps": "11000",
+    "cuts": false
+  },
+  "meshNote": "Mesh about 1.1 M cells (193×143×39) at 0.127 mm. Large: expect a long solve; a shorter trace item or a cell near the trace width is faster.",
+  "resultText": "No 3D result yet. Press Run 3D solve to build a small board cut-out around the target (outline, copper, stackup, one or two lumped ports, mesh and band) and solve it with the full-wave FDTD engine. The 2D analysis stays available on its tabs.",
+  "config": {
+    "name": "5 GHz microstrip low-pass filter",
+    "kind": "filter",
+    "stack": {
+      "fab": "rf",
+      "id": "rf-ro4350b-0.254"
+    },
+    "region": [
+      153.629,
+      106.2565,
+      174.971,
+      121.2565
+    ],
+    "dropSmallCopper": {
+      "areaMax": 40,
+      "layer": 1
+    },
+    "ports": {
+      "p1": {
+        "x": 154.8,
+        "y": 113.62,
+        "layer": 1,
+        "ref": 2,
+        "z": 50
+      },
+      "p2": {
+        "x": 173.7,
+        "y": 113.62,
+        "layer": 1,
+        "ref": 2,
+        "z": 50
+      }
+    },
+    "sweep": {
+      "fminMHz": 500,
+      "fmaxGHz": 10,
+      "points": 81
+    },
+    "solver": {
+      "cell": 0.127,
+      "airXy": 4,
+      "airBelow": 8,
+      "airAbove": 12,
+      "farField": false,
+      "farFieldFreq": null,
+      "excite": "p1",
+      "decay": 40,
+      "maxSteps": 11000
+    },
+    "measured": "docs/rf-showcase/research/touchstone/LPF1.s2p"
+  }
+}

@@ -1,0 +1,888 @@
+{
+  "schema": "camview-rf-showcase-designs/1",
+  "note": "Design dossiers for the six showcase boards (2 filters: f-teray-5g, f-teray-8g; 4 antennas: a-sadrash-28p5, a-burak-58-array, a-selim-vivaldi, a-n5brg-1420). f-teray-10g is the optional extra capability example and is not one of the two. Published/expected figures are attributed to their source; CAMView results live in sim-results.json. Edit stackup/setup to match the final run log if it differs from the proposed settings here.",
+  "designs": [
+    {
+      "id": "f-teray-5g",
+      "kind": "filter",
+      "code": "F1",
+      "ordinal": 1,
+      "metric_set": "lpf",
+      "name": "8 GHz microstrip low-pass filter",
+      "short": "8 GHz radial-stub LPF",
+      "type": "Radial-stub microstrip low-pass filter · 4 shunt pairs",
+      "band": "DC–8 GHz",
+      "tagline": "Four paired radial stubs on 20.2 mm of copper — labelled 5 GHz on the demo card, but its simulated response tracks the measured 8 GHz LPF2.s2p.",
+      "intent": "A radial-stub low-pass: four shunt stub pairs along a 0.1 mm high-impedance line between 0.565 mm 50 Ω launches, on 20.2 × 13.7 mm. The card says 5 GHz, but the copper simulates at −3 dB = 7.81 GHz and tracks measured LPF2.s2p (7.888 GHz); the card label and file mapping were swapped and corrected.",
+      "board": "20.2 × 13.7 mm · 1 copper Gerber + stackup ground",
+      "source": {
+        "repo": "TerayTech/microstrip_filters",
+        "url": "https://github.com/TerayTech/microstrip_filters",
+        "author": "TerayTech (measurements at the University of Sydney)",
+        "license": "MIT",
+        "license_note": "Measured with a Keysight E5080B VNA; fabrication documented by JSD PCB."
+      },
+      "provenance": "measured",
+      "provenance_label": "Measured on a VNA · LPF2.s2p (Keysight E5080B)",
+      "published": {
+        "rows": [
+          [
+            "Filter",
+            "Radial-stub LPF · 4 shunt-stub pairs, 0.1 mm main line"
+          ],
+          [
+            "Cut-off",
+            "8 GHz nominal · 7.888 GHz measured (−3 dB)"
+          ],
+          [
+            "Passband",
+            "IL < 1 dB to 7 GHz · RL ≥ 11.95 dB (0.1–7.5 GHz)"
+          ],
+          [
+            "Stopband",
+            "−46.0 dB @ 10 GHz · ≥ 35.6 dB across 9–15 GHz"
+          ],
+          [
+            "Re-entry",
+            "−24.3 dB hump @ 15.99 GHz; −28.4 dB @ 18 GHz"
+          ],
+          [
+            "Benchmark",
+            "Author's VNA measurement (LPF2.s2p, 10 MHz–18 GHz)"
+          ]
+        ],
+        "note": "The repo documents the 0.254 mm RO4350B / FR-4 hybrid for the 10 GHz sibling; the LPF stack is inferred from the 0.565 mm 50 Ω feed width. Measured −3 dB cut-off is 1.4% below the 8 GHz nominal; passband RL is worse than the 5 GHz board (−11.95 dB worst @ 3.12 GHz). The demo card's 5 GHz label is corrected: this copper tracks LPF2.s2p (8 GHz), not LPF1.s2p.",
+        "cutoff_ghz": 7.888,
+        "cutoff_text": "7.888 GHz measured · 8 GHz nominal",
+        "stopband_db": 46.01,
+        "stopband_text": "46.0 dB @ 10 GHz",
+        "rl_db": 11.95,
+        "rl_text": "11.95 dB worst (0.1–7.5 GHz)",
+        "s21_ref_db": -0.16,
+        "s21_ref_text": "−0.16 dB @ 1 GHz"
+      },
+      "measured": {
+        "available": true,
+        "file": "LPF2.s2p",
+        "note": "Author's VNA measurement (Keysight E5080B, 10 MHz–18 GHz, 2001 points); overlay against the simulated S21/S11."
+      },
+      "metrics": {
+        "stopband_freq_ghz": 10,
+        "ref_freq_ghz": 1
+      },
+      "stackup": {
+        "title": "RO4350B 0.254 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "Rogers RO4350B, 0.254 mm (inferred)"
+          ],
+          [
+            "Loss",
+            "Df 0.0037 @ 10 GHz (design)"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz), top signal + ground"
+          ],
+          [
+            "Reference",
+            "L2 ground added by the stackup (one-copper Gerber)"
+          ]
+        ],
+        "note": "FAB_DOC documents a 4-layer hybrid (0.8 mm total, RO4350B 0.254 mm + FR-4, 1 oz ED copper) for the 10 GHz sibling. CAMView runs the outer 2-layer stack; confirm if your run differs."
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 21.3 × 15.0 mm"
+          ],
+          [
+            "Ports",
+            "P1/P2 on 50 Ω launches · P1 only"
+          ],
+          [
+            "Sweep",
+            "0.5–10.0 GHz · 81 points"
+          ],
+          [
+            "Mesh / air",
+            "0.127 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "Off"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "0.5–10.0 GHz · 81 pts",
+          "mesh": "0.127 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "off",
+          "check": "off",
+          "ports": "P1 / P2",
+          "excitation": "P1 only",
+          "decay": "40 dB",
+          "max_steps": "11 000"
+        }
+      },
+      "decision_rule": "The card label says 5 GHz, but the copper is the 8 GHz design: −3 dB cut-off within a few percent of the measured 7.888 GHz and S21 tracking LPF2.s2p across passband and stopband (overlay RMS and max error), with passband return loss around 12 dB worst-case.",
+      "teaches": [
+        "Read the copper, not the card: this board's response tracks LPF2.s2p (8 GHz), not LPF1.s2p.",
+        "A radial stub is a distributed capacitor; paired stubs and a narrow main line set a 7.9 GHz cut-off on 20 mm.",
+        "With a measured .s2p, read overlay RMS and max error — and know where the stopband floor sits."
+      ],
+      "caveats": [
+        "Label corrected: the card said 5 GHz, but the copper matches measured LPF2.s2p (8 GHz).",
+        "Stack thickness is inferred from the 10 GHz sibling's FAB_DOC and the 0.565 mm feed width.",
+        "0.127 mm uniform mesh aligns the 0.1 mm line and stems; the 10 GHz sweep stops before the 16 GHz re-entry; overlay is magnitude only."
+      ],
+      "captions": {
+        "board": "Board view with the RF area around the 20.2 × 13.7 mm four-pair radial-stub filter.",
+        "setup": "RF area target, inferred RO4350B stack, P1/P2 (P1-only excitation) and the 8 GHz mesh.",
+        "results": "CAMView 3D result: S21/S11 and the filter metrics panel.",
+        "extra": "Measured LPF2.s2p (8 GHz) over the simulated response, with the overlay error read-out."
+      }
+    },
+    {
+      "id": "f-teray-8g",
+      "kind": "filter",
+      "code": "F2",
+      "ordinal": 2,
+      "metric_set": "lpf",
+      "name": "5 GHz microstrip low-pass filter",
+      "short": "5 GHz radial-stub LPF",
+      "type": "Radial-stub microstrip low-pass filter · 6 single stubs",
+      "band": "DC–5 GHz",
+      "tagline": "Six single radial stubs on 24.2 mm of copper — labelled 8 GHz on the demo card, but its simulated response tracks the measured 5 GHz LPF1.s2p.",
+      "intent": "Six single radial stubs alternating above and below a 0.1 mm main line between 0.565 mm 50 Ω launches, on 24.2 × 13.7 mm. The card says 8 GHz, but the copper simulates at −3 dB = 4.77 GHz and tracks measured LPF1.s2p (4.877 GHz); the card label and file mapping were swapped and corrected.",
+      "board": "24.2 × 13.7 mm · 1 copper Gerber + stackup ground",
+      "source": {
+        "repo": "TerayTech/microstrip_filters",
+        "url": "https://github.com/TerayTech/microstrip_filters",
+        "author": "TerayTech (measurements at the University of Sydney)",
+        "license": "MIT",
+        "license_note": "Measured with a Keysight E5080B VNA; fabrication documented by JSD PCB."
+      },
+      "provenance": "measured",
+      "provenance_label": "Measured on a VNA · LPF1.s2p (Keysight E5080B)",
+      "published": {
+        "rows": [
+          [
+            "Filter",
+            "Radial-stub LPF · 6 single stubs, 0.1 mm main line"
+          ],
+          [
+            "Cut-off",
+            "5 GHz nominal · 4.877 GHz measured (−3 dB)"
+          ],
+          [
+            "Passband",
+            "IL < 1 dB to 4.5 GHz · RL ≥ 13.6 dB (0.1–4.5 GHz)"
+          ],
+          [
+            "Stopband",
+            "−45.3 dB @ 7 GHz · −56.6 dB @ 5.5 GHz"
+          ],
+          [
+            "Substrate",
+            "RO4350B 0.254 mm hybrid (inferred from FAB_DOC); 1 oz Cu"
+          ],
+          [
+            "Benchmark",
+            "Author's VNA measurement (LPF1.s2p, 10 MHz–18 GHz)"
+          ]
+        ],
+        "note": "The repo documents the 0.254 mm RO4350B / FR-4 hybrid for the 10 GHz sibling; the LPF stack is inferred from the 0.565 mm 50 Ω feed width. The measured −3 dB cut-off is 2.4% below the 5 GHz nominal. The demo card's 8 GHz label is corrected: this copper tracks LPF1.s2p (5 GHz), not LPF2.s2p.",
+        "cutoff_ghz": 4.877,
+        "cutoff_text": "4.877 GHz measured · 5 GHz nominal",
+        "stopband_db": 45.29,
+        "stopband_text": "45.3 dB @ 7 GHz",
+        "rl_db": 13.57,
+        "rl_text": "13.57 dB worst (0.1–4.5 GHz)",
+        "s21_ref_db": -0.2,
+        "s21_ref_text": "−0.20 dB @ 1 GHz"
+      },
+      "measured": {
+        "available": true,
+        "file": "LPF1.s2p",
+        "note": "Author's VNA measurement (Keysight E5080B, 10 MHz–18 GHz, 2001 points); overlay against the simulated S21/S11."
+      },
+      "metrics": {
+        "stopband_freq_ghz": 7,
+        "ref_freq_ghz": 1
+      },
+      "stackup": {
+        "title": "RO4350B 0.254 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "Rogers RO4350B, 0.254 mm (inferred)"
+          ],
+          [
+            "Loss",
+            "Df 0.0037 @ 10 GHz (design)"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz), top signal + ground"
+          ],
+          [
+            "Reference",
+            "L2 ground added by the stackup (one-copper Gerber)"
+          ]
+        ],
+        "note": "FAB_DOC documents a 4-layer hybrid (0.8 mm total, RO4350B 0.254 mm + FR-4, 1 oz ED copper) for the 10 GHz sibling. CAMView runs the outer 2-layer stack; confirm if your run differs."
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 25.1 × 12.5 mm"
+          ],
+          [
+            "Ports",
+            "P1/P2 on 50 Ω launches · P1 only"
+          ],
+          [
+            "Sweep",
+            "0.5–14.0 GHz · 81 points"
+          ],
+          [
+            "Mesh / air",
+            "0.127 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "Off"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "0.5–14.0 GHz · 81 pts",
+          "mesh": "0.127 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "off",
+          "check": "off",
+          "ports": "P1 / P2",
+          "excitation": "P1 only",
+          "decay": "25 dB",
+          "max_steps": "11 000"
+        }
+      },
+      "decision_rule": "The card label says 8 GHz, but the copper is the 5 GHz design: −3 dB cut-off within a few percent of the measured 4.877 GHz and S21 tracking LPF1.s2p across passband and stopband (overlay RMS and max error), with return loss consistent with the 13.6 dB worst-case reading.",
+      "teaches": [
+        "Read the copper, not the card: this board's response tracks LPF1.s2p (5 GHz), not LPF2.s2p.",
+        "An LPF is judged on its −3 dB crossing and stopband rejection; the band-pass “f0” card peaks at the sweep start.",
+        "With a measured .s2p, read overlay RMS and max error — and know where the stopband floor sits."
+      ],
+      "caveats": [
+        "Label corrected: the card said 8 GHz, but the copper matches measured LPF1.s2p (5 GHz).",
+        "Stack thickness is inferred from the 10 GHz sibling's FAB_DOC and the 0.565 mm feed width.",
+        "0.127 mm uniform mesh aligns the 0.1 mm line and stems; the 14 GHz sweep includes the measured 12.6 GHz spurious passband; overlay is magnitude only."
+      ],
+      "captions": {
+        "board": "Board view with the RF area around the 24.2 × 13.7 mm six-stub radial-stub filter.",
+        "setup": "RF area target, inferred RO4350B stack, P1/P2 (P1-only excitation) and the 5 GHz mesh.",
+        "results": "CAMView 3D result: S21/S11 and the filter metrics panel.",
+        "extra": "Measured LPF1.s2p (5 GHz) over the simulated response, with the overlay error read-out."
+      }
+    },
+    {
+      "id": "a-sadrash-28p5",
+      "kind": "antenna",
+      "code": "A1",
+      "ordinal": 1,
+      "metric_set": "antenna",
+      "name": "2.45 GHz inset-fed patch — L 28.5 mm variant",
+      "short": "2.45 GHz patch · L 28.5 mm",
+      "type": "Inset-fed rectangular microstrip patch",
+      "band": "2.45 GHz ISM",
+      "tagline": "A 28.5 mm patch on 1.6 mm FR-4, tuned in CST to −36.9 dB — and a lesson in what FR-4 costs.",
+      "intent": "An inset-fed rectangular patch for the 2.45 GHz ISM band on 1.6 mm FR-4 (εr 4.3, tanδ 0.025), 70 × 70 mm with a full ground plane. The author's CST model settled on a 37.2 mm wide, 28.5 mm long patch with an 8.5 mm inset (the hand calculation wanted 10.7 mm) and a 3.08 mm feed; three patch lengths (27.8, 28.5, 29.2 mm) were laid out to cover FR-4 εr spread. CST predicts −36.9 dB at 2.450 GHz, a 73 MHz −10 dB bandwidth, 6.8 dBi directivity and only 39% radiation efficiency — about 2.7 dBi of gain. It is the cleanest far-field benchmark in the set.",
+      "board": "70 × 70 mm · top patch + bottom ground",
+      "source": {
+        "repo": "sadrash1382-pixel/patch-antenna-2g45",
+        "url": "https://github.com/sadrash1382-pixel/patch-antenna-2g45",
+        "author": "sadrash1382-pixel",
+        "license": "MIT",
+        "license_note": "Designed in CST Studio Suite 2026 Learning Edition; hardware and VNA measurement still open."
+      },
+      "provenance": "simulated",
+      "provenance_label": "CST simulation (author) · hardware not yet measured",
+      "published": {
+        "rows": [
+          [
+            "Antenna",
+            "Inset-fed rectangular microstrip patch · L 28.5 mm variant"
+          ],
+          [
+            "Geometry",
+            "W 37.2 mm · L 28.5 mm · inset 8.5 mm · feed 3.08 mm"
+          ],
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.3, tanδ 0.025; 70 × 70 mm; 35 µm Cu"
+          ],
+          [
+            "CST result",
+            "f0 2.450 GHz · S11 −36.9 dB · BW 73 MHz (2.414–2.487)"
+          ],
+          [
+            "CST far field",
+            "Directivity 6.8 dBi · efficiency 39% · realized gain 2.7 dBi"
+          ],
+          [
+            "Benchmark",
+            "Author's CST simulation; hardware not yet measured"
+          ]
+        ],
+        "note": "The author measured the hand calculation to be 1.2% low in frequency and >2 mm off in inset depth. The 73 MHz bandwidth is smaller than the ±50 MHz shift expected from FR-4 εr spread — the three length variants exist for that reason.",
+        "f0_ghz": 2.45,
+        "s11_db": -36.9,
+        "bw_mhz": 73,
+        "gain_dbi": 2.7,
+        "directivity_dbi": 6.8,
+        "efficiency_pct": 39
+      },
+      "measured": {
+        "available": false,
+        "file": null,
+        "note": "No VNA measurement yet (hardware status open); the benchmark is the author's CST model."
+      },
+      "stackup": {
+        "title": "FR-4 1.6 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.3, tanδ 0.025"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz), top patch + bottom ground"
+          ],
+          [
+            "Board",
+            "70 × 70 mm, full ground plane"
+          ],
+          [
+            "Feed",
+            "3.08 mm microstrip into an 8.5 mm inset"
+          ]
+        ]
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 71.4 × 71.7 mm"
+          ],
+          [
+            "Ports",
+            "P1 on the feed; P2 off (1-port) · P1 only"
+          ],
+          [
+            "Sweep",
+            "2.0–3.0 GHz · 41 points"
+          ],
+          [
+            "Mesh / air",
+            "0.5 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "2.45 GHz"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "2.0–3.0 GHz · 41 pts",
+          "mesh": "0.5 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "2.45 GHz",
+          "check": "off",
+          "ports": "P1 only",
+          "excitation": "P1 only",
+          "decay": "20 dB",
+          "max_steps": "5 000"
+        }
+      },
+      "decision_rule": "Resonance near 2.45 GHz, an S11 dip consistent with the CST −36.9 dB (a deep, narrow match), and far-field directivity, gain and efficiency in the neighbourhood of 6.8 dBi / 2.7 dBi / 39%. A 1-port model should reproduce the trend; exact depth depends on feed and mesh. On FR-4, treat resonance as a band estimate, not a guarantee.",
+      "teaches": [
+        "A patch is a resonator plus a radiator: S11 says where it resonates; far field says whether it radiates.",
+        "On FR-4, more than half the power can go into the substrate — 39% efficiency is the headline, not a footnote.",
+        "FR-4 εr spread (±50 MHz) is wider than the 73 MHz matching band; the design's three length variants are the honest fix."
+      ],
+      "caveats": [
+        "The benchmark is a CST simulation (PEC patch, waveguide port); CAMView uses a lumped 50 Ω port and a different mesh.",
+        "SMA connector, solder and FR-4 batch spread are not modelled; FR-4 is outside the validated εr range for a tuned patch, so predicted f0 is not a fabrication guarantee.",
+        "The 73 MHz bandwidth is narrower than the material uncertainty; the ±50 MHz spread quoted by the author should be read as part of the result."
+      ],
+      "captions": {
+        "board": "Board view with the 70 × 70 mm ground and the 37.2 × 28.5 mm patch inside the RF area.",
+        "setup": "1-port setup: P1 on the feed, P2 off, far field requested at 2.45 GHz.",
+        "results": "CAMView 3D result: S11 resonance, 3D view and field map.",
+        "extra": "Far-field E/H polar cuts at 2.45 GHz: co- and cross-polar patterns with directivity, realized gain, efficiency and HPBW facts."
+      }
+    },
+    {
+      "id": "a-burak-58-array",
+      "kind": "antenna",
+      "code": "A2",
+      "ordinal": 2,
+      "metric_set": "antenna",
+      "name": "5.8 GHz 2×2 patch array",
+      "short": "5.8 GHz 2×2 patch array",
+      "type": "2×2 corporate-fed microstrip patch array",
+      "band": "5.725–5.875 GHz",
+      "tagline": "Four patches, a corporate feed and a 68 mm ground: where array gain meets the browser's mesh budget.",
+      "intent": "A 2×2 corporate-fed patch array for the 5.725–5.875 GHz ISM band on 1.6 mm FR-4 (εr 4.4, tanδ 0.02), 68 × 68 mm, with a 50 Ω edge-launch SMA and a soldermask-free top RF window. The patches are 15.73 × 10.75 mm with 2.0 mm insets at 32 × 30 mm spacing; the feed uses 70.7 Ω quarter-wave transformers and 100 Ω branches. The designer's HFSS study reports S11 = −12.77 dB at 5.80 GHz, a −10 dB band of 5.57–6.65 GHz and margin across εr 4.2–4.6. Hardware is unmeasured; the 68 mm ground is part of the antenna.",
+      "board": "68 × 68 mm · top array/feed + bottom ground",
+      "source": {
+        "repo": "burakygzgll/5.8ghz-2x2-patch-array",
+        "url": "https://github.com/burakygzgll/5.8ghz-2x2-patch-array",
+        "author": "burakygzgll",
+        "license": "CERN-OHL-P-2.0",
+        "license_note": "Designed in Ansys HFSS; hardware fab-ready, VNA validation pending."
+      },
+      "provenance": "simulated",
+      "provenance_label": "HFSS simulation (author, final v2 geometry) · VNA pending",
+      "published": {
+        "rows": [
+          [
+            "Antenna",
+            "2×2 corporate-fed patch array · 50 → 70.7 → 100 Ω"
+          ],
+          [
+            "Geometry",
+            "Patches 15.73 × 10.75 mm · inset 2.0 mm · spacing 32 × 30 mm"
+          ],
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.4, tanδ 0.02, 35 µm Cu; 68 × 68 mm"
+          ],
+          [
+            "HFSS 2×2",
+            "S11 −12.77 dB @ 5.80 GHz · −10 dB 5.57–6.65 GHz"
+          ],
+          [
+            "Tolerance",
+            "S11 @ 5.80 GHz: −15.23 dB (εr 4.2) · −10.56 dB (εr 4.6)"
+          ],
+          [
+            "Target",
+            "Realized gain ≈ 8–10 dBi on FR-4; SLL < −11 dB (design targets)"
+          ],
+          [
+            "Benchmark",
+            "Author's HFSS model (VNA testing pending)"
+          ]
+        ],
+        "note": "The repo also reports a 0.762 mm RO4350B comparison: 90–100 MHz bandwidth near 5.89 GHz, −12.35 dB. No HFSS gain or pattern values are published — 8–10 dBi and SLL < −11 dB are design targets.",
+        "f0_ghz": 5.8,
+        "s11_db": -12.77,
+        "s11_text": "−12.77 dB @ 5.80 GHz",
+        "bw_mhz": null,
+        "bw_text": "−10 dB 5.57–6.65 GHz (HFSS)",
+        "gain_dbi": null,
+        "gain_text": "≈ 8–10 dBi target (no HFSS gain published)",
+        "directivity_dbi": null,
+        "efficiency_pct": null
+      },
+      "measured": {
+        "available": true,
+        "file": "stage4_fr4_er4p4.s1p (HFSS)",
+        "note": "Reference model only — HFSS stage 4 matches the final PCB geometry (patch_L 10.75 mm, inset 2.0 mm). No VNA measurement yet."
+      },
+      "stackup": {
+        "title": "FR-4 1.6 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.4, tanδ 0.02"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz), top array/feed + bottom ground"
+          ],
+          [
+            "Board",
+            "68 × 68 mm, soldermask-free top RF window"
+          ],
+          [
+            "Feed",
+            "50 Ω edge-launch SMA → corporate 2×2 network"
+          ]
+        ],
+        "note": "HFSS modelled a 3 mm air gap under the board; the fabricated board has air only. FR-4 εr tolerance is covered by the design (εr 4.2–4.6) but not by a measurement."
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 70.2 × 70.2 mm"
+          ],
+          [
+            "Ports",
+            "P1 on the feed; P2 off (1-port) · P1 only"
+          ],
+          [
+            "Sweep",
+            "4.0–8.0 GHz · 61 points"
+          ],
+          [
+            "Mesh / air",
+            "0.6 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "5.8 GHz"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "4.0–8.0 GHz · 61 pts",
+          "mesh": "0.6 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "5.8 GHz",
+          "check": "off",
+          "ports": "P1 only",
+          "excitation": "P1 only",
+          "decay": "15 dB",
+          "max_steps": "3 500"
+        }
+      },
+      "decision_rule": "Resonance inside the ISM band, S11 below −10 dB at 5.80 GHz, a broadside pattern with array directivity clearly above a single patch, and a mesh/air box that keeps the run under the 6 M-cell cap. Directivity and pattern shape are the evidence; absolute gain is a model estimate against an unpublished target.",
+      "teaches": [
+        "An array's ground plane is part of the antenna: the RF area must include it.",
+        "Directivity rises with aperture; gain follows only if FR-4 and the feed network do not eat it.",
+        "A 68 mm board at a fine mesh hits the browser ceiling — coarsen deliberately and check convergence."
+      ],
+      "caveats": [
+        "HFSS only; no VNA yet. Feed launch, SMA and soldermask window are not fully modelled — match and gain are optimistic.",
+        "The 8–10 dBi gain target is a design goal, not an HFSS result; FR-4 εr sits outside a controlled laminate's tolerance."
+      ],
+      "captions": {
+        "board": "Board view with the RF area around the 68 × 68 mm array and its corporate feed.",
+        "setup": "1-port setup at the 50 Ω launch, far field at 5.80 GHz.",
+        "results": "CAMView 3D result: S11 across the ISM band, 3D view and surface current map.",
+        "extra": "Far-field E/H polar cuts at 5.8 GHz: broadside array lobe, HPBW, front-to-back and cross-polar."
+      }
+    },
+    {
+      "id": "a-selim-vivaldi",
+      "kind": "antenna",
+      "code": "A3",
+      "ordinal": 3,
+      "metric_set": "antenna",
+      "name": "2–6 GHz antipodal Vivaldi",
+      "short": "2–6 GHz Vivaldi",
+      "type": "Antipodal Vivaldi, end-fire, wideband",
+      "band": "2–6 GHz",
+      "tagline": "A 2–6 GHz antipodal Vivaldi: wideband matching is easy to see and hard to keep across the band.",
+      "intent": "An antipodal Vivaldi on 1.6 mm FR-4 (εr 4.3, tanδ 0.02), 104 × 132.8 mm, designed for a desktop CNC mill and an AD9361 SDR. Both copper layers are radiating arms — there is no ground plane; the flare is 110 mm long with a 47 mm half-width, the SMA pin at (0, 15) mm and the beam along +y. CST and openEMS agree: worst S11 −9.2 dB at 2.83 GHz (CST), 87% of 2–6 GHz below −10 dB, realized gain 4.5–8.7 dBi, front-to-back 9.2–12.6 dB.",
+      "board": "104.0 × 132.8 mm · top + bottom copper, 2 layers + drills",
+      "source": {
+        "repo": "SelimSlymn/vivaldi-2-6GHz",
+        "url": "https://github.com/SelimSlymn/vivaldi-2-6GHz",
+        "author": "SelimSlymn",
+        "license": "MIT",
+        "license_note": "CST time-domain simulation cross-checked with openEMS; CNC-milled FR-4 prototype."
+      },
+      "provenance": "simulated",
+      "provenance_label": "CST + openEMS simulations (author) · no VNA data",
+      "published": {
+        "rows": [
+          [
+            "Antenna",
+            "Antipodal Vivaldi · end-fire · both layers radiating, no ground"
+          ],
+          [
+            "Band",
+            "2–6 GHz · 87% below −10 dB; weak region 2.58–3.06 GHz"
+          ],
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.3, tanδ 0.02; 104.0 × 132.8 mm"
+          ],
+          [
+            "Worst S11",
+            "−9.2 dB @ 2.83 GHz (CST) · −8.8 dB @ 2.70 GHz (openEMS)"
+          ],
+          [
+            "Gain / FBR",
+            "Realized gain 4.45–8.66 dBi · FBR 9.2–12.6 dB (2–6 GHz)"
+          ],
+          [
+            "HPBW E / H",
+            "66°/134° @ 2 GHz → 38°/50° @ 6 GHz"
+          ],
+          [
+            "Benchmark",
+            "Author's CST + openEMS simulations; no VNA data"
+          ]
+        ],
+        "note": "Outside the 2.6–3.0 GHz weak region the −10 dB band extends from 1.78 to 7.85 GHz; the CST file also shows out-of-band ripples above −10 dB near 6.54 and 7.35 GHz. Not fabricated or measured.",
+        "f0_ghz": null,
+        "f0_text": "wideband, 2–6 GHz",
+        "s11_db": -9.21,
+        "s11_text": "−9.21 dB worst @ 2.83 GHz (CST)",
+        "bw_mhz": null,
+        "bw_text": "1.78–7.85 GHz (−10 dB); 87% of 2–6 GHz",
+        "gain_dbi": null,
+        "gain_text": "4.45–8.66 dBi (2–6 GHz)",
+        "directivity_dbi": null,
+        "efficiency_pct": null,
+        "hpbw_text": "66°/134° @ 2 GHz → 38°/50° @ 6 GHz",
+        "fbr_text": "9.2–12.6 dB"
+      },
+      "measured": {
+        "available": true,
+        "file": "vivaldi_A.s1p (CST)",
+        "note": "Reference model only (CST design A); openEMS cross-check; no VNA measurement."
+      },
+      "stackup": {
+        "title": "FR-4 1.6 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "FR-4, 1.6 mm, εr 4.3, tanδ 0.02"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz assumed), top + bottom (antipodal flare)"
+          ],
+          [
+            "Board",
+            "104.0 × 132.8 mm; SMA pin at (0, 15) mm"
+          ],
+          [
+            "Flare",
+            "110 mm long, 47 mm half-width; beam along +y"
+          ]
+        ],
+        "note": "Copper weight is not stated; 35 µm is assumed. There is no ground plane: both copper layers are part of the radiator."
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 59.0 × 129.8 mm"
+          ],
+          [
+            "Ports",
+            "P1 on the feed; P2 off (1-port) · P1 only"
+          ],
+          [
+            "Sweep",
+            "1.5–7.0 GHz · 61 points"
+          ],
+          [
+            "Mesh / air",
+            "1.0 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "4 GHz"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "1.5–7.0 GHz · 61 pts",
+          "mesh": "1.0 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "4 GHz",
+          "check": "off",
+          "ports": "P1 only",
+          "excitation": "P1 only",
+          "decay": "12 dB",
+          "max_steps": "3 000"
+        }
+      },
+      "decision_rule": "Worst S11 in 2–6 GHz within a few dB of the −9.2 dB CST figure, the 2.6–3.0 GHz weak region visible, and far-field gain/HPBW at 2–6 GHz following the published trend. Wideband means checking several frequencies, not one — and with no ground plane, check that the RF area includes both copper flares.",
+      "teaches": [
+        "End-fire antennas radiate along the flare; set the far-field frequency where the pattern is meaningful.",
+        "A wideband match is a curve, not a number: the 2.6–3.0 GHz weak spot is the design, not the solver.",
+        "Large, mostly metal boards are mesh-budget exercises: 0.6 mm cells and a lean air box make it fit."
+      ],
+      "caveats": [
+        "Published data are CST/openEMS simulations; no VNA measurement. The SMA/antipodal transition is a lumped port; with no ground plane the port spans two copper layers — an approximation.",
+        "Out-of-band ripples above −10 dB near 6.5 and 7.35 GHz are in the CST data; the benchmark covers 2–6 GHz."
+      ],
+      "captions": {
+        "board": "Board view with the RF area around the 104 × 132.8 mm Vivaldi flare.",
+        "setup": "1-port setup at the SMA pin, 1.5–7.0 GHz sweep, far field at 4 GHz.",
+        "results": "CAMView 3D result: S11 across 1.5–7 GHz and the 3D view of the flare.",
+        "extra": "Far-field E/H polar cuts at 4 GHz: end-fire lobe and beam facts."
+      }
+    },
+    {
+      "id": "a-n5brg-1420",
+      "kind": "antenna",
+      "code": "A4",
+      "ordinal": 4,
+      "metric_set": "antenna",
+      "name": "1420 MHz hydrogen-line patch antenna",
+      "short": "1420 MHz hydrogen-line patch",
+      "type": "Edge-fed chamfered rectangular microstrip patch",
+      "band": "1420 MHz",
+      "tagline": "A 1420 MHz hydrogen-line patch that was never built — the report cannot hide behind a measurement.",
+      "intent": "A 1420 MHz radio-astronomy patch for the 21 cm neutral-hydrogen line, intended for SARA education and as a dish feed. The revised layout is a 67.46 × 49.00 mm patch with 7.42 mm chamfered corners, edge-fed by a 2.05 mm line over a full ground on a 100 × 72 mm FR-4 board. The author built an earlier prototype (NanoVNA peak 1447–1453 MHz, RL −17.0 dB, ≈ 38 MHz span), then adjusted the dimensions; the revised Gerbers have never been built or simulated. No benchmark: a first look from copper alone.",
+      "board": "100 × 72 mm · top patch + bottom ground",
+      "source": {
+        "repo": "N5BRG/Patch_Antenna_1420_MHz",
+        "url": "https://github.com/N5BRG/Patch_Antenna_1420_MHz",
+        "author": "Robert S. Stricklin Jr (N5BRG)",
+        "license": "CERN-OHL-P-2.0",
+        "license_note": "KiCad 10; earlier prototype milled and measured with a NanoVNA; revised layout not built."
+      },
+      "provenance": "untested",
+      "provenance_label": "Revised layout · never built or simulated",
+      "published": {
+        "rows": [
+          [
+            "Antenna",
+            "Edge-fed chamfered patch for the 21 cm hydrogen line"
+          ],
+          [
+            "Target",
+            "1420 MHz (protected radio-astronomy band)"
+          ],
+          [
+            "Geometry",
+            "Patch 67.46 × 49.00 mm · 7.42 mm chamfers · 2.05 mm edge feed"
+          ],
+          [
+            "Substrate",
+            "FR-4, 1.6 mm (KiCad general); εr, Df and Cu weight not published"
+          ],
+          [
+            "Prototype",
+            "Earlier dimensions: peak 1447 MHz · marker 1.453 GHz · RL −17.0 dB · ≈ 38 MHz −10 dB span"
+          ],
+          [
+            "Status",
+            "Revised layout in the repo: not built, not simulated; no benchmark"
+          ],
+          [
+            "Benchmark",
+            "None for this revision — first look only"
+          ]
+        ],
+        "note": "The author notes the 1420 MHz band is protected; any transmission must stay within local emission limits or be done in a shielded environment. The prototype measurement is context for the earlier dimensions, not a target for this layout.",
+        "f0_ghz": null,
+        "f0_text": "1.42 GHz target · prototype 1.447–1.453 GHz",
+        "s11_db": null,
+        "bw_mhz": null,
+        "gain_dbi": null,
+        "directivity_dbi": null,
+        "efficiency_pct": null
+      },
+      "measured": {
+        "available": false,
+        "file": null,
+        "note": "No simulation or measurement of the revised layout; the prototype scan applies to earlier dimensions."
+      },
+      "stackup": {
+        "title": "FR-4 1.6 mm · 2 layers",
+        "rows": [
+          [
+            "Substrate",
+            "FR-4, 1.6 mm (KiCad general), εr 4.4 assumed; Df 0.02"
+          ],
+          [
+            "Copper",
+            "35 µm (1 oz assumed), top patch + bottom ground"
+          ],
+          [
+            "Board",
+            "100 × 72 mm, R4 corners"
+          ],
+          [
+            "Feed",
+            "2.05 mm edge-fed microstrip from an SMA at the bottom edge"
+          ]
+        ],
+        "note": "Thickness 1.6 mm is from the KiCad board; εr, Df and copper weight are not published and are assumed. The prototype's FR-4 batch εr is unknown."
+      },
+      "setup": {
+        "title": "Final run setup",
+        "rows": [
+          [
+            "Target",
+            "RF area 99.2 × 72.0 mm"
+          ],
+          [
+            "Ports",
+            "P1 on the feed; P2 off (1-port) · P1 only"
+          ],
+          [
+            "Sweep",
+            "0.8–2.2 GHz · 81 points"
+          ],
+          [
+            "Mesh / air",
+            "0.8 mm · air 4 / 8 / 12"
+          ],
+          [
+            "Far field",
+            "1.42 GHz"
+          ],
+          [
+            "Mesh check",
+            "Off"
+          ]
+        ],
+        "matrix": {
+          "sweep": "0.8–2.2 GHz · 81 pts",
+          "mesh": "0.8 mm",
+          "air": "4 / 8 / 12",
+          "farfield": "1.42 GHz",
+          "check": "off",
+          "ports": "P1 only",
+          "excitation": "P1 only",
+          "decay": "15 dB",
+          "max_steps": "4 500"
+        }
+      },
+      "decision_rule": "A resonance near 1.42 GHz with a broadside pattern, or a clear explanation of why the revised dimensions miss it. With no measurement or simulation of this revision, the verdict asks whether the model gives the builder a useful starting point before the first board is ordered.",
+      "teaches": [
+        "At 1420 MHz the wavelength is 211 mm; a 100 × 72 mm board is a small ground plane and the pattern will show it.",
+        "A revised, untested layout is where a fast first look earns its keep — before the first board is ordered.",
+        "No benchmark means no pass/fail: state the model, the assumptions and the confidence."
+      ],
+      "caveats": [
+        "εr, Df and copper weight are not published; 1.6 mm FR-4, εr 4.4 and 35 µm are assumptions.",
+        "The prototype's 1447–1453 MHz reading is for different dimensions; the revised patch has no matching network and unknown εr, so resonance is a band estimate."
+      ],
+      "captions": {
+        "board": "Board view: 100 × 72 mm FR-4 layout with the 67.46 × 49 mm chamfered patch and edge feed.",
+        "setup": "1-port RF area, 1.2–1.7 GHz sweep, far field at 1.42 GHz.",
+        "results": "CAMView S11 and 3D view of the 1420 MHz patch.",
+        "extra": "Far-field E/H polar cuts at 1.42 GHz: broadside patch over a finite ground."
+      }
+    }
+  ]
+}

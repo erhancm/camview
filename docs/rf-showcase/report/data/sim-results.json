@@ -1,0 +1,249 @@
+{
+ "schema": "camview-rf-showcase-results/1",
+ "readme": "Final edition results for the six showcase boards, measured 2026-12-15 in headless Chromium on the CAMView local build. Each run records stackup, ports, sweep, mesh, air box, decay/steps, solver checks and measured overlay; raw exports, screenshots and plots live under docs/rf-showcase/assets/.",
+ "meta": {
+  "edition": "Final edition",
+  "results_status": "final",
+  "version": "1.0.0",
+  "date": "2026-12-15",
+  "commit": "54c079a",
+  "branch": "feat/rf-showcase",
+  "app_url": "https://camview.erhancm.com",
+  "repo_url": "https://github.com/erhancm/camview",
+  "engine": "NobuRF FDTD (bundled, AGPL-3.0) + CAMView 2D quasi-TEM",
+  "browser": "Chromium 153 (headless, Playwright)",
+  "hardware": "Intel Core i7-13800H · 8 threads · 5.9 GB RAM · CPU reference solver",
+  "author": "CAMView · Erhan",
+  "license": "Report © 2026 Erhan · CAMView is AGPL-3.0"
+ },
+ "summary": {
+  "headline": "Six boards through one browser workflow: two pass against their benchmarks, four are near with stated limits, and the two measured filters expose swapped demo-card labels.",
+  "pull_quote": "The first RF question should not wait for the VNA.",
+  "caveat": "Results are a first-pass browser FDTD/2D model against published or measured benchmarks, not a fab sign-off; every verdict states its mesh, decay and benchmark."
+ },
+ "visuals": {
+  "studio_hero": "screens/studio-overview.png",
+  "tutorial_demo": "screens/tutorial-01-demo-chooser.png",
+  "tutorial_area": "screens/tutorial-02-rf-area.png",
+  "tutorial_stackup": "screens/tutorial-03-stackup-studio.png",
+  "tutorial_setup": "screens/tutorial-04-ports-3d-setup.png",
+  "tutorial_results": "screens/tutorial-05-results-metrics.png",
+  "tutorial_farfield": "screens/tutorial-06-far-field.png",
+  "tutorial_export": "screens/tutorial-07-exports.png",
+  "showcase_batch": "screens/showcase-all-nets.png",
+  "showcase_fields": "screens/showcase-fields.png",
+  "showcase_waveguide": "screens/showcase-waveguide.png"
+ },
+ "runs": {
+  "f-teray-5g": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 40,
+    "max_steps": 11000,
+    "mesh_cells": 1048762,
+    "solve_s": 945.3,
+    "solver": "CPU reference solver",
+    "checks_passed": 2,
+    "checks_total": 2,
+    "notes": "passband ref (1 GHz) -0.20 dB; worst passband RL 12.6 dB at 2.16 GHz; measured cutoff 7.888 GHz; passband S21 RMS 0.16 dB; full-band overlay RMS 4.5 dB",
+    "il_db": -0.197,
+    "s21_ref_db": -0.197,
+    "cutoff_ghz": 7.813,
+    "stopband_db": 51.75,
+    "rl_db": 12.63
+   },
+   "measured_cmp": {
+    "file": "LPF2.s2p",
+    "s21_rms_db": 4.53,
+    "s21_max_db": 20.13,
+    "s21_max_at_ghz": 9.169,
+    "passband_shift_mhz": -74.2,
+    "measured_cutoff_ghz": 7.888,
+    "passband_rms_db": 0.16
+   },
+   "verdict": {
+    "status": "pass",
+    "label": "Pass",
+    "note": "The card says 5 GHz, but this copper is the 8 GHz board: −3 dB cut-off 7.813 GHz (−1.0% vs measured 7.888 GHz), S21 at 1 GHz −0.20 dB (measured −0.20 dB), stopband −51.8 dB at 10 GHz (measured −46.0 dB) and worst passband RL 12.6 dB (measured 11.95 dB). Overlay vs LPF2.s2p: RMS 4.53 dB (passband RMS 0.16 dB), max 20.13 dB at 9.17 GHz deep in the stopband. Both checks passed at 0.127 mm / 40 dB decay; the demo labels were swapped and corrected."
+   },
+   "images": {},
+   "captions": {}
+  },
+  "f-teray-8g": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 25,
+    "max_steps": 11000,
+    "mesh_cells": 1037628,
+    "solve_s": 857.1,
+    "solver": "CPU reference solver",
+    "checks_passed": 2,
+    "checks_total": 2,
+    "notes": "passband ref (1 GHz) -0.25 dB; worst passband RL 13.7 dB at 1.68 GHz; measured cutoff 4.877 GHz; passband S21 RMS 0.21 dB; full-band overlay RMS 5.1 dB",
+    "il_db": -0.247,
+    "s21_ref_db": -0.247,
+    "cutoff_ghz": 4.765,
+    "stopband_db": 47.08,
+    "rl_db": 13.72
+   },
+   "measured_cmp": {
+    "file": "LPF1.s2p",
+    "s21_rms_db": 5.15,
+    "s21_max_db": 24.72,
+    "s21_max_at_ghz": 6.237,
+    "passband_shift_mhz": -112.1,
+    "measured_cutoff_ghz": 4.877,
+    "passband_rms_db": 0.21
+   },
+   "verdict": {
+    "status": "near",
+    "label": "Near",
+    "note": "The card says 8 GHz, but this copper is the 5 GHz board: −3 dB cut-off 4.765 GHz (−2.3% vs measured 4.877 GHz), S21 at 1 GHz −0.25 dB (measured −0.20 dB), RL worst 13.7 dB (measured 13.6 dB) and −47.1 dB rejection at 7 GHz (measured −45.3 dB). The 5.5–8 GHz stopband is not uniformly as deep as measured: at 6.24 GHz simulated S21 is −34.2 dB vs −58.9 dB measured, giving the 24.7 dB overlay max error (full-band RMS 5.15 dB; passband RMS 0.21 dB) — the 25 dB decay target limits the stopband floor. Both checks passed at 0.127 mm; the demo labels were swapped and corrected."
+   },
+   "images": {},
+   "captions": {}
+  },
+  "a-sadrash-28p5": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 20,
+    "max_steps": 5000,
+    "mesh_cells": 1094184,
+    "solve_s": 540.7,
+    "solver": "CPU reference solver",
+    "checks_passed": 1,
+    "checks_total": 2,
+    "notes": "S11 min -8.9 dB at 2.525 GHz; worst S11 2–6 GHz -0.3 dB at 2.17 GHz",
+    "f0_ghz": 2.525,
+    "s11_db": -8.9,
+    "bw_mhz": null,
+    "worst_s11_2_6_db": -0.34,
+    "worst_s11_2_6_freq_ghz": 2.175,
+    "gain_dbi": -0.13,
+    "directivity_dbi": 6.71,
+    "efficiency_pct": 26.1,
+    "hpbw_e_deg": 91.4,
+    "hpbw_h_deg": 85.3,
+    "fbr_db": 16.8,
+    "cross_pol_db": -47.3,
+    "farfield_ghz": 2.45
+   },
+   "measured_cmp": null,
+   "verdict": {
+    "status": "near",
+    "label": "Near",
+    "note": "S11 minimum −8.9 dB at 2.525 GHz (+3.1% vs CST 2.450 GHz; the −10 dB band is not reached). Far field at 2.45 GHz: directivity 6.71 dBi (CST 6.8 dBi) and a broadside lobe (HPBW 91°/85°, F/B 16.8 dB, X-pol −47 dB), but realized gain −0.13 dBi (CST 2.7 dBi) and efficiency 26.1% (CST 39%). A 0.5 mm cell and 16.9 dB achieved decay (20 dB target) under-resolve the inset feed; directivity and pattern agree, match and efficiency need refinement."
+   },
+   "images": {},
+   "captions": {}
+  },
+  "a-burak-58-array": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 15,
+    "max_steps": 3500,
+    "mesh_cells": 786396,
+    "solve_s": 259.2,
+    "solver": "CPU reference solver",
+    "checks_passed": 2,
+    "checks_total": 2,
+    "notes": "S11 min -41.5 dB at 5.933 GHz; -10 dB BW 1241.7 MHz; worst S11 2–6 GHz -0.5 dB at 4.20 GHz",
+    "f0_ghz": 5.9333,
+    "s11_db": -41.5,
+    "bw_mhz": 1241.7,
+    "worst_s11_2_6_db": -0.5,
+    "worst_s11_2_6_freq_ghz": 4.2,
+    "gain_dbi": 8.78,
+    "directivity_dbi": 12.26,
+    "efficiency_pct": 45.7,
+    "hpbw_e_deg": 41.3,
+    "hpbw_h_deg": 39.9,
+    "fbr_db": 20.8,
+    "cross_pol_db": -48.3,
+    "farfield_ghz": 5.8
+   },
+   "measured_cmp": null,
+   "verdict": {
+    "status": "pass",
+    "label": "Pass",
+    "note": "S11 at 5.80 GHz is −22.9 dB (−19 to −30 dB across the 5.725–5.875 GHz ISM band); −10 dB band 1.24 GHz wide (minimum −41.5 dB at 5.93 GHz). Far field at 5.80 GHz: directivity 12.26 dBi, realized gain 8.78 dBi (design target 8–10 dBi), efficiency 45.7%, HPBW 41°/40° (target 40–50°), F/B 20.8 dB, X-pol −48 dB. Coarse 0.6 mm cell, yet both solver checks passed."
+   },
+   "images": {},
+   "captions": {}
+  },
+  "a-selim-vivaldi": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 12,
+    "max_steps": 3000,
+    "mesh_cells": 485716,
+    "solve_s": 112.3,
+    "solver": "CPU reference solver",
+    "checks_passed": 2,
+    "checks_total": 2,
+    "notes": "S11 min -18.5 dB at 5.533 GHz; -10 dB BW 200.6 MHz; worst S11 2–6 GHz -4.4 dB at 5.81 GHz",
+    "f0_ghz": 5.808,
+    "s11_db": -4.42,
+    "bw_mhz": 200.6,
+    "worst_s11_2_6_db": -4.42,
+    "worst_s11_2_6_freq_ghz": 5.808,
+    "gain_dbi": -4.27,
+    "directivity_dbi": 4.33,
+    "efficiency_pct": 17,
+    "hpbw_e_deg": 58.1,
+    "hpbw_h_deg": null,
+    "fbr_db": -3.3,
+    "cross_pol_db": -3.3,
+    "farfield_ghz": 4
+   },
+   "measured_cmp": null,
+   "verdict": {
+    "status": "near",
+    "label": "Near",
+    "note": "Worst S11 in 2–6 GHz is −4.4 dB at 5.81 GHz; at 2.83 GHz it is −7.6 dB (CST −9.2 dB), and −10 dB is not held across 2–6 GHz. Far field at 4.0 GHz: directivity 4.33 dBi, realized gain −4.27 dBi, efficiency 17%, E-plane HPBW 58°; the H-plane cut has no single main lobe. The 1.0 mm cell forced to stay inside the browser budget under-resolves the feed and flare and the 12 dB decay target is approximate; refine to 0.5 mm and re-run the band table before judging the design."
+   },
+   "images": {},
+   "captions": {}
+  },
+  "a-n5brg-1420": {
+   "status": "done",
+   "camview": {
+    "excitation": "P1 only",
+    "energy_decay_db": 15,
+    "max_steps": 4500,
+    "mesh_cells": 641136,
+    "solve_s": 419.7,
+    "solver": "CPU reference solver",
+    "checks_passed": 1,
+    "checks_total": 2,
+    "notes": "S11 min -23.5 dB at 1.465 GHz; -10 dB BW 71.0 MHz; worst S11 2–6 GHz -0.6 dB at 2.01 GHz",
+    "f0_ghz": 1.465,
+    "s11_db": -23.5,
+    "bw_mhz": 71,
+    "worst_s11_2_6_db": -0.62,
+    "worst_s11_2_6_freq_ghz": 2.008,
+    "gain_dbi": -1.21,
+    "directivity_dbi": 6.05,
+    "efficiency_pct": 25.8,
+    "hpbw_e_deg": 99.6,
+    "hpbw_h_deg": 85.5,
+    "fbr_db": 7.2,
+    "cross_pol_db": -119.9,
+    "farfield_ghz": 1.42
+   },
+   "measured_cmp": null,
+   "verdict": {
+    "status": "near",
+    "label": "Near",
+    "note": "Resonance 1.465 GHz, S11 −23.5 dB, −10 dB BW 71 MHz: +3.2% above the 1.42 GHz target (and close to the earlier prototype 1.447–1.453 GHz). Far field at 1.42 GHz: directivity 6.05 dBi, realized gain −1.21 dBi, efficiency 25.8%, HPBW 100°/86°, F/B 7.2 dB — a broadside patch over a finite 100 × 72 mm ground. Coarse 0.8 mm cell, 15 dB decay and unknown FR-4 Dk/Df limit the shift to tens of MHz; passivity 1.037 flagged. A useful first look before building the revised layout."
+   },
+   "images": {},
+   "captions": {}
+  }
+ }
+}

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <defs>
+    <pattern id="dot" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.4" cy="1.4" r="1.05" fill="#1a2740"/>
+    </pattern>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0c111b"/><stop offset="0.55" stop-color="#0b0e14"/><stop offset="1" stop-color="#0a0d13"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.82" cy="0.12" r="0.7">
+      <stop offset="0" stop-color="#2f81f7" stop-opacity="0.22"/><stop offset="1" stop-color="#2f81f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCopper" cx="0.1" cy="0.95" r="0.7">
+      <stop offset="0" stop-color="#c9772e" stop-opacity="0.18"/><stop offset="1" stop-color="#c9772e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cu" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0b429"/><stop offset="1" stop-color="#c9772e"/>
+    </linearGradient>
+    <linearGradient id="sig" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f81f7"/><stop offset="1" stop-color="#4cc2ff"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <clipPath id="clip"><rect x="0" y="0" width="1600" height="1000"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1600" height="1000" fill="url(#bgGrad)"/>
+    <rect width="1600" height="1000" fill="url(#dot)" opacity="0.7"/>
+    <rect width="1600" height="1000" fill="url(#glowBlue)"/>
+    <rect width="1600" height="1000" fill="url(#glowCopper)"/>
+    <path d="M155 533 H566 L616 570 H1017" fill="none" stroke="url(#cu)" stroke-width="6.51548353909465" stroke-linecap="round" stroke-linejoin="round" opacity="0.4857681755829904"/><circle cx="155" cy="533" r="6.23247170781893" fill="#f0b429" opacity="0.55"/><circle cx="1017" cy="569.6229423868313" r="5.853317901234568" fill="#f0b429" opacity="0.5"/><path d="M458 687 H690 L740 596 H923" fill="none" stroke="url(#cu)" stroke-width="3.6319101508916325" stroke-linecap="round" stroke-linejoin="round" opacity="0.47415980795610424"/><circle cx="458" cy="687" r="6.461766975308642" fill="#f0b429" opacity="0.55"/><circle cx="923" cy="596.4011488340192" r="5.5286008230452675" fill="#f0b429" opacity="0.5"/><path d="M616 175 H897 L947 59 H1423" fill="none" stroke="url(#cu)" stroke-width="3.7565672153635115" stroke-linecap="round" stroke-linejoin="round" opacity="0.41769547325102885"/><circle cx="616" cy="175" r="6.650938786008231" fill="#f0b429" opacity="0.55"/><circle cx="1423" cy="59.037894375857334" r="7.015612139917696" fill="#f0b429" opacity="0.5"/><path d="M185 337 H782 L832 257 H1432" fill="none" stroke="url(#cu)" stroke-width="4.321553497942387" stroke-linecap="round" stroke-linejoin="round" opacity="0.3114368998628258"/><circle cx="185" cy="337" r="7.318505658436214" fill="#f0b429" opacity="0.55"/><circle cx="1432" cy="257.34336419753083" r="6.055092592592592" fill="#f0b429" opacity="0.5"/><path d="M135 385 H634 L684 457 H1399" fill="none" stroke="url(#cu)" stroke-width="3.9441529492455416" stroke-linecap="round" stroke-linejoin="round" opacity="0.4911865569272976"/><circle cx="135" cy="385" r="6.205208333333333" fill="#f0b429" opacity="0.55"/><circle cx="1399" cy="457.40243484224965" r="7.276671810699589" fill="#f0b429" opacity="0.5"/><path d="M166 597 H569 L619 563 H1005" fill="none" stroke="url(#cu)" stroke-width="4.649056927297668" stroke-linecap="round" stroke-linejoin="round" opacity="0.5223765432098766"/><circle cx="166" cy="597" r="6.940676440329218" fill="#f0b429" opacity="0.55"/><circle cx="1005" cy="562.6888717421124" r="7.8655349794238685" fill="#f0b429" opacity="0.5"/><path d="M335 367 H726 L776 438 H1158" fill="none" stroke="url(#cu)" stroke-width="4.7572530864197535" stroke-linecap="round" stroke-linejoin="round" opacity="0.3556241426611797"/><circle cx="335" cy="367" r="5.710095164609053" fill="#f0b429" opacity="0.55"/><circle cx="1158" cy="438.0205761316872" r="7.229089506172839" fill="#f0b429" opacity="0.5"/><g transform="translate(210 180)">
+    <rect x="0" y="0" width="780" height="560" rx="26" fill="#10251c" stroke="#2f5a44" stroke-width="3"/>
+    <rect x="18" y="18" width="744" height="524" rx="18" fill="none" stroke="#8bd450" stroke-opacity="0.25" stroke-width="2"/>
+    <g fill="#123a2a" stroke="#1f6b4d" stroke-width="1.5"><circle cx="70" cy="80" r="9"/><circle cx="198" cy="80" r="9"/><circle cx="326" cy="80" r="9"/><circle cx="454" cy="80" r="9"/><circle cx="582" cy="80" r="9"/><circle cx="710" cy="80" r="9"/><circle cx="70" cy="470" r="9"/><circle cx="198" cy="470" r="9"/><circle cx="326" cy="470" r="9"/><circle cx="454" cy="470" r="9"/><circle cx="582" cy="470" r="9"/><circle cx="710" cy="470" r="9"/></g>
+    <!-- copper structure -->
+    <g fill="url(#cu)" opacity="0.9">
+      <rect x="130" y="150" width="510" height="36" rx="8"/>
+      <rect x="130" y="230" width="120" height="150" rx="8"/>
+      <rect x="300" y="230" width="86" height="150" rx="8"/>
+      <rect x="436" y="230" width="86" height="150" rx="8"/>
+      <rect x="572" y="230" width="110" height="150" rx="8"/>
+      <rect x="130" y="430" width="510" height="36" rx="8"/>
+    </g>
+    <rect x="108" y="126" width="558" height="370" rx="16" fill="none" stroke="#4cc2ff" stroke-width="3.5" stroke-dasharray="14 10"/>
+    <g fill="#4cc2ff"><rect x="99" y="117" width="18" height="18" rx="4"/><rect x="657" y="117" width="18" height="18" rx="4"/><rect x="99" y="487" width="18" height="18" rx="4"/><rect x="657" y="487" width="18" height="18" rx="4"/></g>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="15" fill="#4cc2ff">
+      <text x="116" y="112">RF AREA</text>
+      <text x="668" y="112" text-anchor="end">56.8 × 24.1 mm</text>
+    </g>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="14" fill="#f0b429">
+      <text x="144" y="176">P1</text><text x="604" y="176" text-anchor="end">P2</text>
+    </g>
+  </g><g transform="translate(1060 170)">
+    <rect x="0" y="0" width="460" height="610" rx="20" fill="#111826" stroke="#1e293b" stroke-width="2"/>
+    <text x="30" y="48" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#8193ab" letter-spacing="1.6">TARGET &amp; ISOLATION</text>
+    <rect x="30" y="66" width="400" height="86" rx="12" fill="#0d131e" stroke="#1e293b"/>
+    <text x="50" y="102" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="21" font-weight="600" fill="#e8eef7">RF area</text>
+    <text x="50" y="130" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#8193ab">box 13.20–70.00 × 8.00–32.10 mm</text>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" fill="#8193ab">
+      <text x="30" y="202">FAB</text><text x="30" y="250">BUILD</text><text x="30" y="298">PORTS</text><text x="30" y="346">MESH</text>
+    </g>
+    <g fill="#0d131e" stroke="#1e293b">
+      <rect x="140" y="180" width="290" height="34" rx="8"/><rect x="140" y="228" width="290" height="34" rx="8"/>
+      <rect x="140" y="276" width="290" height="34" rx="8"/><rect x="140" y="324" width="290" height="34" rx="8"/>
+    </g>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#e8eef7">
+      <text x="156" y="202">RF laminates</text><text x="156" y="250">RO4350B 0.254 mm</text>
+      <text x="156" y="298">P1 · P2 · 50 Ω</text><text x="156" y="346">0.15 mm</text>
+    </g>
+    <rect x="30" y="410" width="400" height="1.5" fill="#1e293b"/>
+    <g fill="none" stroke="#c9772e" stroke-width="3">
+      <rect x="30" y="444" width="400" height="20" rx="3" fill="#3a2a18"/><rect x="30" y="466" width="400" height="46" rx="3" fill="#3a2a18"/>
+      <rect x="30" y="514" width="400" height="18" rx="3" fill="#3a2a18"/>
+    </g>
+    <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#f0b429">
+      <text x="44" y="459">L1  TOP COPPER</text><text x="44" y="494">L2  RO4350B · 0.254 mm</text><text x="44" y="527">L3  GROUND</text>
+    </g>
+    <rect x="30" y="560" width="180" height="36" rx="9" fill="#2f81f7"/>
+    <text x="120" y="583" text-anchor="middle" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" font-weight="600" fill="#06121f">DRAW RF AREA</text>
+  </g>
+    <!-- brand header -->
+    <g transform="translate(46 40)">
+      <rect x="0" y="0" width="38" height="38" rx="8" fill="#10233c" stroke="#2f81f7" stroke-opacity="0.55"/>
+      <path d="M9 12h10v7h9M9 27h9l4-4h6" fill="none" stroke="#f0b429" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="9" cy="12" r="3.2" fill="#f0b429"/><circle cx="28" cy="19" r="3.2" fill="#f0b429"/>
+      <circle cx="9" cy="27" r="3.2" fill="#f0b429"/><circle cx="28" cy="23" r="3.2" fill="#f0b429"/>
+      <text x="54" y="18" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="21" font-weight="700" fill="#e8eef7" letter-spacing="0.2">CAMView</text>
+      <text x="54" y="36" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#8193ab" letter-spacing="1.4">RF SHOWCASE</text>
+    </g>
+    <g transform="translate(1554 40)">
+      <rect x="-196" y="2" width="196" height="32" rx="16" fill="#1a1520" stroke="#c9772e" stroke-opacity="0.6"/>
+      <circle cx="-174" cy="18" r="5" fill="#f0b429"/>
+      <text x="-160" y="23" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" font-weight="600" fill="#f3c97a" letter-spacing="1.6">PLACEHOLDER</text>
+    </g>
+    <!-- footer -->
+    <g transform="translate(46 908)">
+      <line x1="0" y1="0" x2="1508" y2="0" stroke="#1e293b" stroke-width="1.5"/>
+      <text x="0" y="40" font-family="'DejaVu Sans', 'Liberation Sans', Arial, sans-serif" font-size="30" font-weight="700" fill="#e8eef7" letter-spacing="-0.3">Board view + RF area</text>
+      <text x="0" y="68" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13.5" fill="#8193ab" letter-spacing="0.6">Placeholder artwork — replace with a screenshot from the Studio or board view. Expected: assets/screens/&lt;id&gt;-board.png</text>
+      <text x="1508" y="40" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12.5" fill="#4b5b72" letter-spacing="1.4">SLOT · BOARD + RF AREA</text>
+      <text x="1508" y="68" text-anchor="end" font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="12" fill="#4b5b72" letter-spacing="0.6">awaiting real asset</text>
+    </g>
+  </g>
+</svg>
