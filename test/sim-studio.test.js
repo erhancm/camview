@@ -133,3 +133,13 @@ test('studio posts the solve to the worker and keeps a synchronous fallback', ()
   const three = read('app-sim-3d.js');
   assert.ok(three.includes('stOpening'), '3D mesh estimate is skipped while the studio opens on a 2D tab');
 });
+
+test('studio tables scroll sideways on phones instead of clipping their right columns', () => {
+  const studio = read('app-sim-studio.js');
+  const css = read('assets/sim-studio.css');
+  const tables = studio.split('<table class="st-table">').length - 1;
+  assert.ok(tables >= 3, 'studio renders the result tables');
+  const wrapped = studio.split('<div class="st-table-wrap"><table class="st-table">').length - 1;
+  assert.equal(wrapped, tables, 'every result table sits in a scroll wrapper');
+  assert.ok(css.includes('#simStudio .st-table-wrap { max-width: 100%; overflow-x: auto;'), 'wrapper scrolls horizontally');
+});

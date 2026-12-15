@@ -1156,10 +1156,10 @@ function stRenderTables() {
   const vias = (r.vias || []).map(v => `<tr><td>${stF(v.drillMm, 2)}</td><td>${stF(v.lengthMm, 2)}</td><td>${stF(v.stubMm, 2)}</td><td>${stF(v.resonanceGHz, 2)}${v.stubInBand ? ' ⚠ in band' : ''}</td><td>${stF(v.lossAtFmaxDb, 2)}</td></tr>`).join('');
   box.innerHTML = `
     <h3>Cross-sections</h3>
-    <table class="st-table"><thead><tr><th>Layer</th><th>Width mm</th><th>Type</th><th>h mm</th><th>εr</th><th>tanδ</th><th>Ref</th><th>Z₀ Ω</th><th>εeff</th><th>Delay ps/mm</th><th>Length mm</th></tr></thead><tbody>${csRows}</tbody></table>
+    <div class="st-table-wrap"><table class="st-table"><thead><tr><th>Layer</th><th>Width mm</th><th>Type</th><th>h mm</th><th>εr</th><th>tanδ</th><th>Ref</th><th>Z₀ Ω</th><th>εeff</th><th>Delay ps/mm</th><th>Length mm</th></tr></thead><tbody>${csRows}</tbody></table></div>
     <h3>Path segments</h3>
-    <table class="st-table"><thead><tr><th>#</th><th>Colour</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table>
-    ${vias ? `<h3>Vias</h3><table class="st-table"><thead><tr><th>Drill mm</th><th>Length mm</th><th>Stub mm</th><th>Resonance GHz</th><th>Loss @ fmax dB</th></tr></thead><tbody>${vias}</tbody></table>` : ''}
+    <div class="st-table-wrap"><table class="st-table"><thead><tr><th>#</th><th>Colour</th><th>Layer</th><th>Width mm</th><th>Length mm</th><th>Z₀ Ω</th></tr></thead><tbody>${segRows}</tbody></table></div>
+    ${vias ? `<h3>Vias</h3><div class="st-table-wrap"><table class="st-table"><thead><tr><th>Drill mm</th><th>Length mm</th><th>Stub mm</th><th>Resonance GHz</th><th>Loss @ fmax dB</th></tr></thead><tbody>${vias}</tbody></table></div>` : ''}
     <h3>Routed path</h3>
     <canvas id="stPathChart" class="st-chart" data-chart="path" style="height:320px"></canvas>
     <p class="st-foot">${stEsc((r.stackup && r.stackup.note) || '')}</p>`;
