@@ -10,7 +10,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil, GerberTransform) {
   'use strict';
   const {
-    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, evalExpr, rectPts, regularPolygon, ringPts, rotatePts,
+    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, convexHull, evalExpr, rectPts, regularPolygon, ringPts, rotatePts,
     stadiumPts, tokens, unionBB
   } = GerberUtil;
   const { isIdentity, imageMatrix, objectMatrix, applyItem } = GerberTransform;
@@ -282,8 +282,33 @@
       items.push(it);
       sawContent = true;
     }
-    function addStroke(pts, ap, px, py) {
+    // A non-circular standard aperture (R/O/P) dragged along a draw paints the
+    // Minkowski sum of the aperture and the segment: for these convex shapes,
+    // the convex hull of the aperture placed at both segment ends. The
+    // aperture keeps its LM/LR/LS orientation while sweeping, so a rotated
+    // rectangle leaves a rotated band instead of an axis-aligned one.
+    function sweepStroke(ap, pts) {
+      if (!ap || !/^[ROP]$/.test(ap.type)) return null;
+      const base = flashItems(ap, 0, 0);
+      if (base.length !== 1 || base[0].t !== 'poly' || !base[0].pts) return null;
+      const shape = { t: 'poly', pts: base[0].pts.slice() };
+      const om = objectMatrix(objXf, 0, 0);
+      if (om) applyItem(shape, om);
+      const at = (dx, dy) => shape.pts.map((v, i) => v + (i % 2 ? dy : dx));
+      const out = [];
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        const ax = pts[i], ay = pts[i + 1], bx = pts[i + 2], by = pts[i + 3];
+        let p;
+        if (Math.hypot(bx - ax, by - ay) < EPS) p = at(ax, ay);
+        else p = convexHull(at(ax, ay).concat(at(bx, by)));
+        if (p.length >= 6) out.push({ t: 'poly', pts: p, w: 0, closed: true, fill: true, cls: 'trace' });
+      }
+      return out;
+    }
+    function addStroke(pts, ap) {
       if (pts.length < 4) return;
+      const swept = sweepStroke(ap, pts);
+      if (swept && swept.length) { for (const it of swept) emit(it); return; }
       // A zero-width aperture is technically invalid but common on outline
       // layers (Eagle .gko); draw a hairline rather than dropping the outline.
       const w = strokeWidth(ap) * objXf.scale;

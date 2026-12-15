@@ -44,6 +44,19 @@
     }
     return out;
   };
+  // Convex hull of flat [x, y, …] points, counter-clockwise. Aperture sweeps
+  // along a draw are hulls of the aperture at both segment ends.
+  function convexHull(pts) {
+    const p = [];
+    for (let i = 0; i + 1 < pts.length; i += 2) p.push([pts[i], pts[i + 1]]);
+    p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (p.length < 3) return p.flat();
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+    for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+    return lo.slice(0, -1).concat(up.slice(0, -1)).flat();
+  };
   const rectPts = (cx, cy, w, h) => [cx - w / 2, cy - h / 2, cx + w / 2, cy - h / 2, cx + w / 2, cy + h / 2, cx - w / 2, cy + h / 2];
   function rotatePts(pts, deg) {
     if (!deg) return pts;
@@ -330,7 +343,7 @@
   }
 
   return {
-    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, evalExpr, friendlyName, layerFromFilename,
+    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, layerFromFilename,
     layerFromFunction, rectPts, regularPolygon, ringPts, rotatePts, stadiumPts, tokens, unionBB
   };
 });

@@ -570,3 +570,28 @@ test('applies LM/LR/LS object transforms to flashes', () => {
   near(mir.items[0].bb[1], -0.5, 1e-6); near(mir.items[0].bb[3], 1, 1e-6);
   assert.ok(!rot.warnings.some(w => /not applied/.test(w)));
 });
+
+test('draws with non-circular apertures sweep the oriented aperture', () => {
+  const g = (xf, body) => G.parseGerber(['%FSLAX33Y33*%', '%MOMM*%', ...xf, ...body, 'M02*'].join('\n'), 'draw.gbr');
+  const bbox = r => [r[2] - r[0], r[3] - r[1]];
+  // a 2x1 rectangle dragged 4 mm along x covers 6x1
+  const flat = g([], ['%ADD10R,2.000X1.000*%', 'D10*', 'X0Y0D02*', 'G01X4000D01*']);
+  assert.equal(flat.items.length, 1);
+  assert.ok(flat.items[0].fill);
+  let [w, h] = bbox(flat.items[0].bb); near(w, 6, 1e-6); near(h, 1, 1e-6);
+  assert.ok(!flat.warnings.some(w2 => /Non-circular aperture used for a draw/.test(w2)));
+  // LR90 turns the aperture band through 90 degrees: 5 wide, 2 tall
+  const turned = g(['%LR90*%'], ['%ADD10R,2.000X1.000*%', 'D10*', 'X0Y0D02*', 'G01X4000D01*']);
+  [w, h] = bbox(turned.items[0].bb); near(w, 5, 1e-6); near(h, 2, 1e-6);
+  // LS2 doubles the band: a 1x0.5 rectangle draws 6x1
+  const scaled = g(['%LS2*%'], ['%ADD10R,1.000X0.500*%', 'D10*', 'X0Y0D02*', 'G01X4000D01*']);
+  [w, h] = bbox(scaled.items[0].bb); near(w, 6, 1e-6); near(h, 1, 1e-6);
+  // a square polygon aperture (45° corner up, axis-aligned, side sqrt 2) swept along x
+  const poly = g([], ['%ADD10P,2.000X4X45*%', 'D10*', 'X0Y0D02*', 'G01X4000D01*']);
+  [w, h] = bbox(poly.items[0].bb); near(w, 4 + Math.SQRT2, 1e-6); near(h, Math.SQRT2, 1e-6);
+  // a two-leg polyline sweeps each leg and keeps the corner covered
+  const bend = g([], ['%ADD10R,1.000X1.000*%', 'D10*', 'X0Y0D02*', 'G01X4000D01*', 'Y3000D01*']);
+  assert.equal(bend.items.length, 2);
+  [w, h] = bbox(bend.items[0].bb); near(w, 5, 1e-6); near(h, 1, 1e-6);
+  [w, h] = bbox(bend.items[1].bb); near(w, 1, 1e-6); near(h, 4, 1e-6);
+});
