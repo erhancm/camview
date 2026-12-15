@@ -11,6 +11,8 @@ const WWW = path.join(__dirname, '..', 'www');
 const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(WWW, 'assets', 'styles.css'), 'utf8');
 const ribbonCss = fs.readFileSync(path.join(WWW, 'assets', 'ribbon.css'), 'utf8');
+const studioCss = fs.readFileSync(path.join(WWW, 'assets', 'sim-studio.css'), 'utf8');
+const exportJs = fs.readFileSync(path.join(WWW, 'app-export.js'), 'utf8');
 
 test('the page declares a mobile viewport', () => {
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1/);
@@ -51,6 +53,20 @@ test('phone-width ribbon panels wrap instead of overflowing the peek panel', () 
 test('the feature guide stacks its topic list above the text on a phone', () => {
   assert.match(ribbonCss, /@media \(max-width: 700px\) \{\s*\.hd-main \{ flex-direction: column; \}/);
   assert.match(ribbonCss, /\.hd-nav \{[^}]*max-height: 34%/);
+});
+
+test('the export layer rows fit on a phone: two equal columns, no source-file column', () => {
+  const block = css.slice(css.indexOf('@media (max-width: 760px) {\n  /* the export dialog on a phone'));
+  assert.match(block, /#expRows \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); column-gap: 10px; \}/);
+  assert.match(block, /#expRows \.expIn \.src \{ display: none; \}/);
+  // the output label track can shrink, so the file-name field stays in the dialog
+  assert.match(exportJs, /gridTemplateColumns = '10px 10px minmax\(0, 1fr\)'/);
+});
+
+test('the RF studio header wraps and its results stack on a phone', () => {
+  assert.match(studioCss, /#simStudio \.st-top \{ height: auto; flex-wrap: wrap; padding: 8px 10px; gap: 6px 10px; \}/);
+  assert.match(studioCss, /#simStudio \.st-top-target \{ order: 3; flex: 1 1 220px; \}/);
+  assert.match(studioCss, /@media \(max-width: 600px\) \{[\s\S]*?#simStudio \.st-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });
 
 test('the one-time gesture hint is in the canvas and can be dismissed', () => {

@@ -849,6 +849,14 @@ body.mode3d #mobRight { top: 138px; }
   #expPreview { max-height: 38vh; }
   #exportDialog .expRight { overflow-y: auto; }
   #exportDialog .stepButtons { position: relative; z-index: 4; background: #252526; padding-top: 8px; }
+  /* the layer rows: two equal columns take the place of the fixed 56 px gap,
+     and the source-file column is dropped, so the output file-name fields
+     fit inside the dialog instead of running off its right edge */
+  #expRows { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; }
+  #exportDialog .expHead { gap: 8px 10px; }
+  #expRows .expIn .src { display: none; }
+  #expRows .expOut .lbl { max-width: none; }
+  #expRows .expOut .nm { min-width: 0; }
 }
 @media (pointer: coarse) {
   /* the colour picker gets the dialog's width, not a narrow column */

@@ -530,7 +530,7 @@ function renderExportDialog() {
   // the panel's layers as tick columns: one box per panel layer and output it can go to
   const cols = Object.keys(EXP_PART).filter(k => expPartHas(k) && O.some(o => expLive(o) && o.panel && o.panel.some(p => p.part === k)));
   const unit = gerber ? 'file' : 'layer';
-  $('expOuts').style.gridTemplateColumns = '10px 10px minmax(min-content, 1fr)' + (cols.length ? ' repeat(' + cols.length + ', 14px)' : '') + ' minmax(0, max-content) 18px';
+  $('expOuts').style.gridTemplateColumns = '10px 10px minmax(0, 1fr)' + (cols.length ? ' repeat(' + cols.length + ', 14px)' : '') + ' minmax(0, max-content) 18px';
   const ticks = o => cols.map(k => {
     const p = expLive(o) && o.panel && o.panel.find(q => q.part === k);
     if (!p) return '<span class="tk0"></span>';

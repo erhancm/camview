@@ -317,6 +317,27 @@
 @media (max-width: 860px) {
   #simStudio .st-body { grid-template-columns: minmax(0, 1fr); }
   #simStudio .st-left { display: none; }
+  /* the top bar wraps onto several rows instead of pushing the dialog wider
+     than the viewport: brand + status, the target picker, the actions */
+  #simStudio[open] { display: flex; flex-direction: column; }
+  #simStudio .st-top { height: auto; flex-wrap: wrap; padding: 8px 10px; gap: 6px 10px; }
+  #simStudio .st-brand { order: 1; flex: 0 1 auto; min-width: 0; }
+  #simStudio .st-brand > div { min-width: 0; overflow: hidden; }
+  #simStudio .st-brand small { overflow: hidden; text-overflow: ellipsis; }
+  #simStudio .st-status { order: 2; }
+  #simStudio .st-top-target { order: 3; flex: 1 1 220px; }
+  #simStudio .st-top-actions { order: 4; flex-wrap: wrap; }
+  #simStudio .st-top-actions .st-close { margin-left: auto; }
+  #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
+}
+@media (max-width: 600px) {
+  /* a phone gets the whole viewport: no rounded corners and no margin taken
+     from the board underneath */
+  #simStudio { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+  /* the result panels stack instead of squeezing the text into a narrow column */
+  #simStudio .st-hero { grid-template-columns: minmax(0, 1fr); }
+  #simStudio .st-charts { grid-template-columns: minmax(0, 1fr); }
+  #simStudio .st-field-wrap { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* stackup studio table density */
