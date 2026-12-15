@@ -38,6 +38,10 @@ test('finger-size rules exist for touch screens', () => {
   assert.match(css, /\.drawerOpen/);
 });
 
+test('an open side drawer hides the Layers / Properties buttons it covers', () => {
+  assert.match(css, /#main:has\(\.drawerOpen\) \.mobPane \{ display: none; \}/);
+});
+
 test('the one-time gesture hint is in the canvas and can be dismissed', () => {
   assert.match(html, /id="touchHint"[^>]*hidden/);
   assert.match(html, /id="touchHintX"/);

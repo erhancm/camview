@@ -832,6 +832,10 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
   #left:not(.drawerOpen), #right:not(.drawerOpen) { display: none; }
   .splitter { display: none !important; }
   .mobPane { display: flex; }
+  /* an open drawer covers the canvas edge where its Layers / Properties button
+     sits; hide both buttons while it is open so they cannot show through the
+     pane as a dead control over the drawer's own header */
+  #main:has(.drawerOpen) .mobPane { display: none; }
   #help, #help3d, body.mode3d #help3d { display: none; }
   #status { gap: 12px; }
   #drop .welcome { padding: 20px 16px; }
