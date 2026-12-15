@@ -13,6 +13,7 @@ const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
 const gl = fs.readFileSync(path.join(WWW, 'app-gl.js'), 'utf8');
 const exp = fs.readFileSync(path.join(WWW, 'app-export.js'), 'utf8');
 const sss = fs.readFileSync(path.join(WWW, 'app-stackup-studio.js'), 'utf8');
+const b3d = fs.readFileSync(path.join(WWW, 'board3d.js'), 'utf8');
 
 const board = {
   hasDesign: true, widthMm: 100, heightMm: 80,
@@ -105,4 +106,49 @@ test('the canvases are marked up and wired to the module', () => {
   assert.match(sss, /<canvas id="sssSweep" role="img"/);
   assert.match(sss, /ViewAltText\.stackupText\(/);
   assert.match(sss, /ViewAltText\.sweepText\(/);
+});
+
+test('3D view description names size, stack, side, angle, explode and spin', () => {
+  const s = V.view3dText({
+    hasBoard: true, widthMm: 100, heightMm: 80, thicknessMm: 1.6, copperCount: 4,
+    side: 'top', viewPolar: 35, explode: 0.7, spin: true,
+    layers: ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask', 'F.SilkS'], layerTotal: 9,
+  });
+  assert.match(s, /3D view of a 100\.0 by 80\.0 mm board/);
+  assert.match(s, /1\.60 mm thick, 4 copper layers/);
+  assert.match(s, /top side up/);
+  assert.match(s, /seen from above at about 35° off vertical/);
+  assert.match(s, /exploded to 70 %/);
+  assert.match(s, /spinning slowly/);
+  assert.match(s, /5 of 9 layers shown: F\.Cu, B\.Cu, F\.Mask, B\.Mask, F\.SilkS/);
+});
+
+test('3D view description covers empty, assembled and angle edge cases', () => {
+  assert.match(V.view3dText({}), /no board is open/);
+  assert.match(V.view3dText({ hasBoard: true, widthMm: 50, heightMm: 50, thicknessMm: 1, copperCount: 2, side: 'bottom', viewPolar: 0, explode: 0, layers: ['F.Cu'] }),
+    /bottom side up; seen straight down; assembled/);
+  assert.match(V.view3dText({ hasBoard: true, widthMm: 50, heightMm: 50, side: 'top', viewPolar: 90, explode: 0, layers: [] }),
+    /seen edge-on/);
+  assert.match(V.view3dText({ hasBoard: true, widthMm: 50, heightMm: 50, side: 'top', viewPolar: 180, explode: 0, layers: [] }),
+    /seen straight up from underneath/);
+  assert.match(V.view3dText({ hasBoard: true, widthMm: 50, heightMm: 50, side: 'top', viewPolar: 130, explode: 0, layers: ['F.Cu'] }),
+    /seen from below at about 50° off vertical/);
+  const none = V.view3dText({ hasBoard: true, widthMm: 50, heightMm: 50, side: 'top', viewPolar: 20, explode: 0, layers: [], layerTotal: 3 });
+  assert.match(none, /no layers are shown/);
+  assert.doesNotMatch(none, /spinning|exploded/);
+});
+
+test('3D view description names panel copies and reports angle degrees in fives', () => {
+  const s = V.view3dText({ hasBoard: true, widthMm: 100, heightMm: 80, panelCopies: 4, side: 'top', viewPolar: 58, explode: 0, layers: ['F.Cu'] });
+  assert.match(s, /shown on a panel of 4 copies/);
+  assert.match(s, /about 60° off vertical/);
+});
+
+test('3D canvas is marked up and its label refreshed by board3d.js', () => {
+  assert.match(html, /<canvas id="view" role="img" tabindex="0" aria-label="3D view of the board"><\/canvas>/);
+  assert.match(b3d, /window\.ViewAltText/);
+  assert.match(b3d, /view3dText\(o\)/);
+  assert.match(b3d, /canvas\.setAttribute\('aria-label', text\)/);
+  assert.match(b3d, /scheduleViewAltText\(\);/);
+  assert.match(b3d, /function updateViewAltText/);
 });

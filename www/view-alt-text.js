@@ -77,7 +77,46 @@
       `${f(o.wMin, 2)} to ${f(o.wMax, 2)} mm trace width, against a ${f(o.target, 0)} ohm target.`;
   }
 
-  const api = { viewText, exportText, stackupText, sweepText };
+  // ----- 3D view -----
+  // How the camera looks at the board: polar angle from world +Z (the board's
+  // thickness direction), in degrees. 0 is straight down, 90 edge-on.
+  function view3dAngle(polar) {
+    const p = +polar;
+    if (!Number.isFinite(p)) return 'seen at an angle';
+    const d = Math.max(0, Math.min(180, p));
+    if (d <= 5) return 'seen straight down';
+    if (d < 85) return `seen from above at about ${Math.round(d / 5) * 5}` + '\u00b0 off vertical';
+    if (d <= 95) return 'seen edge-on';
+    if (d < 175) return `seen from below at about ${Math.round((180 - d) / 5) * 5}` + '\u00b0 off vertical';
+    return 'seen straight up from underneath';
+  }
+  function view3dText(o) {
+    o = o || {};
+    if (!o.hasBoard) {
+      return '3D view: no board is open. Open a design to see its board modelled with its ' +
+        'stackup, and this description will name its size, side, layers and viewing angle.';
+    }
+    const bits = [`3D view of a ${f(o.widthMm, 1)} by ${f(o.heightMm, 1)} mm board` +
+      (o.panelCopies > 1 ? `, shown on a panel of ${o.panelCopies} copies` : '')];
+    const stack = [];
+    if (+o.thicknessMm > 0) stack.push(`${f(o.thicknessMm, 2)} mm thick`);
+    if (o.copperCount) stack.push(plural(o.copperCount, 'copper layer', 'copper layers'));
+    if (stack.length) bits.push(stack.join(', '));
+    bits.push(`${o.side === 'bottom' ? 'bottom' : 'top'} side up`);
+    bits.push(view3dAngle(o.viewPolar));
+    bits.push(o.explode > 0.02 ? `exploded to ${Math.round(o.explode * 100)} %` : 'assembled');
+    if (o.spin) bits.push('spinning slowly');
+    const layers = arr(o.layers), total = +(o.layerTotal || layers.length);
+    if (layers.length) {
+      bits.push(`${total > layers.length ? `${layers.length} of ${total}` : layers.length} ` +
+        `layers shown: ${joinList(layers)}`);
+    } else {
+      bits.push(total ? 'no layers are shown' : 'no layers');
+    }
+    return bits.join('; ') + '.';
+  }
+
+  const api = { viewText, exportText, stackupText, sweepText, view3dText };
   root.ViewAltText = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

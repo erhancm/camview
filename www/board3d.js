@@ -1376,6 +1376,36 @@ function updateStatus(ms) {
   $('st3d').textContent = notes.join(' · ');
 }
 
+// ---- accessible name of the 3D canvas ----
+// The scene a sighted user sees: side up, viewing angle, stackup, exploded
+// or spinning state, visible layers. Throttled to one write per 200 ms so a
+// slow spin or drag does not rewrite the label on every frame.
+let viewAltTimer = 0;
+const _av = new THREE.Vector3();
+function scheduleViewAltText() {
+  if (viewAltTimer) return;
+  viewAltTimer = setTimeout(() => { viewAltTimer = 0; updateViewAltText(); }, 200);
+}
+function updateViewAltText() {
+  const V = typeof window !== 'undefined' && window.ViewAltText;
+  if (!V || !canvas) return;
+  let o = { hasBoard: !!board };
+  if (board) {
+    const b = board, layers = [], all = Object.values(b.snap.model.layers || {});
+    for (const l of all) if (l.vis) layers.push(l.name || String(l.num));
+    _av.copy(camera.position).sub(controls.target);
+    const len = _av.length() || 1;
+    o = { hasBoard: true, widthMm: b.Wmm, heightMm: b.Hmm,
+      panelCopies: b.snap.panel ? b.snap.panel.copies : 0,
+      thicknessMm: stackTotal(), copperCount: b.stack.copper,
+      side: flipNow >= 0.5 ? 'bottom' : 'top',
+      viewPolar: Math.acos(Math.max(-1, Math.min(1, _av.z / len))) * 180 / Math.PI,
+      explode, spin: !!settings.spin, layers, layerTotal: all.length };
+  }
+  const text = V.view3dText(o);
+  if (canvas.getAttribute('aria-label') !== text) canvas.setAttribute('aria-label', text);
+}
+
 // ---------------------------------------------------------------- camera
 function boardRadius() { return board ? Math.hypot(board.Wmm, board.Hmm) / 2 : 50; }
 // height of the fully exploded stack, and the radius that frames it at the current explode
@@ -1884,6 +1914,7 @@ function loop(now) {
   renderer.render(scene, camera);
   placeLabels();
   drawGizmo();
+  scheduleViewAltText();
 }
 
 // ---------------------------------------------------------------- layers, drawings and selection
