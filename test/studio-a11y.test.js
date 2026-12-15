@@ -52,8 +52,26 @@ test('studio dialogs draw a visible focus ring', () => {
   assert.match(css, /outline: 2px solid var\(--st-cyan\)/);
 });
 
+test('RF studio setup and calculator controls have programmatic labels', () => {
+  for (const id of ['stCutMargin', 'stFab', 'stStack', 'stLineType', 'stCalcVswr', 'stCalcZ', 'stCalcLayer']) {
+    assert.match(sim, new RegExp(`<label for="${id}">[^<]+</label>`), `${id} needs an associated label`);
+  }
+});
+
+test('RF studio preview canvases have text alternatives', () => {
+  assert.match(sim, /<canvas id="stOvMini" class="st-canvas" style="height:260px" role="img" aria-label="[^"]+"/);
+  assert.match(sim, /<canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="[^"]+"/);
+  assert.match(sim, /cv\.setAttribute\('aria-label', 'Stackup preview: '/);
+});
+
+test('RF studio announces solver status politely without per-second tick spam', () => {
+  assert.match(sim, /id="stStatusLive" class="st-sr" role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(sim, /!\/\^Solving… \\d\+ s\$\/\.test\(text\)/);
+  assert.match(css, /\.st-sr \{[^}]*position: absolute/);
+});
+
 test('studio assets are cache-busted', () => {
-  assert.match(html, /sim-studio\.css\?v=20261215ss3/);
-  assert.match(html, /app-sim-studio\.js\?v=20261215pp2/);
+  assert.match(html, /sim-studio\.css\?v=20261215ss4/);
+  assert.match(html, /app-sim-studio\.js\?v=20261215pp3/);
   assert.match(html, /app-stackup-studio\.js\?v=20261215st5/);
 });

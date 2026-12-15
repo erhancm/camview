@@ -63,7 +63,7 @@ function stMarkup() {
       <span style="color:#8c98ab;font-size:11px;white-space:nowrap">Target</span>
       <select id="stTarget" title="Trace, net, or RF area to analyse"></select>
     </div>
-    <div class="st-status" id="stStatus"><span class="dot"></span><span id="stStatusText">Ready</span></div>
+    <div class="st-status" id="stStatus"><span class="dot"></span><span id="stStatusText">Ready</span><span id="stStatusLive" class="st-sr" role="status" aria-live="polite" aria-atomic="true"></span></div>
     <div class="st-top-actions">
       <button type="button" id="stSetupToggle" class="st-setup-btn" aria-expanded="false" aria-controls="stSetupPanel" title="Target, stackup, transmission line and sweep settings">Setup</button>
       <button type="button" id="stRun" class="st-primary" title="Run the 2D transmission-line analysis">▶ Run analysis</button>
@@ -85,7 +85,7 @@ function stMarkup() {
           <div class="st-btnrow"><button type="button" id="stDrawArea">Draw RF area…</button><button type="button" id="stPickTrace" title="Use the trace currently selected on the board">Use selection</button></div>
           <div style="margin-top:9px;padding-top:8px;border-top:1px solid #263042">
             <div style="font-size:11px;color:#9fb0c7;font-weight:600;margin-bottom:5px">Cut-out / isolate around trace</div>
-            <div class="st-row"><label>Margin X (mm)</label><input id="stCutMargin" type="number" min="0.1" max="100" step="0.5" value="5"></div>
+            <div class="st-row"><label for="stCutMargin">Margin X (mm)</label><input id="stCutMargin" type="number" min="0.1" max="100" step="0.5" value="5"></div>
             <div class="st-row"><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="stIsolate"> Simulate the cut-out only</label></div>
             <div class="st-btnrow"><button type="button" id="stCutApply">Isolate cut-out</button><button type="button" id="stCutClear" disabled>Clear</button></div>
             <p class="st-note" id="stCutInfo">Cut out the board around the selected trace, keeping every layer and drill inside the margin — used by the 2D solver and the 3D full-wave model.</p>
@@ -94,8 +94,8 @@ function stMarkup() {
       </details>
       <details class="st-sec-box" open><summary>Stackup <span class="badge" id="stStackBadge">build</span></summary>
         <div class="st-sec-in">
-          <div class="st-row"><label>Fab</label><select id="stFab"></select></div>
-          <div class="st-row"><label>Build</label><select id="stStack"></select></div>
+          <div class="st-row"><label for="stFab">Fab</label><select id="stFab"></select></div>
+          <div class="st-row"><label for="stStack">Build</label><select id="stStack"></select></div>
           <div class="st-btnrow"><button type="button" id="stStackEdit" class="primary">Stackup Studio…</button><button type="button" id="stStackEditQuick" title="Quick per-layer editor">Edit layers</button></div>
           <div class="st-row" style="margin-top:6px"><label>Laminate</label><span class="st-val" id="stStackTotal">–</span></div>
           <p class="st-note" id="stStackInfo"></p>
@@ -109,7 +109,7 @@ function stMarkup() {
             <ul class="st-reasons" id="stLineReasons"></ul>
           </div>
           <div class="st-row" style="margin-top:8px"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="stLineAuto" checked> Auto-detect type</label></div>
-          <div class="st-row"><label>Type</label><select id="stLineType" disabled></select></div>
+          <div class="st-row"><label for="stLineType">Type</label><select id="stLineType" disabled></select></div>
           <div id="stLineParams"></div>
           <p class="st-note" id="stLineNote"></p>
         </div>
@@ -182,7 +182,7 @@ function stMarkup() {
               <div class="st-cards" id="stOvCards"></div>
               <ul class="st-checks" id="stOvChecks"></ul>
             </div>
-            <div class="st-panelbox"><h3>Cross-section <small id="stOvSecNote"></small></h3><canvas id="stOvMini" class="st-canvas" style="height:260px"></canvas></div>
+            <div class="st-panelbox"><h3>Cross-section <small id="stOvSecNote"></small></h3><canvas id="stOvMini" class="st-canvas" style="height:260px" role="img" aria-label="Cross-section of the solved transmission line showing E-field intensity"></canvas></div>
           </div>
         </section>
         <section class="st-sec" data-st-sec="fields" id="stSecFields">
@@ -267,13 +267,13 @@ function stMarkup() {
         <div class="st-verdict"><span class="badge none" id="stVerdictBadge">NO RESULT</span><span id="stVerdictText" style="font-weight:500;font-size:11px;color:#a9b7cb"></span></div>
       </div>
       <div class="st-rail-card"><h4>Key figures</h4><div id="stRailStats"></div></div>
-      <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
+      <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="Stackup layer preview"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
       <div class="st-rail-card st-calc">
         <h4>RF calculator</h4>
-        <div class="st-row"><label>VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="number" step="0.01" value="1.5" style="width:80px"></div>
+        <div class="st-row"><label for="stCalcVswr">VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="number" step="0.01" value="1.5" style="width:80px"></div>
         <div class="out" id="stCalcVswrOut"></div>
-        <div class="st-row" style="margin-top:8px"><label>Width for Z₀ using stack</label><input id="stCalcZ" type="number" step="1" value="50" style="width:80px"></div>
-        <div class="st-row"><label>Layer</label><select id="stCalcLayer"></select></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcZ">Width for Z₀ using stack</label><input id="stCalcZ" type="number" step="1" value="50" style="width:80px"></div>
+        <div class="st-row"><label for="stCalcLayer">Layer</label><select id="stCalcLayer"></select></div>
         <button type="button" id="stCalcWidth" style="width:100%">Solve width</button>
         <div class="out" id="stCalcWidthOut"></div>
         <div class="st-row" style="margin-top:8px"><label>Guided wavelength</label><button type="button" id="stCalcLambda" style="flex:1">From current result</button></div>
@@ -864,9 +864,12 @@ function stSaveOpts(o) {
   stSave();
 }
 function stStatus(state, text) {
-  const el = stEl('stStatus'), t = stEl('stStatusText');
+  const el = stEl('stStatus'), t = stEl('stStatusText'), live = stEl('stStatusLive');
   if (el) el.className = 'st-status' + (state ? ' ' + state : '');
   if (t) t.textContent = text;
+  // Announce milestones (Solving…, Solved, Failed) but not every elapsed-second
+  // tick, which would flood a screen reader during a long sweep.
+  if (live && text !== live.textContent && !/^Solving… \d+ s$/.test(text)) live.textContent = text;
 }
 // The 2D sweep takes tens of seconds on a dense board, so it runs in
 // sim-worker.js (same TraceSim modules) and the page stays interactive. A
@@ -1340,6 +1343,7 @@ function stRenderStackMini() {
   if (!cv) return;
   let stack; try { stack = stSelectedStack(); } catch (e) { return; }
   const layers = stack.layers || [];
+  cv.setAttribute('aria-label', 'Stackup preview: ' + (stack.name || 'selected build') + ', ' + layers.length + ' layers');
   const total = layers.reduce((a, l) => a + (+l.t || 0), 0) || 1;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = Math.max(200, Math.round(cv.clientWidth || 240)), H = Math.max(120, Math.round(cv.clientHeight || 190));
