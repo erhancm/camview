@@ -103,3 +103,12 @@ test('a polite live region speaks the settled view after a look key', () => {
   assert.match(b3d, /if \(text === viewLiveText\) return;/);
   assert.match(b3d, /el\.textContent = text;/);
 });
+
+test('every view change speaks, not only the look keys', () => {
+  // goTo covers T / B / A / H and the Top / Bottom / Angled buttons
+  assert.match(b3d, /setCamera\(new THREE\.Vector3\(\), q, d, 1\); updateViewButtons\(\); scheduleViewAnnounce\(\); return;/);
+  assert.match(b3d, /animateTo\(\{ target: new THREE\.Vector3\(\), q, dist: d, zoom: 1, flip: to \}\);\n  scheduleViewAnnounce\(\);/);
+  // a gizmo axis click, and the roll button / shift-click
+  assert.match(b3d, /animateTo\(\{ target: controls\.target\.clone\(\), q: quatFrom\(dir, up\), dist: camera\.position\.distanceTo\(controls\.target\), zoom: camera\.zoom, flip: flipTo \}\);\n  scheduleViewAnnounce\(\);/);
+  assert.match(b3d, /animateTo\(\{ target: tween \? tween\.to\.target : controls\.target\.clone\(\), q, dist: camera\.position\.distanceTo\(controls\.target\), zoom: camera\.zoom, flip: flipTo \}\);\n  scheduleViewAnnounce\(\);/);
+});

@@ -1483,8 +1483,9 @@ function goTo(name, instant) {
   controls.maxDistance = boardRadius() * 12;
   controls.minZoom = 0.08; controls.maxZoom = Math.max(400, orthoHalf / 0.03); // down to 0.06 mm across
   const q = name === 'angled' ? quatFrom(viewDir('angled'), Z) : quatFrom(Z, Y);
-  if (instant) { tween = null; controls.stop(); flipTo = to; setFlip(to); setCamera(new THREE.Vector3(), q, d, 1); updateViewButtons(); return; }
+  if (instant) { tween = null; controls.stop(); flipTo = to; setFlip(to); setCamera(new THREE.Vector3(), q, d, 1); updateViewButtons(); scheduleViewAnnounce(); return; }
   animateTo({ target: new THREE.Vector3(), q, dist: d, zoom: 1, flip: to });
+  scheduleViewAnnounce();
 }
 // Animate the camera (target, orientation, distance, orthographic zoom) and
 // the board's side. Turning the board over pulls back first, turns it in the
@@ -1610,6 +1611,7 @@ function lookAlong(e) {
   // Z ends: board Y up the screen; X and Y ends: the top side up
   const up = (e.a.n === 'Z' ? AXES[1].v : AXES[2].v).clone().applyQuaternion(_gq);
   animateTo({ target: controls.target.clone(), q: quatFrom(dir, up), dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
+  scheduleViewAnnounce();
 }
 // straight at the board from one end of a board axis: the X / Y keys (Shift
 // for the opposite end), without the gizmo's click-again-to-turn-over
@@ -1644,6 +1646,7 @@ function rollView(ccw) {
   const base = tween ? tween.to.q : camera.quaternion;
   const q = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (ccw ? -1 : 1) * Math.PI / 2));
   animateTo({ target: tween ? tween.to.target : controls.target.clone(), q, dist: camera.position.distanceTo(controls.target), zoom: camera.zoom, flip: flipTo });
+  scheduleViewAnnounce();
 }
 gz.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
