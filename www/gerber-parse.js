@@ -22,6 +22,7 @@
     let x = 0, y = 0, op = null, interp = 1, quad = 'multi', absolute = true;
     let region = false, contour = [], regionNeg = false;
     let polarity = 'dark', current = null, pendingAper = {}, obj = {};
+    let imageNeg = false;
     let sawContent = false, macroWarned = false, nonRoundWarn = false;
     const aperFunctions = new Set();
     const warn = m => { if (warnings.length < 80 && !warnings.includes(m)) warnings.push(m); };
@@ -392,7 +393,7 @@
             const m = /^SRX(\d+)Y(\d+)I([0-9.+-]+)J([0-9.+-]+)/.exec(b);
             if (m && (+m[1] > 1 || +m[2] > 1)) sr = { nx: +m[1], ny: +m[2], dx: +m[3] * scale(), dy: +m[4] * scale(), start: items.length };
           } else if (/^IP/.test(b)) {
-            if (/NEG/.test(b)) warn('Negative image polarity (IPNEG) is not inverted; the image is shown as drawn.');
+            if (/NEG/.test(b)) imageNeg = true;
           } else if (/^OF/.test(b)) {
             const m = /^OFA([+-]?[0-9.]+)B([+-]?[0-9.]+)/.exec(b);
             if (m && (Math.abs(+m[1]) > EPS || Math.abs(+m[2]) > EPS)) warn('Image offset OF' + m[1] + 'B' + m[2] + ' is not applied.');
@@ -543,6 +544,15 @@
     }
     if (region) finishRegion();
     closeSR();
+    // Negative image polarity (%IPNEG): the whole image is inverted, so every
+    // object becomes clear against a dark background covering the drawn area.
+    if (imageNeg && items.length) {
+      const bb = unionBB(items.map(it => it.bb));
+      for (const it of items) { if (it.neg) delete it.neg; else it.neg = true; }
+      const bg = { t: 'poly', pts: rectPts((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, bb[2] - bb[0], bb[3] - bb[1]), w: 0, closed: true, fill: true, cls: 'copper' };
+      bg.bb = bboxOf(bg);
+      items.unshift(bg);
+    }
     if (!items.length) warn('No drawable Gerber objects found.');
 
     return {

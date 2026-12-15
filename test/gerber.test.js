@@ -100,6 +100,32 @@ test('marks LPC objects as negative polarity', () => {
   assert.equal(g.items[1].neg, true);
 });
 
+test('inverts an IPNEG image against a dark background', () => {
+  const text = [
+    '%MOIN*%',
+    '%FSLAX23Y23*%',
+    '%IPNEG*%',
+    '%ADD10C,0.050*%',
+    'X-1000Y0D02*',
+    'D10*',
+    'X1000Y0D01*',
+    'X0Y-1000D02*',
+    'X0Y1000D01*',
+    'M02*',
+  ].join('\n');
+  const g = G.parseGerber(text, 'polarity.gbr');
+  assert.equal(g.items.length, 3);
+  const bg = g.items[0];
+  assert.ok(!bg.neg);
+  assert.equal(bg.fill, true);
+  // crosses span +/-1in with a 0.05in stroke, so the inverted background matches that box
+  near(bg.bb[0] / MM, -1.025, 1e-6);
+  near(bg.bb[2] / MM, 1.025, 1e-6);
+  assert.equal(g.items[1].neg, true);
+  assert.equal(g.items[2].neg, true);
+  assert.ok(!g.warnings.some(w => /IPNEG/.test(w)));
+});
+
 test('expands a standard octagon aperture macro', () => {
   const text = [
     '%MOIN*%',
