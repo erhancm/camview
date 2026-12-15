@@ -421,6 +421,35 @@ test('translates a block aperture on each flash', () => {
   ]);
 });
 
+test('draws with block and macro apertures sweep their convex parts', () => {
+  const g = (body) => G.parseGerber(['%FSLAX33Y33*%', '%MOMM*%', ...body, 'M02*'].join('\n'), 'sweep.gbr');
+  const flat = r => [r.items[0].bb[2] - r.items[0].bb[0], r.items[0].bb[3] - r.items[0].bb[1]];
+  // block containing a 2x1 rectangle dragged 4 mm along x covers 6x1
+  const blk = g([
+    '%ADD10R,2.000X1.000*%', '%ABD20*%', 'D10*', 'X0Y0D03*', '%AB*%',
+    'D20*', 'X0Y0D02*', 'G01X4000D01*',
+  ]);
+  assert.equal(blk.items.length, 1);
+  assert.ok(blk.items[0].closed && blk.items[0].fill);
+  let [w, h] = flat(blk); near(w, 6, 1e-6); near(h, 1, 1e-6);
+  assert.ok(!blk.warnings.some(x => /Non-circular aperture used for a draw/.test(x)));
+  // a macro with one 2x1 centre-line primitive sweeps the same way
+  const mac = g([
+    '%AMMYRECT*21,1,2.000,1.000,0,0,0*%', '%ADD20MYRECT*%',
+    'D20*', 'X0Y0D02*', 'G01X4000D01*',
+  ]);
+  assert.equal(mac.items.length, 1);
+  [w, h] = flat(mac); near(w, 6, 1e-6); near(h, 1, 1e-6);
+  assert.ok(!mac.warnings.some(x => /Non-circular aperture used for a draw/.test(x)));
+  // a macro with an exposure-off part cannot be swept as filled geometry: fall back
+  const clr = g([
+    '%AMMCLEAR*21,1,2.000,1.000,0,0,0*21,0,0.500,0.500,0,0,0*%', '%ADD20MCLEAR*%',
+    'D20*', 'X0Y0D02*', 'G01X4000D01*',
+  ]);
+  assert.ok(clr.items.length >= 1);
+  assert.ok(clr.warnings.some(x => /Non-circular aperture used for a draw/.test(x)));
+});
+
 test('shows a lone, anonymous .gbr as copper', () => {
   const text = ['%FSLAX46Y46*%', '%MOMM*%', '%ADD10C,1.0*%', 'D10*', 'X0Y0D03*', 'M02*'].join('\n');
   const M = G.buildDesign([{ name: 'board.gbr', text }]);

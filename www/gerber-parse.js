@@ -12,7 +12,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil, GerberTransform, GerberExcellon, GerberJob, GerberAperture) {
   'use strict';
   const {
-    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, convexHull, evalExpr, rectPts, regularPolygon, ringPts, rotatePts,
+    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, convexHull, evalExpr, isConvexPoly, rectPts, regularPolygon, ringPts, rotatePts,
     stadiumPts, tokens, unionBB
   } = GerberUtil;
   const { isIdentity, imageMatrix, objectMatrix, applyItem } = GerberTransform;
@@ -130,26 +130,38 @@
       items.push(it);
       sawContent = true;
     }
-    // A non-circular standard aperture (R/O/P) dragged along a draw paints the
-    // Minkowski sum of the aperture and the segment: for these convex shapes,
-    // the convex hull of the aperture placed at both segment ends. The
-    // aperture keeps its LM/LR/LS orientation while sweeping, so a rotated
-    // rectangle leaves a rotated band instead of an axis-aligned one.
+    // A dragged aperture paints the Minkowski sum of its shape and the segment.
+    // For shape parts that are convex (circle, rectangle, polygon, vector line),
+    // that sum is the convex hull of the part placed at both segment ends. Block
+    // and aperture-macro draws are swept the same way, part by part, when every
+    // part is a single convex filled shape; clear, holed, stroked or non-convex
+    // parts fall back to the approximate round stroke.
     function sweepStroke(ap, pts) {
-      if (!ap || !/^[ROP]$/.test(ap.type)) return null;
+      if (!ap || ap.type === 'C') return null; // a round draw is already an exact stroke
       const base = flashItems(ap, 0, 0);
-      if (base.length !== 1 || base[0].t !== 'poly' || !base[0].pts) return null;
-      const shape = { t: 'poly', pts: base[0].pts.slice() };
+      if (!base.length) return null;
+      const shapes = [];
+      for (const sh of base) {
+        if (sh.off || sh.neg || sh.holes || !sh.fill) return null;
+        if (sh.t === 'circ') {
+          if (!(sh.r > 0)) return null;
+          shapes.push({ t: 'poly', pts: circlePts(sh.cx, sh.cy, sh.r, 48) });
+        } else if (sh.t === 'poly' && sh.closed && sh.w === 0 && sh.pts && isConvexPoly(sh.pts)) {
+          shapes.push({ t: 'poly', pts: sh.pts.slice() });
+        } else return null;
+      }
       const om = objectMatrix(objXf, 0, 0);
-      if (om) applyItem(shape, om);
-      const at = (dx, dy) => shape.pts.map((v, i) => v + (i % 2 ? dy : dx));
+      if (om) for (const s of shapes) applyItem(s, om);
       const out = [];
-      for (let i = 0; i + 3 < pts.length; i += 2) {
-        const ax = pts[i], ay = pts[i + 1], bx = pts[i + 2], by = pts[i + 3];
-        let p;
-        if (Math.hypot(bx - ax, by - ay) < EPS) p = at(ax, ay);
-        else p = convexHull(at(ax, ay).concat(at(bx, by)));
-        if (p.length >= 6) out.push({ t: 'poly', pts: p, w: 0, closed: true, fill: true, cls: 'trace' });
+      for (const shape of shapes) {
+        const at = (dx, dy) => shape.pts.map((v, i) => v + (i % 2 ? dy : dx));
+        for (let i = 0; i + 3 < pts.length; i += 2) {
+          const ax = pts[i], ay = pts[i + 1], bx = pts[i + 2], by = pts[i + 3];
+          let p;
+          if (Math.hypot(bx - ax, by - ay) < EPS) p = at(ax, ay);
+          else p = convexHull(at(ax, ay).concat(at(bx, by)));
+          if (p.length >= 6) out.push({ t: 'poly', pts: p, w: 0, closed: true, fill: true, cls: 'trace' });
+        }
       }
       return out;
     }

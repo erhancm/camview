@@ -57,6 +57,21 @@
     for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
     return lo.slice(0, -1).concat(up.slice(0, -1)).flat();
   };
+  // True when a flat [x, y, …] polygon is convex (collinear edges allowed).
+  function isConvexPoly(pts) {
+    const n = pts.length / 2;
+    if (n < 3) return false;
+    let sign = 0;
+    for (let i = 0; i < n; i++) {
+      const a = (i * 2), b = ((i + 1) % n) * 2, c = ((i + 2) % n) * 2;
+      const cr = (pts[b] - pts[a]) * (pts[c + 1] - pts[a + 1]) - (pts[b + 1] - pts[a + 1]) * (pts[c] - pts[a]);
+      if (Math.abs(cr) < 1e-9) continue;
+      const s = cr > 0 ? 1 : -1;
+      if (sign && s !== sign) return false;
+      sign = s;
+    }
+    return true;
+  }
   const rectPts = (cx, cy, w, h) => [cx - w / 2, cy - h / 2, cx + w / 2, cy - h / 2, cx + w / 2, cy + h / 2, cx - w / 2, cy + h / 2];
   function rotatePts(pts, deg) {
     if (!deg) return pts;
@@ -343,7 +358,7 @@
   }
 
   return {
-    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, layerFromFilename,
+    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, isConvexPoly, layerFromFilename,
     layerFromFunction, rectPts, regularPolygon, ringPts, rotatePts, stadiumPts, tokens, unionBB
   };
 });
