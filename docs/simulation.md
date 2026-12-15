@@ -474,3 +474,39 @@ All new modules are UMD and covered by Node tests (`sim-studio.test.js`,
 `stackup-designer.test.js`, `sim-viz-fields.test.js`,
 `sim-viz-charts.test.js`, `sim-viz-radiation.test.js`,
 `trace-sim-waveguide.test.js`).
+
+## 11. Differential pair check (2026-12-15)
+
+A dedicated verifier works on the real two routed nets, not a synthetic
+coupled neighbour. **RF simulation › Diff pair…** (also an action in the RF
+Studio) opens `#simDiffDialog`; `trace-sim-diff.js` is the pure UMD engine and
+`app-sim-diff.js` draws the report.
+
+- **Pair selection.** `detectPairs(model)` finds routed nets with matching
+  differential names (`USB_D+`/`USB_D-`, `CLK_P`/`CLK_N`, `RX_DP`/`RX_DN`,
+  `TX_DP`/`TX_DM`, `_p`/`_n` and similar). Any two routed nets can be selected
+  manually; selecting a net on the board pre-picks its detected partner.
+- **Length and skew.** Each net's copper centreline is collected on its real
+  layers; `TraceSim.simulate` gives per-layer cross-sections and propagation
+  delay, so skew accounts for different layers/εeff, not just length. The
+  report gives signed length and delay mismatch, skew, phase mismatch and the
+  estimated mode-conversion CMRR at the check frequency. A missing
+  cross-section falls back to an estimated skew with a warning.
+- **Actual gap.** Centerline samples (default 0.1 mm) are matched against
+  parallel segments of the other net on the same copper layer (≤20°); the
+  edge-to-edge gap is `centerDistance − (wA + wB)/2`. The report lists coupled
+  length as a fraction of each net, median/p5/p95/min/max gap, worst deviation
+  location, out-of-tolerance length and overlap/short length.
+- **Coupled impedance.** Each coupled layer with a run is solved with
+  `trace-sim-coupled.js` (`coupledMicrostrip` / `coupledStripline`) at the
+  measured median gap and average width, with the fit-up layer spec (mask,
+  heights, Dk). Results are weighted by coupled length and checked against
+  target Zdiff ± tolerance, with Zcommon, Zodd/Zeven, coupling k and εeff odd.
+- **Symmetry.** Widths, copper layer sets, via counts/positions (paired within
+  2 mm, stub and layer-span equality) and reference-plane continuity/same
+  reference are checked. Verdict is PASS when no check warns, REVIEW
+  otherwise.
+- **Report.** Cards, checks list, routed-pair geometry map (coupled samples
+  coloured by gap tolerance), edge-gap along A with tolerance band, coupled
+  section and per-layer length/delay/Z0 tables, plus CSV and HTML export.
+  Verified in `test/trace-sim-diff.test.js`.
