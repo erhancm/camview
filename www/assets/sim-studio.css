@@ -317,8 +317,7 @@
 @media (max-width: 1180px) {
   #simStudio .st-body { grid-template-columns: 290px minmax(0, 1fr); }
   #simStudio .st-right { display: none; }
-  #stackupStudio .sss-body { grid-template-columns: 230px minmax(0, 1fr); }
-  #stackupStudio .sss-pane:last-child { display: none; }
+  #stackupStudio .sss-body { grid-template-columns: 210px minmax(0, 1fr) 250px; }
 }
 @media (max-width: 860px) {
   #simStudio .st-body { grid-template-columns: minmax(0, 1fr); position: relative; }
@@ -354,8 +353,36 @@
   #simStudio .st-top-actions { order: 4; flex-wrap: wrap; }
   #simStudio .st-top-actions .st-close { margin-left: auto; }
   #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
+  /* Stackup Studio: the three desktop panes become one scrolling column —
+     layer editor, material library, then summary + impedance solver */
+  #stackupStudio[open] { display: flex; flex-direction: column; }
+  #stackupStudio .sss-top { height: auto; flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
+  #stackupStudio .sss-top small { display: none; }
+  #stackupStudio .sss-body {
+    display: flex; flex-direction: column; flex: 1 1 auto; height: auto;
+    min-height: 0; overflow-y: auto;
+  }
+  #stackupStudio .sss-center, #stackupStudio .sss-pane {
+    flex: 0 0 auto; overflow: visible; border-right: 0; padding: 12px;
+  }
+  #stackupStudio .sss-center { order: 1; }
+  #stackupStudio .sss-pane { order: 2; border-top: 1px solid var(--st-line); }
+  #stackupStudio .sss-pane:last-child { order: 3; border-left: 0; }
+  #stackupStudio .sss-mat-list { max-height: 240px; overflow-y: auto; }
+  #stackupStudio #sssPreview { height: 230px; }
+  /* keep the layer name in view while the wide editor table scrolls sideways */
+  #stackupStudio .sss-table th:first-child, #stackupStudio .sss-table td:first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--st-bg);
+  }
+  #stackupStudio .sss-table tr.cu td:first-child { background: #1b1610; }
+  #stackupStudio .sss-table tr.sel td:first-child { background: #122438; }
+  /* touch-sized rows: 16x18 px row buttons and 23 px inputs are not tappable */
+  #stackupStudio .sss-table td, #stackupStudio .sss-table th { padding: 4px 6px; }
+  #stackupStudio .sss-table input, #stackupStudio .sss-table select { min-height: 32px; font-size: 12px; }
+  #stackupStudio .sss-table .ops button { min-width: 26px; min-height: 26px; padding: 2px 4px; font-size: 12px; }
 }
 @media (max-width: 600px) {
+  #stackupStudio { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
   /* a phone gets the whole viewport: no rounded corners and no margin taken
      from the board underneath */
   #simStudio { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
