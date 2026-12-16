@@ -10,7 +10,7 @@ const icon = (n, cls = 'ic') => `<svg class="${cls}" aria-hidden="true"><use hre
 const HELP = {
   // --- Getting started / files
   import: { t: 'Import design', i: 'open', cat: 'Files', tab: 'file', anim: 'import', k: 'Drop files',
-    d: 'Opens board data in this browser: Gerber RS-274X/X2 layers with Excellon drills, a PADS ASCII layout, or an ODB++ job. Archives (.zip, .7z, .rar, .tar.gz…) are unpacked for you. Nothing is uploaded.',
+    d: 'Opens board data in this browser: Gerber RS-274X/X2 layers with Excellon drills, a PADS ASCII layout, or an ODB++ job. Archives (.zip, .7z, .tar.gz…) are unpacked for you; RAR is refused (unpack it first). Nothing is uploaded.',
     how: ['Click Import design and select all the files of the design at once, or one archive of them.', 'Or drag the files, an archive or an extracted ODB++ folder onto the window.', 'With a design already open you are asked whether to open it in a new tab, compare it, or replace it.'], words: 'open load file gerber odb pads zip archive' },
   importFolder: { t: 'Import folder', i: 'folder', cat: 'Files', tab: 'file', anim: 'import',
     d: 'Reads every file in a folder and its subfolders: a directory of Gerber files, or an extracted ODB++ job. Files that are not CAM data are skipped.',

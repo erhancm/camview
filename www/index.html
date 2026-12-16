@@ -40,7 +40,7 @@
     <!-- FILE -->
     <div class="rb-panel" data-rpanel="file" role="tabpanel" aria-label="File">
       <div class="rb-group"><div class="rb-items">
-        <button id="btnOpen" class="rb-btn lg" data-help="import" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or an archive of it: .zip, .7z, .rar, .tar.gz and the like); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (an archive such as .tgz or .zip). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Import design</span></button>
+        <button id="btnOpen" class="rb-btn lg" data-help="import" title="Import a design. Gerber RS-274X/X2 layers plus Excellon drills (select the whole set, or an archive of it: .zip, .7z, .tar.gz and the like; RAR is refused, unpack it first); PADS ASCII layout (.asc, optionally with its schematic/netlist .asc); ODB++ (an archive such as .tgz or .zip). Select a PADS layout together with its ODB++ export to show the layout with the copper exactly as fabricated. Select two layouts to overlay them."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Import design</span></button>
         <div class="rb-col">
           <button id="rbImportFolder" class="rb-btn sm" data-help="importFolder" title="Import every file in a folder: a Gerber set, or an extracted ODB++ job"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-folder"/></svg><span class="lbl">Import folder</span></button>
           <button class="rb-btn sm" data-proxy="btnNewTab" data-help="newTab" title="Open a new, empty design tab (Alt+T)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-newTab"/></svg><span class="lbl">New tab</span></button>
@@ -569,7 +569,7 @@
     <header><h2 id="impTitle">Import design</h2><button type="button" id="impClose" aria-label="Close" title="Close (Esc)">&times;</button></header>
     <section>
       <h3>Your files</h3>
-      <p class="impNote">Gerber layers and drills — the whole set at once or an archive (.zip, .7z, .rar, .tar.gz…) — a PADS ASCII layout, or ODB++. Select files or a folder.</p>
+      <p class="impNote">Gerber layers and drills — the whole set at once or an archive (.zip, .7z, .tar.gz…; RAR is refused, unpack it first) — a PADS ASCII layout, or ODB++. Select files or a folder.</p>
       <div class="impActions">
         <button type="button" id="impFiles" class="impPrimary">Choose files…</button>
         <button type="button" id="impFolder">Choose a folder…</button>

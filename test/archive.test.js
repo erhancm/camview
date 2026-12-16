@@ -97,13 +97,31 @@ test('a single gzipped file keeps its own name', async () => {
 test('what the native reader cannot do goes to the external reader', async () => {
   const calls = [];
   const external = async (u8, name) => { calls.push(name); return new Map([['Inner/Board.GBR', enc(GBR)]]); };
-  const rar = enc('Rar!\x1a\x07\x01\x00 rest of a rar');
-  assert.deepEqual([...text(await A.read(rar, 'set.rar', { external }))], [['inner/board.gbr', GBR]]);
+  const sevenZ = Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4);
+  assert.deepEqual([...text(await A.read(sevenZ, 'set.7z', { external }))], [['inner/board.gbr', GBR]]);
   // encrypted, or a method other than stored/deflate (here 12, bzip2)
   await A.read(await zip([['a.gbr', GBR, { flags: 1, method: 0 }]]), 'locked.zip', { external });
   await A.read(await zip([['a.gbr', GBR, { method: 0 }]]).then(z => { z[8] = 12; z[z.length - 22 - 46 - 5 + 10] = 12; return z; }), 'bz.zip', { external });
-  assert.deepEqual(calls, ['set.rar', 'locked.zip', 'bz.zip']);
-  await assert.rejects(A.read(rar, 'set.rar'), /archive reader/);
+  assert.deepEqual(calls, ['set.7z', 'locked.zip', 'bz.zip']);
+  await assert.rejects(A.read(sevenZ, 'set.7z'), /archive reader/);
+});
+
+// RAR is refused outright until the bundled libarchive is rebuilt (docs/third-party.md):
+// 3.7.2 has published fixes for the RAR reader (CVE-2025-5914, CVE-2026-4424).
+test('RAR is refused before the external reader is called', async () => {
+  const noReader = () => assert.fail('the external reader must not be called for RAR');
+  const rar = enc('Rar!\x1a\x07\x01\x00 rest of a rar');
+  await assert.rejects(A.read(rar, 'set.rar', { external: noReader }), /RAR archives are not opened/);
+  // A damaged file that only claims to be RAR by name is refused the same way.
+  await assert.rejects(A.read(enc('not an archive at all'), 'loose.RAR', { external: noReader }), /RAR archives are not opened/);
+  // RAR4 magic (Rar!\x1a\x07\x00) too.
+  await assert.rejects(A.read(enc('Rar!\x1a\x07\x00 rar4 body'), 'old.rar', { external: noReader }), /RAR archives are not opened/);
+});
+
+test('a nested RAR inside a zip is refused, not unpacked', async () => {
+  const rar = enc('Rar!\x1a\x07\x01\x00 rest of a rar');
+  const z = await zip([['inner.rar', rar, { method: 0 }]]);
+  await assert.rejects(A.read(z, 'job.zip'), /RAR archives are not opened/);
 });
 
 test('an archive holding only an archive is unpacked one level further', async () => {
