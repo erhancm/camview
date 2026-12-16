@@ -657,3 +657,19 @@ test('draws with non-circular apertures sweep the oriented aperture', () => {
   [w, h] = bbox(bend.items[0].bb); near(w, 5, 1e-6); near(h, 1, 1e-6);
   [w, h] = bbox(bend.items[1].bb); near(w, 1, 1e-6); near(h, 4, 1e-6);
 });
+
+test('bboxOf ignores non-finite coordinates and stroke widths', () => {
+  const empty = [Infinity, Infinity, -Infinity, -Infinity];
+  // A circle whose centre or radius is not finite has no bbox rather than NaN extents.
+  assert.deepEqual(G.bboxOf({ t: 'circ', cx: NaN, cy: 1, r: 2 }), empty);
+  assert.deepEqual(G.bboxOf({ t: 'circ', cx: 1, cy: 2, r: Infinity }), empty);
+  // A non-finite stroke width is treated as no stroke, a finite one still pads.
+  assert.deepEqual(G.bboxOf({ t: 'circ', cx: 1, cy: 2, r: 3, w: NaN }), [-2, -1, 4, 5]);
+  assert.deepEqual(G.bboxOf({ t: 'circ', cx: 0, cy: 0, r: 1, w: 2 }), [-2, -2, 2, 2]);
+  // Polyline: bad points are skipped, the rest still bound the shape.
+  assert.deepEqual(G.bboxOf({ t: 'line', pts: [0, 0, NaN, 5, 10, Infinity, 4, 6], w: 2 }), [-1, -1, 5, 7]);
+  // Odd-length point list does not read a phantom y coordinate.
+  assert.deepEqual(G.bboxOf({ t: 'line', pts: [0, 0, 4], w: NaN }), [0, 0, 0, 0]);
+  // unionBB drops the empty sentinel instead of poisoning the union.
+  assert.deepEqual(G.unionBB([empty, [-1, -2, 3, 4]]), [-1, -2, 3, 4]);
+});
