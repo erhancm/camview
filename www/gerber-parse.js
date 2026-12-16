@@ -86,7 +86,10 @@
       const a0 = Math.atan2(y0 - cy, x0 - cx), a1 = Math.atan2(y1 - cy, x1 - cx);
       let d = a1 - a0;
       if (cw) { if (d >= -EPS) d -= TAU; } else { if (d <= EPS) d += TAU; }
-      const n = Math.max(6, Math.ceil(Math.abs(d) / (Math.PI / 36)));
+      // Quantize the segment count: atan2 of exact 90/180-degree arcs lands a
+      // few ulps either side of the 5-degree step boundary, so the same arc
+      // could get 18 or 19 segments (and change count again on re-export).
+      const n = Math.max(6, Math.ceil(Math.abs(d) / (Math.PI / 36) - 1e-9));
       const pts = [x0, y0];
       for (let k = 1; k <= n; k++) {
         const a = a0 + d * k / n;
