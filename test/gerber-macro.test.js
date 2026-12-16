@@ -46,6 +46,15 @@ test('moire rings and cross, exposure-off flag, unsupported warning', () => {
   assert.deepStrictEqual(warnings, ['Aperture macro primitive 9 is not supported; skipped.']);
 });
 
+test('deprecated centre-line primitive code 3 matches code 21', () => {
+  const { macroItems } = kit();
+  const a = macroItems({ prims: [{ code: 3, args: ['1', '2', '4', '0', '0', '0'] }] }, [], 0, 0);
+  const b = macroItems({ prims: [{ code: 21, args: ['1', '2', '4', '0', '0', '0'] }] }, [], 0, 0);
+  assert.deepStrictEqual(a, b);
+  assert.strictEqual(a.length, 1);
+  assert.strictEqual(a[0].t, 'poly');
+});
+
 test('aperture kit still forwards macro flashes', () => {
   const warnings = [];
   const { flashItems } = createApertureKit({ warn: m => warnings.push(m), scale: () => 1 });

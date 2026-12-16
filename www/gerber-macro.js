@@ -41,7 +41,7 @@
           const pts = rotatePts([x1 - nx, y1 - ny, x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny], rot);
           return [{ t: 'poly', pts: at(pts), w: 0, closed: true, fill: true }];
         }
-        case 21: { // centre line: exposure, width, height, cx, cy, rotation
+        case 3: case 21: { // centre line (3 = deprecated alias of 21): exposure, width, height, cx, cy, rotation
           const w = a[1], h = a[2], cx = a[3] || 0, cy = a[4] || 0, rot = a[5] || 0;
           if (!Number.isFinite(w) || !Number.isFinite(h)) { warn('Centre-line primitive with non-finite size.'); return []; }
           if (!(w > 0 && h > 0)) return [];
