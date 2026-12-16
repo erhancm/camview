@@ -15,16 +15,20 @@
   // ---------- geometry helpers (model units are mm) ----------
   function bboxOf(it) {
     if (it.t === 'circ') {
+      if (!Number.isFinite(it.cx) || !Number.isFinite(it.cy) || !Number.isFinite(it.r)) return [Infinity, Infinity, -Infinity, -Infinity];
       const r = it.r + (it.fill ? 0 : (it.w || 0) / 2);
+      if (!Number.isFinite(r)) return [Infinity, Infinity, -Infinity, -Infinity];
       return [it.cx - r, it.cy - r, it.cx + r, it.cy + r];
     }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const p = it.pts || [];
-    for (let k = 0; k < p.length; k += 2) {
-      if (p[k] < x0) x0 = p[k]; if (p[k] > x1) x1 = p[k];
-      if (p[k + 1] < y0) y0 = p[k + 1]; if (p[k + 1] > y1) y1 = p[k + 1];
+    for (let k = 0; k + 1 < p.length; k += 2) {
+      const x = p[k], y = p[k + 1];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    const h = (it.w || 0) / 2;
+    const h = Number.isFinite(it.w) ? (it.w || 0) / 2 : 0;
     return [x0 - h, y0 - h, x1 + h, y1 + h];
   }
   function unionBB(list) {
