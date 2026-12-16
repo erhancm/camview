@@ -65,8 +65,12 @@
       items.push({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
     }
     function finishRoute() {
-      if (route && route.length >= 4) {
-        items.push({ t: 'poly', pts: route.slice(), w: tools[tool] * scale(), closed: false, fill: false, drill: tools[tool] * scale(), plated: platedFor(tool) });
+      if (route && route.length >= 4 && tool && tools[tool] > 0) {
+        if (route.every(Number.isFinite)) {
+          const d = tools[tool] * scale();
+          if (d > 0) items.push({ t: 'poly', pts: route.slice(), w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
+          else warn('Route with non-positive tool diameter.');
+        } else warn('Route with non-finite coordinates.');
       }
       route = null; routeMode = false;
     }
@@ -88,7 +92,7 @@
       if (!line) return;
       if (/^;/.test(line)) return;
       if (/^M30\b/.test(line)) { finishRoute(); return; }
-      if (/^M15\b/.test(line)) { routeMode = true; route = [x, y]; return; }
+      if (/^M15\b/.test(line)) { routeMode = true; route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null; return; }
       if (/^M16\b|^M17\b/.test(line)) { finishRoute(); return; }
       if (/^G90\b/.test(line)) { abs = true; return; }
       if (/^G91\b/.test(line)) { abs = false; return; }
@@ -126,15 +130,24 @@
       if (!xm && !ym) return;
       if (g81) { addSlot(x, y, nx, ny); }
       else if (routeMode) {
-        if (!route) route = [x, y];
-        if (currentOp === 0) { finishRoute(); route = [nx, ny]; }
-        else route.push(nx, ny);
+        if (!route) route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null;
+        if (route === null) { warn('Route with non-finite coordinates.'); return; }
+        if (currentOp === 0) {
+          finishRoute();
+          route = (Number.isFinite(nx) && Number.isFinite(ny)) ? [nx, ny] : null;
+          if (route === null) warn('Route with non-finite coordinates.');
+        } else if (Number.isFinite(nx) && Number.isFinite(ny)) {
+          route.push(nx, ny);
+        } else {
+          warn('Route with non-finite coordinates.');
+        }
       } else if (currentOp === 0) {
         // rapid move, no hole
       } else {
         addHit(nx, ny);
       }
-      x = nx; y = ny;
+      x = Number.isFinite(nx) ? nx : x;
+      y = Number.isFinite(ny) ? ny : y;
     }
 
     for (let raw of lines) {

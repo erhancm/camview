@@ -188,6 +188,24 @@ test('Excellon parser drops drill hits with non-finite or zero-diameter tools', 
   assert.ok(Array.isArray(d.warnings));
 });
 
+test('Excellon parser drops routed slots with non-finite or zero-diameter tools', () => {
+  const text = [
+    'M48',
+    'METRIC,TZ',
+    'T1C0',
+    '%',
+    'T1',
+    'M15',
+    'X1Y1',
+    'X2Y2',
+    'M16',
+    'M30',
+  ].join('\n');
+  const d = G.parseExcellon(text, 'route.drl');
+  assert.equal(d.items.length, 0);
+  assert.ok(Array.isArray(d.warnings));
+});
+
 test('parses an Excellon G85 slot', () => {
   const text = [
     'M48',
