@@ -8,6 +8,8 @@ const G = require('../www/gerber.js');
 const Panel = require('../www/panel.js');
 const PE = require('../www/panel-export.js');
 const A = require('../www/archive.js');
+const fs = require('node:fs');
+const path = require('node:path');
 
 // bounding boxes of a parsed image, sorted, rounded to 1 µm
 const boxes = items => items.map(it => it.bb.map(v => Math.round(v * 1000) / 1000).map(v => (v === 0 ? 0 : v)).join(',') + (it.neg ? ' neg' : '')).sort();
@@ -631,4 +633,15 @@ test('export window: V-score / router-slot files named, with the panel edge or l
   assert.ok(G.parseGerber(f2['b-Fab.gbr'], 'f').items.some(it => Math.abs(it.w - P.routes.params.bit) < 1e-9), 'slots at the bit width');
   x = PE.exportGerber(entries, P, { name: 'b', source: 'b' });
   assert.ok(x.files.some(f => /b-Vcut\.gbr$/.test(f.name)) && x.report.skipped.some(s => s[0] === 'b-Fab.gbr'), 'without the window: as before');
+});
+
+test('the ODB++ reader module loads on its own and panel-export re-exports its readers', () => {
+  const R = require('../www/panel-export-odb-read.js');
+  for (const n of ['odbMatrix', 'odbStepHeader', 'odbFeatures', 'odbLoops', 'profileWithoutCircles', 'cutFeatures']) {
+    assert.equal(typeof R[n], 'function', n);
+  }
+  assert.equal(PE.odbMatrix, R.odbMatrix);
+  assert.equal(PE.profileWithoutCircles, R.profileWithoutCircles);
+  const html = fs.readFileSync(path.join(__dirname, '../www/index.html'), 'utf8');
+  assert.ok(html.indexOf('panel-export-odb-read.js') < html.indexOf('panel-export-odb.js'), 'the reader loads before the writer');
 });
