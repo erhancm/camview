@@ -103,6 +103,8 @@
   .lrow { display: flex; align-items: center; gap: 4px; padding: 1px 0; white-space: nowrap; }
   .lrow input[type=color] { width: 18px; height: 16px; border: none; padding: 0; background: none; cursor: pointer; }
   .lrow .ln { flex: 1; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .lrow button.ln { min-width: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: left; }
+  .lrow button.ln:focus-visible { outline: 2px solid #f0b429; outline-offset: 1px; }
   .lrow .lc { color: #777; font-size: 10px; }
   .lrow.top { background: #2f3f5a; border-radius: 3px; }
   .lrow.top .ln { color: #fff; font-weight: 600; }

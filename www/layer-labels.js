@@ -31,5 +31,24 @@
     return { label: 'Show ' + name + ' on all layers', title: 'Show ' + name + ' on all layers' };
   }
 
-  return { layerName, layerCheckbox, typeCheckbox };
+  // The layer panel row name. One control carries two pointer actions
+  // (click = draw on top, double-click = show only this layer); the keyboard
+  // equivalents are Enter/Space and Shift+Enter/Shift+Space, so the spoken
+  // name has to mention both.
+  function layerNameButton(layer) {
+    const id = layerName(layer);
+    return {
+      label: id + ' — draw on top of all layers; Shift+Enter shows only this layer',
+      title: 'Enter: draw on top of all layers; Shift+Enter: show only this layer',
+    };
+  }
+
+  // Which row action a key press means: 'top' (draw on top), 'only' (show
+  // only this layer), or null when the key is not ours.
+  function nameAction(key, shift) {
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') return shift ? 'only' : 'top';
+    return null;
+  }
+
+  return { layerName, layerCheckbox, typeCheckbox, layerNameButton, nameAction };
 });

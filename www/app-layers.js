@@ -113,17 +113,30 @@ function buildLayerPanel() {
     };
     addControls('primary');
     const label = document.createElement('span'); label.className = 'layerLabel';
-    label.innerHTML = `<span class="ln">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</span><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
+    label.innerHTML = `<button type="button" class="ln" aria-pressed="false">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</button><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
     const activeLayer = D.byLayer[l.num] && D.layers[l.num];
     const name = label.querySelector('.ln');
-    name.title = `${l.name} (${l.num}) - click: draw on top of all layers (click again for normal order) · double-click: show only this layer · checkbox: show / hide · in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
-    name.onclick = () => {
+    const nameInfo = LayerLabels.layerNameButton(l);
+    name.setAttribute('aria-label', nameInfo.label);
+    name.title = `${l.name} (${l.num}) - ${nameInfo.title} · click: same as Enter, click again for normal order · checkbox: show / hide · in Inspect / edit: ${activeVariant}` + (activeLayer ? '' : ' (layer not present)');
+    const setTop = () => {
       if (!activeLayer) return;
       if (D.topLayer === l.num && activeLayer.vis) D.topLayer = null;
       else { D.topLayer = l.num; activeLayer.vis = true; }
       syncLayerChecks();
     };
-    name.ondblclick = () => { if (activeLayer) { D.topLayer = l.num; for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD'; syncLayerChecks(); } };
+    const setOnly = () => {
+      if (!activeLayer) return;
+      D.topLayer = l.num;
+      for (const o of Object.values(D.layers)) o.vis = o === activeLayer || o.num === 'BOARD';
+      syncLayerChecks();
+    };
+    name.onclick = setTop;
+    name.ondblclick = setOnly;
+    name.onkeydown = e => {
+      const act = LayerLabels.nameAction(e.key, e.shiftKey);
+      if (act) { e.preventDefault(); (act === 'only' ? setOnly : setTop)(); }
+    };
     row.appendChild(label);
     if (compared) addControls('comparison');
     const delId = layerDeleteTarget(l);
@@ -176,7 +189,12 @@ function syncLayerChecks() {
     if (l.cb) l.cb.checked = !!l.vis;
     if (l.ci) l.ci.value = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#888888';
   }
-  for (const row of $('layers').querySelectorAll('.lrow')) row.classList.toggle('top', D.topLayer != null && String(D.topLayer) === row.dataset.layer);
+  for (const row of $('layers').querySelectorAll('.lrow')) {
+    const top = D.topLayer != null && String(D.topLayer) === row.dataset.layer;
+    row.classList.toggle('top', top);
+    const btn = row.querySelector('.ln[aria-pressed]');
+    if (btn) btn.setAttribute('aria-pressed', String(top));
+  }
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();
   updatePresetButtons();

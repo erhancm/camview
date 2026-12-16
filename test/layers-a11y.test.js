@@ -55,3 +55,41 @@ test('the helper loads before the grid script', () => {
   assert.ok(iHelper > 0, 'layer-labels.js is loaded by index.html');
   assert.ok(iHelper < iGrid, 'layer-labels.js loads before app-layers.js');
 });
+
+test('the panel row name is named for its layer and for both actions', () => {
+  const a = L.layerNameButton({ num: '5', name: 'F.Cu' });
+  assert.match(a.label, /^5: F\.Cu — /);
+  assert.match(a.label, /draw on top of all layers/i);
+  assert.match(a.label, /Shift\+Enter shows only this layer/);
+  assert.equal(a.label, a.label.trim());
+  // The tooltip repeats the keys but not the layer id (the row shows it).
+  assert.match(a.title, /Enter: draw on top/);
+  assert.match(a.title, /Shift\+Enter: show only this layer/);
+  assert.notEqual(a.label, L.layerNameButton({ num: '6', name: 'B.Cu' }).label);
+});
+
+test('Enter/Space draw on top, Shift+Enter/Space show only this layer', () => {
+  assert.equal(L.nameAction('Enter', false), 'top');
+  assert.equal(L.nameAction(' ', false), 'top');
+  assert.equal(L.nameAction('Spacebar', false), 'top');
+  assert.equal(L.nameAction('Enter', true), 'only');
+  assert.equal(L.nameAction(' ', true), 'only');
+  // Unrelated keys are left to the browser (Tab, arrows, letters).
+  assert.equal(L.nameAction('Tab', false), null);
+  assert.equal(L.nameAction('a', false), null);
+  assert.equal(L.nameAction('Enter', undefined), 'top');
+});
+
+test('the layer panel name is a keyboard-operable button', () => {
+  assert.match(layers, /<button type="button" class="ln" aria-pressed="false">/);
+  assert.match(layers, /LayerLabels\.layerNameButton\(l\)/);
+  assert.match(layers, /name\.setAttribute\('aria-label', nameInfo\.label\)/);
+  assert.match(layers, /name\.onkeydown = e => \{[\s\S]{0,160}LayerLabels\.nameAction\(e\.key, e\.shiftKey\)/);
+  // The old pointer-only span must be gone.
+  assert.doesNotMatch(layers, /<span class="ln">/);
+  // The press state follows the "top" highlight on rebuild.
+  assert.match(layers, /\.ln\[aria-pressed\]/);
+  // Visible keyboard focus for the new button.
+  const css = fs.readFileSync(path.join(WWW, 'assets', 'styles.css'), 'utf8');
+  assert.match(css, /\.lrow button\.ln:focus-visible \{[^}]*outline: 2px solid/);
+});
