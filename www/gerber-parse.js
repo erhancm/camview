@@ -16,15 +16,15 @@
     stadiumPts, tokens, unionBB
   } = GerberUtil;
   const { isIdentity, imageMatrix, objectMatrix, applyItem } = GerberTransform;
-  const { parseExcellon } = GerberExcellon;
+  const { parseExcellon, MAX_ITEMS } = GerberExcellon;
   const { parseJob } = GerberJob;
 
   // One short command can describe an enormous board: a step-and-repeat grid
   // (SRX1000000Y1000000) multiplies the block between its markers, and a
   // macro can be flashed at every one of those copies. The densest real demo
   // board draws about 95 000 objects, so a million is generous. Beyond it the
-  // file is refused with a readable reason instead of exhausting memory.
-  const MAX_ITEMS = 1000000;
+  // file is refused with a readable reason instead of exhausting memory. The
+  // same budget is defined once in gerber-excellon.js and shared by both.
 
   // ---------- Gerber parser ----------
   function parseGerber(text, name, opts) {

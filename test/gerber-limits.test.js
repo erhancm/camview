@@ -76,3 +76,39 @@ test('the design builder applies one shared budget across the files of a package
   ];
   assert.throws(() => G.buildDesign(entries, { maxItems: 5 }), /more than 5 objects across its files/);
 });
+
+// ---- Excellon object budget ----
+const drill = lines => ['M48', 'METRIC,TZ', 'T1C0.3', '%', 'T1'].concat(lines, 'M30').join('\n');
+
+test('an Excellon file cannot ask for more drill hits than the object budget', () => {
+  const txt = drill(Array.from({ length: 20 }, (_, i) => 'X' + (1000 + i) + 'Y1000'));
+  const t0 = Date.now();
+  assert.throws(() => G.parseExcellon(txt, 'many.drl', true, { maxItems: 5 }),
+    /This drill file would draw more than 5 objects/);
+  assert.ok(Date.now() - t0 < 1000, 'the refusal is immediate');
+});
+
+test('a routed path cannot add more points than the point budget', () => {
+  const moves = Array.from({ length: 10 }, (_, i) => 'G01X' + (1000 + i) + 'Y1000');
+  const txt = drill(['M15', 'X1000Y1000'].concat(moves, 'M16'));
+  assert.throws(() => G.parseExcellon(txt, 'route.drl', true, { maxPts: 10 }),
+    /This drill file would draw more than 10 points/);
+});
+
+test('G85 slots count against the Excellon point budget', () => {
+  const txt = drill(['X1000Y1000G85X2000Y1000', 'X3000Y1000G85X4000Y1000']);
+  assert.throws(() => G.parseExcellon(txt, 'slots.exc', true, { maxPts: 4 }),
+    /This drill file would draw more than 4 points/);
+});
+
+test('Excellon and Gerber share one default object budget', () => {
+  const EX = require('../www/gerber-excellon.js');
+  assert.equal(G.MAX_ITEMS, 1000000);
+  assert.equal(EX.MAX_ITEMS, G.MAX_ITEMS);
+});
+
+test('the design builder hands its object budget to the Excellon parser', () => {
+  const txt = drill(Array.from({ length: 20 }, (_, i) => 'X' + (1000 + i) + 'Y1000'));
+  assert.throws(() => G.buildDesign([{ name: 'board-PTH.drl', text: txt }], { maxItems: 5 }),
+    /This drill file would draw more than 5 objects/);
+});

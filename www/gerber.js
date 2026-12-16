@@ -96,7 +96,7 @@
         // (TF.FileFunction, TA.AperFunction) say what kind of drill file it is
         // and which holes are plated.
         const guess = classifyFile(f.name, null, null);
-        const drill = parseExcellon(f.text, f.name, guess.plated !== false);
+        const drill = parseExcellon(f.text, f.name, guess.plated !== false, { maxItems });
         const info = classifyFile(f.name, drill.attrs, null, null);
         if (drill.items.length) { parsed.push({ name: f.name, src: srcIdx.get(f), kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings }); addItems(drill.items.length); }
         else warn(f.name + ': no drill hits found.');
@@ -257,7 +257,7 @@
   }
 
   return {
-    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, netsDelta, applyNetsDelta, tokens,
+    parseGerber, parseExcellon, parseJob, buildDesign, deriveNets, netsDelta, applyNetsDelta, tokens, MAX_ITEMS,
     fileKind, isGerber, isExcellon, isJob,
     classifyFile, layerFromFilename, layerFromFunction,
     evalExpr, bboxOf, unionBB,

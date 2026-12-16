@@ -11,10 +11,32 @@
   'use strict';
   const { MM_PER_INCH, bboxOf, unionBB } = GerberUtil;
 
-  function parseExcellon(text, name, isPlated = true) {
+  // One coordinate line is one hole, so a short drill file can still ask for
+  // millions of objects (or a route for millions of vertices). Same budget as
+  // the Gerber parser: refuse with a readable message instead of growing the
+  // tab until the browser runs out of memory.
+  const MAX_ITEMS = 1000000;
+  const MAX_PTS = 4000000;
+
+  function parseExcellon(text, name, isPlated = true, opts) {
     text = String(text).replace(/^\uFEFF/, '');
     const items = [], warnings = [];
     const warn = m => { if (warnings.length < 60 && !warnings.includes(m)) warnings.push(m); };
+    const maxItems = opts && opts.maxItems > 0 ? opts.maxItems : MAX_ITEMS;
+    const maxPts = opts && opts.maxPts > 0 ? opts.maxPts : MAX_PTS;
+    let pointBudget = 0;
+    const tooMany = () => new Error('This drill file would draw more than ' + maxItems.toLocaleString('en-US') + ' objects. CAMView stopped there instead of running out of memory.');
+    const tooManyPts = () => new Error('This drill file would draw more than ' + maxPts.toLocaleString('en-US') + ' points. CAMView stopped there instead of running out of memory.');
+    // Route vertices are budgeted as they arrive, before they become an item.
+    const takePts = n => {
+      pointBudget += n;
+      if (pointBudget > maxPts) throw tooManyPts();
+    };
+    const addItem = (it, pts = 0) => {
+      if (items.length >= maxItems) throw tooMany();
+      if (pts) takePts(pts);
+      items.push(it);
+    };
     const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
     let unit = MM_PER_INCH, unitKnown = false, zero = 'TZ'; // TZ keeps trailing zeros -> pad left
     let fmt = null, abs = true, inHeader = true, sawHeader = false;
@@ -54,7 +76,7 @@
       if (!Number.isFinite(px) || !Number.isFinite(py)) { warn('Drill hit with non-finite coordinates.'); return; }
       const d = tools[tool] * scale();
       if (!(d > 0)) { warn('Drill hit with non-positive tool diameter.'); return; }
-      items.push({ t: 'circ', cx: px, cy: py, r: d / 2, w: 0, fill: true, drill: d, plated: platedFor(tool) });
+      addItem({ t: 'circ', cx: px, cy: py, r: d / 2, w: 0, fill: true, drill: d, plated: platedFor(tool) });
     }
     function addSlot(x1, y1, x2, y2) {
       if (!(tool && tools[tool] > 0)) { warn('Slot before a tool was selected.'); return; }
@@ -62,13 +84,13 @@
       const d = tools[tool] * scale();
       if (!(d > 0)) { warn('Slot with non-positive tool diameter.'); return; }
       if (Math.hypot(x2 - x1, y2 - y1) < 1e-9) { addHit(x1, y1); return; }
-      items.push({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
+      addItem({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) }, 4);
     }
     function finishRoute() {
       if (route && route.length >= 4 && tool && tools[tool] > 0) {
         if (route.every(Number.isFinite)) {
           const d = tools[tool] * scale();
-          if (d > 0) items.push({ t: 'poly', pts: route.slice(), w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
+          if (d > 0) addItem({ t: 'poly', pts: route.slice(), w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
           else warn('Route with non-positive tool diameter.');
         } else warn('Route with non-finite coordinates.');
       }
@@ -92,7 +114,12 @@
       if (!line) return;
       if (/^;/.test(line)) return;
       if (/^M30\b/.test(line)) { finishRoute(); return; }
-      if (/^M15\b/.test(line)) { routeMode = true; route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null; return; }
+      if (/^M15\b/.test(line)) {
+        routeMode = true;
+        route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null;
+        if (route) takePts(2);
+        return;
+      }
       if (/^M16\b|^M17\b/.test(line)) { finishRoute(); return; }
       if (/^G90\b/.test(line)) { abs = true; return; }
       if (/^G91\b/.test(line)) { abs = false; return; }
@@ -130,14 +157,16 @@
       if (!xm && !ym) return;
       if (g81) { addSlot(x, y, nx, ny); }
       else if (routeMode) {
-        if (!route) route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null;
+        if (!route) { route = (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null; if (route) takePts(2); }
         if (route === null) { warn('Route with non-finite coordinates.'); return; }
         if (currentOp === 0) {
           finishRoute();
           route = (Number.isFinite(nx) && Number.isFinite(ny)) ? [nx, ny] : null;
+          if (route) takePts(2);
           if (route === null) warn('Route with non-finite coordinates.');
         } else if (Number.isFinite(nx) && Number.isFinite(ny)) {
           route.push(nx, ny);
+          takePts(2);
         } else {
           warn('Route with non-finite coordinates.');
         }
@@ -192,5 +221,5 @@
     return { name, items, warnings, unit, attrs, bounds: unionBB(items.map(it => bboxOf(it))) };
   }
 
-  return { parseExcellon };
+  return { parseExcellon, MAX_ITEMS, MAX_PTS };
 });
