@@ -41,7 +41,7 @@
     let unit = MM_PER_INCH, unitKnown = false, zero = 'TZ'; // TZ keeps trailing zeros -> pad left
     let fmt = null, abs = true, inHeader = true, sawHeader = false;
     let tool = null, tools = {}, x = 0, y = 0;
-    let route = null, routeMode = false, currentOp = 1, arcOff = null;
+    let route = null, routeMode = false, currentOp = 1, arcOff = null, lastR = 0;
     let plated = !!isPlated;
     // Pooling X2 attributes in the drill header: CAM tools state the plating
     // there (TF.FileFunction,Plated/NonPlated/MixedPlating) and per tool
@@ -168,6 +168,29 @@
         const x2 = xs[1] ? parseCoord(xs[1][1], 'x') : x1, y2 = ys[1] ? parseCoord(ys[1][1], 'y') : y1;
         addSlot(x1, y1, x2, y2); x = x2; y = y2; return;
       }
+      const gc = /^G3([23])(?![0-9])/.exec(line);
+      if (gc) {
+        // G32/G33 canned routed circle: X/Y are the circle centre and A the
+        // radius (the control plunges, routes 540 degrees and retracts). Draw
+        // the full circle the cutter centre follows; A may be left out to
+        // reuse the previous radius.
+        const xm = /X([+-]?[0-9.]+)/.exec(line), ym = /Y([+-]?[0-9.]+)/.exec(line), am = /A([+-]?[0-9.]+)/.exec(line);
+        const cx = xm ? (abs ? parseCoord(xm[1], 'x') : x + parseCoord(xm[1], 'x')) : x;
+        const cy = ym ? (abs ? parseCoord(ym[1], 'y') : y + parseCoord(ym[1], 'y')) : y;
+        const rad = am ? parseCoord(am[1], 'x') : lastR;
+        if (routeMode) finishRoute();
+        if (!(tool && tools[tool] > 0)) { warn('Routed circle before a tool was selected.'); return; }
+        const d = tools[tool] * scale();
+        if (!(Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(rad) && rad > EPS && d > 0)) {
+          warn('Routed circle with unusable centre, radius or tool diameter.'); return;
+        }
+        lastR = rad;
+        const cpts = sampleArc(cx, cy, rad, cx + rad, cy, cx + rad, cy, gc[1] === '2');
+        cpts.length -= 2; // the loop closes back onto its first point
+        addItem({ t: 'poly', pts: cpts, w: d, closed: true, fill: false, drill: d, plated: platedFor(tool) }, cpts.length);
+        x = cx; y = cy;
+        return;
+      }
       const gm = /G0?([0123])/.exec(line);
       const xm = /X([+-]?[0-9.]+)/.exec(line), ym = /Y([+-]?[0-9.]+)/.exec(line);
       const im = /I([+-]?[0-9.]+)/.exec(line), jm = /J([+-]?[0-9.]+)/.exec(line), am = /A([+-]?[0-9.]+)/.exec(line);
@@ -206,6 +229,7 @@
           }
           if (Number.isFinite(nx) && Number.isFinite(ny)) {
             if (r > EPS) {
+              lastR = r;
               const pts = sampleArc(cx, cy, r, x, y, nx, ny, currentOp === 2);
               if (pts && pts.length >= 4) { takePts(pts.length - 2); for (let k = 2; k < pts.length; k++) route.push(pts[k]); }
               else { route.push(nx, ny); takePts(2); }

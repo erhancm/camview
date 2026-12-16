@@ -269,6 +269,25 @@ test('Excellon route A-radius arcs pick the minor arc in the commanded direction
   near(minY(ccw), -(1 - Math.sqrt(3) / 2), 1e-6);
 });
 
+test('Excellon G32/G33 routed circles draw the loop, reusing the last radius', () => {
+  const head = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1'];
+  const d = G.parseExcellon([...head, 'G00X0.0Y0.0', 'G32X1.0Y1.0A0.25', 'G33X2.0Y1.0', 'M30'].join('\n'), 'circ.exc');
+  assert.equal(d.items.length, 2);
+  for (const [i, cx] of [[0, 1], [1, 2]]) {
+    const it = d.items[i];
+    assert.equal(it.t, 'poly');
+    assert.equal(it.closed, true);
+    assert.equal(it.w, 0.1);
+    assert.ok(!d.items[i].t.includes('circ'), 'the circle centre is not drilled');
+    let minX = Infinity, maxX = -Infinity;
+    for (let k = 0; k < it.pts.length; k += 2) {
+      near(Math.hypot(it.pts[k] - cx, it.pts[k + 1] - 1), 0.25, 1e-9);
+      minX = Math.min(minX, it.pts[k]); maxX = Math.max(maxX, it.pts[k]);
+    }
+    near(minX, cx - 0.25, 1e-6); near(maxX, cx + 0.25, 1e-6);
+  }
+});
+
 test('Excellon route arc with a zero radius warns and stays a straight segment', () => {
   const text = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1', 'G00X1.0Y1.0', 'M15', 'G02X1.5Y1.5I0.0J0.0', 'M16', 'M30'].join('\n');
   const d = G.parseExcellon(text, 'arc-bad.exc');
