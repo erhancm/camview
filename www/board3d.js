@@ -739,46 +739,51 @@ function copyRects(snap, tex) {
 // a traced straight line wobbles by a fraction of a pixel, and shiny copper
 // would show every wobble as a stripe.
 function chainWalls(chains, z0, z1, sm = 0) {
-  let quads = 0;
-  for (const c of chains) quads += c.pts.length / 2 - (c.closed ? 0 : 1);
+  let quads = 0, maxN = 0;
+  for (const c of chains) { const n = c.pts.length / 2; quads += n - (c.closed ? 0 : 1); if (n > maxN) maxN = n; }
   const pos = new Float32Array(quads * 18), nrm = new Float32Array(quads * 18), stepCh = new Float32Array(quads * 6);
-  const cosSmooth = Math.cos(40 * Math.PI / 180);
+  // flat scratch reused by every chain: edge normals and lengths, then the
+  // smoothed normal of each vertex (computed once; sharp corners keep their edge's)
+  const enX = new Float64Array(maxN), enY = new Float64Array(maxN), el = new Float64Array(maxN);
+  const vnX = new Float64Array(maxN), vnY = new Float64Array(maxN), vsm = new Uint8Array(maxN);
+  const cosSmooth = Math.cos(40 * Math.PI / 180), smMin = Math.max(sm, 1e-9);
   let o = 0;
+  const put = (x, y, z, nx, ny, c) => { stepCh[o / 3] = c; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = 0; o += 3; };
   for (const { pts: r, closed, ch } of chains) {
-    const n = r.length / 2, ne = closed ? n : n - 1;
-    const en = [];
+    const n = r.length / 2, ne = closed ? n : n - 1, chv = ch || 0;
     for (let i = 0; i < ne; i++) {
       const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], l = Math.hypot(dx, dy) || 1;
-      en.push([dy / l, -dx / l]);
+      enX[i] = dy / l; enY[i] = -dx / l; el[i] = Math.hypot(dx, dy);
     }
-    const el = [];
-    for (let i = 0; i < ne; i++) { const j = (i + 1) % n; el.push(Math.hypot(r[2 * j] - r[2 * i], r[2 * j + 1] - r[2 * i + 1])); }
-    const at = e => closed ? (e % ne + ne) % ne : e;
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-    const vn = (i, e) => { // normal at vertex i for edge e
-      const pi = at(i - 1), qi = at(i);
-      if (pi < 0 || qi >= ne || dot(en[pi], en[qi]) < cosSmooth) return en[e];
+    for (let i = 0; i < n; i++) {
+      let pi = i - 1, qi = i;
+      if (closed) { if (pi < 0) pi += ne; if (qi >= ne) qi -= ne; }
+      vsm[i] = 0;
+      if (pi < 0 || qi >= ne || enX[pi] * enX[qi] + enY[pi] * enY[qi] < cosSmooth) continue; // a corner: its edge's normal
       let x = 0, y = 0;
       // backwards from the vertex, then forwards: edges until `sm` is covered
-      for (const [first, stepE] of [[pi, -1], [qi, 1]]) {
-        let left = Math.max(sm, 1e-9), k = first, prev = null, seen = 0;
+      for (let pass = 0; pass < 2; pass++) {
+        let left = smMin, k = pass ? qi : pi, prev = -1, seen = 0;
+        const stepE = pass ? 1 : -1;
         while (left > 0 && seen < ne) {
-          const kk = at(k);
-          if (kk < 0 || kk >= ne || (prev !== null && dot(en[prev], en[kk]) < cosSmooth)) break;
-          const w = Math.min(el[kk], left);
-          x += en[kk][0] * w; y += en[kk][1] * w;
-          left -= el[kk]; prev = kk; k += stepE; seen++;
+          if (closed) { if (k < 0) k += ne; else if (k >= ne) k -= ne; }
+          else if (k < 0 || k >= ne) break;
+          if (prev >= 0 && enX[prev] * enX[k] + enY[prev] * enY[k] < cosSmooth) break;
+          const w = Math.min(el[k], left);
+          x += enX[k] * w; y += enY[k] * w;
+          left -= el[k]; prev = k; k += stepE; seen++;
         }
       }
       const l = Math.hypot(x, y);
-      return l > 1e-12 ? [x / l, y / l] : en[e];
-    };
+      if (l > 1e-12) { vnX[i] = x / l; vnY[i] = y / l; vsm[i] = 1; }
+    }
     for (let i = 0; i < ne; i++) {
       const j = (i + 1) % n;
       const ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
-      const na = vn(i, i), nb = vn(j, i);
-      const V = [[ax, ay, z0, na], [bx, by, z0, nb], [bx, by, z1, nb], [ax, ay, z0, na], [bx, by, z1, nb], [ax, ay, z1, na]];
-      for (const [x, y, z, nn] of V) { stepCh[o / 3] = ch || 0; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nn[0]; nrm[o + 1] = nn[1]; nrm[o + 2] = 0; o += 3; }
+      const nax = vsm[i] ? vnX[i] : enX[i], nay = vsm[i] ? vnY[i] : enY[i];
+      const nbx = vsm[j] ? vnX[j] : enX[i], nby = vsm[j] ? vnY[j] : enY[i];
+      put(ax, ay, z0, nax, nay, chv); put(bx, by, z0, nbx, nby, chv); put(bx, by, z1, nbx, nby, chv);
+      put(ax, ay, z0, nax, nay, chv); put(bx, by, z1, nbx, nby, chv); put(ax, ay, z1, nax, nay, chv);
     }
   }
   const g = new THREE.BufferGeometry();
