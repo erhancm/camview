@@ -63,16 +63,18 @@
     const fine = Math.min(w, h, t) / (24 * q);
     const fineX = Math.min(w, h) / (128 * q);
     const xHalf = w / 2 + 6 * Math.max(h + t + tm, w);
-    const xs = [
-      ...grow(-xHalf, -w / 2, Math.max(fineX * 4, xHalf / 40), 1.18, xHalf / 12, [-w / 2]),
+    // grade outwards from both strip edges, where the field is singular
+    const out = grow(0, xHalf - w / 2, fineX * 2, 1.2, (xHalf - w / 2) / 10);
+    const xs = edges([
+      ...out.slice(1).map(v => -w / 2 - v).reverse(),
       ...grow(-w / 2, w / 2, fineX, 1, fineX),
-      ...grow(w / 2, xHalf, Math.max(fineX * 4, xHalf / 40), 1.18, xHalf / 12),
-    ];
+      ...out.slice(1).map(v => w / 2 + v),
+    ]);
     const cy = [0, h, h + t];
     if (tm) cy.push(yTopCu + tm);
     const yMax = (yTopMask || yTopCu) + 8 * Math.max(h + t, w);
     const ys = edges([
-      ...grow(0, h, Math.max(h / (30 * q), fine), 1.05, h / 8, [h]),
+      ...grow(0, h, Math.max(h / (30 * q), fine), 1.05, h / 24, [h]),
       ...grow(h, h + t, Math.max(t / (6 * q), fine), 1.2, t / (3 * q), [h + t]),
       ...(tm ? grow(h + t, yTopCu + tm, Math.max(tm / 3, fine), 1.2, tm, [yTopCu + tm]) : []),
       ...grow(yTopMask || yTopCu, yMax, Math.max(fine * 2, (yTopMask || yTopCu) / 40), 1.12, yMax / 10),
@@ -213,15 +215,21 @@
     const e = new Float64Array(N);
     for (let k = 0; k < N; k++) e[k] = isCu[k] ? 1 : (useEps ? eps[k] : 1);
 
-    // face permeability: harmonic mean of the two cells; a face against a
-    // conductor takes the dielectric's value (E = 0 inside the metal)
+    // Face conductance per unit depth: harmonic mean weighted by each
+    // half-cell distance, so unequal cell sizes across a dielectric interface
+    // keep the flux continuous. A conductor face has zero resistance on the
+    // metal side (E = 0 inside the metal).
     const efx = new Float64Array(N), efy = new Float64Array(N);
     for (let j = 0; j < Ny; j++) for (let i = 0; i < Nx; i++) {
       const k = j * Nx + i, kb = k + 1, kr = k + Nx;
-      if (i < Nx - 1) efx[k] = isCu[k] ? e[kb] : isCu[kb] ? e[k] : 2 * e[k] * e[kb] / (e[k] + e[kb]);
-      else efx[k] = 0;
-      if (j < Ny - 1) efy[k] = isCu[k] ? e[kr] : isCu[kr] ? e[k] : 2 * e[k] * e[kr] / (e[k] + e[kr]);
-      else efy[k] = 0;
+      if (i < Nx - 1) {
+        const a = (isCu[k] ? 0 : dx[i] / e[k]) + (isCu[kb] ? 0 : dx[i + 1] / e[kb]);
+        efx[k] = a > 0 ? 2 / a : 0;
+      } else efx[k] = 0;
+      if (j < Ny - 1) {
+        const a = (isCu[k] ? 0 : dy[j] / e[k]) + (isCu[kr] ? 0 : dy[j + 1] / e[kr]);
+        efy[k] = a > 0 ? 2 / a : 0;
+      } else efy[k] = 0;
     }
 
     // fixed potentials: copper 1 V, outer box 0 V (ground plane below y=0
@@ -241,13 +249,13 @@
       const k = j * Nx + i;
       if (fixed[k]) continue;
       free[k] = 1;
-      if (i > 0) { const c = efx[k - 1] * dy[j] / ((dx[i] + dx[i - 1]) / 2); cL[k] = c; diag[k] += c; if (fixed[k - 1]) b[k] += c * V[k - 1]; }
+      if (i > 0) { const c = efx[k - 1] * dy[j]; cL[k] = c; diag[k] += c; if (fixed[k - 1]) b[k] += c * V[k - 1]; }
       else { const c = e[k] * dy[j] / (dx[i] / 2); diag[k] += c; }
-      if (i < Nx - 1) { const c = efx[k] * dy[j] / ((dx[i] + dx[i + 1]) / 2); cR[k] = c; diag[k] += c; if (fixed[k + 1]) b[k] += c * V[k + 1]; }
+      if (i < Nx - 1) { const c = efx[k] * dy[j]; cR[k] = c; diag[k] += c; if (fixed[k + 1]) b[k] += c * V[k + 1]; }
       else { const c = e[k] * dy[j] / (dx[i] / 2); diag[k] += c; }
-      if (j > 0) { const c = efy[k - Nx] * dx[i] / ((dy[j] + dy[j - 1]) / 2); cD[k] = c; diag[k] += c; if (fixed[k - Nx]) b[k] += c * V[k - Nx]; }
+      if (j > 0) { const c = efy[k - Nx] * dx[i]; cD[k] = c; diag[k] += c; if (fixed[k - Nx]) b[k] += c * V[k - Nx]; }
       else { const c = e[k] * dx[i] / (dy[j] / 2); diag[k] += c; }
-      if (j < Ny - 1) { const c = efy[k] * dx[i] / ((dy[j] + dy[j + 1]) / 2); cU[k] = c; diag[k] += c; if (fixed[k + Nx]) b[k] += c * V[k + Nx]; }
+      if (j < Ny - 1) { const c = efy[k] * dx[i]; cU[k] = c; diag[k] += c; if (fixed[k + Nx]) b[k] += c * V[k + Nx]; }
       else { const c = e[k] * dx[i] / (dy[j] / 2); diag[k] += c; }
     }
 
@@ -297,12 +305,12 @@
     for (let j = 0; j < Ny; j++) for (let i = 0; i < Nx; i++) {
       const k = j * Nx + i;
       if (i < Nx - 1) {
-        const d = (dx[i] + dx[i + 1]) / 2, dv = V[k + 1] - V[k];
-        W += 0.5 * EPS0 * efx[k] * dv * dv / d * dy[j];
+        const dv = V[k + 1] - V[k];
+        W += 0.5 * EPS0 * efx[k] * dv * dv * dy[j];
       }
       if (j < Ny - 1) {
-        const d = (dy[j] + dy[j + 1]) / 2, dv = V[k + Nx] - V[k];
-        W += 0.5 * EPS0 * efy[k] * dv * dv / d * dx[i];
+        const dv = V[k + Nx] - V[k];
+        W += 0.5 * EPS0 * efy[k] * dv * dv * dx[i];
       }
       if (j === 0) {
         const dv = V[k];   // the ground plane face

@@ -11,16 +11,19 @@ const L = require('../www/trace-sim-line.js');
 
 // Hammerstad-Jensen (1980) microstrip with the thickness correction.
 function hammerstad(w, h, t, er) {
-  const u = w / h;
-  const a = 1 + Math.log((u ** 4 + (u / 52) ** 2) / (u ** 4 + 0.432)) / 49
-    + Math.log(1 + (u / 18.1) ** 3) / 18.7;
+  const u = w / h, th = t / h;
+  const coth = x => { const e2 = Math.exp(2 * x); return (e2 + 1) / (e2 - 1); };
+  // Hammerstad & Jensen (1980): the thickness correction uses coth^2, and
+  // the air-side / dielectric-side corrected widths differ.
+  const du1 = th / Math.PI * Math.log(1 + 4 * Math.E / (th * coth(Math.sqrt(6.517 * u)) ** 2));
+  const dur = 0.5 * du1 * (1 + 1 / Math.cosh(Math.sqrt(er - 1)));
+  const ur = u + dur;
+  const a = 1 + Math.log((ur ** 4 + (ur / 52) ** 2) / (ur ** 4 + 0.432)) / 49
+    + Math.log(1 + (ur / 18.1) ** 3) / 18.7;
   const b = 0.564 * ((er - 0.9) / (er + 3)) ** 0.053;
-  const ee = (er + 1) / 2 + (er - 1) / 2 * (1 + 10 / u) ** (-a * b);
-  const we = u + (t / h) / Math.PI
-    * Math.log(1 + 4 * Math.E / ((t / h) * Math.cosh(Math.sqrt(6.517 * u)) ** 2));
-  const z = we <= 1
-    ? 60 / Math.sqrt(ee) * Math.log(8 / we + we / 4)
-    : 120 * Math.PI / (Math.sqrt(ee) * (we + 1.393 + 0.667 * Math.log(we + 1.444)));
+  const ee = (er + 1) / 2 + (er - 1) / 2 * (1 + 10 / ur) ** (-a * b);
+  const f = x => 6 + (2 * Math.PI - 6) * Math.exp(-((30.666 / x) ** 0.7528));
+  const z = 60 * Math.log(f(ur) / ur + Math.sqrt(1 + (2 / ur) ** 2)) / Math.sqrt(ee);
   return { Z0: z, ee };
 }
 
@@ -43,9 +46,9 @@ test('microstrip solve follows Hammerstad-Jensen across the width range', () => 
     const z = T.microstrip({ w, h, t, er });
     const r = hammerstad(w, h, t, er);
     const tag = `w/h=${(w / h).toFixed(2)} er=${er}`;
-    assert.ok(Math.abs(z.Z0 - r.Z0) / r.Z0 < 0.08, `${tag}: Z0 ${z.Z0.toFixed(2)} vs ${r.Z0.toFixed(2)}`);
+    assert.ok(Math.abs(z.Z0 - r.Z0) / r.Z0 < 0.02, `${tag}: Z0 ${z.Z0.toFixed(2)} vs ${r.Z0.toFixed(2)}`);
     // thin copper only: the thickness correction to eps_eff is not in the reference
-    assert.ok(Math.abs(z.epsEff - r.ee) / r.ee < 0.04, `${tag}: eps ${z.epsEff.toFixed(3)} vs ${r.ee.toFixed(3)}`);
+    assert.ok(Math.abs(z.epsEff - r.ee) / r.ee < 0.025, `${tag}: eps ${z.epsEff.toFixed(3)} vs ${r.ee.toFixed(3)}`);
     // delay is bound to eps_eff: ps/mm = 3.3356 * sqrt(eps_eff)
     assert.ok(Math.abs(z.delayPsMm - 3.33564 * Math.sqrt(z.epsEff)) < 0.01, 'delay tracks eps_eff');
   }
