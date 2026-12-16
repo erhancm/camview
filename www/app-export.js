@@ -401,6 +401,43 @@ function expAddOutput(role, inId) {
 }
 let expPending = null; // an input or output picked for a link by clicking: { t: 'in' | 'out', id }
 
+// What a click and Enter do alike: pick a layer, pick an output name, or link
+// the picked one. The shared rule is ExpRows.linkFor / nextPending.
+function expPickInput(id) {
+  const link = ExpRows.linkFor(expPending, 'in', id);
+  if (link) { expPending = null; expLink(link[0], link[1]); return; }
+  expPending = ExpRows.nextPending(expPending, 'in', id);
+  renderExportDialog();
+}
+function expPickOutput(id) {
+  const link = ExpRows.linkFor(expPending, 'out', id);
+  if (link) { expPending = null; expLink(link[0], link[1]); return; }
+  expSolo = expSolo === id ? null : id;
+  renderExportDialog();
+}
+
+// The row that keeps the tab stop in each list, so Tab comes back where you left
+// it, and the row / wire that gets the focus back after a re-render.
+const expStop = { in: '', out: '' };
+function expFocusKey() {
+  const a = document.activeElement;
+  if (!a || !a.closest) return '';
+  const row = a.closest('.expIn');
+  if (row) return ExpRows.key({ in: row.dataset.in });
+  const out = a.closest('.expOut');
+  if (out && a.classList.contains('lbl')) return ExpRows.key({ id: out.dataset.id });
+  const w = a.closest('.wire');
+  return w ? ExpRows.key({ in: w.dataset.in }) : ''; // a removed link: back to its layer
+}
+function expFocusRow(k) {
+  if (!k) return;
+  const at = k.indexOf(':'), kind = k.slice(0, at), id = k.slice(at + 1);
+  const list = kind === 'out' ? $('expOuts') : $('expIns');
+  const row = [...list.children].find(e => (kind === 'out' ? e.dataset.id : e.dataset.in) === id);
+  const el = row && (kind === 'out' ? row.querySelector('.lbl') : row);
+  if (el) el.focus();
+}
+
 // The outputs the preview steps through in one-layer mode: those with something to draw.
 const expSoloRows = d => expOutputs(d).filter(o => o.nums.length);
 function expStepSolo(dir) {
@@ -501,6 +538,7 @@ function expPanelGroup(d, O) {
 // ---- the window ----
 function renderExportDialog() {
   const S = exportSettings(), d = exportData(), can = !!d;
+  const keepFocus = expFocusKey();
   const panelOk = panelOn && panelP, scope = expScope();
   $('expBoard').classList.toggle('on', scope === 'board'); $('expBoard').setAttribute('aria-pressed', String(scope === 'board'));
   $('expPanel').classList.toggle('on', scope === 'panel'); $('expPanel').setAttribute('aria-pressed', String(scope === 'panel'));
@@ -527,12 +565,13 @@ function renderExportDialog() {
   if (expSolo && !O.some(r => r.id === expSolo)) { const L = O.filter(o => o.nums.length); expSolo = L.length ? L[0].id : null; }
   const linked = new Set(O.flatMap(o => o.ins.map(r => r.id)));
   const pend = (t, id) => expPending && expPending.t === t && expPending.id === id ? ' pend' : '';
-  $('expIns').innerHTML = d.rows.map(r => {
+  const inStop = ExpRows.stop(d.rows.map(r => ExpRows.key({ in: r.id })), expStop.in);
+  $('expIns').innerHTML = d.rows.map((r, ri) => {
     const on = linked.has(r.id), file = String(r.id).replace(/\\/g, '/').split('/').pop();
     const name = ['other', 'doc', 'file'].includes(r.kind) && r.srcLayer ? r.srcLayer : r.label;
     const sub = gerber && d.converted ? (r.srcLayer && r.srcLayer !== name ? r.srcLayer : '') : file !== name ? file : '';
     const known = !!ExportMap.roleOf(r);
-    return `<div class="expIn${on ? '' : ' un'}${pend('in', r.id)}" data-in="${escHtml(r.id)}" title="${escHtml(name + (sub ? ' (' + sub + ')' : '') + (on ? '' : known ? ': not exported (no output)' : ': its role is not known, so it is not exported until you give it an output') + '. Drag it onto an output file, or click it and then an output')}">` +
+    return `<div class="expIn${on ? '' : ' un'}${pend('in', r.id)}" data-in="${escHtml(r.id)}" role="button" tabindex="${ri === inStop ? 0 : -1}" aria-label="${escHtml(ExpRows.inLabel(name, on))}" title="${escHtml(name + (sub ? ' (' + sub + ')' : '') + (on ? '' : known ? ': not exported (no output)' : ': its role is not known, so it is not exported until you give it an output') + '. Drag it onto an output file, or click it and then an output')}">` +
       `<span class="sw" style="background:${escHtml(r.color)}"></span><span class="lbl">${escHtml(name)}${known ? '' : ' <i>?</i>'}</span>` +
       `<span class="src">${escHtml(sub)}</span><span class="port"></span></div>`;
   }).join('') + expPanelGroup(d, O);
@@ -551,7 +590,8 @@ function renderExportDialog() {
   $('expOutHead').textContent = gerber ? 'Output files: ' + pre + '…' : 'Output layers';
   $('expOutHead').title = (gerber ? 'The files that are written. Their names start with “' + pre + '” (the Name above); each field holds the rest. ' : 'The ODB++ job layers that are written. ') + 'Drag a layer onto an output to include it; several layers onto one output are combined' + (cols.length ? '. The ' + cols.map(k => EXP_PART[k].sym).join(' ') + ' columns: the panel\'s own layers in each ' + unit : '');
   const head = cols.length ? '<div class="expTickHead"><span></span><span></span><span></span>' + cols.map(k => `<span class="sym" style="color:${escHtml(expPartColor(k))}" title="${escHtml(EXP_PART[k].name + ' (panel): tick the ' + unit + 's they go to')}" data-part="${k}">${escHtml(EXP_PART[k].sym)}</span>`).join('') + '<span></span><span></span></div>' : '';
-  $('expOuts').innerHTML = head + O.map(o => {
+  const outStop = ExpRows.stop(O.map(o => ExpRows.key({ id: o.id })), expStop.out);
+  $('expOuts').innerHTML = head + O.map((o, oi) => {
     const fixed = d.format === 'odb' && o.ins.length === 1 && o.ins[0].fixed && o.ins[0].id === o.id;
     const ro = d.format === 'odb' && o.ins.length === 1 && o.ins[0].keepName && o.ins[0].id === o.id;
     const nm = expLive(o) ? (sel.names[o.id] && !ro ? expTyped(d, o.id) : o.file) : '';
@@ -560,7 +600,7 @@ function renderExportDialog() {
     const bad = expClash(d, o, sel);
     return `<div class="expRow expOut${expLive(o) ? '' : ' empty'}${o.own ? ' own' : ''}${bad ? ' bad' : ''}${o.id === expSolo ? ' solo' : ''}${pend('out', o.id)}" data-id="${escHtml(o.id)}">` +
       `<span class="port"></span><span class="sw" style="background:${escHtml(o.color)}"></span>` +
-      `<span class="lbl" title="${escHtml(o.label)}${o.own ? ' (panel): written from the panel, no design layer in it. Tick what goes in it' : ''}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` + ticks(o) +
+      `<span class="lbl" role="button" tabindex="${oi === outStop ? 0 : -1}" aria-label="${escHtml(ExpRows.outLabel(o.label, o.ins.length, o.id === expSolo))}" title="${escHtml(o.label)}${o.own ? ' (panel): written from the panel, no design layer in it. Tick what goes in it' : ''}${o.ins.length > 1 ? ': ' + o.ins.length + ' layers combined' : ''}. Click to see it on its own">${escHtml(o.label)}${o.ins.length > 1 ? ' <b>+' + (o.ins.length - 1) + '</b>' : ''}</span>` + ticks(o) +
       `<span class="nmw">${cut ? `<span class="pre" title="${escHtml(pre)}">…</span>` : ''}<input class="nm" spellcheck="false" value="${escHtml(cut ? nm.slice(pre.length) : nm)}"${cut ? ' data-pre="1"' : ''}${expLive(o) ? '' : ' disabled placeholder="drag a layer here"'}${ro ? ' readonly title="Drill spans and components refer to this ODB++ layer by name: it keeps it"' : gerber ? ` title="${escHtml((cut ? 'File name after the prefix; written as ' : 'Output file name: ') + o.file)}"` : ' title="ODB++ layer name (lower case letters, digits, _ + - .)"'}></span>` +
       (fixed || o.own ? '<span class="rm"></span>' : '<button type="button" class="rm" title="Remove this output (its layers are no longer exported through it)" aria-label="Remove output">×</button>') + '</div>';
   }).join('') || '<p class="note">No output files. Add one with “Add output…”, then drag layers onto it.</p>';
@@ -587,6 +627,7 @@ function renderExportDialog() {
       (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length ? ', assembly XY' : '') + ').'
         : gerber ? (d.converted ? '' : 'A file from one layer in its own role is written as it is; a job file in the set is rewritten to match.') : 'The ODB++ job with the layers as mapped.'));
   drawExportPreview();
+  expFocusRow(keepFocus); // rows are rebuilt: put the focus back where it was
 }
 // The links as curves from each input's port to its outputs' ports (in the scrolled box's coordinates).
 function drawExpWires(tmp) {
@@ -600,15 +641,21 @@ function drawExpWires(tmp) {
   const outs = new Map([...$('expOuts').children].filter(e => e.dataset.id != null).map(e => [e.dataset.id, e.querySelector('.port')]));
   const curve = (a, b) => { const dx = Math.max(24, (b[0] - a[0]) * 0.5); return `M${a[0]},${a[1]} C${a[0] + dx},${a[1]} ${b[0] - dx},${b[1]} ${b[0]},${b[1]}`; };
   const color = new Map(d.rows.map(r => [r.id, r.color]));
+  const nameIn = new Map(d.rows.map(r => [r.id, r.label || String(r.id)]));
+  const nameOut = new Map(expOutputs(d).map(q => [q.id, q.label || String(q.id)]));
   let html = '';
   for (const [i, o] of expMap(d).links) {
     const a = ins.get(i), b = outs.get(o); if (!a || !b) continue;
     const hot = expHover && ((expHover.t === 'in' && expHover.id === i) || (expHover.t === 'out' && expHover.id === o));
     const p = curve(at(a, true), at(b, false));
-    html += `<g class="wire${hot ? ' hot' : ''}" data-in="${escHtml(i)}" data-out="${escHtml(o)}"><path class="hit" d="${p}"/><path class="ln" d="${p}" style="stroke:${escHtml(color.get(i) || '#888')}"/><title>Click to remove this link</title></g>`;
+    html += `<g class="wire${hot ? ' hot' : ''}" data-in="${escHtml(i)}" data-out="${escHtml(o)}" role="button" tabindex="0" aria-label="${escHtml(ExpRows.wireLabel(nameIn.get(i) || i, nameOut.get(o) || o))}"><path class="hit" d="${p}"/><path class="ln" d="${p}" style="stroke:${escHtml(color.get(i) || '#888')}"/><title>Click to remove this link</title></g>`;
   }
   if (tmp) html += `<path class="tmp" d="${curve(tmp[0], tmp[1])}"/>`;
+  // the wires are rebuilt here: a focused one gets its focus back
+  const fw = document.activeElement && document.activeElement.closest && document.activeElement.closest('.wire');
+  const keepW = fw ? fw.dataset.in + '\u0001' + fw.dataset.out : '';
   svg.innerHTML = html;
+  if (keepW) { const g = [...svg.querySelectorAll('.wire')].find(g => g.dataset.in + '\u0001' + g.dataset.out === keepW); if (g) g.focus(); }
 }
 function openExportDialog(scope) {
   if (!variants.primary.model) return;
@@ -869,8 +916,9 @@ async function runExport() {
     const w = wire; wire = null; box.classList.remove('linking');
     for (const el of box.querySelectorAll('.drop')) el.classList.remove('drop');
     if (!w.moved) { // a click: pick it, or link it to what was picked on the other side
-      if (expPending && (expPending.t === 'out') !== (w.t === 'out')) { const p = expPending; expPending = null; w.t === 'out' ? linkTo(p.t, p.id, w.id) : linkTo(w.t, w.id, p.id); return; }
-      expPending = expPending && expPending.t === w.t && expPending.id === w.id ? null : { t: w.t, id: w.id };
+      if (w.t === 'in') { expPickInput(w.id); return; }
+      if (expPending && expPending.t === 'in') { const p = expPending; expPending = null; expLink(p.id, w.id); return; }
+      expPending = expPending && expPending.t === 'out' && expPending.id === w.id ? null : { t: 'out', id: w.id };
       renderExportDialog(); return;
     }
     const over = e && document.elementFromPoint(e.clientX, e.clientY), tgt = over && over.closest(w.t === 'out' ? LEFT : '.expOut');
@@ -882,6 +930,33 @@ async function runExport() {
   box.addEventListener('pointerup', endWire);
   box.addEventListener('pointercancel', () => { wire = null; box.classList.remove('linking'); drawExpWires(); });
   $('expWires').addEventListener('click', e => { const g = e.target.closest('.wire'); if (g) g.dataset.part != null ? expSetPart(g.dataset.out, g.dataset.part, false) : expUnlink(g.dataset.in, g.dataset.out); });
+  // keyboard: the layer and output rows are buttons, arrows move inside their
+  // list, the wires come off with Enter. Tab reaches them in reading order.
+  box.addEventListener('focusin', e => {
+    const r = e.target.closest('.expIn'), o = e.target.closest('.expOut');
+    if (r) expStop.in = ExpRows.key(r.dataset);
+    if (o && e.target.classList.contains('lbl')) expStop.out = ExpRows.key(o.dataset);
+  });
+  box.addEventListener('keydown', e => {
+    const wireG = e.target.closest('.wire');
+    if (wireG) { if (ExpRows.activates(e.key)) { e.preventDefault(); expUnlink(wireG.dataset.in, wireG.dataset.out); } return; }
+    const inEl = e.target.closest('.expIn'), outEl = e.target.closest('.expOut');
+    if ((!inEl && !outEl) || e.target.closest('input, select, textarea, button')) return;
+    const row = inEl || outEl, list = inEl ? $('expIns') : $('expOuts');
+    const rows = [...list.children].filter(el => (inEl ? el.dataset.in != null : el.dataset.id != null));
+    const i = rows.indexOf(row); if (i < 0) return;
+    const t = ExpRows.step(e.key, i, rows.length, 8);
+    if (t >= 0) {
+      e.preventDefault();
+      const el = inEl ? rows[t] : rows[t].querySelector('.lbl');
+      if (el) { el.focus(); el.scrollIntoView({ block: 'nearest' }); }
+      expStop[inEl ? 'in' : 'out'] = ExpRows.key(rows[t].dataset);
+      return;
+    }
+    if (!ExpRows.activates(e.key)) return;
+    e.preventDefault();
+    inEl ? expPickInput(inEl.dataset.in) : expPickOutput(row.dataset.id);
+  });
   box.addEventListener('change', e => { if (e.target.classList.contains('nm')) renderExportDialog(); });
   box.addEventListener('input', e => {
     const id = outOf(e); if (id == null || !e.target.classList.contains('nm')) return;
@@ -904,8 +979,7 @@ async function runExport() {
     }
     const tk = e.target.closest('.tk'); if (tk) { expSetPart(id, tk.dataset.part); return; }
     if (!e.target.classList.contains('lbl') && !e.target.closest('.lbl')) return;
-    if (expPending && expPending.t !== 'out') { const p = expPending; expPending = null; linkTo(p.t, p.id, id); return; }
-    expSolo = expSolo === id ? null : id; renderExportDialog();
+    expPickOutput(id);
   });
   box.addEventListener('mouseover', e => {
     if (wire) return;
