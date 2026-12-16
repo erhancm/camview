@@ -802,10 +802,10 @@ function skirtWalls(x0, y0, x1, y1, step, ccw, top) {
 // The bottom side's walls hang down: their ends are swapped so they still face out.
 // Traced in workers, one per layer (layerWallsAsync), or here if they fail.
 const WALL_TOL = 0.2; // pixels: a fifth
-function wallsFromOutlines(perCh, tex, top, k, cx, cy, px) {
+function wallsFromOutlines(perCh, tex, top, k, cx, cy, state) {
   const { s, bb, W, H } = tex, sm = 6 / s * k; // normals smoothed over six pixels: a traced outline is stepped at the pixel
   const toMM = (x, y) => [(bb[0] + (x + 0.5) / s - cx) * k, (bb[3] - (y + 0.5) / s - cy) * k];
-  const t0 = performance.now(), chains = [], state = TR.layerState(px, W, H);
+  const t0 = performance.now(), chains = [];
   perCh.forEach((cs, ch) => { for (const c of cs) { const p = TR.splitAtLayers(c.pts, c.closed, state, ch, 0.5, 0.5); for (let i = 0; i < p.length; i += 2) { const m = toMM(p[i], p[i + 1]); p[i] = m[0]; p[i + 1] = m[1]; } chains.push({ pts: p, closed: c.closed, ch }); } });
   const g = top ? chainWalls(chains, 0, 1, sm) : chainWalls(chains, 1, 0, sm);
   g.userData.chains = chains.length; g.userData.ms = performance.now() - t0;
@@ -858,27 +858,33 @@ function traceOff(make, W, H, region = null) {
 }
 // Leaving the 3D view: the idle workers go, so a closed view holds no threads.
 function dropTraceWorkers() { while (tracePool.length) tracePool.pop().terminate(); }
+// The rail strips beside a panel's copies, read rect by rect: a full-canvas
+// getImageData is ~45 MB a side and nine tenths of it the blanked copies, which
+// the rails never scan (railRects, board3d-trace-plan.js). Reading the strips
+// as pieces keeps the copies in the canvas.
+function railStrips(canvas, tex, blank) {
+  const rects = railRects(blank, tex.W, tex.H), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return { rects, pieces: rects.map(([x, y, w, h]) => ({ x, y, w, h, data: ctx.getImageData(x, y, w, h).data })) };
+}
 // cut: { rect: [x, y, w, h] } traces only that part of the canvas (pixels);
 // { blank: [[x, y, w, h], …] } traces the canvas with those parts left empty —
 // and reads only what is left: the rail strips beside the copies, not the
-// copies' blanked pixels (railRects, board3d-trace-plan.js)
+// copies' blanked pixels (railStrips above)
 async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
-  let T = tex, px;
+  let T = tex, px = null, strips = null;
   if (cut && cut.rect) {
     const [x, y, w, h] = cut.rect;
     px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h).data;
     T = { W: w, H: h, s: tex.s, bb: [tex.bb[0] + x / tex.s, tex.bb[3] - (y + h) / tex.s, tex.bb[0] + (x + w) / tex.s, tex.bb[3] - y / tex.s] };
-  } else px = layerPixels(canvas, tex);
+  } else if (cut && cut.blank) strips = railStrips(canvas, tex, cut.blank);
+  else px = layerPixels(canvas, tex);
   const { W, H } = T;
-  let rails = null;
-  if (cut && cut.blank) {
-    for (const [x, y, w, h] of cut.blank) for (let j = y; j < y + h; j++) px.fill(0, (j * tex.W + x) * 4, (j * tex.W + x + w) * 4);
-    rails = railRects(cut.blank, W, H);
-  }
+  const rails = strips ? strips.rects : null;
   const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(
-    () => TR.channel(px, W, H, ch, ch === 1, rails), W, H,
+    () => strips ? TR.channelPieces(strips.pieces, W, H, ch, ch === 1) : TR.channel(px, W, H, ch, ch === 1, rails), W, H,
     rails && { rects: rails, out: ch === 1 ? 255 : 0 })));
-  return wallsFromOutlines(perCh, T, top, k, cx, cy, px);
+  return wallsFromOutlines(perCh, T, top, k, cx, cy,
+    strips ? TR.layerStatePieces(strips.pieces, W, H) : TR.layerState(px, W, H));
 }
 function dataTexture(arr, rows) {
   const t = new THREE.DataTexture(arr, TEXW, rows, THREE.RGBAFormat, THREE.FloatType);

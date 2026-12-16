@@ -32,6 +32,21 @@
     }
     return v;
   }
+  // One channel of a raster given as pixel pieces ({ x, y, w, h, data }): the
+  // bytes channel(px, W, H, ch, invert, rects) makes for the same rectangles,
+  // read from the pieces' own rows. Everything outside the pieces is the fill.
+  function channelPieces(pieces, W, H, ch, invert) {
+    const v = new Uint8Array(W * H);
+    if (invert) v.fill(255);
+    for (const p of pieces) {
+      const { x, y, w, h, data } = p;
+      for (let j = 0; j < h; j++) {
+        let o = (y + j) * W + x, q = j * w * 4 + ch;
+        for (let i = 0; i < w; i++, o++, q += 4) v[o] = invert ? 255 - data[q] : data[q];
+      }
+    }
+    return v;
+  }
   // Edge pairs for the 16 corner states (k bit 3..0 = a, b, c, d inside), in
   // the order the pieces leave the cell. State 5 and 10 depend on the cell's
   // middle; 16 and 17 hold their other variant. -1 ends the list.
@@ -264,6 +279,30 @@
       return k;
     };
   }
+  // The same read from pixel pieces ({ x, y, w, h, data } — each a rectangle of
+  // the RGBA raster, its rows packed): a panel's rails pass reads its strips one
+  // rectangle at a time and never holds the whole canvas, so pixels outside the
+  // pieces are blank (0). The arithmetic is layerState's.
+  function layerStatePieces(pieces, W, H) {
+    const at = (i, j, c) => {
+      for (let p = 0; p < pieces.length; p++) {
+        const q = pieces[p];
+        if (i >= q.x && i < q.x + q.w && j >= q.y && j < q.y + q.h) return q.data[((j - q.y) * q.w + (i - q.x)) * 4 + c];
+      }
+      return 0;
+    };
+    return (x, y, skip) => {
+      x = Math.min(Math.max(x, 0), W - 1); y = Math.min(Math.max(y, 0), H - 1);
+      const i = Math.min(Math.floor(x), W - 2 < 0 ? 0 : W - 2), j = Math.min(Math.floor(y), H - 2 < 0 ? 0 : H - 2), fx = x - i, fy = y - j;
+      let k = 0;
+      for (let c = 0; c < 3; c++) {
+        if (c === skip) continue;
+        const v = (at(i, j, c) * (1 - fx) + at(i + 1, j, c) * fx) * (1 - fy) + (at(i, j + 1, c) * (1 - fx) + at(i + 1, j + 1, c) * fx) * fy;
+        if (c === 1 ? v <= 127.5 : v >= 127.5) k |= 1 << c;
+      }
+      return k;
+    };
+  }
   // A wall stands on the layers other than its own, read at its vertices: where
   // those change along an edge (a trace running into a mask opening), the edge
   // gets a pair of vertices a hair either side of the change, so the wall steps
@@ -306,5 +345,5 @@
     if (!closed) out.push(p[2 * (n - 1)], p[2 * (n - 1) + 1]);
     return out;
   }
-  return { channel, traceChannel, simplify, layerState, splitAtLayers };
+  return { channel, channelPieces, traceChannel, simplify, layerState, layerStatePieces, splitAtLayers };
 });

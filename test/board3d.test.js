@@ -372,7 +372,12 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   assert.match(src, /function warmTraceWorkers\(n\) \{[\s\S]{0,200}tracePool\.push\(spawnTraceWorker\(\)\)/);
   assert.match(src, /import \{ TRACE_POOL_MAX, panelTraceable, railRects, traceChannels \} from '\.\/board3d-trace-plan\.js\?v=/);
   assert.match(src, /if \(!panelTraceable\(snap\)\) return null;/);
-  // the rails pass reads the rail strips only, never the blanked copies beside them
-  assert.match(src, /rails = railRects\(cut\.blank, W, H\)/);
+  // the rails pass reads the rail strips only, never the blanked copies beside them:
+  // their pixels are read rect by rect, not as one full-canvas getImageData
+  assert.match(src, /function railStrips\(canvas, tex, blank\) \{[^}]*rects = railRects\(blank, tex\.W, tex\.H\)/);
+  assert.match(src, /TR\.channelPieces\(strips\.pieces, W, H, ch, ch === 1\)/);
+  assert.match(src, /TR\.layerStatePieces\(strips\.pieces, W, H\)/);
   assert.match(src, /rails && \{ rects: rails, out: ch === 1 \? 255 : 0 \}/);
+  // no full-canvas readback on the rails pass (the blanked copies stay in the canvas)
+  assert.doesNotMatch(src, /if \(cut && cut\.blank\) \{\s*for \(const \[x, y, w, h\] of cut\.blank\)/);
 });

@@ -52,3 +52,26 @@ test('a region-indexed trace gives the same outlines as the blanked raster', () 
     assert.equal(JSON.stringify(b), JSON.stringify(a), `outlines, trial ${trial}`);
   }
 });
+
+test('the rail strips read as pixel pieces build the same channel and layer state', () => {
+  const R = rng(29), W = 53, H = 37, px = new Uint8Array(W * H * 4);
+  for (let i = 0; i < px.length; i++) px[i] = (R() * 256) | 0;
+  const copies = [[4, 3, 18, 14], [26, 5, 20, 26], [6, 21, 14, 12]];
+  const rects = P.railRects(copies, W, H);
+  const pieces = rects.map(([x, y, w, h]) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let j = 0; j < h; j++) data.set(px.subarray(((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4), j * w * 4);
+    return { x, y, w, h, data };
+  });
+  for (const ch of [0, 1, 2]) for (const inv of [false, true]) {
+    assert.deepEqual([...T.channelPieces(pieces, W, H, ch, inv)], [...T.channel(px, W, H, ch, inv, rects)], `channel ${ch} invert ${inv}`);
+  }
+  // the layer read of the blanked raster the rails pass traced before: the copies blank
+  const blank = new Uint8Array(px);
+  for (const [x, y, w, h] of copies) for (let j = y; j < y + h; j++) blank.fill(0, ((j * W + x) * 4), ((j * W + x + w) * 4));
+  const a = T.layerState(blank, W, H), b = T.layerStatePieces(pieces, W, H);
+  for (let l = 0; l < 500; l++) {
+    const x = R() * W, y = R() * H, skip = (R() * 3) | 0;
+    assert.equal(b(x, y, skip), a(x, y, skip), `state at ${x.toFixed(2)},${y.toFixed(2)} skip ${skip}`);
+  }
+});
