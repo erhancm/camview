@@ -160,6 +160,44 @@ test('the unpacked-size cap counts real bytes, not only the size a zip declares'
   assert.equal(ok.get('a.gbr').length, 64 * 1024);
 });
 
+// Field offsets of the first central-directory entry and of its local header.
+function central(z) {
+  const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
+  let e = z.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  const cd = dv.getUint32(e + 16, true);
+  return { dv, cd, local: dv.getUint32(cd + 42, true) };
+}
+
+// A zip is just a set of offsets into the file. Each one is checked before it
+// is used: a lying offset used to throw a DataView RangeError, and a stored
+// entry whose size ran past the file returned a silent slice of its neighbours.
+test('a zip whose offsets or sizes lie is reported as damaged, not crashed on', async () => {
+  const external = () => assert.fail('damage must not be handed to libarchive');
+  const away = z => { const { dv, cd } = central(z); dv.setUint32(cd + 42, z.length - 8, true); return z; };
+  await assert.rejects(A.read(away(await zip([['a.gbr', GBR]])), 'set.zip', { external }), /Damaged zip archive/);
+  // Inside the file, but pointing at something that is not a local header.
+  const skew = z => { const { dv, cd } = central(z); dv.setUint32(cd + 42, 1, true); return z; };
+  await assert.rejects(A.read(skew(await zip([['a.gbr', GBR]])), 'set.zip', { external }), /Damaged zip archive/);
+  // Central name length trimmed: the local header still holds the full name.
+  const shorter = z => { const { dv, cd } = central(z); dv.setUint16(cd + 28, 4, true); return z; };
+  await assert.rejects(A.read(shorter(await zip([['a.gbr', GBR]])), 'set.zip', { external }), /name does not match/);
+  // A stored entry claiming 64 KiB of data in a file with 27 bytes left.
+  const stretched = z => { const { dv, cd } = central(z); dv.setUint32(cd + 20, 1 << 16, true); return z; };
+  await assert.rejects(A.read(stretched(await zip([['a.gbr', GBR, { method: 0 }]])), 'set.zip', { external }), /cut short/);
+  // Header says 4096 bytes came out; the stored entry carries 27.
+  const padded = z => { const { dv, cd } = central(z); dv.setUint32(cd + 24, 4096, true); return z; };
+  await assert.rejects(A.read(padded(await zip([['a.gbr', GBR, { method: 0 }]])), 'set.zip', { external }), /shorter than its header/);
+  // Corrupt deflate data is caught too, not surfaced as a stream TypeError.
+  const noise = new Uint8Array(4000);
+  for (let i = 0; i < noise.length; i++) noise[i] = (i * 73 + (i >> 3) * 19) & 0xff;
+  const broken = await zip([['a.gbr', noise]]);
+  for (const at of [37, 38, 40]) {
+    const z = broken.slice(); z[at] ^= 0xff;
+    await assert.rejects(A.read(z, 'set.zip', { external }), /Damaged zip archive/);
+  }
+});
+
 test('an external listing is refused from its headers, before any entry is unpacked', async () => {
   const read = [];
   const entry = (size, n) => ({ size, extract: async () => { read.push(size); return new Uint8Array(n); } });

@@ -27,8 +27,13 @@
     return n + ' bytes';
   }
   // One message for every place the cap trips, whatever the cap is (tests lower it).
-  const tooBig = limit => new Error('The archive unpacks to more than ' + sizeText(limit) + '.');
+  const tooBig = limit => Object.assign(new Error('The archive unpacks to more than ' + sizeText(limit) + '.'), { code: 'tooBig' });
 
+  // A zip whose headers point outside the file, or whose entry data is cut
+  // short. Reported as damage instead of a DataView RangeError, and instead of
+  // a silently truncated file that would later look like a corrupt board.
+  const damaged = what => new Error('Damaged zip archive: ' + what + '.');
+  const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   class Unsupported extends Error {}
 
   // Suffixes an import treats as an archive (the content decides the format).
@@ -129,19 +134,33 @@
       const flags = dv.getUint16(o + 8, true), method = dv.getUint16(o + 10, true);
       const csize = dv.getUint32(o + 20, true), usize = dv.getUint32(o + 24, true);
       const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
-      const name = cleanPath((flags & 0x800 ? utf8 : latin).decode(u8.subarray(o + 46, o + 46 + nl)));
+      const nameBytes = u8.subarray(o + 46, o + 46 + nl);
+      const name = cleanPath((flags & 0x800 ? utf8 : latin).decode(nameBytes));
       o += 46 + nl + xl + cl;
       if (name.endsWith('/') || !name) continue;
       if (flags & 1) throw new Unsupported('encrypted');
       if (csize === 0xffffffff || usize === 0xffffffff || lo === 0xffffffff) throw new Unsupported('zip64');
       if (method !== 0 && method !== 8) throw new Unsupported('method ' + method);
+      // The central directory only claims where the entry is. Every offset is
+      // checked against the file before it is used, and the local header must
+      // be one, with the same name, holding the whole compressed entry.
+      if (lo + 30 > u8.length || dv.getUint32(lo, true) !== 0x04034b50) throw damaged('entry header is outside the file');
+      const lnl = dv.getUint16(lo + 26, true), lxl = dv.getUint16(lo + 28, true);
+      if (!sameBytes(nameBytes, u8.subarray(lo + 30, lo + 30 + lnl))) throw damaged('entry name does not match its header');
       // The header's size is only a claim: refuse on it before inflating, then
       // count the bytes that really came out (a stored entry can lie too).
       const budget = limit - total;
       if (usize > budget) throw tooBig(limit);
-      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      const start = lo + 30 + lnl + lxl;
+      if (start + csize > u8.length) throw damaged('entry data is cut short');
       const raw = u8.subarray(start, start + csize);
-      const data = method === 0 ? raw : await inflate(raw, 'deflate-raw', budget);
+      let data;
+      if (method === 0) data = raw;
+      else {
+        try { data = await inflate(raw, 'deflate-raw', budget); }
+        catch (err) { if (err && err.code === 'tooBig') throw err; throw damaged('entry data is not valid deflate'); }
+      }
+      if (data.length < usize) throw damaged('entry is shorter than its header claims');
       if ((total += data.length) > limit) throw tooBig(limit);
       files.set(name, data);
     }
