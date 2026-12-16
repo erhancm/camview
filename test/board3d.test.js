@@ -364,7 +364,7 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   // one worker per channel job the build will post (a panel's twelve included)
   const fs = require('node:fs'), path = require('node:path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
-  const warm = src.indexOf('warmTraceWorkers(traceChannels(snap))');
+  const warm = src.indexOf('warmTraceWorkers(traceChannels(snap) + 2)');
   assert.ok(warm > 0, 'build asks for the workers up front');
   assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
   assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');

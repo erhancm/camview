@@ -1002,7 +1002,7 @@ async function build(reason) {
   }
   // every channel job the build will post is given a worker now: a board's six
   // (three a side), a panel's twelve (one copy and the rails, both sides)
-  warmTraceWorkers(traceChannels(snap));
+  warmTraceWorkers(traceChannels(snap) + 2); // two more: each side's raster is split while the traces run
   const t0 = performance.now();
   const model = snap.model;
   await step('Reading the board outline and drill data…', 0.05);
