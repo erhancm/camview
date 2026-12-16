@@ -147,6 +147,31 @@ test('a knockout (%KO) is exported as a clear area on every copy', () => {
   assert.match(PE.readGerber('%MOIN*%\n%FSLAX23Y23*%\n%KOX0Y0I0J3*%\n%ADD10C,0.05*%\nD10*\nX0Y0D03*\nM02*').notes.join(), /non-finite or non-positive/);
 });
 
+test('a negative image (%IPNEG) is exported as a dark box with clear objects', () => {
+  // same shape as gerbv-test/test-image-polarity-1.gbx: two crossed lines whose
+  // image is inverted, so the viewer paints a dark box and clear lines
+  const src = [
+    '%MOIN*%', '%FSLAX23Y23*%', '%IPNEG*%', '%ADD10C,0.050*%',
+    'X-1000Y0D02*', 'D10*', 'X1000Y0D01*',
+    'X0Y-1000D02*', 'D10*', 'X0Y1000D01*',
+    'M02*'
+  ].join('\n');
+  const R = PE.readGerber(src);
+  assert.deepEqual(R.notes, [], 'IPNEG is applied, not noted as unsupported');
+  const copies = [{ rot: 0, m: [1, 0, 0, 1, 100, 50] }, { rot: 90, m: [0, 1, -1, 0, 200, 50] }];
+  const w = PE.writeGerber(R, copies, { source: 'polarity.gbx' });
+  const back = G.parseGerber(w.text, 'b.gbr');
+  assert.deepEqual(back.warnings, []);
+  // the source viewer parse and the re-imported export agree on polarity and bounds
+  const srcItems = G.parseGerber(src, 'src.gbr').items;
+  assert.deepEqual(boxes(back.items), moved(srcItems, copies));
+  assert.equal(back.items.filter(it => it.neg).length, 4, 'both lines stay clear on both copies');
+  assert.equal(back.items.filter(it => !it.neg).length, 2, 'one dark box per copy');
+  // the background is painted before the clear lines so the lines cut into it
+  const firstNeg = back.items.findIndex(it => it.neg);
+  assert.ok(back.items.slice(0, firstNeg).some(it => !it.neg), 'dark box painted before the clears');
+});
+
 test('outline primitive: n + 1 points, then the rotation', () => {
   // a 2 × 1 rectangle turned 90°: 1 wide, 2 tall
   const t = '%FSLAX46Y46*%%MOMM*%%AMBOX*4,1,4,-1,-0.5,1,-0.5,1,0.5,-1,0.5,-1,-0.5,90*%%ADD10BOX*%D10*X0Y0D03*M02*';
