@@ -1,0 +1,96 @@
+'use strict';
+// ODB++ limits: a small features file must not be able to ask for gigabytes
+// through a repeated pad symbol or a long outline, and a stephdr's NX/NY grid
+// must not multiply into millions of instances.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const OF = require('../www/odb-features.js');
+
+// A symbol with a many-point outline, as its own symbols/<name>/features file.
+function bigSymbol(points) {
+  let s = 'UNITS=MM\nS P 0\nOB 0 0 I\n';
+  for (let i = 0; i < points; i++) s += 'OS ' + (i % 10) + ' ' + (i % 7) + '\n';
+  return s + 'OE\nSE\n';
+}
+const padsFile = n => {
+  const l = ['UNITS=MM', '$0 bigsym M 0'];
+  for (let i = 0; i < n; i++) l.push('P ' + (i % 50) + ' ' + (i / 50 | 0) + ' 0 P 0 0 0 ~~');
+  return l.join('\n') + '\n';
+};
+const symOf = text => name => name === 'bigsym' ? text : undefined;
+
+test('a repeated pad symbol hits the point budget instead of copying gigabytes', () => {
+  const parse = () => OF.parseOdbFeatures(padsFile(500), symOf(bigSymbol(400)), {}, () => {}, { maxPts: 20000 });
+  assert.throws(parse, /more than 20,000 points/);
+});
+
+test('one very long outline hits the point budget', () => {
+  const text = 'UNITS=MM\nS P 0\nOB 0 0 I\n' + 'OS 1 1\n'.repeat(300) + 'OE\nSE\n';
+  assert.throws(() => OF.parseOdbFeatures(text, () => undefined, {}, () => {}, { maxPts: 500 }), /more than 500 points/);
+});
+
+test('too many pads hit the object budget', () => {
+  const text = 'UNITS=MM\n$0 r1 M 0\n' + 'P 0 0 0 P 0 0 0 ~~\n'.repeat(60);
+  assert.throws(() => OF.parseOdbFeatures(text, () => undefined, {}, () => {}, { maxOps: 50 }), /more than 50 objects/);
+});
+
+test('a normal file parses unchanged under the default budgets', () => {
+  const text = 'UNITS=MM\n$0 r1 M 0\nP 1 2 0 P 0 0 0 ~~\nP 3 4 0 P 0 0 0 ~~\n';
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 2);
+  assert.equal(ops[0].rings[0].length, 48); // the standard r1 round symbol, 24 points
+  assert.ok(Math.abs(ops[0].rings[0][0] - 1.0005) < 1e-9 && Math.abs(ops[0].rings[0][1] - 2) < 1e-9);
+});
+
+test('pad symbols nested deeper than the cap are refused; a cycle just stops', () => {
+  const file = n => {
+    const m = /^zz(\d+)$/.exec(n);
+    if (!m) return undefined;
+    const i = +m[1];
+    return i === 9 ? bigSymbol(3) : 'UNITS=MM\n$0 zz' + (i + 1) + ' M 0\nP 0 0 0 P 0 0 0 ~~\n';
+  };
+  assert.throws(() => OF.parseOdbFeatures('UNITS=MM\n$0 zz0 M 0\nP 0 0 0 P 0 0 0 ~~\n', file), /nested more than 8 deep/);
+  const cycle = n => n === 'loop' ? 'UNITS=MM\n$0 loop M 0\nP 0 0 0 P 0 0 0 ~~\n' : undefined;
+  assert.doesNotThrow(() => OF.parseOdbFeatures('UNITS=MM\n$0 loopx M 0\nP 0 0 0 P 0 0 0 ~~\n', cycle), 'a self-referencing symbol is cached, not infinite');
+});
+
+// app-odb.js is a classic script: load it with the modules it reads from the
+// page's globals, then call odbInstances the way the viewer does.
+function appOdb() {
+  const W = path.join(__dirname, '..', 'www');
+  const ctx = { console, performance, Math, Date, Set, Map, Object, Array, Number, String, JSON, Error, setTimeout };
+  vm.createContext(ctx);
+  ctx.OdbFeatures = OF;
+  ctx.PanelExport = require('../www/panel-export-odb-read.js');
+  vm.runInContext(fs.readFileSync(path.join(W, 'pads.js'), 'utf8'), ctx, { filename: 'pads.js' });
+  vm.runInContext(fs.readFileSync(path.join(W, 'app-odb.js'), 'utf8'), ctx, { filename: 'app-odb.js' });
+  return ctx;
+}
+function jobFiles(nx, ny) {
+  const f = new Map();
+  f.set('job/matrix/matrix', 'LAYER {\nROW=1\nNAME=TOP\nTYPE=SIGNAL\nCONTEXT=BOARD\n}\nSTEP {\nCOL=1\nNAME=panel\n}\n');
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/steps/panel/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\nSTEP-REPEAT {\nNAME=board\nX=0\nY=0\nDX=10\nDY=10\nNX=' + nx + '\nNY=' + ny + '\nANGLE=0\n}\n');
+  f.set('job/steps/board/stephdr', 'UNITS=MM\n');
+  return f;
+}
+const insts = (ctx, files) => { ctx.__files = files; return vm.runInContext('odbInstances(__files, "job/", "panel")', ctx); };
+
+test('a step-and-repeat grid over the copy cap is refused', () => {
+  const ctx = appOdb();
+  assert.throws(() => insts(ctx, jobFiles(1000, 1000)), /repeats a step more than 4,096 times/);
+  assert.throws(() => insts(ctx, jobFiles(1e9, 1e9)), /repeats a step more than 4,096 times/);
+});
+
+test('a small step-and-repeat grid expands as before', () => {
+  const out = insts(appOdb(), jobFiles(2, 3));
+  assert.equal(out.length, 7);
+  assert.equal(JSON.stringify(out.map(i => i.tag)), JSON.stringify(['', 'Board_1-', 'Board_2-', 'Board_3-', 'Board_4-', 'Board_5-', 'Board_6-']));
+  assert.equal(JSON.stringify(out[2].m.slice(4)), '[10,0]');
+});
+
+test('missing or zero NX/NY counts as one copy', () => {
+  const ctx = appOdb();
+  assert.equal(insts(ctx, jobFiles(0, -3)).length, 2);
+});

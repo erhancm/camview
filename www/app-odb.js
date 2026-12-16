@@ -43,6 +43,12 @@ function odbStep(files, root, matrix, panel = true) {
 // The step and every copy of the steps it repeats (stephdr STEP-REPEAT: X/Y place the child's datum,
 // ANGLE turns clockwise, MIRROR flips x first), depth first. Each: { step, m (child mm -> shown step mm,
 // null for the step itself), tag (prefix for the copy's net and part names), leaf, angle (deg, ccw) }.
+// A step-and-repeat grid comes straight from the stephdr text: NX and NY can each
+// be a million, and every copy becomes an instance (plus a copy of its features).
+// Real panels repeat tens of times; cap the total so a tiny job cannot hang or
+// exhaust memory. Same idea as the Gerber parser's step-and-repeat refusal.
+const ODB_MAX_COPIES = 4096;
+const tooManyCopies = () => new Error('This ODB++ job repeats a step more than ' + ODB_MAX_COPIES.toLocaleString('en-US') + ' times. CAMView stopped there instead of running out of memory.');
 function odbInstances(files, root, step) {
   const info = PanelExport.odbStepHeader(files.get(root + 'misc/info'));
   const unitsOf = h => /^MM$/i.test(h.UNITS || info.UNITS || 'INCH') ? 1 : 25.4;
@@ -58,8 +64,10 @@ function odbInstances(files, root, step) {
       const c = String(r.NAME || '').toLowerCase();
       if (!c || c === s || !has(c)) continue;
       const ch = odbStepHdr(files, root, c), ck = unitsOf(ch);
+      const nx = Math.max(1, Math.floor(+r.NX || 1)), ny = Math.max(1, Math.floor(+r.NY || 1));
+      if (!Number.isFinite(nx * ny) || out.length + nx * ny > ODB_MAX_COPIES) throw tooManyCopies();
       const turn = mMul(mMul(mR(-(+r.ANGLE || 0)), mS(/^YES$/i.test(r.MIRROR || '') ? -1 : 1, 1)), mT(-(+ch.X_DATUM || 0) * ck, -(+ch.Y_DATUM || 0) * ck));
-      for (let j = 0; j < (+r.NY || 1); j++) for (let i = 0; i < (+r.NX || 1); i++) {
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const local = mMul(mT(((+r.X || 0) + i * (+r.DX || 0)) * k, ((+r.Y || 0) + j * (+r.DY || 0)) * k), turn);
         walk(c, m ? mMul(m, local) : local, tag + 'Board_' + (++n) + '-', angle - (+r.ANGLE || 0), depth + 1);
       }
