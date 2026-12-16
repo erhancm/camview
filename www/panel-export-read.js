@@ -28,7 +28,7 @@
     const note = m => { if (R.notes.length < 40 && !R.notes.includes(m)) R.notes.push(m); };
     let unit = null, fmt = null, absolute = true;
     let x = 0, y = 0, op = null, interp = 1, quad = 'multi', region = false, cur = null;
-    let ta = {}, sr = null, inBlock = 0, nextId = 1;
+    let ta = {}, sr = null, inBlock = 0, nextId = 1, lpCur = 'D';
     const dmap = {};
     const K = () => unit || MM;
     const ops = R.ops;
@@ -55,7 +55,7 @@
       }
       return best;
     }
-    const push = o => { if (!inBlock) ops.push(o); };
+    const push = (...os) => { if (!inBlock) ops.push(...os); };
     function attr(body) {
       const c = body.indexOf(','), key = (c < 0 ? body : body.slice(0, c)).trim(), val = c < 0 ? '' : body.slice(c + 1).trim();
       if (/^TF\./.test(key)) R.tf.push([key.slice(3), val]);
@@ -109,7 +109,28 @@
             const id = nextId++;
             R.aps[id] = { type, params, ta: Object.assign({}, ta), macro: std ? null : type, k: K() };
             dmap[+m[1]] = id;
-          } else if (/^LP/.test(b)) push({ k: 'lp', v: /^LPC/.test(b) ? 'C' : 'D' });
+          } else if (/^LP/.test(b)) { lpCur = /^LPC/.test(b) ? 'C' : 'D'; push({ k: 'lp', v: lpCur }); }
+          else if (/^KO/.test(b)) {
+            // Knockout (%KO[C]X<x>Y<y>I<w>J<h>*%): a rectangle cleared from the image, whatever the
+            // polarity. Written as a clear region so copies, rotation and the panel clip apply to it.
+            const m = /^KOC?X([+-]?[0-9.]+)Y([+-]?[0-9.]+)I([0-9.]+)J([0-9.]+)/.exec(b);
+            if (!m) note('Unrecognised knockout command skipped: ' + b.slice(0, 30));
+            else {
+              // KO parameters are plain numbers in the file unit (as the viewer reads them), not FS digits
+              const k = K(), x0 = +m[1] * k, y0 = +m[2] * k, w = +m[3] * k, h = +m[4] * k;
+              if (![x0, y0, w, h].every(Number.isFinite) || !(w > 0) || !(h > 0)) note('Knockout with non-finite or non-positive size skipped.');
+              else if (region) note('Knockout inside a region skipped.');
+              else {
+                const pts = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]];
+                push({ k: 'lp', v: 'C' }, { k: 'rs' }, { k: 'mv', x: pts[0][0], y: pts[0][1] });
+                for (let i = 0; i < 4; i++) {
+                  const p = pts[i], q = pts[(i + 1) % 4];
+                  push({ k: 'ln', a: 0, x0: p[0], y0: p[1], x: q[0], y: q[1] });
+                }
+                push({ k: 're' }, { k: 'lp', v: lpCur });
+              }
+            }
+          }
           else if (/^T[FAOD]/.test(b)) attr(b);
           else if (/^SR/.test(b)) {
             closeSR();
