@@ -34,6 +34,15 @@ function concat(parts) {
   let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
+// CRC-32 of the bytes, as a zip central directory records it.
+function crc32(u8) {
+  let c = 0xffffffff;
+  for (const b of u8) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
 // zip; entries: [name, string | Uint8Array, { method, flags }]
 async function zip(entries) {
   const local = [], central = [];
@@ -41,12 +50,14 @@ async function zip(entries) {
   for (const [name, body, opt = {}] of entries) {
     const data = typeof body === 'string' ? enc(body) : body, n = enc(name);
     const method = opt.method ?? 8, flags = opt.flags ?? 0;
-    const comp = method === 8 ? await pack(data, 'deflate-raw') : data;
+    const comp = method === 8 ? await pack(data, 'deflate-raw') : data, sum = crc32(data);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true); lh.setUint16(6, flags, true); lh.setUint16(8, method, true);
+    lh.setUint32(14, sum, true);
     lh.setUint32(18, comp.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, n.length, true);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true); ch.setUint16(8, flags, true); ch.setUint16(10, method, true);
+    ch.setUint32(16, sum, true);
     ch.setUint32(20, comp.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, n.length, true);
     ch.setUint32(42, offset, true);
     local.push(new Uint8Array(lh.buffer), n, comp); central.push(new Uint8Array(ch.buffer), n);
@@ -196,6 +207,26 @@ test('a zip whose offsets or sizes lie is reported as damaged, not crashed on', 
     const z = broken.slice(); z[at] ^= 0xff;
     await assert.rejects(A.read(z, 'set.zip', { external }), /Damaged zip archive/);
   }
+});
+
+// A zip entry carries a CRC-32 of its unpacked bytes. Checked, a single
+// flipped byte in a stored entry is damage instead of a silently corrupt board.
+test('a stored entry whose bytes do not match its checksum is reported as damaged', async () => {
+  const external = () => assert.fail('damage must not be handed to libarchive');
+  const z = await zip([['a.gbr', GBR, { method: 0 }]]);
+  const flipped = z.slice(); flipped[35] ^= 0x01; // first byte of entry data (30-byte header + 5-byte name)
+  await assert.rejects(A.read(flipped, 'set.zip', { external }), /Damaged zip archive: .*checksum/);
+  // The same bytes with an untouched checksum still read.
+  const ok = await A.read(z, 'set.zip', { external });
+  assert.equal(new TextDecoder().decode(ok.get('a.gbr')), GBR);
+  // A deflated entry's unpacked bytes are checked too.
+  const def = await zip([['a.gbr', 'x'.repeat(5000), { method: 8 }]]);
+  const { dv, cd } = central(def);
+  dv.setUint32(cd + 16, 12345, true);
+  await assert.rejects(A.read(def, 'set.zip', { external }), /Damaged zip archive: .*checksum/);
+  // An empty stored entry has CRC 0 and is fine.
+  const empty = await A.read(await zip([['empty.gbr', '', { method: 0 }]]), 'set.zip', { external });
+  assert.equal(empty.get('empty.gbr').length, 0);
 });
 
 test('an external listing is refused from its headers, before any entry is unpacked', async () => {

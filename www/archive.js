@@ -34,6 +34,16 @@
   // a silently truncated file that would later look like a corrupt board.
   const damaged = what => new Error('Damaged zip archive: ' + what + '.');
   const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  // CRC-32 (IEEE 802.3) of a zip entry's unpacked bytes, checked against the
+  // central directory's copy: a flipped byte in a stored entry otherwise reads
+  // as a valid-looking board file (deflate usually fails on its own, but can
+  // also decode to the wrong bytes).
+  const CRC = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
   class Unsupported extends Error {}
 
   // Suffixes an import treats as an archive (the content decides the format).
@@ -132,6 +142,7 @@
     for (let n = count; n > 0; n--) {
       if (o + 46 > u8.length || dv.getUint32(o, true) !== 0x02014b50) throw new Unsupported('central directory');
       const flags = dv.getUint16(o + 8, true), method = dv.getUint16(o + 10, true);
+      const crc = dv.getUint32(o + 16, true);
       const csize = dv.getUint32(o + 20, true), usize = dv.getUint32(o + 24, true);
       const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
       const nameBytes = u8.subarray(o + 46, o + 46 + nl);
@@ -161,6 +172,9 @@
         catch (err) { if (err && err.code === 'tooBig') throw err; throw damaged('entry data is not valid deflate'); }
       }
       if (data.length < usize) throw damaged('entry is shorter than its header claims');
+      // Some old writers leave the checksum as 0; a real CRC-32 of non-empty
+      // data is never 0, so only a recorded checksum is verified.
+      if (crc !== 0 && crc32(data) !== crc) throw damaged('entry data does not match its checksum');
       if ((total += data.length) > limit) throw tooBig(limit);
       files.set(name, data);
     }
