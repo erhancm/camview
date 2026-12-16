@@ -317,7 +317,9 @@
       map.set(fi, r && !r.length ? -1 : next++);
     });
     for (; li < lines.length; li++) out.push(lines[li]);
-    return { text: out.join('\n'), map, cut: n, gone, uncut };
+    // the F header declares how many features the file holds: cutting changes it
+    const updated = out.join('\n').replace(/^(\s*F\s+)\d+/m, '$1' + next);
+    return { text: updated, map, cut: n, gone, uncut };
   }
   // eda/data with the FID records of the renumbered layers changed (maps: layer name -> map)
   function renumberFids(text, maps) {

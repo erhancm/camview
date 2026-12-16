@@ -566,6 +566,29 @@ test('ODB++ export: the board step is cut at its cut line, FIDs renumbered', () 
   assert.match(x.report.notes.join('\n'), /cut at the V-score line/);
 });
 
+test('ODB++ export: cut features files declare their new feature count', () => {
+  const src = odbJob();
+  src.set('job/steps/pcb/layers/top/features', ['U MM', 'F 5', '$0 r500', '@0 .smd',
+    'P 5 5 0 P 0 0', 'L 30 10 45 10 0 P 0', 'P 60 10 0 P 0 0;0', 'P 39.2 20 0 P 0 0', 'P 6 6 0 P 0 0', ''].join('\n'));
+  src.set('job/steps/pcb/layers/sst/features', ['U MM', 'F 2', '$0 r200',
+    "T 80 5 standard P 0 1 1 1 'OUT' 0", 'L 1 1 2 2 0 P 0', ''].join('\n'));
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 2 });
+  const x = PE.exportOdb(src, P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const O = require('../www/odb-features.js');
+  // top: 5 features in, one outside gone, the crossing line clipped -> 4; sst: the text gone, the line kept -> 1
+  for (const [layer, want] of [['top', 4], ['sst', 1]]) {
+    const text = f.get('demo-panel/steps/pcb/layers/' + layer + '/features');
+    assert.equal(+text.match(/^F (\d+)$/m)[1], want, layer + ' header');
+    const ops = O.parseOdbFeatures(text, () => undefined);
+    assert.equal(new Set(ops.map(o => o.fi)).size, want, layer + ' actual features');
+  }
+  // the panel step's own files already declare their count; check they still agree
+  const pt = f.get('demo-panel/steps/panel/layers/top/features');
+  const pops = O.parseOdbFeatures(pt, n => f.get('demo-panel/symbols/' + n + '/features'));
+  assert.equal(+pt.match(/^F (\d+)$/m)[1], new Set(pops.map(o => o.fi)).size, 'panel count');
+});
+
 test('an outline line past the board edge (a connector overhang) is left out of the panel', () => {
   // the outline plus an open line from (10, 20) up to (10, 24) and an inside slot line
   const kit = Object.assign({}, KIT, { 'b-Edge_Cuts.gbr': KIT['b-Edge_Cuts.gbr'].replace('M02*', 'X10000000Y20000000D02*X10000000Y24000000D01*X12000000Y5000000D02*X18000000Y5000000D01*M02*') });
