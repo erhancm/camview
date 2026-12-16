@@ -337,6 +337,27 @@
             if (m) objXf.scale = +m[1];
           } else if (/^AM/.test(b)) {
             // handled above, but be tolerant of a malformed block
+          } else if (/^KO/.test(b)) {
+            // Knockout: clear a rectangular area. Gerber X2 %KO...% command.
+            // Syntax: KOC? X<x>Y<y>I<w>J<h> (lower-left corner + size).
+            const m = /^KOC?X([+-]?[0-9.]+)Y([+-]?[0-9.]+)I([0-9.]+)J([0-9.]+)/.exec(b);
+            if (!m) { warn('Unrecognised knockout command: ' + b); }
+            else {
+              const X = +m[1], Y = +m[2], I = +m[3], J = +m[4];
+              const k = scale();
+              if (![X, Y, I, J].every(Number.isFinite) || !(I > 0) || !(J > 0)) {
+                warn('Knockout with non-finite or non-positive size ignored.');
+              } else {
+                const cx = (X + I / 2) * k, cy = (Y + J / 2) * k;
+                const it = { t: 'poly', pts: rectPts(cx, cy, I * k, J * k), w: 0, closed: true, fill: true, cls: 'copper' };
+                const xm = imageXf();
+                if (xm) applyItem(it, xm);
+                it.bb = bboxOf(it);
+                it.neg = true;
+                items.push(it);
+                sawContent = true;
+              }
+            }
           } else {
             // Unknown extended command: do not abort.
             warn('Unsupported extended command "%s" ignored.'.replace('%s', b.slice(0, 24)));
