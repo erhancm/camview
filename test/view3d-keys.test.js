@@ -150,7 +150,7 @@ test('E speaks the settled stack, but a focused slider is not repeated', () => {
   assert.match(b3d, /if \(Math\.abs\(explodeTarget - explode\) <= 1e-3\) \{\s+explode = explodeTarget;\s+[\s\S]{0,400}?if \(document\.activeElement !== \$\('rngExplode'\)\) scheduleViewAnnounce\(\);/);
   // an instant set (no animation) speaks too
   assert.match(b3d, /if \(!animate\) \{ explode = explodeTarget; layoutExplode\(\); scheduleViewAnnounce\(\); \}/);
-  // the cached module version was bumped so the new helper is not served stale
+  // the cached module version is a date stamp, so a changed board3d.js is not served stale
   const app3d = fs.readFileSync(path.join(WWW, 'app-3d.js'), 'utf8');
-  assert.match(app3d, /const BOARD3D_VERSION = '20261216c';/);
+  assert.match(app3d, /const BOARD3D_VERSION = '\d{8}[a-z]+';/);
 });

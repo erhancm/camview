@@ -85,3 +85,35 @@ test('stepLayers: inner copper layers follow the stackup, in order', async () =>
   assert.deepStrictEqual(r.layers.map(l => l.name).slice(0, 4), ['top copper', 'inner copper L2', 'inner copper L3', 'bottom copper']);
   assert.deepStrictEqual(r.layers.filter(l => l.name.startsWith('inner')).map(l => l.z0), [1.4, 0.2]);
 });
+
+test('innerMap: a stackup with fewer copper layers than the design drops its inner slots', async () => {
+  const { innerMap } = await import('../www/board3d-step-export.js');
+  // a six-layer design against a four-layer build: L4 and L5 have no slot
+  const stack4 = { copper: 4, layers: [
+    { kind: 'copper', index: 1, t: 0.035 }, { kind: 'prepreg', t: 0.2 }, { kind: 'copper', index: 2, t: 0.0175 },
+    { kind: 'core', t: 1.0 }, { kind: 'copper', index: 3, t: 0.0175 }, { kind: 'prepreg', t: 0.2 }, { kind: 'copper', index: 4, t: 0.035 },
+  ] };
+  const T = 1.4895;
+  const m = innerMap(stack4, T, 6);
+  assert.deepStrictEqual(m.layers.map(l => l.L), [2, 3]);
+  assert.deepStrictEqual(m.dropped, [4, 5]);
+  // the z ranges follow the stackup, top to bottom
+  assert.ok(m.layers[0].z0 > m.layers[1].z0, 'inner layers keep stack order');
+
+  // a two-layer build has no inner slot at all: every inner design layer drops
+  const stack2 = { copper: 2, layers: [{ kind: 'copper', index: 1, t: 0.035 }, { kind: 'core', t: 1.53 }, { kind: 'copper', index: 2, t: 0.035 }] };
+  const m2 = innerMap(stack2, 1.6, 6);
+  assert.deepStrictEqual(m2.layers, []);
+  assert.deepStrictEqual(m2.dropped, [2, 3, 4, 5]);
+
+  // a matching build shows every inner layer, and a two-layer design has none to drop
+  const m3 = innerMap({ copper: 4, layers: stack4.layers }, T, 4);
+  assert.deepStrictEqual(m3.layers.map(l => l.L), [2, 3]);
+  assert.deepStrictEqual(m3.dropped, []);
+  assert.deepStrictEqual(innerMap(stack2, 1.6, 2), { layers: [], dropped: [] });
+
+  // a stackup with more copper than the design: surplus layers show no design layer
+  const m5 = innerMap({ copper: 4, layers: stack4.layers }, T, 2);
+  assert.deepStrictEqual(m5.layers, []);
+  assert.deepStrictEqual(m5.dropped, []);
+});

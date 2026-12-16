@@ -26,7 +26,7 @@ import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216a';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
-import { stepLayers } from './board3d-step-export.js?v=20261216a';
+import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -901,13 +901,6 @@ function chooseStack(copper) {
   return clone(list.find(s => s.id === pref) || SU.pick(settings.fab, copper));
 }
 const clone = s => JSON.parse(JSON.stringify(s));
-// The design copper layer that a stackup copper layer shows: outer to outer,
-// inner layers in order; none when the stackup has more layers than the design.
-function designLayerFor(stackIndex, stackCopper, designMax) {
-  if (stackIndex === 1) return 1;
-  if (stackIndex === stackCopper) return designMax > 1 ? designMax : null;
-  return stackIndex < designMax ? stackIndex : null;
-}
 
 // ---------------------------------------------------------------- build
 function disposeBoard() {
@@ -1192,7 +1185,10 @@ function explodeLayers() {
   const surface = (side, z, dir) => {
     const face = side === 'top' ? board.tex.top : board.tex.bottom, st = board.stats[side], on = sideOn(side);
     const list = [];
-    if (mask.c && on.mask) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm', t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough, fade: true }, swatch: mask.c });
+    // no soldermask layer in the file: the coat is drawn as a look (opened at
+    // the pads), and the list says so — the STEP export models none
+    const invented = !board.data[side].mask.length;
+    if (mask.c && on.mask) list.push({ kind: 'mask', name: (side === 'top' ? 'Top' : 'Bottom') + ' soldermask', detail: '≈0.02 mm' + (invented ? ' · a look, not in the file' : ''), t: H_MASK, sheet: { tex: face, chan: [0, 1, 0, 0], invert: true, color: mask.c, rough: mask.rough, fade: true }, swatch: mask.c });
     if (silk && st.silk && on.silk) list.push({ kind: 'silk', name: (side === 'top' ? 'Top' : 'Bottom') + ' silkscreen', detail: 'ink', t: H_SILK, sheet: { tex: face, chan: [0, 0, 1, 0], color: silk, rough: 0.85, fade: true }, swatch: silk });
     if (dir > 0) list.reverse(); // top: silkscreen above the mask
     let zz = z;
@@ -2536,7 +2532,9 @@ function renderStackPanel() {
   sel.value = board.stackEdited ? '__custom' : board.stack.id;
   const s = board.stack;
   const note = $('stackNote');
-  note.textContent = s.note + (s.copper !== n ? ` This build has ${s.copper} copper layers; the design has ${n}.` : '');
+  const drop = s.copper === n ? [] : innerMap(s, SU.total(s), board.maxLayer).dropped;
+  note.textContent = s.note + (s.copper !== n ? ` This build has ${s.copper} copper layers; the design has ${n}.`
+    + (drop.length ? ` Inner layer${drop.length > 1 ? 's' : ''} L${drop.join(', L')} ${drop.length > 1 ? 'are' : 'is'} not shown.` : '') : '');
   note.className = 'note' + (s.copper !== n ? ' warn' : '');
   const tb = $('stackTable');
   tb.innerHTML = '';
@@ -2651,6 +2649,12 @@ function copperCounts() {
 // what the design has for each option (false: greyed out), and a detail line
 function stepAvail() {
   const d = board.data, inner = Math.max(0, board.maxLayer - 2), plated = board.holes.some(h => h.plated);
+  const im = innerMap(board.stack, stackTotal(), board.maxLayer);
+  const ts = [...new Set(im.layers.map(l => fmtT(l.t)))];
+  const innerDetail = !inner ? 'a two-layer board'
+    : !im.layers.length ? `the design has ${inner} inner layer${inner > 1 ? 's' : ''}, this ${board.stack.copper}-layer stackup has none`
+    : im.layers.length === inner ? `${inner} layer${inner > 1 ? 's' : ''} inside the board, ${ts.length === 1 ? ts[0] : ts[0] + '–' + ts[ts.length - 1]}`
+    : `${im.layers.length} of ${inner} inner layers inside the board, ${ts.length === 1 ? ts[0] : ts[0] + '–' + ts[ts.length - 1]}; L${im.dropped.join(', L')} not in this ${board.stack.copper}-layer stackup`;
   // a coat of the file's own: without a soldermask layer there is nothing to
   // model (the 3D view's coat opened at the pads is a look, not in the file)
   const hasMask = s => d[s].mask.length > 0;
@@ -2661,7 +2665,7 @@ function stepAvail() {
     perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids'],
     plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
     cuTop: [d.top.copper != null, d.top.copper != null ? `copper objects, ${fmtT(cu('top'))}` : 'no top copper layer'],
-    cuInner: [inner > 0, inner ? `${inner} layer${inner > 1 ? 's' : ''} inside the board, ${fmtT((stackCopper('inner') || {}).t)}` : 'a two-layer board'],
+    cuInner: [im.layers.length > 0, innerDetail],
     cuBottom: [d.bottom.copper != null, d.bottom.copper != null ? `copper objects, ${fmtT(cu('bottom'))}` : 'no bottom copper layer'],
     cuPads: feat('pad', 'pads'),
     cuVias: feat('via', 'vias'),
@@ -2675,19 +2679,7 @@ function stepAvail() {
 }
 const fmtT = t => t ? (t * 1000).toFixed(0) + ' µm' : '';
 // a stackup copper layer: the outer one of a side, or the first inner one, with its z range (laminate bottom = 0)
-function stackCopper(which, designL) {
-  const T = stackTotal(), nStack = board.stack.copper;
-  let z = T;
-  for (const l of board.stack.layers) {
-    const r = { t: l.t, z0: z - l.t, L: l.kind === 'copper' ? designLayerFor(l.index, nStack, board.maxLayer) : null };
-    z -= l.t;
-    if (l.kind !== 'copper') continue;
-    if (which === 'top' && l.index === 1) return r;
-    if (which === 'bottom' && l.index === nStack && nStack > 1) return r;
-    if (which === 'inner' && l.index > 1 && l.index < nStack && (designL == null || r.L === designL)) return r;
-  }
-  return null;
-}
+const stackCopper = (which, designL) => stackCopperOf(board.stack, stackTotal(), board.maxLayer, which, designL);
 function openStepDialog() {
   if (!board || stepBusy) return;
   const dlg = $('stepDialog'), o = stepOpts(), av = stepAvail();
@@ -2770,11 +2762,7 @@ function exportStep(pick = stepOpts()) {
   // the layers, as vector primitives in design mm, with their place in the stackup
   const feature = { pad: want('cuPads'), via: want('cuVias'), trace: want('cuTraces'), pour: want('cuPours') };
   const anyFeat = feature.pad || feature.via || feature.trace || feature.pour;
-  const inner = [];
-  if (anyFeat && want('cuInner')) for (let L = 2; L < board.maxLayer; L++) {
-    const s = stackCopper('inner', L);
-    if (s) inner.push({ L, z0: s.z0, t: s.t });
-  }
+  const inner = anyFeat && want('cuInner') ? innerMap(board.stack, T, board.maxLayer).layers : [];
   const sides = {};
   for (const side of ['top', 'bottom']) sides[side] = { mask: d[side].mask.length > 0, copper: d[side].copper != null };
   const made = stepLayers({

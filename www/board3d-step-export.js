@@ -54,3 +54,42 @@ export function stepLayers(o) {
   if (on('silkBottom')) silk('bottom', -(mBot ? hMask : 0) - hSilk);
   return { layers, bodyZ: [cuB, T - cuT], skipped };
 }
+
+// The design copper layer a stackup copper layer shows: the top is L1, the
+// stackup's bottom is the design's bottom, inner layers keep their order.
+// null when the design has no such layer (a stackup with more copper than the
+// design has slots for).
+export function designLayerFor(stackIndex, stackCopper, designMax) {
+  if (stackIndex === 1) return 1;
+  if (stackIndex === stackCopper) return designMax > 1 ? designMax : null;
+  return stackIndex < designMax ? stackIndex : null;
+}
+
+// A stackup's copper layers with their z range (laminate bottom = 0) and the
+// design layer each shows. `which`: 'top', 'bottom', or 'inner' (the first
+// inner one, or the one that shows design layer `designL`).
+export function stackCopperOf(stack, T, designMax, which, designL) {
+  const nStack = stack.copper;
+  let z = T;
+  for (const l of stack.layers) {
+    const r = { t: l.t, z0: z - l.t, L: l.kind === 'copper' ? designLayerFor(l.index, nStack, designMax) : null };
+    z -= l.t;
+    if (l.kind !== 'copper') continue;
+    if (which === 'top' && l.index === 1) return r;
+    if (which === 'bottom' && l.index === nStack && nStack > 1) return r;
+    if (which === 'inner' && l.index > 1 && l.index < nStack && (designL == null || r.L === designL)) return r;
+  }
+  return null;
+}
+
+// The design's inner copper layers a stackup can show, in stack order, and the
+// ones it drops: a build with fewer copper layers than the design has no slot
+// for them, so they are neither drawn nor exported.
+export function innerMap(stack, T, designMax) {
+  const layers = [], dropped = [];
+  for (let L = 2; L < designMax; L++) {
+    const s = stackCopperOf(stack, T, designMax, 'inner', L);
+    if (s) layers.push({ L, z0: s.z0, t: s.t }); else dropped.push(L);
+  }
+  return { layers, dropped };
+}
