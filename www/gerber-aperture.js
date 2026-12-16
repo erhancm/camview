@@ -13,7 +13,7 @@
   else root.GerberAperture = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil, GerberMacro) {
   'use strict';
-  const { bboxOf, circlePts, rectPts, regularPolygon, stadiumPts } = GerberUtil;
+  const { MAX_POLYGON_SIDES, bboxOf, circlePts, rectPts, regularPolygon, stadiumPts } = GerberUtil;
   const { createMacroKit } = GerberMacro;
 
   function createApertureKit({ warn, scale }) {
@@ -58,7 +58,11 @@
           return holed({ t: 'poly', pts: stadiumPts(px, py, w * k, h * k), w: 0, closed: true, fill: true }, 2);
         }
         case 'P': {
-          const d = apValue(ap, 0), n = Math.max(3, Math.round(apValue(ap, 1, 3))), rot = apValue(ap, 2, 0);
+          const d = apValue(ap, 0), rot = apValue(ap, 2, 0);
+          let n = Math.round(apValue(ap, 1, 3));
+          if (!Number.isFinite(n)) { warn('Polygon aperture with a non-finite side count ignored.'); return []; }
+          if (n > MAX_POLYGON_SIDES) { warn('Polygon aperture with ' + n + ' sides drawn with ' + MAX_POLYGON_SIDES + '.'); n = MAX_POLYGON_SIDES; }
+          n = Math.max(3, n);
           if (!(d > 0)) return [];
           return holed({ t: 'poly', pts: regularPolygon(px, py, n, d * k, rot), w: 0, closed: true, fill: true }, 3);
         }

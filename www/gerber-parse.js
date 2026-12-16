@@ -19,9 +19,18 @@
   const { parseExcellon } = GerberExcellon;
   const { parseJob } = GerberJob;
 
+  // One short command can describe an enormous board: a step-and-repeat grid
+  // (SRX1000000Y1000000) multiplies the block between its markers, and a
+  // macro can be flashed at every one of those copies. The densest real demo
+  // board draws about 95 000 objects, so a million is generous. Beyond it the
+  // file is refused with a readable reason instead of exhausting memory.
+  const MAX_ITEMS = 1000000;
+
   // ---------- Gerber parser ----------
-  function parseGerber(text, name) {
+  function parseGerber(text, name, opts) {
     text = String(text).replace(/^\uFEFF/, '');
+    const maxItems = opts && opts.maxItems > 0 ? opts.maxItems : MAX_ITEMS;
+    const tooMany = () => new Error('This file would draw more than ' + maxItems.toLocaleString('en-US') + ' objects. CAMView stopped there instead of running out of memory.');
     const items = [], warnings = [], attrs = {}, apertures = {}, macros = {};
     let unit = 1, unitKnown = false, fmt = null, fmtKnown = false;
     let x = 0, y = 0, op = null, interp = 1, quad = 'multi', absolute = true;
@@ -122,9 +131,13 @@
       }
     }
     function emit(it) {
+      if (items.length >= maxItems) throw tooMany();
       const m = imageXf();
       if (m) applyItem(it, m);
       it.bb = bboxOf(it);
+      // A coordinate such as "X.." parses to NaN. Such an object has no
+      // position and would poison bounds and rendering; drop it and say so.
+      if (!Number.isFinite(it.bb[0]) || !Number.isFinite(it.bb[2])) { warn('Object with non-finite coordinates ignored.'); return; }
       let neg = region ? (regionNeg || polarity === 'clear') : polarity === 'clear';
       if (it.off) { neg = !neg; delete it.off; }
       if (neg) it.neg = true;
@@ -207,6 +220,11 @@
       if (!sr) return;
       if (region) finishRegion();
       const block = items.slice(sr.start);
+      const copies = sr.nx * sr.ny;
+      if (!Number.isFinite(copies) || copies > maxItems) {
+        throw new Error('This file repeats a step-and-repeat block ' + sr.nx + ' × ' + sr.ny + ' times. ' + tooMany().message);
+      }
+      if (items.length + (copies - 1) * block.length > maxItems) throw tooMany();
       for (let iy = 0; iy < sr.ny; iy++) for (let ix = 0; ix < sr.nx; ix++) {
         if (!ix && !iy) continue;
         const dx = ix * sr.dx, dy = iy * sr.dy;
@@ -357,6 +375,7 @@
                 if (xm) applyItem(it, xm);
                 it.bb = bboxOf(it);
                 it.neg = true;
+                if (items.length >= maxItems) throw tooMany();
                 items.push(it);
                 sawContent = true;
               }
@@ -512,5 +531,5 @@
     return 'other';
   }
 
-  return { fileKind, isExcellon, isGerber, isJob, parseExcellon, parseGerber, parseJob };
+  return { fileKind, isExcellon, isGerber, isJob, MAX_ITEMS, parseExcellon, parseGerber, parseJob };
 });

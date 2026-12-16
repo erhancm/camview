@@ -1,0 +1,78 @@
+'use strict';
+// A tiny Gerber file must not be able to ask the parser for gigabytes of
+// geometry: side counts, ring counts, step-and-repeat grids and macro vertex
+// lists are all numbers taken from the file text.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const G = require('../www/gerber.js');
+
+const HEAD = '%FSLAX46Y46*%\n%MOMM*%\n';
+const flash = extra => HEAD + extra + 'D10*\nX0Y0D03*\nM02*';
+
+test('a flash at a non-numeric coordinate is dropped, not turned into NaN geometry', () => {
+  const p = G.parseGerber(HEAD + '%ADD10C,1*%\nD10*\nX..Y..D03*\nX1000000Y0D03*\nM02*', 'nan.gbr');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].t, 'circ');
+  assert.ok(Number.isFinite(p.items[0].cx), 'the kept flash has a finite position');
+  assert.ok(p.warnings.some(w => /non-finite coordinates ignored/.test(w)));
+});
+
+test('a polygon aperture with a billion sides is drawn with a bounded vertex count', () => {
+  const p = G.parseGerber(flash('%ADD10P,1X1000000000*%\n'), 'poly.gbr');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].pts.length, 4096 * 2);
+  assert.equal(p.items[0].w, 0);
+  assert.equal(p.items[0].closed, true);
+  assert.ok(p.warnings.some(w => /1000000000 sides drawn with 4096/.test(w)));
+});
+
+test('a polygon aperture with an unreadable side count falls back to three sides', () => {
+  const p = G.parseGerber(flash('%ADD10P,1XNAN*%\n'), 'polynan.gbr');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].pts.length, 6);
+});
+
+test('a macro polygon primitive with a billion vertices is capped', () => {
+  const p = G.parseGerber(flash('%AMMYP*5,1,1000000000,0,0,1,0*%\n%ADD10MYP*%\n'), 'mpoly.gbr');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].pts.length, 4096 * 2);
+  assert.ok(p.warnings.some(w => /1000000000 vertices drawn with 4096/.test(w)));
+});
+
+test('a macro outline cannot allocate a vertex list longer than its arguments', () => {
+  const p = G.parseGerber(flash('%AMOUT*4,1,100000000,0,0*%\n%ADD10OUT*%\n'), 'mout.gbr');
+  assert.equal(p.items.length, 0);
+  assert.ok(p.warnings.some(w => /declares 100000000 vertices but has only 1/.test(w)));
+});
+
+test('a moire primitive with a billion rings is drawn with 256 rings', () => {
+  const p = G.parseGerber(flash('%AMMOY*6,0,0,1e9,1,0,1e9,0,0,0*%\n%ADD10MOY*%\n'), 'moire.gbr');
+  assert.equal(p.items.length, 256);
+  assert.ok(p.warnings.some(w => /1000000000 rings drawn with 256/.test(w)));
+});
+
+test('a step-and-repeat grid larger than the object budget is refused before it is copied', () => {
+  const txt = HEAD + '%ADD10C,1*%\nD10*\nX0Y0D03*\n%SRX100000Y100000I1J0*%\nM02*';
+  const t0 = Date.now();
+  assert.throws(() => G.parseGerber(txt, 'sr.gbr'), /step-and-repeat block 100000 × 100000 times.*more than 1,000,000 objects/);
+  assert.ok(Date.now() - t0 < 2000, 'the refusal is immediate');
+});
+
+test('even an empty step-and-repeat grid cannot spin over a billion cells', () => {
+  const txt = HEAD + '%SRX100000Y100000I1J0*%\n%SR*%\nM02*';
+  assert.throws(() => G.parseGerber(txt, 'sr0.gbr'), /step-and-repeat/);
+});
+
+test('the object budget stops a moderately sized file early and names the limit', () => {
+  const txt = HEAD + '%ADD10C,1*%\nD10*\n' + 'X1000000Y0D03*\n'.repeat(20) + 'M02*';
+  assert.throws(() => G.parseGerber(txt, 'many.gbr', { maxItems: 5 }), /more than 5 objects/);
+});
+
+test('the design builder applies one shared budget across the files of a package', () => {
+  const one = HEAD + '%ADD10C,1*%\nD10*\n' + 'X1000000Y0D03*\n'.repeat(4) + 'M02*';
+  const entries = [
+    { name: 'top.gtl', text: one },
+    { name: 'bottom.gbl', text: one },
+  ];
+  assert.throws(() => G.buildDesign(entries, { maxItems: 5 }), /more than 5 objects across its files/);
+});

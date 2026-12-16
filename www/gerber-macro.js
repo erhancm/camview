@@ -11,7 +11,10 @@
   else root.GerberMacro = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil) {
   'use strict';
-  const { evalExpr, rectPts, regularPolygon, ringPts, rotatePts } = GerberUtil;
+  const { MAX_POLYGON_SIDES, evalExpr, rectPts, regularPolygon, ringPts, rotatePts } = GerberUtil;
+  // A moiré's ring count comes straight from the file; real ones have a
+  // handful of rings. Cap it so "rings = 1000000000" cannot spin the loop.
+  const MAX_MOIRE_RINGS = 256;
 
   function createMacroKit({ warn, scale }) {
     let macroWarned = false;
@@ -57,7 +60,12 @@
         }
         case 4: { // outline: exposure, n, x0,y0, …, xn,yn (last = first), rotation
           if (!Number.isFinite(a[1])) { warn('Outline primitive with non-finite vertex count.'); return []; }
-          const n = Math.round(a[1]), pts = [];
+          let n = Math.round(a[1]);
+          // Only the coordinate pairs present in the argument list can be
+          // read. A corrupt n must not make the loop allocate 2n slots.
+          const given = Math.max(0, Math.floor((a.length - 2) / 2));
+          if (n > given) { warn('Outline primitive declares ' + n + ' vertices but has only ' + given + ' coordinate pairs.'); n = given; }
+          const pts = [];
           for (let q = 0; q < n; q++) pts.push(a[2 + q * 2], a[3 + q * 2]);
           if (!pts.every(Number.isFinite)) { warn('Outline primitive with non-finite coordinates.'); return []; }
           const rotRaw = a[4 + n * 2];
@@ -68,7 +76,9 @@
         }
         case 5: { // polygon: exposure, vertices, cx, cy, diameter, rotation
           if (!Number.isFinite(a[1])) { warn('Polygon primitive with non-finite vertex count.'); return []; }
-          const n = Math.max(3, Math.round(a[1])), cx = a[2] || 0, cy = a[3] || 0, d = a[4], rot = a[5] || 0;
+          let n = Math.round(a[1]), cx = a[2] || 0, cy = a[3] || 0, d = a[4], rot = a[5] || 0;
+          if (n > MAX_POLYGON_SIDES) { warn('Polygon primitive with ' + n + ' vertices drawn with ' + MAX_POLYGON_SIDES + '.'); n = MAX_POLYGON_SIDES; }
+          n = Math.max(3, n);
           if (!Number.isFinite(d) || !(d > 0)) { if (!Number.isFinite(d)) warn('Polygon primitive with non-finite diameter.'); return []; }
           if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rot)) { warn('Polygon primitive with non-finite coordinates.'); return []; }
           // rotation is about the macro origin, so the centre turns too
@@ -79,7 +89,8 @@
           const rawCx = a[0], rawCy = a[1];
           const cx = rawCx == null ? 0 : rawCx, cy = rawCy == null ? 0 : rawCy;
           const outer = a[2], thick = a[3], gap = a[4];
-          const rings = Number.isFinite(a[5]) ? Math.max(1, Math.round(a[5])) : Math.max(1, Math.round(a[5] || 3));
+          let rings = Number.isFinite(a[5]) ? Math.max(1, Math.round(a[5])) : Math.max(1, Math.round(a[5] || 3));
+          if (rings > MAX_MOIRE_RINGS) { warn('Moire primitive with ' + rings + ' rings drawn with ' + MAX_MOIRE_RINGS + '.'); rings = MAX_MOIRE_RINGS; }
           const ct = a[6] == null ? 0 : a[6], cl = a[7] == null ? 0 : a[7], rot = a[8] == null ? 0 : a[8];
           if (!Number.isFinite(cx) || !Number.isFinite(cy)) { warn('Moire primitive with non-finite centre.'); return []; }
           if (!Number.isFinite(outer) || !(outer > 0)) { if (!Number.isFinite(outer)) warn('Moire primitive with non-finite outer diameter.'); return []; }

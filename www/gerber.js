@@ -20,7 +20,7 @@
   const {
     bboxOf, classifyFile, evalExpr, friendlyName, layerFromFilename, layerFromFunction, tokens, unionBB
   } = GerberUtil;
-  const { fileKind, isExcellon, isGerber, isJob, parseExcellon, parseGerber, parseJob } = GerberParse;
+  const { fileKind, isExcellon, isGerber, isJob, MAX_ITEMS, parseExcellon, parseGerber, parseJob } = GerberParse;
   const { deriveNets, netsDelta, applyNetsDelta } = GerberNets;
 
   // ---------- design builder ----------
@@ -79,6 +79,14 @@
     }
 
     const parsed = [];
+    let itemTotal = 0;
+    const maxItems = opts && opts.maxItems > 0 ? opts.maxItems : MAX_ITEMS;
+    // The parser caps one file; a package of several big files must also stay
+    // inside the same budget, or ten of them would still exhaust the tab.
+    const addItems = n => {
+      itemTotal += n;
+      if (itemTotal > maxItems) throw new Error('This selection would draw more than ' + maxItems.toLocaleString('en-US') + ' objects across its files. CAMView stopped there instead of running out of memory.');
+    };
     for (let fi = 0; fi < files.length; fi++) {
       const f = files[fi];
       if (report) report(fi, files.length, f.name);
@@ -90,10 +98,10 @@
         const guess = classifyFile(f.name, null, null);
         const drill = parseExcellon(f.text, f.name, guess.plated !== false);
         const info = classifyFile(f.name, drill.attrs, null, null);
-        if (drill.items.length) parsed.push({ name: f.name, src: srcIdx.get(f), kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings });
+        if (drill.items.length) { parsed.push({ name: f.name, src: srcIdx.get(f), kind: 'drill', info: Object.assign({}, info, { kind: 'drill' }), items: drill.items, warnings: drill.warnings }); addItems(drill.items.length); }
         else warn(f.name + ': no drill hits found.');
       } else if (kind === 'gerber') {
-        const g = parseGerber(f.text, f.name);
+        const g = parseGerber(f.text, f.name, { maxItems });
         if (!g.items.length) { warn(f.name + ': no drawable objects.'); continue; }
         const base = f.name.replace(/\\/g, '/').split('/').pop().toLowerCase();
         let info = classifyFile(f.name, g.attrs, job.map[base] || job.map[f.name.replace(/\\/g, '/').toLowerCase()], f.text);
@@ -110,6 +118,7 @@
           }
         }
         parsed.push({ name: f.name, src: srcIdx.get(f), kind: info.kind, info, items: g.items, attrs: g.attrs, warnings: g.warnings });
+        addItems(g.items.length);
       } else if (kind === 'other') {
         // Non-image files in a fab package (IPC-2581, readme, PDF) are ignored.
         if (/\.(gbr|ger|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d|pho|art|gdo|drl|drd|xln|exc|nc|ncd|tap|npt)$/i.test(f.name || '')) warn(f.name + ': not recognised as Gerber or Excellon.');

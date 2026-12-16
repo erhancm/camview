@@ -11,6 +11,11 @@
 
   const TAU = Math.PI * 2, MM_PER_INCH = 25.4;
   const EPS = 1e-9;
+  // A polygon aperture or macro primitive takes its side count from the file,
+  // so a corrupt or hostile file can ask for billions of sides. Every side is
+  // two coordinates: cap the count so one short command cannot allocate a
+  // gigabyte of numbers. Real apertures use a few dozen sides at most.
+  const MAX_POLYGON_SIDES = 4096;
 
   // ---------- geometry helpers (model units are mm) ----------
   function bboxOf(it) {
@@ -362,7 +367,7 @@
   }
 
   return {
-    EPS, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, isConvexPoly, layerFromFilename,
+    EPS, MAX_POLYGON_SIDES, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, isConvexPoly, layerFromFilename,
     layerFromFunction, rectPts, regularPolygon, ringPts, rotatePts, stadiumPts, tokens, unionBB
   };
 });
