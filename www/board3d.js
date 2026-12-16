@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216b';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216c';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';

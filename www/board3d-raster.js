@@ -11,7 +11,7 @@ export const source = () => window.CAMView3D || null;
 // A close-up is painted about its own corner (RO: origin, model units) so a
 // path's single-precision points stay exact at any magnification, and only
 // what reaches its area (RO.bb) is drawn.
-export const RO = { x: 0, y: 0, bb: null, cache: null };
+export const RO = { x: 0, y: 0, bb: null, cache: null, direct: false };
 const pathCache = new WeakMap(), bbCache = new WeakMap();
 export function pathOf(it) {
   const cache = RO.cache || pathCache;
@@ -135,11 +135,19 @@ export function drawItem(c, it, minW, readFrom, mirrored) {
   else { c.lineWidth = Math.max(it.w || 0, minW); c.stroke(p); }
 }
 function drawItems(c, list, minW, pred, color) {
-  c.fillStyle = c.strokeStyle = color || '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
+  const ink = color || '#fff';
+  c.fillStyle = c.strokeStyle = ink; c.lineCap = 'round'; c.lineJoin = 'round';
+  let black = false;
   for (const it of list) {
     if (pred && !pred(it)) continue;
     if ((RO.bb && outsideRO(it)) || offCopy(it)) continue;
-    c.globalCompositeOperation = it.neg ? 'destination-out' : 'source-over';
+    // On the face's own ground (RO.direct) there is no scratch layer to erase
+    // from: a clear-polarity object is painted black, which leaves the same
+    // colour behind as erasing to transparent and adding the layer.
+    const erase = it.neg && !RO.direct;
+    if (it.neg && RO.direct) { if (!black) { c.fillStyle = c.strokeStyle = '#000'; black = true; } }
+    else if (black) { c.fillStyle = c.strokeStyle = ink; black = false; }
+    c.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
     drawItem(c, it, minW);
   }
   c.globalCompositeOperation = 'source-over';
@@ -147,9 +155,12 @@ function drawItems(c, list, minW, pred, color) {
 function drawOdb(c, ol, minW, color) {
   c.fillStyle = c.strokeStyle = color || '#fff'; c.lineJoin = 'round';
   const cache = RO.cache || pathCache, ox = RO.x, oy = RO.y;
+  let black = false;
   for (const op of ol.ops) {
     if ((RO.bb && outsideRO(op, op.rings || [op.pts])) || offCopy(op, op.rings || [op.pts])) continue;
-    c.globalCompositeOperation = op.neg ? 'destination-out' : 'source-over';
+    if (op.neg && RO.direct) { if (!black) { c.fillStyle = c.strokeStyle = '#000'; black = true; } }
+    else if (black) { c.fillStyle = c.strokeStyle = color || '#fff'; black = false; }
+    c.globalCompositeOperation = op.neg && !RO.direct ? 'destination-out' : 'source-over';
     let p = cache.get(op);
     if (!p) {
       p = new Path2D();
@@ -189,8 +200,23 @@ export function rasterChannels(tex, paints) {
   if (scratch.width !== W || scratch.height !== H) { scratch.width = W; scratch.height = H; }
   const sc = scratch.getContext('2d', { willReadFrequently: true });
   const minW = 1 / s;
+  // While the face still holds nothing but its black ground (direct), the next
+  // channel paints straight onto it: same pixels as painting into the scratch
+  // layer and adding it, without the full-texture copy. Once a channel has
+  // drawn, the later ones have to add their channel colour through the scratch.
+  let direct = true;
   const used = paints.map(([color, paint]) => {
     if (!paint) return false;
+    if (direct) {
+      oc.setTransform(1, 0, 0, 1, 0, 0); oc.globalCompositeOperation = 'source-over';
+      oc.setTransform(s, 0, 0, -s, -(bb[0] - RO.x) * s, (bb[3] - RO.y) * s);
+      let drew;
+      RO.direct = true;
+      try { drew = paint(oc, minW, color) !== false; } finally { RO.direct = false; }
+      oc.setTransform(1, 0, 0, 1, 0, 0);
+      if (drew) direct = false;
+      return drew;
+    }
     sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, W, H);
     sc.setTransform(s, 0, 0, -s, -(bb[0] - RO.x) * s, (bb[3] - RO.y) * s);
     if (paint(sc, minW, color) === false) return false;
