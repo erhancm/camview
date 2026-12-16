@@ -271,7 +271,14 @@
     for (const p of inner) {
       let sub;
       try { sub = await read(files.get(p), p, opts, depth + 1); }
-      catch (err) { if (inner.length === 1) throw err; console.warn('Skipped ' + p + ': ' + err.message); continue; }
+      catch (err) {
+        if (inner.length === 1) throw err;
+        // One bad archive in a bundle is skipped, not fatal. opts.onSkip lets
+        // the caller tell the user which part is missing.
+        if (typeof opts.onSkip === 'function') opts.onSkip(p, err);
+        console.warn('Skipped ' + p + ': ' + err.message);
+        continue;
+      }
       // one inner archive stands in for the outer one; several keep their names apart
       for (const [q, data] of sub) out.set(inner.length === 1 ? q : p + '/' + q, data);
     }

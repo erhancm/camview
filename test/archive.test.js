@@ -189,6 +189,20 @@ test('an archive holding only an archive is unpacked one level further', async (
   assert.deepEqual([...(await A.read(beside, 'set.zip')).keys()], ['top.gtl', 'old.zip']);
 });
 
+test('a damaged archive beside good ones is skipped and reported', async () => {
+  const good = await zip([['top.gtl', GBR]]);
+  const bad = (await pack(enc(GBR.repeat(20)), 'gzip')).slice(0, 12);
+  const cover = await zip([['a.zip', good, { method: 0 }], ['b.gbr.gz', bad, { method: 0 }]]);
+  const skips = [];
+  const m = text(await A.read(cover, 'set.zip', { onSkip: (path, err) => skips.push([path, err.message]) }));
+  assert.deepEqual([...m.keys()], ['a.zip/top.gtl']);
+  assert.deepEqual(skips.map(s => s[0]), ['b.gbr.gz']);
+  assert.match(skips[0][1], /Damaged gzip archive/);
+  // a lone inner archive is still a hard error, not a silent skip
+  const only = await zip([['a.zip', good, { method: 0 }], ['readme.txt', 'hi']]);
+  assert.deepEqual([...text(await A.read(only, 'set.zip')).keys()].sort(), ['readme.txt', 'top.gtl']);
+});
+
 test('a file that is not an archive is refused', async () => {
   await assert.rejects(A.read(enc(GBR), 'top.gtl'), /Not an archive/);
 });

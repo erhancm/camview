@@ -192,9 +192,23 @@ function mergeGerberEntries(existing, added) {
 // formats. archive.js reads plain zip/tar/gzip itself and hands the rest to
 // libarchive (WebAssembly in a worker), which is loaded on first use.
 async function readArchiveText(buf, name) {
-  const files = await Archive.read(new Uint8Array(buf), name, { external: libarchiveExtract });
-  if (!files.size) throw new Error('The archive is empty.');
-  return Archive.asText(files);
+  // A damaged sub-archive among several is skipped by Archive.read; keep the
+  // list so the import can say which parts are missing (not just the console).
+  const skipped = [];
+  const files = await Archive.read(new Uint8Array(buf), name, {
+    external: libarchiveExtract,
+    onSkip: (path, err) => skipped.push(path + ': ' + err.message),
+  });
+  if (!files.size) throw new Error('The archive is empty.' + (skipped.length ? ' Skipped ' + skipped.join('; ') : ''));
+  const out = Archive.asText(files);
+  if (skipped.length) out.skipped = skipped;
+  return out;
+}
+// Parts of an archive that could not be read: the design still opens, so say so.
+function noteSkipped(name, skipped) {
+  if (!skipped || !skipped.length) return;
+  alert('Some of ' + (name || 'the archive') + ' could not be read:\n' +
+    skipped.slice(0, 12).join('\n') + (skipped.length > 12 ? '\n…' : ''));
 }
 let libarchive = null;
 async function libarchiveExtract(u8, name) {
@@ -446,8 +460,9 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
       installModel(model, src.name, target, t0);
       variants[target].source = { kind: 'odb', name: src.name, files };
       saveSession();
-      for (const w of model.warnings) console.warn(w);
-      if (model.warnings.length) alert('ODB++ ' + src.name + ':\n' + model.warnings.join('\n'));
+      const warnings = (files.skipped || []).concat(model.warnings);
+      for (const w of warnings) console.warn(w);
+      if (warnings.length) alert('ODB++ ' + src.name + ':\n' + warnings.join('\n'));
       return true;
     }
     const model = variants[target].model;
@@ -455,6 +470,7 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
     if (!Object.keys(odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
     model.odb = odb; model.odbName = src.name;
     if (variants[target].source) { variants[target].source.odb = { name: src.name, files }; saveSession(); }
+    odb.warnings.unshift(...(files.skipped || []));
     for (const w of odb.warnings) console.warn(w);
     const ops = Object.values(odb.layers).reduce((n, l) => n + l.ops.length, 0);
     console.log(`Loaded ODB++ ${src.name} (step ${odb.step}): ${ops} copper features on layers ${Object.keys(odb.layers).join(', ')} in ${(performance.now() - t0).toFixed(0)} ms`);
@@ -544,6 +560,7 @@ async function openFilesImpl(files, target = 'primary', opts = {}) {
 
   // ---- Gerber package: one design made of all layers/drills in the selection
   if (archiveGerber || gerberFiles.length) {
+    noteSkipped(sourceName, map && map.skipped);
     // A drop while a set is still being parsed adds to that set: wait for it first.
     while (gerberBusy[target]) await gerberBusy[target];
     const entries = archiveGerber ? gerberEntries(map) : [];
