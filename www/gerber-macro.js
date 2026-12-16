@@ -20,16 +20,22 @@
     // evaluated arguments; k converts file units to millimetres.
     function primitiveShapes(prim, a, px, py, k) {
       const at = pts => pts.map((v, i) => i % 2 ? py + v * k : px + v * k);
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(k)) {
+        warn('Macro primitive with non-finite position or unit scale.');
+        return [];
+      }
       switch (prim.code) {
         case 1: { // circle: exposure, diameter, cx, cy, rotation
           const d = a[1], cx = a[2] || 0, cy = a[3] || 0, rot = a[4] || 0;
-          if (!(d > 0)) return [];
+          if (!Number.isFinite(d) || !(d > 0)) { if (!Number.isFinite(d)) warn('Circle primitive with non-finite diameter.'); return []; }
+          if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rot)) { warn('Circle primitive with non-finite coordinates.'); return []; }
           const [rx, ry] = rotatePts([cx, cy], rot);
           return [{ t: 'circ', cx: px + rx * k, cy: py + ry * k, r: d * k / 2, w: 0, fill: true }];
         }
         case 2: case 20: { // vector line: exposure, width, x1,y1,x2,y2, rotation
           const w = a[1], x1 = a[2], y1 = a[3], x2 = a[4], y2 = a[5], rot = a[6] || 0;
-          if (!(w > 0)) return [];
+          if (!Number.isFinite(w) || !(w > 0)) { if (!Number.isFinite(w)) warn('Vector-line primitive with non-finite width.'); return []; }
+          if (![x1, y1, x2, y2, rot].every(Number.isFinite)) { warn('Vector-line primitive with non-finite coordinates.'); return []; }
           const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
           const nx = len ? -dy / len * w / 2 : 0, ny = len ? dx / len * w / 2 : 0;
           const pts = rotatePts([x1 - nx, y1 - ny, x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny], rot);
@@ -37,30 +43,49 @@
         }
         case 21: { // centre line: exposure, width, height, cx, cy, rotation
           const w = a[1], h = a[2], cx = a[3] || 0, cy = a[4] || 0, rot = a[5] || 0;
+          if (!Number.isFinite(w) || !Number.isFinite(h)) { warn('Centre-line primitive with non-finite size.'); return []; }
           if (!(w > 0 && h > 0)) return [];
+          if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rot)) { warn('Centre-line primitive with non-finite coordinates.'); return []; }
           return [{ t: 'poly', pts: at(rotatePts(rectPts(cx, cy, w, h), rot)), w: 0, closed: true, fill: true }];
         }
         case 22: { // lower-left line (deprecated): exposure, width, height, x, y, rotation
           const w = a[1], h = a[2], lx = a[3] || 0, ly = a[4] || 0, rot = a[5] || 0;
+          if (!Number.isFinite(w) || !Number.isFinite(h)) { warn('Lower-left primitive with non-finite size.'); return []; }
           if (!(w > 0 && h > 0)) return [];
+          if (!Number.isFinite(lx) || !Number.isFinite(ly) || !Number.isFinite(rot)) { warn('Lower-left primitive with non-finite coordinates.'); return []; }
           return [{ t: 'poly', pts: at(rotatePts(rectPts(lx + w / 2, ly + h / 2, w, h), rot)), w: 0, closed: true, fill: true }];
         }
         case 4: { // outline: exposure, n, x0,y0, …, xn,yn (last = first), rotation
-          const n = Math.round(a[1]), rot = a[4 + n * 2] || 0, pts = [];
+          if (!Number.isFinite(a[1])) { warn('Outline primitive with non-finite vertex count.'); return []; }
+          const n = Math.round(a[1]), pts = [];
           for (let q = 0; q < n; q++) pts.push(a[2 + q * 2], a[3 + q * 2]);
+          if (!pts.every(Number.isFinite)) { warn('Outline primitive with non-finite coordinates.'); return []; }
+          const rotRaw = a[4 + n * 2];
+          const rot = rotRaw == null ? 0 : rotRaw;
+          if (!Number.isFinite(rot)) { warn('Outline primitive with non-finite rotation.'); return []; }
           if (n < 3) return [];
           return [{ t: 'poly', pts: at(rotatePts(pts, rot)), w: 0, closed: true, fill: true }];
         }
         case 5: { // polygon: exposure, vertices, cx, cy, diameter, rotation
+          if (!Number.isFinite(a[1])) { warn('Polygon primitive with non-finite vertex count.'); return []; }
           const n = Math.max(3, Math.round(a[1])), cx = a[2] || 0, cy = a[3] || 0, d = a[4], rot = a[5] || 0;
-          if (!(d > 0)) return [];
+          if (!Number.isFinite(d) || !(d > 0)) { if (!Number.isFinite(d)) warn('Polygon primitive with non-finite diameter.'); return []; }
+          if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rot)) { warn('Polygon primitive with non-finite coordinates.'); return []; }
           // rotation is about the macro origin, so the centre turns too
           const [rx, ry] = rotatePts([cx, cy], rot);
           return [{ t: 'poly', pts: regularPolygon(px + rx * k, py + ry * k, n, d * k, rot), w: 0, closed: true, fill: true }];
         }
         case 6: { // moiré: cx, cy, outer, ring thickness, gap, rings, cross thickness/length, rotation
-          const cx = a[0] || 0, cy = a[1] || 0, outer = a[2], thick = a[3], gap = a[4], rings = Math.max(1, Math.round(a[5] || 3));
-          const ct = a[6] || 0, cl = a[7] || 0, rot = a[8] || 0;
+          const rawCx = a[0], rawCy = a[1];
+          const cx = rawCx == null ? 0 : rawCx, cy = rawCy == null ? 0 : rawCy;
+          const outer = a[2], thick = a[3], gap = a[4];
+          const rings = Number.isFinite(a[5]) ? Math.max(1, Math.round(a[5])) : Math.max(1, Math.round(a[5] || 3));
+          const ct = a[6] == null ? 0 : a[6], cl = a[7] == null ? 0 : a[7], rot = a[8] == null ? 0 : a[8];
+          if (!Number.isFinite(cx) || !Number.isFinite(cy)) { warn('Moire primitive with non-finite centre.'); return []; }
+          if (!Number.isFinite(outer) || !(outer > 0)) { if (!Number.isFinite(outer)) warn('Moire primitive with non-finite outer diameter.'); return []; }
+          if (!Number.isFinite(thick) || !(thick > 0)) { if (!Number.isFinite(thick)) warn('Moire primitive with non-finite ring thickness.'); return []; }
+          if (!Number.isFinite(gap) || gap < 0) { if (!Number.isFinite(gap)) warn('Moire primitive with non-finite gap.'); return []; }
+          if (!Number.isFinite(ct) || !Number.isFinite(cl) || !Number.isFinite(rot)) { warn('Moire primitive with non-finite cross parameters.'); return []; }
           const shapes = [];
           for (let r = 0; r < rings; r++) {
             const ro = outer / 2 - r * (thick + gap), ri = ro - thick;
@@ -75,7 +100,13 @@
           return shapes;
         }
         case 7: { // thermal (no exposure parameter): cx, cy, outer, inner, gap, rotation
-          const cx = a[0] || 0, cy = a[1] || 0, ro = (a[2] || 0) / 2, ri = Math.max(0, (a[3] || 0) / 2), h = Math.max(0, (a[4] || 0) / 2), rot = a[5] || 0;
+          const rawCx = a[0], rawCy = a[1];
+          const cx = rawCx == null ? 0 : rawCx, cy = rawCy == null ? 0 : rawCy;
+          const ro = (a[2] == null ? 0 : a[2]) / 2, ri = Math.max(0, (a[3] == null ? 0 : a[3]) / 2), h = Math.max(0, (a[4] == null ? 0 : a[4]) / 2), rot = a[5] == null ? 0 : a[5];
+          if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(ro) || !Number.isFinite(ri) || !Number.isFinite(h) || !Number.isFinite(rot)) {
+            warn('Thermal primitive with non-finite input.');
+            return [];
+          }
           if (!(ro > 0) || ri >= ro) return [];
           // the ring less a cross of width gap: four pieces, one per quadrant
           if (h * Math.SQRT2 >= ro) return [];
