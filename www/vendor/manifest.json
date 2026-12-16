@@ -1,0 +1,127 @@
+{
+  "note": "Inventory of everything vendored under www/vendor. test/vendor-integrity.test.js checks that every file here exists with the recorded sha256 and that no unlisted file was added. Update this file whenever a vendored library changes; see docs/third-party.md for versions, licences and CSP needs.",
+  "components": {
+    "three": {
+      "version": "0.187.0",
+      "license": "MIT",
+      "upstream": "https://www.npmjs.com/package/three"
+    },
+    "libarchive": {
+      "version": "2.0.2",
+      "license": "MIT (libarchive.js); BSD-2-Clause (libarchive 3.7.2, zlib, bzip2, liblzma)",
+      "upstream": "https://www.npmjs.com/package/libarchive.js"
+    },
+    "opencascade": {
+      "version": "1.2.1",
+      "license": "LGPL-2.1-only with OCCT exception",
+      "upstream": "https://www.npmjs.com/package/replicad-opencascadejs"
+    },
+    "clipper": {
+      "version": "6.4.2",
+      "license": "Boost-1.0",
+      "upstream": "https://www.npmjs.com/package/clipper-lib"
+    },
+    "earcut": {
+      "version": "2.2.4",
+      "license": "ISC",
+      "upstream": "https://www.npmjs.com/package/earcut"
+    },
+    "fluent-icons": {
+      "version": "inline subset (no file shipped)",
+      "license": "MIT",
+      "upstream": "https://github.com/microsoft/fluentui-system-icons"
+    }
+  },
+  "files": {
+    "three-r187.min.js": {
+      "component": "three",
+      "sha256": "01e03a7d8fdbec123c5b635589d88f74151770b449c1e22db7c228b6951b503e",
+      "bytes": 770964
+    },
+    "three.LICENSE": {
+      "component": "three",
+      "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "bytes": 1081
+    },
+    "three.README": {
+      "component": "three",
+      "sha256": "b4ec1c5922bfbcdb3c7aec865c350189a33bd97949bce1e0a64672441d6a5598",
+      "bytes": 530
+    },
+    "libarchive/libarchive.js": {
+      "component": "libarchive",
+      "sha256": "7948329343f4039e3088bb9818af96b2e70fc7dac8a43b878ced4314de0c8f2a",
+      "bytes": 8085
+    },
+    "libarchive/worker-bundle.js": {
+      "component": "libarchive",
+      "sha256": "552fd4c4e96e677b8d1ee28b96eec3f7761f19ae9069b6df40c1848b3b632493",
+      "bytes": 61634
+    },
+    "libarchive/libarchive.wasm": {
+      "component": "libarchive",
+      "sha256": "8a66066ed3ea1e6db0469ec752d8fca888a6bf737c6cff21fdbcb62241a72424",
+      "bytes": 1002547
+    },
+    "libarchive/LICENSE": {
+      "component": "libarchive",
+      "sha256": "cd2233ededca3500350239c4995a3bf4f57cb810b77074d266b0fb0d781dc161",
+      "bytes": 1069
+    },
+    "libarchive/README": {
+      "component": "libarchive",
+      "sha256": "ffea74a43a39dd51ecc0b08b700f377c7d9fbd8da25eea62de8e2970ccffe6ba",
+      "bytes": 899
+    },
+    "opencascade/replicad_single.js": {
+      "component": "opencascade",
+      "sha256": "465b68c209b416396857fad30a6e33e7f5407907373cfe240c194af6d80c4a1d",
+      "bytes": 60483
+    },
+    "opencascade/replicad_single.wasm": {
+      "component": "opencascade",
+      "sha256": "a9335919fa64bfeaee3e241d3139ad134022682429c6688e20d8ca12093d33d9",
+      "bytes": 22942327
+    },
+    "opencascade/LICENSE": {
+      "component": "opencascade",
+      "sha256": "20c17d8b8c48a600800dfd14f95d5cb9ff47066a9641ddeab48dc54aec96e331",
+      "bytes": 26526
+    },
+    "opencascade/README": {
+      "component": "opencascade",
+      "sha256": "84e43341930cf18154e94ab87e11d7c5e8ed5d1234b7b964be0140fca603187c",
+      "bytes": 1039
+    },
+    "clipper/clipper.js": {
+      "component": "clipper",
+      "sha256": "a650c6946682edc1a64016f6553eeb5c32ce45eb7ca0ad5d8221961af011d97c",
+      "bytes": 203786
+    },
+    "clipper/LICENSE": {
+      "component": "clipper",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+      "bytes": 1338
+    },
+    "clipper/README": {
+      "component": "clipper",
+      "sha256": "b90fcc087ccbf865cbb46262ec7cb5a5d00e20cbf85dc9370a3c8ea722a26bf6",
+      "bytes": 496
+    },
+    "earcut.js": {
+      "component": "earcut",
+      "sha256": "4e1f0bd4ec51284538260dccfcb90ecfbba650eb3d65d5afdd94926f02826907",
+      "bytes": 55949
+    },
+    "earcut.LICENSE": {
+      "component": "earcut",
+      "sha256": "cd661c432ea8243974e6fde6fc433ebee3e96525ca8b66321b9d9971674ede60",
+      "bytes": 738
+    },
+    "fluent-icons.LICENSE": {
+      "component": "fluent-icons",
+      "sha256": "37328ce30fa0d863f6506ae9498f8d1fed6d4b25d8186ab7647773d4573ebfce",
+      "bytes": 1210
+    }
+  }
+}

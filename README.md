@@ -311,7 +311,7 @@ Prototypes (CC BY-SA 3.0), Arduino Uno (CC BY-SA), and the Gerber example and St
 published by Ucamco. AnyLeaf ELRS 2.4 GHz receiver by AnyLeaf (MIT); Olimex
 ESP32-EVB rev A by Olimex Ltd. (Apache-2.0); LibreVNA by jankae (GPL-3.0). The exploded board is the `video` demo from
 [KiCad](https://gitlab.com/kicad/code/kicad) (GPL). Triangulation by [earcut](https://github.com/mapbox/earcut)
-(ISC). 3D rendering by [three.js](https://threejs.org) (MIT). The optional 3D RF check is [NobuRF](https://github.com/Llompi/NobuRF-Public), bundled under AGPL-3.0 (source in `third_party/noburf`).
+(ISC). 3D rendering by [three.js](https://threejs.org) (MIT). The optional 3D RF check is [NobuRF](https://github.com/Llompi/NobuRF-Public), bundled under AGPL-3.0 (source in `third_party/noburf`). Full list of vendored libraries, versions, licences and hashes: [docs/third-party.md](docs/third-party.md).
 
 ## License
 
