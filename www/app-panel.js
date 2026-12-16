@@ -965,7 +965,13 @@ function panelCutFinding() {
 }
 function findingsHtml(list) {
   if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
-  return list.map((f, i) => `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('');
+  return list.map((f, i) => {
+    const spot = !!f.bb;
+    const attrs = spot
+      ? ` data-f="${i}" role="button" tabindex="0" aria-label="${escHtml(PanelFindings.label(f))}" title="Show where on the panel"`
+      : '';
+    return `<li class="${f.level}${spot ? ' spot' : ''}"${attrs}>${escHtml(f.text)}</li>`;
+  }).join('');
 }
 // A click on a finding with a place zooms the panel to it and outlines the spot.
 function panelShowFinding(e) {
@@ -987,3 +993,13 @@ function panelShowSection(id) {
 }
 $('pnFindings').addEventListener('click', panelShowFinding);
 $('dpBody').addEventListener('click', panelShowFinding);
+// keyboard: a spot finding is a button, so Enter/Space shows where on the panel.
+function panelFindingKey(e) {
+  const li = e.target.closest('li[data-f]');
+  if (!li) return;
+  if (!PanelFindings.activates(e.key)) return;
+  e.preventDefault();
+  panelShowFinding({ target: li });
+}
+$('pnFindings').addEventListener('keydown', panelFindingKey);
+$('dpBody').addEventListener('keydown', panelFindingKey);

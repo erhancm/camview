@@ -623,6 +623,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #panelTab .checks button { margin-left: 0; }
 #pnFindings li.spot, #dpBody ul.findings li.spot { cursor: pointer; }
 #pnFindings li.spot:hover, #dpBody ul.findings li.spot:hover { color: #fff; text-decoration: underline dotted; }
+#pnFindings li.spot:focus-visible, #dpBody ul.findings li.spot:focus-visible { outline: 2px solid #f0b429; outline-offset: -2px; color: #fff; }
 #pnSummary .hint { color: #9aa4ae; }
 #dpBody table.texts td { padding: 2px 3px; }
 #dpBody table.texts tr.txmove td { padding: 0 3px 8px; border-bottom: 1px solid #3a3a3a; color: #bbb; }
