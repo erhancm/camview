@@ -117,6 +117,36 @@ test('object attributes are tagged per copy', () => {
   assert.match(t, /TO.N,Board_1-GND/); assert.match(t, /TO.N,Board_2-GND/);
 });
 
+test('a knockout (%KO) is exported as a clear area on every copy', () => {
+  // inch, 2.3 format: a dark square from -2 to 2 in, knocked out from -1.5 to 1.5 in
+  const src = [
+    '%MOIN*%', '%FSLAX23Y23*%', '%ADD10C,0.05*%',
+    '%LPD*%', 'G36*', 'G01X-2000Y-2000D02*', 'X2000Y-2000D01*', 'X2000Y2000D01*', 'X-2000Y2000D01*', 'X-2000Y-2000D01*', 'G37*',
+    '%KOCX-1.5Y-1.5I3J3*%',
+    'D10*', 'X-1000Y0D02*', 'X1000Y0D01*',
+    'M02*'
+  ].join('\n');
+  const R = PE.readGerber(src);
+  assert.deepEqual(R.notes, [], 'the knockout command is understood, not skipped');
+  const copies = [{ rot: 0, m: [1, 0, 0, 1, 100, 50] }, { rot: 90, m: [0, 1, -1, 0, 200, 50] }];
+  const w = PE.writeGerber(R, copies, { source: 'ko.gbx' });
+  assert.match(w.text, /%LPC\*%\nG36\*/, 'written as a clear region');
+  const back = G.parseGerber(w.text, 'b.gbr');
+  assert.deepEqual(back.warnings, []);
+  const r6 = v => Math.round(v * 1e6) / 1e6;
+  const neg = back.items.filter(it => it.neg).map(it => it.bb.map(r6));
+  // source rectangle (inch -1.5 .. 1.5 = mm -38.1 .. 38.1) moved by each copy's transform
+  assert.deepEqual(neg, [
+    [61.9, 11.9, 138.1, 88.1],
+    [161.9, 11.9, 238.1, 88.1]
+  ], 'one cleared rectangle per copy, rotated and placed');
+  // the clear comes after the dark square it cuts into
+  const firstNeg = back.items.findIndex(it => it.neg);
+  assert.ok(back.items.slice(0, firstNeg).some(it => !it.neg && it.bb[0] <= 100 && it.bb[2] >= 100), 'dark square painted before the clear');
+  // malformed knockout: noted and skipped, not fatal
+  assert.match(PE.readGerber('%MOIN*%\n%FSLAX23Y23*%\n%KOX0Y0I0J3*%\n%ADD10C,0.05*%\nD10*\nX0Y0D03*\nM02*').notes.join(), /non-finite or non-positive/);
+});
+
 test('outline primitive: n + 1 points, then the rotation', () => {
   // a 2 × 1 rectangle turned 90°: 1 wide, 2 tall
   const t = '%FSLAX46Y46*%%MOMM*%%AMBOX*4,1,4,-1,-0.5,1,-0.5,1,0.5,-1,0.5,-1,-0.5,90*%%ADD10BOX*%D10*X0Y0D03*M02*';
