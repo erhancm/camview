@@ -75,3 +75,45 @@ test('the rail strips read as pixel pieces build the same channel and layer stat
     assert.equal(b(x, y, skip), a(x, y, skip), `state at ${x.toFixed(2)},${y.toFixed(2)} skip ${skip}`);
   }
 });
+
+test('the piece reader keeps the scan\'s answer for awkward pieces', () => {
+  // the reader builds a table per band of rows; pieces that overlap (the first
+  // wins), stick out of the raster, have no width, or sit at the edges must read
+  // exactly as a walk over the list does
+  const R = rng(41), W = 23, H = 17;
+  const ref = (pieces, W, H) => {
+    const at = (i, j, c) => {
+      for (const q of pieces) if (i >= q.x && i < q.x + q.w && j >= q.y && j < q.y + q.h) return q.data[((j - q.y) * q.w + (i - q.x)) * 4 + c];
+      return 0;
+    };
+    return (x, y, skip) => {
+      x = Math.min(Math.max(x, 0), W - 1); y = Math.min(Math.max(y, 0), H - 1);
+      const i = Math.min(Math.floor(x), W - 2 < 0 ? 0 : W - 2), j = Math.min(Math.floor(y), H - 2 < 0 ? 0 : H - 2), fx = x - i, fy = y - j;
+      let k = 0;
+      for (let c = 0; c < 3; c++) {
+        if (c === skip) continue;
+        const v = (at(i, j, c) * (1 - fx) + at(i + 1, j, c) * fx) * (1 - fy) + (at(i, j + 1, c) * (1 - fx) + at(i + 1, j + 1, c) * fx) * fy;
+        if (c === 1 ? v <= 127.5 : v >= 127.5) k |= 1 << c;
+      }
+      return k;
+    };
+  };
+  const sets = [
+    // overlapping, one off the left and bottom, one with no width
+    [[3, 2, 10, 8], [5, 4, 8, 9], [-4, 10, 7, 9], [12, 0, 0, 5], [0, 0, 23, 2], [16, 12, 20, 10]],
+    // half-pixel edges: the scan is kept, the tables need whole pixels
+    [[3.5, 2, 10, 8], [1, 1.25, 6, 6]],
+  ];
+  for (const [t, set] of sets.entries()) {
+    const pieces = set.map(([x, y, w, h]) => {
+      const data = new Uint8Array(Math.max(1, w * h) * 4);
+      for (let i = 0; i < data.length; i++) data[i] = (R() * 256) | 0;
+      return { x, y, w, h, data };
+    });
+    const a = ref(pieces, W, H), b = T.layerStatePieces(pieces, W, H);
+    for (let l = 0; l < 2000; l++) {
+      const x = R() * (W + 2) - 1, y = R() * (H + 2) - 1, skip = (R() * 3) | 0;
+      assert.equal(b(x, y, skip), a(x, y, skip), `set ${t}: state at ${x.toFixed(2)},${y.toFixed(2)} skip ${skip}`);
+    }
+  }
+});

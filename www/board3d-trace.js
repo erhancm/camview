@@ -284,20 +284,66 @@
   // rectangle at a time and never holds the whole canvas, so pixels outside the
   // pieces are blank (0). The arithmetic is layerState's.
   function layerStatePieces(pieces, W, H) {
-    const at = (i, j, c) => {
-      for (let p = 0; p < pieces.length; p++) {
-        const q = pieces[p];
-        if (i >= q.x && i < q.x + q.w && j >= q.y && j < q.y + q.h) return q.data[((j - q.y) * q.w + (i - q.x)) * 4 + c];
-      }
-      return 0;
+    // The scan the pieces were read with before: a corner walks the list. Kept
+    // for pieces too many to index (see the table below).
+    const scan = (px) => {
+      const at = (i, j, c) => {
+        for (let p = 0; p < px.length; p++) {
+          const q = px[p];
+          if (i >= q.x && i < q.x + q.w && j >= q.y && j < q.y + q.h) return q.data[((j - q.y) * q.w + (i - q.x)) * 4 + c];
+        }
+        return 0;
+      };
+      return (x, y, skip) => {
+        x = Math.min(Math.max(x, 0), W - 1); y = Math.min(Math.max(y, 0), H - 1);
+        const i = Math.min(Math.floor(x), W - 2 < 0 ? 0 : W - 2), j = Math.min(Math.floor(y), H - 2 < 0 ? 0 : H - 2), fx = x - i, fy = y - j;
+        let k = 0;
+        for (let c = 0; c < 3; c++) {
+          if (c === skip) continue;
+          const v = (at(i, j, c) * (1 - fx) + at(i + 1, j, c) * fx) * (1 - fy) + (at(i, j + 1, c) * (1 - fx) + at(i + 1, j + 1, c) * fx) * fy;
+          if (c === 1 ? v <= 127.5 : v >= 127.5) k |= 1 << c;
+        }
+        return k;
+      };
     };
+    // Between two pieces' top or bottom edges the same pieces hold the same
+    // columns, so each band of rows gets a table of its columns: a corner is
+    // then a read of that table, not a walk over every piece. Index 0 in the
+    // table is the blank pixel (the zero reader below), so the read has no test.
+    const ys = new Set([0, H]);
+    let whole = H > 1 && W > 1;
+    for (const q of pieces) {
+      if (q.x !== (q.x | 0) || q.y !== (q.y | 0) || q.w !== (q.w | 0) || q.h !== (q.h | 0)) whole = false;
+      ys.add(Math.min(Math.max(q.y, 0), H)); ys.add(Math.min(Math.max(q.y + q.h, 0), H));
+    }
+    const edges = [...ys].sort((a, b) => a - b), nb = edges.length - 1;
+    if (!whole || !nb || nb * W > 1e6 || pieces.length > 30000) return scan(pieces);
+    const Q = [{ x: 0, y: 0, w: 0, h: 0, data: new Uint8Array(W * 4 + 8) }]
+      .concat(pieces.map(q => ({ x: q.x, y: q.y, w: q.w, h: q.h, data: q.data })));
+    const band = new Int32Array(H), tabs = new Array(nb);
+    for (let b = 0; b < nb; b++) {
+      const y0 = edges[b], y1 = edges[b + 1], t = new Int32Array(W);
+      band.fill(b, y0, y1);
+      for (let p = 1; p < Q.length; p++) {
+        const q = Q[p];
+        if (q.y > y0 || q.y + q.h < y1) continue;
+        const x1 = Math.min(W, q.x + q.w);
+        for (let i = Math.max(0, q.x); i < x1; i++) if (!t[i]) t[i] = p;
+      }
+      tabs[b] = t;
+    }
     return (x, y, skip) => {
       x = Math.min(Math.max(x, 0), W - 1); y = Math.min(Math.max(y, 0), H - 1);
       const i = Math.min(Math.floor(x), W - 2 < 0 ? 0 : W - 2), j = Math.min(Math.floor(y), H - 2 < 0 ? 0 : H - 2), fx = x - i, fy = y - j;
+      const ta = tabs[band[j]], tb = tabs[band[j + 1]];
+      const q0 = Q[ta[i]], q1 = Q[ta[i + 1]], q2 = Q[tb[i]], q3 = Q[tb[i + 1]];
+      const o0 = ((j - q0.y) * q0.w + i - q0.x) << 2, o1 = ((j - q1.y) * q1.w + i + 1 - q1.x) << 2;
+      const o2 = ((j + 1 - q2.y) * q2.w + i - q2.x) << 2, o3 = ((j + 1 - q3.y) * q3.w + i + 1 - q3.x) << 2;
+      const d0 = q0.data, d1 = q1.data, d2 = q2.data, d3 = q3.data;
       let k = 0;
       for (let c = 0; c < 3; c++) {
         if (c === skip) continue;
-        const v = (at(i, j, c) * (1 - fx) + at(i + 1, j, c) * fx) * (1 - fy) + (at(i, j + 1, c) * (1 - fx) + at(i + 1, j + 1, c) * fx) * fy;
+        const v = (d0[o0 + c] * (1 - fx) + d1[o1 + c] * fx) * (1 - fy) + (d2[o2 + c] * (1 - fx) + d3[o3 + c] * fx) * fy;
         if (c === 1 ? v <= 127.5 : v >= 127.5) k |= 1 << c;
       }
       return k;
@@ -309,21 +355,20 @@
   // there instead of sloping from one end to the other. Read every `stepPx`;
   // with `off`, `off` pixels either side of the edge (where the wall's top and
   // foot read them) rather than on it.
-  // A wall stands on the layers other than its own, read at its vertices: where
-  // those change along an edge (a trace running into a mask opening), the edge
-  // gets a pair of vertices a hair either side of the change, so the wall steps
-  // there instead of sloping from one end to the other. Read every `stepPx`;
-  // with `off`, `off` pixels either side of the edge (where the wall's top and
-  // foot read them) rather than on it.
   function splitAtLayers(p, closed, state, skip, stepPx = 0.5, off = 0) {
     const n = p.length / 2, ne = closed ? n : n - 1, out = [];
+    // one reader for every edge: the edges are thousands, a closure each is not
+    let ax = 0, ay = 0, bx = 0, by = 0, nx = 0, ny = 0;
+    const at = off
+      ? t => { const x = ax + (bx - ax) * t, y = ay + (by - ay) * t; return state(x - nx, y - ny, skip) | state(x + nx, y + ny, skip) << 3; }
+      : t => state(ax + (bx - ax) * t, ay + (by - ay) * t, skip);
     for (let e = 0; e < ne; e++) {
-      const ax = p[2 * e], ay = p[2 * e + 1], b = (e + 1) % n, bx = p[2 * b], by = p[2 * b + 1];
+      ax = p[2 * e]; ay = p[2 * e + 1];
+      const b = (e + 1) % n; bx = p[2 * b]; by = p[2 * b + 1];
       out.push(ax, ay);
       const L = Math.hypot(bx - ax, by - ay), m = Math.ceil(L / stepPx);
       if (m < 1) continue;
-      const nx = L ? -(by - ay) / L * off : 0, ny = L ? (bx - ax) / L * off : 0;
-      const at = t => { const x = ax + (bx - ax) * t, y = ay + (by - ay) * t; return off ? state(x - nx, y - ny, skip) | state(x + nx, y + ny, skip) << 3 : state(x, y, skip); };
+      nx = L ? -(by - ay) / L * off : 0; ny = L ? (bx - ax) / L * off : 0;
       let t0 = 0, s0 = at(0);
       for (let k = 1; k <= m; k++) {
         const t1 = k / m, s1 = at(t1);
