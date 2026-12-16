@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216a';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 
@@ -1228,7 +1228,7 @@ async function ensureExplode() {
     for (let i = 0; i < inner.length; i += 3) {
       await step(`Painting inner copper layers ${inner[i]}–${inner[Math.min(i + 2, inner.length - 1)]}…`, i / inner.length);
       const group = inner.slice(i, i + 3);
-      const r = rasterChannels(board.texInfo, group.map((L, j) => [['#f00', '#0f0', '#00f'][j], (c, minW) => eachModel(c, board.snap, M => drawCopper(c, board.snap, L, minW, M))]));
+      const r = rasterChannels(board.texInfo, group.map((L, j) => [['#f00', '#0f0', '#00f'][j], (c, minW, color) => eachModel(c, board.snap, M => drawCopper(c, board.snap, L, minW, M, color))]));
       const tex = mkTex(r.canvas);
       group.forEach((L, j) => board.innerTex.push({ L, tex, chan: [j === 0 ? 1 : 0, j === 1 ? 1 : 0, j === 2 ? 1 : 0, 0] }));
     }

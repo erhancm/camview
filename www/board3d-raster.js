@@ -134,8 +134,8 @@ export function drawItem(c, it, minW, readFrom, mirrored) {
   if (it.fill) { c.fill(p, 'evenodd'); if (it.w > 0) { c.lineWidth = it.w; c.stroke(p); } }
   else { c.lineWidth = Math.max(it.w || 0, minW); c.stroke(p); }
 }
-function drawItems(c, list, minW, pred) {
-  c.fillStyle = c.strokeStyle = '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
+function drawItems(c, list, minW, pred, color) {
+  c.fillStyle = c.strokeStyle = color || '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
   for (const it of list) {
     if (pred && !pred(it)) continue;
     if ((RO.bb && outsideRO(it)) || offCopy(it)) continue;
@@ -144,8 +144,8 @@ function drawItems(c, list, minW, pred) {
   }
   c.globalCompositeOperation = 'source-over';
 }
-function drawOdb(c, ol, minW) {
-  c.fillStyle = c.strokeStyle = '#fff'; c.lineJoin = 'round';
+function drawOdb(c, ol, minW, color) {
+  c.fillStyle = c.strokeStyle = color || '#fff'; c.lineJoin = 'round';
   const cache = RO.cache || pathCache, ox = RO.x, oy = RO.y;
   for (const op of ol.ops) {
     if ((RO.bb && outsideRO(op, op.rings || [op.pts])) || offCopy(op, op.rings || [op.pts])) continue;
@@ -167,16 +167,18 @@ function drawOdb(c, ol, minW) {
 }
 const ODB_REPLACES = new Set(['pad', 'trace', 'via', 'copper']);
 // One copper layer: the ODB++ export where there is one (as the 2D view's copper source), else the objects.
-export function drawCopper(c, snap, L, minW, model = snap.model) {
+export function drawCopper(c, snap, L, minW, model = snap.model, color = '#fff') {
   const odbMode = model.odbDesign ? 'odb' : snap.odbMode;
   const ol = odbMode !== 'asc' && model.odb && model.odb.layers[L];
   const replace = ol && odbMode === 'odb';
-  if (ol) drawOdb(c, ol, minW);
-  drawItems(c, (model.byLayer || {})[L] || [], minW, it => D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)));
+  if (ol) drawOdb(c, ol, minW, color);
+  drawItems(c, (model.byLayer || {})[L] || [], minW, it => D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)), color);
 }
 
-// Paint layers into the channels of one texture: each paint() draws white,
-// which is tinted to its channel colour and added. Software canvases: at
+// Paint layers into the channels of one texture: each paint() draws in its
+// channel colour (handed to it) and that scratch layer is added to the face.
+// Tinting white afterwards would read and rewrite every texel of the face
+// again; painting in colour costs nothing extra. Software canvases: at
 // texture size a GPU-backed canvas spends ~0.5 s per layer flushing.
 export function rasterChannels(tex, paints) {
   const { W, H, s, bb } = tex;
@@ -191,10 +193,8 @@ export function rasterChannels(tex, paints) {
     if (!paint) return false;
     sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, W, H);
     sc.setTransform(s, 0, 0, -s, -(bb[0] - RO.x) * s, (bb[3] - RO.y) * s);
-    if (paint(sc, minW) === false) return false;
+    if (paint(sc, minW, color) === false) return false;
     sc.setTransform(1, 0, 0, 1, 0, 0);
-    sc.globalCompositeOperation = 'source-in'; sc.fillStyle = color; sc.fillRect(0, 0, W, H);
-    sc.globalCompositeOperation = 'source-over';
     oc.globalCompositeOperation = 'lighter'; oc.drawImage(scratch, 0, 0); oc.globalCompositeOperation = 'source-over';
     return true;
   });
@@ -203,19 +203,19 @@ export function rasterChannels(tex, paints) {
 // One face texture: copper in red, mask openings in green, silkscreen in blue.
 export function rasterSide(snap, sideInfo, tex) {
   const r = rasterChannels(tex, [
-    ['#f00', sideInfo.copper != null && ((c, minW) => eachModel(c, snap, M => drawCopper(c, snap, sideInfo.copper, minW, M)))],
+    ['#f00', sideInfo.copper != null && ((c, minW, color) => eachModel(c, snap, M => drawCopper(c, snap, sideInfo.copper, minW, M, color)))],
     // soldermask openings: the mask layers, or the pads when the design has none
-    ['#0f0', (c, minW) => {
+    ['#0f0', (c, minW, color) => {
       if (!sideInfo.mask.length && sideInfo.copper == null) return false;
       eachModel(c, snap, M => {
         const byLayer = M.byLayer || {};
-        if (sideInfo.mask.length) for (const n of sideInfo.mask) drawItems(c, byLayer[n] || [], minW);
-        else drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad);
+        if (sideInfo.mask.length) for (const n of sideInfo.mask) drawItems(c, byLayer[n] || [], minW, null, color);
+        else drawItems(c, byLayer[sideInfo.copper] || [], minW, D3.isPad, color);
       });
       return true;
     }],
-    ['#00f', sideInfo.silkFrom === 'parts' ? ((c, minW) => eachModel(c, snap, M => drawItems(c, D3.silkPartItems(M, sideInfo.side), minW)))
-      : sideInfo.silk.length && ((c, minW) => eachModel(c, snap, M => { for (const n of sideInfo.silk) drawItems(c, (M.byLayer || {})[n] || [], minW); }))],
+    ['#00f', sideInfo.silkFrom === 'parts' ? ((c, minW, color) => eachModel(c, snap, M => drawItems(c, D3.silkPartItems(M, sideInfo.side), minW, null, color)))
+      : sideInfo.silk.length && ((c, minW, color) => eachModel(c, snap, M => { for (const n of sideInfo.silk) drawItems(c, (M.byLayer || {})[n] || [], minW, null, color); }))],
   ]);
   return { canvas: r.canvas, stats: { copper: r.used[0], mask: r.used[1], silk: r.used[2] } };
 }
