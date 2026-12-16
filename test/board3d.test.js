@@ -357,3 +357,16 @@ test('3D: a wall stands only where it faces material — hole barrels and router
   assert.match(src, /routeWalls: routeWallLines\(routeCaps, regions, cutIn, holes\.length\)/);
   assert.match(src, /list\.flatMap\(h => board\.holeWalls\.get\(h\) \|\| \[holeRing\(h\)\]\)/);
 });
+
+test('3D: the trace workers are spawned before the rasters are painted', () => {
+  // a cold worker's load and compile is what the first build paid at the walls:
+  // the pool has to be filled while the rasters are still being painted
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const warm = src.indexOf('warmTraceWorkers(snap.source');
+  assert.ok(warm > 0, 'build asks for the workers up front');
+  assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
+  assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');
+  assert.match(src, /function traceOff\(make, W, H\) \{[^}]*tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
+  assert.match(src, /function warmTraceWorkers\(n\) \{[\s\S]{0,200}tracePool\.push\(spawnTraceWorker\(\)\)/);
+});

@@ -815,34 +815,42 @@ function layerPixels(canvas, tex) { return canvas.getContext('2d', { willReadFre
 let traceWorkers = null; // false once workers have failed: trace on the page
 const tracePool = []; // idle trace workers, kept warm across traces and builds
 const TRACE_POOL_MAX = 6;
-// One message per worker: the worker traces (board3d-trace-worker.js) and
-// answers with the outlines. Spawning a worker costs more than the trace of a
-// small channel — a cold worker has to load and compile board3d-trace.js and
-// run its scan interpreted until it is hot — so the workers are kept and
-// reused: six were spawned for every build, and now a rebuild (a layer toggled,
-// the stackup changed, the panel laid out) finds them warm.
+// One job per worker: the worker traces (board3d-trace-worker.js) and answers
+// with the outlines. Spawning a worker costs more than the trace of a small
+// channel — a cold worker has to load and compile board3d-trace.js and run its
+// scan interpreted until it is hot — so the workers are kept and reused, and
+// the ones a build will need are spawned before its rasters are painted.
+function spawnTraceWorker() {
+  // the worker loads the same board3d-trace.js as the page
+  const tag = document.querySelector('script[src^="board3d-trace.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
+  const w = new Worker('board3d-trace-worker.js' + (q ? '?' + q : ''));
+  w.onmessage = e => {
+    const job = w.traceJob; w.traceJob = null;
+    if (tracePool.length < TRACE_POOL_MAX) tracePool.push(w); else w.terminate();
+    if (job) job.resolve(e.data);
+  };
+  w.onerror = e => {
+    e.preventDefault(); console.warn('3D view: trace worker failed:', e.message); traceWorkers = false;
+    const job = w.traceJob; w.traceJob = null; w.terminate();
+    if (job) job.resolve(job.here());
+  };
+  return w;
+}
+// Spawn the workers a build will ask for before its rasters are painted, so
+// their load and compile run under the painting instead of at the walls.
+function warmTraceWorkers(n) {
+  if (traceWorkers === false || typeof Worker === 'undefined') return;
+  try { while (tracePool.length < n) tracePool.push(spawnTraceWorker()); }
+  catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; }
+}
+// One channel per message, in parallel across the pool: one worker each is
+// what makes a six-channel trace keep to its slowest channel.
 function traceOff(make, W, H) {
   const here = () => TR.traceChannel(make(), W, H, WALL_TOL);
   if (traceWorkers === false || typeof Worker === 'undefined') return Promise.resolve(here());
   return new Promise(resolve => {
     let w = tracePool.pop();
-    try {
-      if (!w) {
-        // the worker loads the same board3d-trace.js as the page
-        const tag = document.querySelector('script[src^="board3d-trace.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
-        w = new Worker('board3d-trace-worker.js' + (q ? '?' + q : ''));
-        w.onmessage = e => {
-          const job = w.traceJob; w.traceJob = null;
-          if (tracePool.length < TRACE_POOL_MAX) tracePool.push(w); else w.terminate();
-          if (job) job.resolve(e.data);
-        };
-        w.onerror = e => {
-          e.preventDefault(); console.warn('3D view: trace worker failed:', e.message); traceWorkers = false;
-          const job = w.traceJob; w.traceJob = null; w.terminate();
-          if (job) job.resolve(job.here());
-        };
-      }
-    }
+    try { if (!w) w = spawnTraceWorker(); }
     catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; resolve(here()); return; }
     const v = make();
     w.traceJob = { resolve, here };
@@ -937,6 +945,9 @@ async function build(reason) {
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
+  // six channels are traced for a board (three a side); a panel also traces the
+  // rails beside a copy: twelve jobs
+  warmTraceWorkers(snap.source && snap.copies && snap.copies.length >= 2 ? TRACE_POOL_MAX : 6);
   const t0 = performance.now();
   const model = snap.model;
   await step('Reading the board outline and drill data…', 0.05);
