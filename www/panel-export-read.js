@@ -22,11 +22,35 @@
   //   { k: 'ln', a, x0, y0, x, y } | { k: 'arc', a, x0, y0, x, y, cx, cy, cw } | { k: 'fl', a, x, y }
   //   { k: 'mv', x, y } | { k: 'rs' } | { k: 're' } | { k: 'lp', v: 'D'|'C' } | { k: 'attr', s }
   // a: an aperture id (a D code may be defined twice; ids never are).
+  // %IPNEG inverts the whole image: the viewer paints every object clear on a dark
+  // box over the drawn area. Export the same: that box, then every object's polarity swapped.
+  function applyNegativeImage(R) {
+    const cache = {};
+    let bb = null;
+    for (const o of R.ops) {
+      const r = o.k === 'ln' || o.k === 'arc' || o.k === 'fl' ? apRadius(R, o.a, cache) : 0;
+      if (o.k === 'fl') bb = G.unionBB([bb, [o.x - r, o.y - r, o.x + r, o.y + r]]);
+      else if (o.k === 'ln' || o.k === 'arc') { const q = PM.bboxOf(o); bb = G.unionBB([bb, [q[0] - r, q[1] - r, q[2] + r, q[3] + r]]); }
+    }
+    if (!bb || !bb.every(Number.isFinite)) return R;
+    const [x0, y0, x1, y1] = bb;
+    const ops = [
+      { k: 'lp', v: 'D' }, { k: 'rs' }, { k: 'mv', x: x0, y: y0 },
+      { k: 'ln', a: 0, x0, y0, x: x1, y: y0 },
+      { k: 'ln', a: 0, x0: x1, y0, x: x1, y: y1 },
+      { k: 'ln', a: 0, x0: x1, y0: y1, x: x0, y: y1 },
+      { k: 'ln', a: 0, x0, y0: y1, x: x0, y: y0 },
+      { k: 're' }, { k: 'lp', v: 'C' },
+    ];
+    for (const o of R.ops) ops.push(o.k === 'lp' ? { k: 'lp', v: o.v === 'D' ? 'C' : 'D' } : o);
+    R.ops = ops;
+    return R;
+  }
   function readGerber(text) {
     text = String(text).replace(/^﻿/, '');
     const R = { tf: [], macros: {}, aps: {}, ops: [], notes: [], units: null, inner: {} };
     const note = m => { if (R.notes.length < 40 && !R.notes.includes(m)) R.notes.push(m); };
-    let unit = null, fmt = null, absolute = true;
+    let unit = null, fmt = null, absolute = true, imageNeg = false;
     let x = 0, y = 0, op = null, interp = 1, quad = 'multi', region = false, cur = null;
     let ta = {}, sr = null, inBlock = 0, nextId = 1, lpCur = 'D';
     const dmap = {};
@@ -142,8 +166,9 @@
           } else if (/^(LM|LR|LS)/.test(b)) {
             const v = b.slice(2);
             if (!(b.startsWith('LM') && v === 'N') && !(b.startsWith('LR') && Math.abs(+v) < 1e-9) && !(b.startsWith('LS') && Math.abs(+v - 1) < 1e-9)) note(b.slice(0, 2) + ' (layer mirror/rotate/scale) is not applied, as in the viewer.');
-          } else if (/^(IP|OF|SF|MI|IR|AS)/.test(b)) {
-            if (/^IPNEG|^OFA[+-]?0*[1-9]|^OFA[^B]*B[+-]?0*[1-9]|^SFA(?!1(\.0*)?B1(\.0*)?$)|^MIA1|^MIA[01]B1|^IR(?!0)|^ASA1|^ASA0B1/.test(b)) note('Image command ' + b + ' is not applied, as in the viewer.');
+          } else if (/^IPNEG/.test(b)) imageNeg = true;
+          else if (/^(IP|OF|SF|MI|IR|AS)/.test(b)) {
+            if (/^OFA[+-]?0*[1-9]|^OFA[^B]*B[+-]?0*[1-9]|^SFA(?!1(\.0*)?B1(\.0*)?$)|^MIA1|^MIA[01]B1|^IR(?!0)|^ASA1|^ASA0B1/.test(b)) note('Image command ' + b + ' is not applied, as in the viewer.');
           }
         }
         continue;
@@ -206,7 +231,7 @@
     }
     closeSR();
     if (region) ops.push({ k: 're' });
-    return R;
+    return imageNeg ? applyNegativeImage(R) : R;
   }
 
   // ---------- exact circular cut-outs ----------
