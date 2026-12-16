@@ -53,6 +53,14 @@ function odbInstances(files, root, step) {
   const info = PanelExport.odbStepHeader(files.get(root + 'misc/info'));
   const unitsOf = h => /^MM$/i.test(h.UNITS || info.UNITS || 'INCH') ? 1 : 25.4;
   const has = s => [...files.keys()].some(p => p.startsWith(root + 'steps/' + s + '/'));
+  // A hostile stephdr can put anything in a number field. Infinity or text
+  // would turn every copy's transform into NaN (a blank panel); report it.
+  const num = (v, d, field, stepName, where) => {
+    if (v === undefined || String(v).trim() === '') return d;
+    const x = +v;
+    if (!Number.isFinite(x)) throw new Error('ODB++ step ' + String(stepName).toUpperCase() + ' has an invalid ' + field + (where ? ' in ' + where : '') + ': "' + String(v) + '".');
+    return x;
+  };
   const out = [];
   const walk = (s, m, tag, angle, depth) => {
     const h = odbStepHdr(files, root, s);
@@ -64,12 +72,15 @@ function odbInstances(files, root, step) {
       const c = String(r.NAME || '').toLowerCase();
       if (!c || c === s || !has(c)) continue;
       const ch = odbStepHdr(files, root, c), ck = unitsOf(ch);
-      const nx = Math.max(1, Math.floor(+r.NX || 1)), ny = Math.max(1, Math.floor(+r.NY || 1));
-      if (!Number.isFinite(nx * ny) || out.length + nx * ny > ODB_MAX_COPIES) throw tooManyCopies();
-      const turn = mMul(mMul(mR(-(+r.ANGLE || 0)), mS(/^YES$/i.test(r.MIRROR || '') ? -1 : 1, 1)), mT(-(+ch.X_DATUM || 0) * ck, -(+ch.Y_DATUM || 0) * ck));
+      const rep = f => num(r[f], f === 'NX' || f === 'NY' ? 1 : 0, f, s, 'STEP-REPEAT');
+      const nx = Math.max(1, Math.floor(rep('NX'))), ny = Math.max(1, Math.floor(rep('NY')));
+      if (out.length + nx * ny > ODB_MAX_COPIES) throw tooManyCopies();
+      const rx = rep('X'), ry = rep('Y'), rdx = rep('DX'), rdy = rep('DY'), ra = rep('ANGLE');
+      const xd = num(ch.X_DATUM, 0, 'X_DATUM', c, 'stephdr'), yd = num(ch.Y_DATUM, 0, 'Y_DATUM', c, 'stephdr');
+      const turn = mMul(mMul(mR(-ra), mS(/^YES$/i.test(r.MIRROR || '') ? -1 : 1, 1)), mT(-xd * ck, -yd * ck));
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const local = mMul(mT(((+r.X || 0) + i * (+r.DX || 0)) * k, ((+r.Y || 0) + j * (+r.DY || 0)) * k), turn);
-        walk(c, m ? mMul(m, local) : local, tag + 'Board_' + (++n) + '-', angle - (+r.ANGLE || 0), depth + 1);
+        const local = mMul(mT((rx + i * rdx) * k, (ry + j * rdy) * k), turn);
+        walk(c, m ? mMul(m, local) : local, tag + 'Board_' + (++n) + '-', angle - ra, depth + 1);
       }
     }
   };

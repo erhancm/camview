@@ -100,6 +100,35 @@ test('tar and tar.gz are read natively, long pax names included', async () => {
   }
 });
 
+// One tar header with a chosen size field and a valid checksum.
+function tarHead(name, sizeField, type = '0') {
+  const h = new Uint8Array(512);
+  h.set(enc(name).subarray(0, 100), 0);
+  h.set(enc('0000644\0'), 100);
+  h.set(enc(sizeField).subarray(0, 12), 124);
+  h[156] = type.charCodeAt(0);
+  h.set(enc('ustar\0'), 257); h.set(enc('00'), 263);
+  h.fill(32, 148, 156);
+  let sum = 0; for (const b of h) sum += b;
+  h.set(enc(sum.toString(8).padStart(6, '0') + '\0 '), 148);
+  return h;
+}
+
+test('malformed tar sizes are reported as damage, never a torn entry or a hang', () => {
+  // An entry that claims 4096 bytes while the buffer ends after 10 must not be
+  // handed back short.
+  const short = concat([tarHead('a.txt', '00000010000'), enc('0123456789'), new Uint8Array(1024)]);
+  assert.throws(() => A.untar(short), /Damaged tar archive: entry data is cut short\./);
+  // A negative octal size would make the block offset stand still (a hang).
+  assert.throws(() => A.untar(concat([tarHead('b.txt', '-00000001000'), new Uint8Array(1024)])), /entry size is not an octal number/);
+  // Text in the size field must be refused, not read as zero.
+  assert.throws(() => A.untar(concat([tarHead('c.txt', 'notanumber'), new Uint8Array(1024)])), /entry size is not an octal number/);
+  // Damage after a good entry is still damage: no silent partial archive.
+  const later = tar([['ok.txt', 'hello']]);
+  later[1024] = 1; // the first padding block now looks like a header
+  assert.throws(() => A.untar(later), /Damaged tar archive: entry header checksum does not match\./);
+});
+
 test('a single gzipped file keeps its own name', async () => {
   const m = text(await A.read(await pack(enc(GBR), 'gzip'), 'Top.GTL.gz'));
   assert.deepEqual([...m], [['top.gtl', GBR]]);

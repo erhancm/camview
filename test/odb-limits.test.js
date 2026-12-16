@@ -94,3 +94,13 @@ test('missing or zero NX/NY counts as one copy', () => {
   const ctx = appOdb();
   assert.equal(insts(ctx, jobFiles(0, -3)).length, 2);
 });
+
+test('non-numeric stephdr numbers are reported, not placed at NaN', () => {
+  const ctx = appOdb();
+  const badAngle = jobFiles(2, 2);
+  badAngle.set('job/steps/panel/stephdr', 'UNITS=MM\nSTEP-REPEAT {\nNAME=board\nX=0\nY=0\nDX=10\nDY=10\nNX=2\nNY=2\nANGLE=1e999\n}\n');
+  assert.throws(() => insts(ctx, badAngle), /ODB\+\+ step PANEL has an invalid ANGLE in STEP-REPEAT: "1e999"/);
+  const badDatum = jobFiles(2, 2);
+  badDatum.set('job/steps/board/stephdr', 'UNITS=MM\nX_DATUM=NaN\n');
+  assert.throws(() => insts(ctx, badDatum), /ODB\+\+ step BOARD has an invalid X_DATUM in stephdr: "NaN"/);
+});

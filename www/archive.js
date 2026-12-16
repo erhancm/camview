@@ -104,11 +104,19 @@
   function untar(u8, limit = MAX_TOTAL) {
     const dec = new TextDecoder('latin1'), utf8 = new TextDecoder(), files = new Map();
     const str = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return dec.decode(u8.subarray(o, e)); };
+    const damaged = what => new Error('Damaged tar archive: ' + what + '.');
     let longName = null, paxName = null, total = 0;
     for (let o = 0; o + 512 <= u8.length;) {
       if (!u8[o]) break;
-      if (!tarChecksumOk(u8, o)) { if (!files.size) throw new Error('Damaged tar archive.'); console.warn('tar: stopped at a damaged header'); break; }
-      const size = parseInt(str(o + 124, 12).trim(), 8) || 0, type = String.fromCharCode(u8[o + 156] || 48);
+      if (!tarChecksumOk(u8, o)) throw damaged('entry header checksum does not match');
+      // The size is an octal number. A negative or non-numeric one would make
+      // the loop stand still or walk backwards, and a size past the end of the
+      // buffer would hand out a torn entry as if it were whole.
+      const sizeField = str(o + 124, 12).trim();
+      if (!/^[0-7]*$/.test(sizeField)) throw damaged('entry size is not an octal number');
+      const size = sizeField ? parseInt(sizeField, 8) : 0;
+      if (o + 512 + size > u8.length) throw damaged('entry data is cut short');
+      const type = String.fromCharCode(u8[o + 156] || 48);
       const name = paxName || longName || ((str(o + 257, 6) === 'ustar' && str(o + 345, 155) ? str(o + 345, 155) + '/' : '') + str(o, 100));
       const data = u8.subarray(o + 512, o + 512 + size);
       if (type === 'L') longName = dec.decode(data).replace(/\0.*$/s, '');
