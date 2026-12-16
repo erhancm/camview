@@ -51,6 +51,18 @@ test('a loop whose walk returns to its start is kept, not simplified away', () =
   assert.ok(T.simplify(p, false, 0.1).length >= 8, 'ends meet: distances from the point');
 });
 
+test('a shape straddling 32-column words traces as one loop', () => {
+  // the scan reads a row 32 pixels to a word: a region from column 30 to 70
+  // crosses two word edges and must still come back as a single closed loop
+  const W = 100, H = 12;
+  const v = raster(W, H, (i, j) => i >= 30 && i < 70 && j >= 2 && j < 8 ? 255 : 0);
+  const c = T.traceChannel(v, W, H, 0);
+  assert.equal(c.length, 1);
+  assert.ok(c[0].closed);
+  assert.ok(Math.abs(area(c[0].pts)) - 240 < 1e-6, 'area ' + area(c[0].pts));
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) assert.equal(inside(c, i, j), v[j * W + i] >= 128, i + ',' + j);
+});
+
 test('channel picks and inverts one channel', () => {
   const px = Uint8Array.from([10, 20, 30, 255, 40, 50, 60, 255]);
   assert.deepEqual([...T.channel(px, 2, 1, 1, false)], [20, 50]);

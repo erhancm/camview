@@ -21,51 +21,108 @@
   }
   function traceChannel(v, W, H, tol) {
     const segX = [], segId = []; // per piece: x1, y1, x2, y2 (pixels) and the two cell-edge ids
-    const pt = [0, 0, 0, 0, 0, 0]; // two crossings: x, y, id
-    for (let j = 0; j < H - 1; j++) {
-      for (let i = 0; i < W - 1; i++) {
-        const o = j * W + i, a = v[o], b = v[o + 1], c = v[o + W + 1], d = v[o + W];
-        const k = (a >= 128 ? 8 : 0) | (b >= 128 ? 4 : 0) | (c >= 128 ? 2 : 0) | (d >= 128 ? 1 : 0);
-        if (k === 0 || k === 15) continue;
-        // crossing on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d)
-        const at = (e, q) => {
-          let x, y, id;
-          // at 127.5, strictly between two pixels: a crossing never sits on a corner
-          if (e === 0) { x = i + (127.5 - a) / (b - a); y = j; id = 2 * o; }
-          else if (e === 1) { x = i + 1; y = j + (127.5 - b) / (c - b); id = 2 * (o + 1) + 1; }
-          else if (e === 2) { x = i + (127.5 - d) / (c - d); y = j + 1; id = 2 * (o + W); }
-          else { x = i; y = j + (127.5 - a) / (d - a); id = 2 * o + 1; }
-          pt[q] = x; pt[q + 1] = y; pt[q + 2] = id;
-        };
-        const seg = (e1, e2) => {
-          at(e1, 0); at(e2, 3);
-          // towards the inside at the middle, from the corners' inside flags (raw
-          // values can cancel out, and a piece facing the wrong way breaks its chain)
-          const u = (pt[0] + pt[3]) / 2 - i, w = (pt[1] + pt[4]) / 2 - j;
-          const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
-          const gx = (B - A) * (1 - w) + (C - D) * w, gy = (D - A) * (1 - u) + (C - B) * u;
-          const dx = pt[3] - pt[0], dy = pt[4] - pt[1];
-          // in board mm (y up) the region must lie on the left
-          if (gy * dx - gx * dy > 0) { segX.push(pt[3], pt[4], pt[0], pt[1]); segId.push(pt[5], pt[2]); }
-          else { segX.push(pt[0], pt[1], pt[3], pt[4]); segId.push(pt[2], pt[5]); }
-        };
-        const mid = (a + b + c + d) / 4 >= 128;
-        switch (k) {
-          case 1: case 14: seg(3, 2); break;
-          case 2: case 13: seg(2, 1); break;
-          case 3: case 12: seg(3, 1); break;
-          case 4: case 11: seg(0, 1); break;
-          case 6: case 9: seg(0, 2); break;
-          case 7: case 8: seg(3, 0); break;
-          case 5: if (mid) { seg(3, 0); seg(2, 1); } else { seg(0, 1); seg(3, 2); } break;
-          case 10: if (mid) { seg(0, 1); seg(3, 2); } else { seg(3, 0); seg(2, 1); } break;
+    const pt = new Float64Array(6); // two crossings: x, y, id
+    // the cell's terms, kept in one scope so the two helpers below are made
+    // once per trace, not once per cell (13 M cells on a large board)
+    let i = 0, j = 0, o = 0, a = 0, b = 0, c = 0, d = 0, k = 0;
+    // crossing on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d)
+    const at = (e, q) => {
+      let x, y, id;
+      // at 127.5, strictly between two pixels: a crossing never sits on a corner
+      if (e === 0) { x = i + (127.5 - a) / (b - a); y = j; id = 2 * o; }
+      else if (e === 1) { x = i + 1; y = j + (127.5 - b) / (c - b); id = 2 * (o + 1) + 1; }
+      else if (e === 2) { x = i + (127.5 - d) / (c - d); y = j + 1; id = 2 * (o + W); }
+      else { x = i; y = j + (127.5 - a) / (d - a); id = 2 * o + 1; }
+      pt[q] = x; pt[q + 1] = y; pt[q + 2] = id;
+    };
+    const seg = (e1, e2) => {
+      at(e1, 0); at(e2, 3);
+      // towards the inside at the middle, from the corners' inside flags (raw
+      // values can cancel out, and a piece facing the wrong way breaks its chain)
+      const u = (pt[0] + pt[3]) / 2 - i, w = (pt[1] + pt[4]) / 2 - j;
+      const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
+      const gx = (B - A) * (1 - w) + (C - D) * w, gy = (D - A) * (1 - u) + (C - B) * u;
+      const dx = pt[3] - pt[0], dy = pt[4] - pt[1];
+      // in board mm (y up) the region must lie on the left
+      if (gy * dx - gx * dy > 0) { segX.push(pt[3], pt[4], pt[0], pt[1]); segId.push(pt[5], pt[2]); }
+      else { segX.push(pt[0], pt[1], pt[3], pt[4]); segId.push(pt[2], pt[5]); }
+    };
+    // One row of inside flags, 32 columns to a word: a word whose two rows
+    // change nowhere holds no crossing, so most of a large raster is skipped
+    // a word at a time instead of a cell at a time (96 % of the cells on a
+    // dense board are uniform). Only the cells a word marks are looked at.
+    const ww = (W + 31) >> 5, cells = W - 1;
+    let rowA = new Uint32Array(ww), rowB = new Uint32Array(ww);
+    const flags = (row, dst) => {
+      const base = row * W;
+      for (let w = 0; w < ww; w++) {
+        const p0 = w << 5, e = Math.min(p0 + 32, W);
+        let word = 0;
+        for (let p = p0; p < e; p++) word |= (v[base + p] >> 7) << (p - p0);
+        dst[w] = word;
+      }
+    };
+    flags(0, rowA); flags(1, rowB);
+    for (j = 0; j < H - 1; j++) {
+      for (let w = 0; w < ww; w++) {
+        const x = rowA[w], y = rowB[w];
+        const nx = w + 1 < ww ? rowA[w + 1] : 0, ny = w + 1 < ww ? rowB[w + 1] : 0;
+        // b and c reach one column past the word: bit 31 is the next word's first
+        const b1 = (x >>> 1) | ((nx & 1) << 31), c1 = (y >>> 1) | ((ny & 1) << 31);
+        let mask = (x ^ b1) | (b1 ^ c1) | (c1 ^ y); // cells whose four corners differ
+        const p0 = w << 5, left = cells - p0;
+        if (left < 32) mask &= left <= 0 ? 0 : (1 << left) - 1; // no cells past the last column
+        while (mask) {
+          const t = 31 - Math.clz32(mask & -mask);
+          mask &= mask - 1;
+          i = p0 + t;
+          k = ((x >>> t) & 1) << 3 | ((b1 >>> t) & 1) << 2 | ((c1 >>> t) & 1) << 1 | ((y >>> t) & 1);
+          o = j * W + i;
+          a = v[o]; b = v[o + 1]; c = v[o + W + 1]; d = v[o + W];
+          const mid = (a + b + c + d) / 4 >= 128;
+          switch (k) {
+            case 1: case 14: seg(3, 2); break;
+            case 2: case 13: seg(2, 1); break;
+            case 3: case 12: seg(3, 1); break;
+            case 4: case 11: seg(0, 1); break;
+            case 6: case 9: seg(0, 2); break;
+            case 7: case 8: seg(3, 0); break;
+            case 5: if (mid) { seg(3, 0); seg(2, 1); } else { seg(0, 1); seg(3, 2); } break;
+            case 10: if (mid) { seg(0, 1); seg(3, 2); } else { seg(3, 0); seg(2, 1); } break;
+          }
         }
       }
+      if (j + 2 < H) {
+        const t = rowA; rowA = rowB; rowB = t;
+        flags(j + 2, rowB);
+      }
     }
-    // chain: each crossing ends one piece and starts the next
-    const n = segId.length / 2, byStart = new Map(), hasPrev = new Uint8Array(n);
-    for (let s = 0; s < n; s++) byStart.set(segId[2 * s], s);
-    for (let s = 0; s < n; s++) { const t = byStart.get(segId[2 * s + 1]); if (t !== undefined) hasPrev[t] = 1; }
+    // chain: each crossing ends one piece and starts the next. The edge ids are
+    // integers below 2*W*H, so an open-addressed table of the pieces' first
+    // edges is cheaper than a Map of every id: a lookup is array reads, not
+    // hash-object traffic (the table stays under half full).
+    const n = segId.length / 2;
+    let cap = 4, bits = 2;
+    while (cap < n * 2) { cap <<= 1; bits++; }
+    const hKey = new Int32Array(cap), hVal = new Int32Array(cap);
+    for (let s = 0; s < cap; s++) hKey[s] = -1;
+    const slot = id => Math.imul(id, 0x9e3779b1) >>> (32 - bits);
+    for (let s = 0; s < n; s++) {
+      const id = segId[2 * s];
+      let h = slot(id);
+      while (hKey[h] !== -1 && hKey[h] !== id) h = (h + 1) & (cap - 1);
+      hKey[h] = id; hVal[h] = s;
+    }
+    const byStart = id => {
+      let h = slot(id);
+      for (;;) {
+        if (hKey[h] === id) return hVal[h];
+        if (hKey[h] === -1) return -1;
+        h = (h + 1) & (cap - 1);
+      }
+    };
+    const hasPrev = new Uint8Array(n);
+    for (let s = 0; s < n; s++) { const t = byStart(segId[2 * s + 1]); if (t >= 0) hasPrev[t] = 1; }
     const used = new Uint8Array(n), chains = [];
     const walk = (s0, open) => {
       const p = [segX[4 * s0], segX[4 * s0 + 1]];
@@ -73,8 +130,8 @@
       for (;;) {
         used[s] = 1;
         p.push(segX[4 * s + 2], segX[4 * s + 3]);
-        const t = byStart.get(segId[2 * s + 1]);
-        if (t === undefined || used[t]) break;
+        const t = byStart(segId[2 * s + 1]);
+        if (t < 0 || used[t]) break;
         s = t;
       }
       // a walk that comes back to where it started is a loop
