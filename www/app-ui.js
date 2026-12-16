@@ -157,8 +157,13 @@ function selectTab(t) {
 $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) selectTab(t); };
 $('listFilter').oninput = () => renderList();
 const listCollapsed = new Set();
+let listRowKey = ''; // the row that owns the list's single tab stop (www/list-rows.js)
 function renderList() {
   const box = $('list');
+  // innerHTML is about to replace the focused row; remember it so focus and
+  // the tab stop survive the re-render
+  const focusedRow = box.contains(document.activeElement) ? document.activeElement.closest('.row') : null;
+  if (focusedRow) listRowKey = ListRows.key(focusedRow.dataset);
   // Plain Gerber sets have no parts or nets: give the panel to the item properties
   const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
   $('right').classList.toggle('noList', !!D && !hasList);
@@ -193,7 +198,42 @@ function renderList() {
     }
   }
   box.innerHTML = h || '<i style="color:#777">Nothing to show.</i>';
+  const rows = decorateRows(box);
+  if (focusedRow) { const again = rows.find(r => ListRows.key(r.dataset) === listRowKey); if (again) again.focus(); }
 }
+
+// List rows are divs (flex rows with three cells), so they get the button role
+// and one roving tab stop instead of a Tab stop each. Returns the rows in
+// document order so the caller can put focus back after a re-render.
+const listRows = () => [...$('list').querySelectorAll('.row')].filter(r => !r.closest('[hidden]'));
+function decorateRows(box) {
+  const rows = [...box.querySelectorAll('.row')];
+  // A collapsed variant group hides its rows, so the tab stop goes to the
+  // first row the user can reach. Rows with nothing to select (a schematic
+  // part missing from the layout) stay plain text instead of a dead button.
+  const live = rows.filter(r => !r.closest('[hidden]') && ListRows.key(r.dataset));
+  const stopAt = ListRows.stop(live.map(r => ListRows.key(r.dataset)), listRowKey);
+  const stopRow = stopAt < 0 ? null : live[stopAt];
+  for (const r of rows) {
+    const on = !!ListRows.key(r.dataset);
+    if (on) { r.setAttribute('role', 'button'); r.tabIndex = r === stopRow ? 0 : -1; }
+    else { r.removeAttribute('role'); r.removeAttribute('tabindex'); }
+  }
+  return rows;
+}
+$('list').addEventListener('focusin', e => {
+  const row = e.target.closest && e.target.closest('.row'); if (!row) return;
+  listRowKey = ListRows.key(row.dataset);
+  for (const r of listRows()) r.tabIndex = r === row ? 0 : -1;
+});
+$('list').addEventListener('keydown', e => {
+  const row = e.target.closest && e.target.closest('.row'); if (!row) return;
+  if (ListRows.activates(e.key)) { e.preventDefault(); row.click(); return; }
+  const rows = listRows();
+  const n = ListRows.step(e.key, rows.indexOf(row), rows.length, 8);
+  if (n < 0) return;
+  e.preventDefault(); rows[n].focus();
+});
 
 // ---------- schematic cross reference ----------
 function computeXref() {
