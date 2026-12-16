@@ -279,6 +279,23 @@ test('strayMask: a piece the toolpath cuts loose is hidden; one it leaves attach
   assert.equal(at2(20, 10), 0, 'the board side stays');
 });
 
+test('strayMask: a seed ring with slanted edges seeds the cells inside it', () => {
+  // a triangular board (no edge on a cell boundary) inside a sheet that a slot
+  // cuts in two: the half with the triangle stays, the empty half is hidden.
+  // The seed is marked row by row from the ring's crossings, so a slanted edge
+  // that crosses a row between two cell centres must still find its cells.
+  const bb = [0, 0, 60, 40];
+  const solid = { rings: [], rects: [[0, 0, 60, 40]] };
+  const seed = [[5, 2, 45, 2, 25, 36]];
+  const cuts = [{ x1: 50, y1: 0, x2: 50, y2: 40, r: 1 }];
+  const m = B.strayMask(solid, cuts, seed, bb, { step: 0.2, margin: 0.2 });
+  const at = (x, y) => m.masked[Math.floor((y - m.y0) / m.ch) * m.nx + Math.floor((x - m.x0) / m.cw)];
+  assert.ok(m, 'the half without a board is loose');
+  assert.equal(at(55, 20), 1, 'the empty half is hidden');
+  assert.equal(at(4, 20), 0, 'the half with the triangle in it stays');
+  assert.equal(at(20, 30), 0, 'and stays right up to the slot');
+});
+
 // ---- solidRegions / ringPieces: a V-cut panel's faces and edge walls follow the PCB
 
 const pieceLen = ps => (ps || []).reduce((a, q) => {

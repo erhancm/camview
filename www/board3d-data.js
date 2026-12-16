@@ -570,28 +570,58 @@
         if (Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) <= c.r) cell[j * nx + i] = 0;
       }
     }
-    // flood from every cell inside a board: what is reached is the panel
+    // flood from every cell inside a board: what is reached is the panel.
+    // A board ring is a thousand points and its box a million cells: rather
+    // than test every cell against every edge, the ring's crossings are taken
+    // at the centre of each row it spans (the same even-odd test inRing makes,
+    // the same arithmetic) and the cells between a pair are the seeds. The
+    // flood then fills runs of cells instead of visiting each cell and its
+    // eight neighbours: `keep` is 1 for a seed, 2 for a cell a run has filled.
     const keep = new Uint8Array(nx * ny), stack = [];
     for (const ring of seeds) {
       if (ring.length < 6) continue;
       const b = ringBB(ring);
-      const i0 = Math.max(0, Math.floor((b[0] - x0) / step)), i1 = Math.min(nx - 1, Math.floor((b[2] - x0) / step));
       const j0 = Math.max(0, Math.floor((b[1] - y0) / step)), j1 = Math.min(ny - 1, Math.floor((b[3] - y0) / step));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const q = j * nx + i;
-        if (!cell[q] || keep[q]) continue;
-        if (!inRing(x0 + (i + 0.5) * step, y0 + (j + 0.5) * step, ring)) continue;
-        keep[q] = 1; stack.push(q);
+      const rows = Array.from({ length: j1 - j0 + 1 }, () => []);
+      for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1];
+        if (ay === by) continue;
+        const r0 = Math.max(j0, Math.ceil((Math.min(ay, by) - y0) / step - 0.5)), r1 = Math.min(j1, Math.floor((Math.max(ay, by) - y0) / step - 0.5));
+        for (let r = r0; r <= r1; r++) rows[r - j0].push(ax, ay, bx, by);
+      }
+      for (let r = j0; r <= j1; r++) {
+        const e = rows[r - j0];
+        if (!e.length) continue;
+        const y = y0 + (r + 0.5) * step, xs = [];
+        for (let k = 0; k < e.length; k += 4) {
+          const ax = e[k], ay = e[k + 1], bx = e[k + 2], by = e[k + 3];
+          if ((ay > y) !== (by > y)) xs.push((bx - ax) * (y - ay) / (by - ay) + ax);
+        }
+        xs.sort((p, q) => p - q);
+        const row = r * nx;
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const i0 = Math.max(0, Math.ceil((xs[k] - x0) / step - 0.5)), i1 = Math.min(nx - 1, Math.ceil((xs[k + 1] - x0) / step - 0.5) - 1);
+          for (let i = i0; i <= i1; i++) if (cell[row + i] && keep[row + i] !== 1) { keep[row + i] = 1; stack.push(row + i); }
+        }
       }
     }
     while (stack.length) {
-      const q = stack.pop(), i = q % nx, j = (q - i) / nx;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
-        const ii = i + di, jj = j + dj;
-        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
-        const qq = jj * nx + ii;
-        if (cell[qq] && !keep[qq]) { keep[qq] = 1; stack.push(qq); }
+      const q0 = stack.pop();
+      if (keep[q0] === 2) continue;
+      const j = (q0 / nx) | 0, row = j * nx;
+      let l = q0 - row, r = l;
+      while (l > 0 && cell[row + l - 1] && keep[row + l - 1] !== 2) l--;
+      while (r < nx - 1 && cell[row + r + 1] && keep[row + r + 1] !== 2) r++;
+      for (let x = l; x <= r; x++) keep[row + x] = 2;
+      for (let jj = j - 1; jj <= j + 1; jj += 2) {
+        if (jj < 0 || jj >= ny) continue;
+        const ro = jj * nx, a = Math.max(0, l - 1), b = Math.min(nx - 1, r + 1);
+        let on = false;
+        for (let x = a; x <= b; x++) {
+          const yes = cell[ro + x] && keep[ro + x] !== 2;
+          if (yes && !on) stack.push(ro + x);
+          on = yes;
+        }
       }
     }
     // what was not reached is loose: hide it, grown by `margin` so the edge of
