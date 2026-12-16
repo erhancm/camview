@@ -19,34 +19,26 @@
     for (let i = 0, n = W * H; i < n; i++) v[i] = invert ? 255 - px[i * 4 + ch] : px[i * 4 + ch];
     return v;
   }
+  // Edge pairs for the 16 corner states (k bit 3..0 = a, b, c, d inside), in
+  // the order the pieces leave the cell. State 5 and 10 depend on the cell's
+  // middle; 16 and 17 hold their other variant. -1 ends the list.
+  const EA = new Int8Array(18).fill(-1), EB = new Int8Array(18).fill(-1);
+  const EC = new Int8Array(18).fill(-1), ED = new Int8Array(18).fill(-1);
+  const pair = (k, a, b, c, d) => { EA[k] = a; EB[k] = b; if (c !== undefined) { EC[k] = c; ED[k] = d; } };
+  pair(1, 3, 2); pair(14, 3, 2); pair(2, 2, 1); pair(13, 2, 1);
+  pair(3, 3, 1); pair(12, 3, 1); pair(4, 0, 1); pair(11, 0, 1);
+  pair(6, 0, 2); pair(9, 0, 2); pair(7, 3, 0); pair(8, 3, 0);
+  pair(5, 3, 0, 2, 1); pair(10, 0, 1, 3, 2);
+  pair(16, 0, 1, 3, 2); pair(17, 3, 0, 2, 1);
+
   function traceChannel(v, W, H, tol) {
-    const segX = [], segId = []; // per piece: x1, y1, x2, y2 (pixels) and the two cell-edge ids
-    const pt = new Float64Array(6); // two crossings: x, y, id
-    // the cell's terms, kept in one scope so the two helpers below are made
-    // once per trace, not once per cell (13 M cells on a large board)
-    let i = 0, j = 0, o = 0, a = 0, b = 0, c = 0, d = 0, k = 0;
-    // crossing on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d)
-    const at = (e, q) => {
-      let x, y, id;
-      // at 127.5, strictly between two pixels: a crossing never sits on a corner
-      if (e === 0) { x = i + (127.5 - a) / (b - a); y = j; id = 2 * o; }
-      else if (e === 1) { x = i + 1; y = j + (127.5 - b) / (c - b); id = 2 * (o + 1) + 1; }
-      else if (e === 2) { x = i + (127.5 - d) / (c - d); y = j + 1; id = 2 * (o + W); }
-      else { x = i; y = j + (127.5 - a) / (d - a); id = 2 * o + 1; }
-      pt[q] = x; pt[q + 1] = y; pt[q + 2] = id;
-    };
-    const seg = (e1, e2) => {
-      at(e1, 0); at(e2, 3);
-      // towards the inside at the middle, from the corners' inside flags (raw
-      // values can cancel out, and a piece facing the wrong way breaks its chain)
-      const u = (pt[0] + pt[3]) / 2 - i, w = (pt[1] + pt[4]) / 2 - j;
-      const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
-      const gx = (B - A) * (1 - w) + (C - D) * w, gy = (D - A) * (1 - u) + (C - B) * u;
-      const dx = pt[3] - pt[0], dy = pt[4] - pt[1];
-      // in board mm (y up) the region must lie on the left
-      if (gy * dx - gx * dy > 0) { segX.push(pt[3], pt[4], pt[0], pt[1]); segId.push(pt[5], pt[2]); }
-      else { segX.push(pt[0], pt[1], pt[3], pt[4]); segId.push(pt[2], pt[5]); }
-    };
+    // per piece: x1, y1, x2, y2 (pixels) and the two cell-edge ids; typed
+    // buffers that double as needed, written by index (no array pushes, and no
+    // helper closing over the cell's terms: those would live in a context
+    // object and cost a load and a store each, on 500 k cells per channel)
+    let cap = 1024, ns = 0;
+    let segX = new Float64Array(4 * cap), segId = new Int32Array(2 * cap);
+    let i = 0, j = 0;
     // One row of inside flags, 32 columns to a word: a word whose two rows
     // change nowhere holds no crossing, so most of a large raster is skipped
     // a word at a time instead of a cell at a time (96 % of the cells on a
@@ -76,19 +68,42 @@
           const t = 31 - Math.clz32(mask & -mask);
           mask &= mask - 1;
           i = p0 + t;
-          k = ((x >>> t) & 1) << 3 | ((b1 >>> t) & 1) << 2 | ((c1 >>> t) & 1) << 1 | ((y >>> t) & 1);
-          o = j * W + i;
-          a = v[o]; b = v[o + 1]; c = v[o + W + 1]; d = v[o + W];
+          const k = ((x >>> t) & 1) << 3 | ((b1 >>> t) & 1) << 2 | ((c1 >>> t) & 1) << 1 | ((y >>> t) & 1);
+          const o = j * W + i;
+          const a = v[o], b = v[o + 1], c = v[o + W + 1], d = v[o + W];
           const mid = (a + b + c + d) / 4 >= 128;
-          switch (k) {
-            case 1: case 14: seg(3, 2); break;
-            case 2: case 13: seg(2, 1); break;
-            case 3: case 12: seg(3, 1); break;
-            case 4: case 11: seg(0, 1); break;
-            case 6: case 9: seg(0, 2); break;
-            case 7: case 8: seg(3, 0); break;
-            case 5: if (mid) { seg(3, 0); seg(2, 1); } else { seg(0, 1); seg(3, 2); } break;
-            case 10: if (mid) { seg(0, 1); seg(3, 2); } else { seg(3, 0); seg(2, 1); } break;
+          // the corner flags, and the piece list this state leaves the cell with
+          const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
+          const kk = k === 5 ? (mid ? 5 : 16) : k === 10 ? (mid ? 10 : 17) : k;
+          for (let q = 0; q < 2; q++) {
+            const e1 = q ? EC[kk] : EA[kk];
+            if (e1 < 0) break;
+            const e2 = q ? ED[kk] : EB[kk];
+            // crossings on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d);
+            // at 127.5, strictly between two pixels: a crossing never sits on a corner
+            let x1, y1, id1, x2, y2, id2;
+            if (e1 === 0) { x1 = i + (127.5 - a) / (b - a); y1 = j; id1 = 2 * o; }
+            else if (e1 === 1) { x1 = i + 1; y1 = j + (127.5 - b) / (c - b); id1 = 2 * (o + 1) + 1; }
+            else if (e1 === 2) { x1 = i + (127.5 - d) / (c - d); y1 = j + 1; id1 = 2 * (o + W); }
+            else { x1 = i; y1 = j + (127.5 - a) / (d - a); id1 = 2 * o + 1; }
+            if (e2 === 0) { x2 = i + (127.5 - a) / (b - a); y2 = j; id2 = 2 * o; }
+            else if (e2 === 1) { x2 = i + 1; y2 = j + (127.5 - b) / (c - b); id2 = 2 * (o + 1) + 1; }
+            else if (e2 === 2) { x2 = i + (127.5 - d) / (c - d); y2 = j + 1; id2 = 2 * (o + W); }
+            else { x2 = i; y2 = j + (127.5 - a) / (d - a); id2 = 2 * o + 1; }
+            // towards the inside at the middle, from the corners' inside flags (raw
+            // values can cancel out, and a piece facing the wrong way breaks its chain)
+            const u = (x1 + x2) / 2 - i, v2 = (y1 + y2) / 2 - j;
+            const gx = (B - A) * (1 - v2) + (C - D) * v2, gy = (D - A) * (1 - u) + (C - B) * u;
+            const dx = x2 - x1, dy = y2 - y1;
+            if (ns === cap) {
+              const nc = cap * 2, nx = new Float64Array(4 * nc), ni = new Int32Array(2 * nc);
+              nx.set(segX); ni.set(segId); segX = nx; segId = ni; cap = nc;
+            }
+            const p4 = 4 * ns, p2 = 2 * ns;
+            // in board mm (y up) the region must lie on the left
+            if (gy * dx - gx * dy > 0) { segX[p4] = x2; segX[p4 + 1] = y2; segX[p4 + 2] = x1; segX[p4 + 3] = y1; segId[p2] = id2; segId[p2 + 1] = id1; }
+            else { segX[p4] = x1; segX[p4 + 1] = y1; segX[p4 + 2] = x2; segX[p4 + 3] = y2; segId[p2] = id1; segId[p2 + 1] = id2; }
+            ns++;
           }
         }
       }
@@ -101,76 +116,99 @@
     // integers below 2*W*H, so an open-addressed table of the pieces' first
     // edges is cheaper than a Map of every id: a lookup is array reads, not
     // hash-object traffic (the table stays under half full).
-    const n = segId.length / 2;
-    let cap = 4, bits = 2;
-    while (cap < n * 2) { cap <<= 1; bits++; }
-    const hKey = new Int32Array(cap), hVal = new Int32Array(cap);
-    for (let s = 0; s < cap; s++) hKey[s] = -1;
-    const slot = id => Math.imul(id, 0x9e3779b1) >>> (32 - bits);
+    const n = ns;
+    let hcap = 4, bits = 2;
+    while (hcap < n * 2) { hcap <<= 1; bits++; }
+    const hKey = new Int32Array(hcap), hVal = new Int32Array(hcap), shift = 32 - bits;
+    for (let s = 0; s < hcap; s++) hKey[s] = -1;
     for (let s = 0; s < n; s++) {
       const id = segId[2 * s];
-      let h = slot(id);
-      while (hKey[h] !== -1 && hKey[h] !== id) h = (h + 1) & (cap - 1);
+      let h = Math.imul(id, 0x9e3779b1) >>> shift;
+      while (hKey[h] !== -1 && hKey[h] !== id) h = (h + 1) & (hcap - 1);
       hKey[h] = id; hVal[h] = s;
     }
-    const byStart = id => {
-      let h = slot(id);
-      for (;;) {
-        if (hKey[h] === id) return hVal[h];
-        if (hKey[h] === -1) return -1;
-        h = (h + 1) & (cap - 1);
-      }
-    };
+    // which pieces another piece ends at: the chains start at the others, so an
+    // open outline is walked from its open end
     const hasPrev = new Uint8Array(n);
-    for (let s = 0; s < n; s++) { const t = byStart(segId[2 * s + 1]); if (t >= 0) hasPrev[t] = 1; }
-    const used = new Uint8Array(n), chains = [];
-    const walk = (s0, open) => {
-      const p = [segX[4 * s0], segX[4 * s0 + 1]];
-      let s = s0;
+    for (let s = 0; s < n; s++) {
+      const id = segId[2 * s + 1];
+      let h = Math.imul(id, 0x9e3779b1) >>> shift;
       for (;;) {
-        used[s] = 1;
-        p.push(segX[4 * s + 2], segX[4 * s + 3]);
-        const t = byStart(segId[2 * s + 1]);
-        if (t < 0 || used[t]) break;
-        s = t;
+        const key = hKey[h];
+        if (key === id) { hasPrev[hVal[h]] = 1; break; }
+        if (key === -1) break;
+        h = (h + 1) & (hcap - 1);
       }
-      // a walk that comes back to where it started is a loop
-      if (open && p.length > 4 && Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) < 1e-6) open = false;
-      if (!open) p.length -= 2; // the loop's last point is its first
-      const r = simplify(p, !open, tol);
-      if (r.length >= (open ? 4 : 6)) chains.push({ pts: r, closed: !open });
-    };
-    for (let s = 0; s < n; s++) if (!used[s] && !hasPrev[s]) walk(s, true);
-    for (let s = 0; s < n; s++) if (!used[s]) walk(s, false);
+    }
+    const used = new Uint8Array(n), chains = [], scratch = { buf: new Float64Array(512), cap: 256 };
+    for (let s = 0; s < n; s++) if (!used[s] && !hasPrev[s]) { const c = walkChain(s, true, segX, segId, used, hKey, hVal, hcap, shift, tol, scratch); if (c) chains.push(c); }
+    for (let s = 0; s < n; s++) if (!used[s]) { const c = walkChain(s, false, segX, segId, used, hKey, hVal, hcap, shift, tol, scratch); if (c) chains.push(c); }
     return chains;
   }
-  // Douglas-Peucker on a flat [x, y, ...] polyline; a closed one keeps its two farthest-apart points.
-  function simplify(p, closed, tol) {
-    const n = p.length / 2;
-    if (n < 3) return p;
-    const keep = new Uint8Array(n);
-    const run = (i0, i1) => {
-      const st = [[i0, i1]];
-      while (st.length) {
-        const [s, e] = st.pop();
-        const ax = p[2 * s], ay = p[2 * s + 1], bx = p[2 * (e % n)], by = p[2 * (e % n) + 1], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
-        let md = -1, mi = -1;
-        // from the chord, or from its point when the ends meet
-        for (let i = s + 1; i < e; i++) { const d = l > 1e-9 ? Math.abs((p[2 * i] - ax) * dy - (p[2 * i + 1] - ay) * dx) / l : Math.hypot(p[2 * i] - ax, p[2 * i + 1] - ay); if (d > md) { md = d; mi = i; } }
-        if (md > tol) { keep[mi] = 1; st.push([s, mi], [mi, e]); }
+  // Walk one outline from piece s0: used[s] marks the pieces taken. The points
+  // go to a reusable flat buffer (scratch.buf, grown as needed) rather than a
+  // JS array, and the pass is a top-level function: nothing here closes over
+  // traceChannel's scope, which would put its terms in a context object and
+  // cost a load and a store on every one of a channel's half million pieces.
+  function walkChain(s0, open, segX, segId, used, hKey, hVal, hcap, shift, tol, scratch) {
+    let buf = scratch.buf, cap = scratch.cap, m = 1;
+    buf[0] = segX[4 * s0]; buf[1] = segX[4 * s0 + 1];
+    let s = s0;
+    for (;;) {
+      used[s] = 1;
+      if (m === cap) { const nc = cap * 2, nb = new Float64Array(2 * nc); nb.set(buf); buf = nb; cap = nc; }
+      buf[2 * m] = segX[4 * s + 2]; buf[2 * m + 1] = segX[4 * s + 3]; m++;
+      const id = segId[2 * s + 1];
+      let h = Math.imul(id, 0x9e3779b1) >>> shift, t = -1;
+      for (;;) {
+        const key = hKey[h];
+        if (key === id) { t = hVal[h]; break; }
+        if (key === -1) break;
+        h = (h + 1) & (hcap - 1);
       }
-    };
+      if (t < 0 || used[t]) break;
+      s = t;
+    }
+    scratch.buf = buf; scratch.cap = cap;
+    // a walk that comes back to where it started is a loop
+    if (open && m > 2 && Math.hypot(buf[0] - buf[2 * m - 2], buf[1] - buf[2 * m - 1]) < 1e-6) open = false;
+    if (!open) m--; // the loop's last point is its first
+    const r = simplifyBuf(buf, m, !open, tol);
+    return r.length >= (open ? 4 : 6) ? { pts: r, closed: !open } : null;
+  }
+  // Douglas-Peucker on a flat [x, y, ...] polyline of n points (a typed buffer
+  // or an array); a closed one keeps its two farthest-apart points.
+  function simplify(p, closed, tol) { return simplifyBuf(p, p.length / 2, closed, tol); }
+  function simplifyBuf(p, n, closed, tol) {
+    if (n < 3) { const o = []; for (let i = 0; i < 2 * n; i++) o.push(p[i]); return o; }
+    const keep = new Uint8Array(n);
+    let stk = new Int32Array(64), sp = 0;
     keep[0] = 1;
     if (closed) {
       let far = 0, fd = -1;
       for (let i = 1; i < n; i++) { const d = (p[2 * i] - p[0]) ** 2 + (p[2 * i + 1] - p[1]) ** 2; if (d > fd) { fd = d; far = i; } }
-      keep[far] = 1; run(0, far); run(far, n);
-    } else { keep[n - 1] = 1; run(0, n - 1); }
+      keep[far] = 1;
+      stk[sp++] = 0; stk[sp++] = far; stk[sp++] = far; stk[sp++] = n;
+    } else {
+      keep[n - 1] = 1;
+      stk[sp++] = 0; stk[sp++] = n - 1;
+    }
+    while (sp) {
+      const e = stk[--sp], s = stk[--sp];
+      const ax = p[2 * s], ay = p[2 * s + 1], bx = p[2 * (e % n)], by = p[2 * (e % n) + 1], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+      let md = -1, mi = -1;
+      // from the chord, or from its point when the ends meet
+      for (let i = s + 1; i < e; i++) { const d = l > 1e-9 ? Math.abs((p[2 * i] - ax) * dy - (p[2 * i + 1] - ay) * dx) / l : Math.hypot(p[2 * i] - ax, p[2 * i + 1] - ay); if (d > md) { md = d; mi = i; } }
+      if (md > tol) {
+        keep[mi] = 1;
+        if (sp + 4 > stk.length) { const t = new Int32Array(stk.length * 2); t.set(stk); stk = t; }
+        stk[sp++] = s; stk[sp++] = mi; stk[sp++] = mi; stk[sp++] = e;
+      }
+    }
     const o = [];
     for (let i = 0; i < n; i++) if (keep[i]) o.push(p[2 * i], p[2 * i + 1]);
     return o;
   }
-
   // What the layers other than `skip` (0 copper, 1 coat, 2 ink) put at a point
   // (pixels, centres at integers) of an RGBA raster, read as the GPU reads
   // the texture: bilinear, present from half. Copper is red, the coat is where
@@ -189,6 +227,12 @@
       return k;
     };
   }
+  // A wall stands on the layers other than its own, read at its vertices: where
+  // those change along an edge (a trace running into a mask opening), the edge
+  // gets a pair of vertices a hair either side of the change, so the wall steps
+  // there instead of sloping from one end to the other. Read every `stepPx`;
+  // with `off`, `off` pixels either side of the edge (where the wall's top and
+  // foot read them) rather than on it.
   // A wall stands on the layers other than its own, read at its vertices: where
   // those change along an edge (a trace running into a mask opening), the edge
   // gets a pair of vertices a hair either side of the change, so the wall steps

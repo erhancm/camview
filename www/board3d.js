@@ -813,26 +813,44 @@ function wallsFromOutlines(perCh, tex, top, k, cx, cy, px) {
 }
 function layerPixels(canvas, tex) { return canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tex.W, tex.H).data; }
 let traceWorkers = null; // false once workers have failed: trace on the page
-// make() gives the channel's bytes; called again if the worker fails, since
-// the first copy went to it
+const tracePool = []; // idle trace workers, kept warm across traces and builds
+const TRACE_POOL_MAX = 6;
+// One message per worker: the worker traces (board3d-trace-worker.js) and
+// answers with the outlines. Spawning a worker costs more than the trace of a
+// small channel — a cold worker has to load and compile board3d-trace.js and
+// run its scan interpreted until it is hot — so the workers are kept and
+// reused: six were spawned for every build, and now a rebuild (a layer toggled,
+// the stackup changed, the panel laid out) finds them warm.
 function traceOff(make, W, H) {
   const here = () => TR.traceChannel(make(), W, H, WALL_TOL);
   if (traceWorkers === false || typeof Worker === 'undefined') return Promise.resolve(here());
   return new Promise(resolve => {
-    let w;
+    let w = tracePool.pop();
     try {
-      // the worker loads the same board3d-trace.js as the page
-      const tag = document.querySelector('script[src^="board3d-trace.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
-      w = new Worker('board3d-trace-worker.js' + (q ? '?' + q : ''));
+      if (!w) {
+        // the worker loads the same board3d-trace.js as the page
+        const tag = document.querySelector('script[src^="board3d-trace.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
+        w = new Worker('board3d-trace-worker.js' + (q ? '?' + q : ''));
+        w.onmessage = e => {
+          const job = w.traceJob; w.traceJob = null;
+          if (tracePool.length < TRACE_POOL_MAX) tracePool.push(w); else w.terminate();
+          if (job) job.resolve(e.data);
+        };
+        w.onerror = e => {
+          e.preventDefault(); console.warn('3D view: trace worker failed:', e.message); traceWorkers = false;
+          const job = w.traceJob; w.traceJob = null; w.terminate();
+          if (job) job.resolve(job.here());
+        };
+      }
     }
     catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; resolve(here()); return; }
-    const done = r => { w.terminate(); resolve(r); };
-    w.onmessage = e => done(e.data);
-    w.onerror = e => { e.preventDefault(); console.warn('3D view: trace worker failed:', e.message); traceWorkers = false; done(here()); };
     const v = make();
+    w.traceJob = { resolve, here };
     w.postMessage({ v, W, H, tol: WALL_TOL }, [v.buffer]);
   });
 }
+// Leaving the 3D view: the idle workers go, so a closed view holds no threads.
+function dropTraceWorkers() { while (tracePool.length) tracePool.pop().terminate(); }
 // cut: { rect: [x, y, w, h] } traces only that part of the canvas (pixels);
 // { blank: [[x, y, w, h], …] } traces the canvas with those parts left empty
 async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
@@ -2852,7 +2870,7 @@ export function show() {
   requestRender();
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
-export function hide() { active = false; tween = null; }
+export function hide() { active = false; tween = null; dropTraceWorkers(); }
 // The STEP options, once the board in view is built (the export window opens 3D, then this).
 export async function openStep() { while (building) await building; openStepDialog(); }
 export function layersChanged() { if (board) applyLayers(); }

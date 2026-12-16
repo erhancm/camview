@@ -99,3 +99,16 @@ test('read either side of the edge, a wall on another layer\'s edge does not fli
   for (let j = 0; j < H; j++) for (let i = 31; i < W; i++) px[(j * W + i) * 4] = 0;
   assert.equal(T.splitAtLayers([2, 4.5, 58, 4.5], false, T.layerState(px, W, H), 1, 0.5, 0.5).length, 8);
 });
+
+test('more pieces than the first buffer holds: the chain still closes on every island', () => {
+  // 2400 single-pixel islands, 3 apart: ~9600 pieces, past the 1024-piece start of the
+  // segment buffer, so it doubles several times while the scan runs
+  const W = 181, H = 121;
+  const v = raster(W, H, (i, j) => (i % 3 === 1 && j % 3 === 1) ? 255 : 0);
+  const c = T.traceChannel(v, W, H, 0.2);
+  const islands = ((W - 1) / 3 | 0) * ((H - 1) / 3 | 0);
+  assert.equal(c.length, 2400, 'one loop per island');
+  assert.equal(islands, 2400);
+  assert.ok(c.every(k => k.closed && k.pts.length === 8), 'four corners each');
+  assert.ok(c.every(k => Math.abs(Math.abs(area(k.pts)) - 0.5) < 1e-6), 'a diamond of half a pixel each');
+});
