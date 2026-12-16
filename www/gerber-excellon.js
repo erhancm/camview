@@ -51,12 +51,16 @@
     }
     function addHit(px, py) {
       if (!(tool && tools[tool] > 0)) { warn('Drill hit before a tool was selected.'); return; }
+      if (!Number.isFinite(px) || !Number.isFinite(py)) { warn('Drill hit with non-finite coordinates.'); return; }
       const d = tools[tool] * scale();
+      if (!(d > 0)) { warn('Drill hit with non-positive tool diameter.'); return; }
       items.push({ t: 'circ', cx: px, cy: py, r: d / 2, w: 0, fill: true, drill: d, plated: platedFor(tool) });
     }
     function addSlot(x1, y1, x2, y2) {
       if (!(tool && tools[tool] > 0)) { warn('Slot before a tool was selected.'); return; }
+      if (![x1, y1, x2, y2].every(Number.isFinite)) { warn('Slot with non-finite coordinates.'); return; }
       const d = tools[tool] * scale();
+      if (!(d > 0)) { warn('Slot with non-positive tool diameter.'); return; }
       if (Math.hypot(x2 - x1, y2 - y1) < 1e-9) { addHit(x1, y1); return; }
       items.push({ t: 'poly', pts: [x1, y1, x2, y2], w: d, closed: false, fill: false, drill: d, plated: platedFor(tool) });
     }

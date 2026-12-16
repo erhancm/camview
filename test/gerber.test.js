@@ -173,6 +173,21 @@ test('parses Excellon inch drill hits with zero suppression', () => {
   near(d.items[0].drill, 0.024 * MM, 1e-6);
 });
 
+test('Excellon parser drops drill hits with non-finite or zero-diameter tools', () => {
+  const text = [
+    'M48',
+    'METRIC,TZ',
+    'T1C0',
+    '%',
+    'T1',
+    'X1Y2',
+    'M30',
+  ].join('\n');
+  const d = G.parseExcellon(text, 'bad.drl');
+  assert.equal(d.items.length, 0);
+  assert.ok(Array.isArray(d.warnings));
+});
+
 test('parses an Excellon G85 slot', () => {
   const text = [
     'M48',
