@@ -588,7 +588,7 @@ function renderExportDialog() {
     if (!p) return '<span class="tk0"></span>';
     const E = EXP_PART[k], c = escHtml(expPartColor(k));
     if (!expPartHas(k, o)) return `<span class="tk0 none" title="${escHtml(E.name + ': the panel has none for ' + o.label)}">·</span>`;
-    return `<button type="button" class="tk${p.on ? ' ck' : ''}" data-part="${k}" style="--c:${c}" aria-pressed="${p.on}" title="${escHtml(E.name + (p.on ? ' are in ' : ' are not in ') + o.label + ': click to ' + (p.on ? 'leave them out' : 'add them'))}"></button>`;
+    return `<button type="button" class="tk${p.on ? ' ck' : ''}" data-part="${k}" style="--c:${c}" aria-pressed="${p.on}" aria-label="${escHtml(ExpRows.tkLabel(E.name, o.label, p.on))}" title="${escHtml(E.name + (p.on ? ' are in ' : ' are not in ') + o.label + ': click to ' + (p.on ? 'leave them out' : 'add them'))}"></button>`;
   }).join('');
   const pre = gerber ? ExportFiles.prefix(expBase()) : '';
   $('expOutHead').textContent = gerber ? 'Output files: ' + pre + '…' : 'Output layers';
@@ -937,20 +937,32 @@ async function runExport() {
   // keyboard: the layer and output rows are buttons, arrows move inside their
   // list, the wires come off with Enter. Tab reaches them in reading order.
   box.addEventListener('focusin', e => {
-    const r = e.target.closest('.expIn'), o = e.target.closest('.expOut'), pa = e.target.closest('.expPart');
+    const r = e.target.closest('.expIn'), o = e.target.closest('.expOut'), pa = e.target.closest('.expPart'), tk = e.target.closest('.tk');
     if (r) expStop.in = ExpRows.key(r.dataset);
     if (pa && !r) { // a panel layer row: show it in the preview, as a hover does
       expStop.part = ExpRows.key(pa.dataset);
       if (!expHover || expHover.t !== 'part' || expHover.id !== pa.dataset.part) { expHover = { t: 'part', id: pa.dataset.part }; drawExportPreview(); drawExpWires(); }
       return;
     }
+    if (tk) { // a tick box: preview the panel layer it toggles, as a hover does
+      if (!expHover || expHover.t !== 'part' || expHover.id !== tk.dataset.part) { expHover = { t: 'part', id: tk.dataset.part }; drawExportPreview(); drawExpWires(); }
+      return;
+    }
     if (o && e.target.classList.contains('lbl')) expStop.out = ExpRows.key(o.dataset);
   });
   box.addEventListener('focusout', e => {
-    const pa = e.target.closest('.expPart'); if (!pa) return;
-    const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.expPart');
-    if (to) return;
-    if (expHover && expHover.t === 'part' && expHover.id === pa.dataset.part) { expHover = null; drawExportPreview(); drawExpWires(); }
+    const pa = e.target.closest('.expPart'), tk = e.target.closest('.tk');
+    if (pa) {
+      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.expPart');
+      if (to) return;
+      if (expHover && expHover.t === 'part' && expHover.id === pa.dataset.part) { expHover = null; drawExportPreview(); drawExpWires(); }
+      return;
+    }
+    if (tk) {
+      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.tk[data-part="' + tk.dataset.part + '"]');
+      if (to) return;
+      if (expHover && expHover.t === 'part' && expHover.id === tk.dataset.part) { expHover = null; drawExportPreview(); drawExpWires(); }
+    }
   });
   box.addEventListener('keydown', e => {
     const wireG = e.target.closest('.wire');

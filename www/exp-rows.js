@@ -59,6 +59,13 @@
     return name + ' (panel, ' + sub + '). Focus shows it in the preview.';
   }
 
+  // A tick box in an output's panel-layer column: names the panel layer and the
+  // output it toggles, plus its on/off state. Focusing the box previews that
+  // panel layer, the same as hovering it.
+  function tkLabel(part, output, on) {
+    return part + ' in ' + output + ': ' + (on ? 'included' : 'not included') + '. Click to ' + (on ? 'leave it out' : 'add it') + '.';
+  }
+
   return {
     key,
     linkFor,
@@ -67,6 +74,10 @@
     outLabel,
     wireLabel,
     partLabel,
+    tkLabel,
+    tickLabel: tkLabel,
+    tickBoxLabel: tkLabel,
+    partTickLabel: tkLabel,
     stop: (keys, wanted) => listRows().stop(keys, wanted),
     activates: k => listRows().activates(k),
     step: (k, i, n, page) => listRows().step(k, i, n, page),

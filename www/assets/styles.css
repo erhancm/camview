@@ -689,6 +689,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows .sym { text-align: center; cursor: default; }
 #expRows .tk { width: 13px; height: 13px; padding: 0; margin: 0; border: 1.5px solid var(--c); border-radius: 3px; background: transparent; opacity: .6; position: relative; }
 #expRows .tk:hover { background: #ffffff22; opacity: 1; }
+#expRows .tk:focus-visible { outline: 2px solid #f0b429; outline-offset: -2px; }
 #expRows .tk.ck, #expRows .tk.ck:hover { background: var(--c); opacity: 1; }
 #expRows .tk.ck::after { content: '✓'; position: absolute; inset: 0; color: #111; font-size: 11px; line-height: 11px; font-weight: bold; text-align: center; }
 #expRows .tk0 { text-align: center; color: #555; }
