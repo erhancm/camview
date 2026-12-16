@@ -134,6 +134,19 @@ test('a single gzipped file keeps its own name', async () => {
   assert.deepEqual([...m], [['top.gtl', GBR]]);
 });
 
+test('a corrupt or truncated gzip stream is reported as damaged', async () => {
+  const external = () => assert.fail('damage must not be handed to libarchive');
+  const gz = await pack(enc(GBR.repeat(20)), 'gzip');
+  const flipped = gz.slice(); flipped[12] ^= 0xff;
+  for (const [what, bytes] of [
+    ['flipped body', flipped],
+    ['cut short', gz.slice(0, gz.length - 4)],
+    ['only the header', gz.slice(0, 12)],
+  ]) {
+    await assert.rejects(A.read(bytes, 'top.gbr.gz', { external }), /Damaged gzip archive/, what);
+  }
+});
+
 test('what the native reader cannot do goes to the external reader', async () => {
   const calls = [];
   const external = async (u8, name) => { calls.push(name); return new Map([['Inner/Board.GBR', enc(GBR)]]); };

@@ -206,7 +206,10 @@
       try {
         if (k === 'zip') return await unzip(u8, limit);
         if (k === 'tar') return untar(u8, limit);
-        const inner = await inflate(u8, 'gzip', limit);
+        let inner;
+        // The browser's gzip decoder rejects with an empty TypeError; name it.
+        try { inner = await inflate(u8, 'gzip', limit); }
+        catch (err) { if (err && err.code === 'tooBig') throw err; throw new Error('Damaged gzip archive: the stream is corrupt or cut short.'); }
         if (kind(inner) === 'tar') return untar(inner, limit);
         // a single gzipped file: board.gbr.gz
         const base = cleanPath(String(name || 'file.gz').split(/[\\/]/).pop());
