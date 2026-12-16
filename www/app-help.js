@@ -27,7 +27,7 @@ const HELP = {
     how: ['Click Export….', 'Choose Board or Panel, the format and the naming convention.', 'Untick layers you do not want; rename files if needed.', 'Check the preview, then press Export to save the archive.'], words: 'save gerber odb zip write output' },
   step: { t: 'STEP model', i: 'download', cat: 'Export', tab: 'v3d', anim: 'step',
     d: 'Saves the board as solids for mechanical CAD (STEP AP214, millimetres): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen at the stackup’s thicknesses.',
-    how: ['Click STEP model… (in File, or in the 3D View tab).', 'The 3D view opens; pick which layers become solids.', 'Press Export; the model is built in the background and saved as a .step file.'], words: 'cad mechanical solidworks freecad 3d' },
+    how: ['Click STEP model… (in File, or in the 3D View tab).', 'The 3D view opens; pick which layers and copper features (pads, vias, traces, pours) become solids.', 'Press Export; the model is built in the background and saved as a .step file.'], words: 'cad mechanical solidworks freecad 3d traces pads vias pours' },
   // --- navigation and view
   fit: { t: 'Fit board', i: 'fit', cat: 'Viewing', tab: 'home', anim: 'fit', k: 'H',
     d: 'Zooms and pans so the whole board fits the view. In the 3D view it returns to the angled overview.', how: ['Click Fit board or press H (or Home).', 'Mouse wheel zooms around the cursor; drag with any button to pan.'], words: 'zoom extents home reset view' },

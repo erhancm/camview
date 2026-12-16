@@ -265,14 +265,16 @@ export function vectorLayer(snap, k, perModel) {
   }
   return { prims, skipped };
 }
-// One copper layer's objects, as drawCopper picks them.
-export function copperObjects(snap, L) {
+// One copper layer's objects, as drawCopper picks them. feature (optional):
+// { pad, via, trace, pour } flags; a false flag leaves that kind out.
+export function copperObjects(snap, L, feature = null) {
+  const on = k => !feature || feature[k] !== false;
   return (M, add) => {
     const odbMode = M.odbDesign ? 'odb' : snap.odbMode;
     const ol = odbMode !== 'asc' && M.odb && M.odb.layers[L];
     const replace = ol && odbMode === 'odb';
-    if (ol) for (const op of ol.ops) add.op(op);
-    for (const it of (M.byLayer || {})[L] || []) if (D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot))) add.item(it);
+    if (ol) for (const op of ol.ops) if (on(D3.copperOpKind(op))) add.op(op);
+    for (const it of (M.byLayer || {})[L] || []) if (D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)) && on(D3.copperKind(it))) add.item(it);
   };
 }
 // The soldermask openings of a side, as rasterSide's green channel.

@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261214b';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216a';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
@@ -2628,22 +2628,42 @@ function screenshot() {
 // laminate bottom at z = 0), the layers the dialog picks are collected as
 // vector primitives (board3d-raster.js vectorLayer), and step-worker.js
 // merges them and builds the solids with OpenCascade.
-// Options: board (always), plating, copper top / inner / bottom, soldermask
-// and silkscreen per side; one coloured part (for enclosure design) or a part per layer.
-const STEP_DEFAULTS = { perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
+// Options: board (always), plating, copper top / inner / bottom and its feature
+// kinds (pads, vias, traces, pours), soldermask and silkscreen per side; one
+// coloured part (for enclosure design) or a part per layer.
+const STEP_DEFAULTS = { perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, cuPads: true, cuVias: true, cuTraces: true, cuPours: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
 const stepOpts = () => Object.assign({}, STEP_DEFAULTS, settings.step || {});
+// how many copper objects of each feature kind the design has
+function copperCounts() {
+  const c = { pad: 0, via: 0, trace: 0, pour: 0 };
+  for (const M of [board.snap.model, board.snap.source]) {
+    if (!M) continue;
+    const by = M.byLayer || {}, layers = M.layers || {};
+    for (const [L, list] of Object.entries(by)) {
+      const l = layers[L];
+      if (!l || !l.copper) continue;
+      for (const it of list) if (D3.isCopperMetal(it)) c[D3.copperKind(it)]++;
+    }
+  }
+  return c;
+}
 // what the design has for each option (false: greyed out), and a detail line
 function stepAvail() {
   const d = board.data, inner = Math.max(0, board.maxLayer - 2), plated = board.holes.some(h => h.plated);
   const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
   const hasSilk = s => d[s].silk.length > 0 || d[s].silkFrom === 'parts';
-  const cu = s => (stackCopper(s) || {}).t;
+  const cu = s => (stackCopper(s) || {}).t, cc = copperCounts();
+  const feat = (k, label) => [cc[k] > 0, cc[k] ? `${cc[k].toLocaleString('en')} ${label}` : `no ${label} on the copper layers`];
   return {
     perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids'],
     plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
-    cuTop: [d.top.copper != null, d.top.copper != null ? `traces, pads and pours, ${fmtT(cu('top'))}` : 'no top copper layer'],
+    cuTop: [d.top.copper != null, d.top.copper != null ? `copper objects, ${fmtT(cu('top'))}` : 'no top copper layer'],
     cuInner: [inner > 0, inner ? `${inner} layer${inner > 1 ? 's' : ''} inside the board, ${fmtT((stackCopper('inner') || {}).t)}` : 'a two-layer board'],
-    cuBottom: [d.bottom.copper != null, d.bottom.copper != null ? `traces, pads and pours, ${fmtT(cu('bottom'))}` : 'no bottom copper layer'],
+    cuBottom: [d.bottom.copper != null, d.bottom.copper != null ? `copper objects, ${fmtT(cu('bottom'))}` : 'no bottom copper layer'],
+    cuPads: feat('pad', 'pads'),
+    cuVias: feat('via', 'vias'),
+    cuTraces: feat('trace', 'traces'),
+    cuPours: feat('pour', 'pours'),
     maskTop: [hasMask('top'), hasMask('top') ? (d.top.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
     maskBottom: [hasMask('bottom'), hasMask('bottom') ? (d.bottom.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
     silkTop: [hasSilk('top'), hasSilk('top') ? (d.top.silkFrom === 'parts' ? 'the parts\' outlines' : 'the print, cut at mask openings') : 'no silkscreen'],
@@ -2677,10 +2697,11 @@ function openStepDialog() {
     `<label><input type="checkbox" checked disabled>Board body</label><span class="det">outline with true arcs, holes, slots${board.grooves.length ? ', V-scores' : ''}</span>` +
     row('plating', 'Hole plating') +
     '<div class="grp">Copper</div>' + row('cuTop', 'Top') + row('cuInner', 'Inner layers') + row('cuBottom', 'Bottom') +
+    '<div class="grp">Copper features</div>' + row('cuPads', 'Pads') + row('cuVias', 'Vias') + row('cuTraces', 'Traces') + row('cuPours', 'Pours') +
     '<div class="grp">Soldermask</div>' + row('maskTop', 'Top') + row('maskBottom', 'Bottom') +
     '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom') +
     '<div class="grp">CAD tree</div>' + row('perLayer', 'A part per layer');
-  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. With a soldermask in the file only the copper it exposes is modelled, so no copper is buried under the coat to show through in CAD; turn the coat off for the full copper. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
   dlg.onclose = () => {
     if (dlg.returnValue !== 'export') return;
     const pick = {};
@@ -2746,23 +2767,28 @@ function exportStep(pick = stepOpts()) {
   // the layers, as vector primitives in design mm, with their place in the stackup
   const layers = [];
   let skipped = 0;
-  const add = (name, kind, z0, t, color, objects, open) => {
+  const add = (name, kind, z0, t, color, objects, open, extra) => {
     const v = vectorLayer(snap, k, objects);
     skipped += v.skipped;
     if (!v.prims.length && kind !== 'mask') return;
-    layers.push({ name, kind, z0, t, color, prims: v.prims, open: open ? vectorLayer(snap, k, open).prims : null });
+    layers.push(Object.assign({ name, kind, z0, t, color, prims: v.prims, open: open ? vectorLayer(snap, k, open).prims : null }, extra));
   };
-  const cuTop = want('cuTop') && stackCopper('top'), cuBot = want('cuBottom') && stackCopper('bottom');
-  if (cuTop) add('top copper', 'copper', cuTop.z0, cuTop.t, fin.c, copperObjects(snap, d.top.copper));
-  if (want('cuInner')) for (let L = 2; L < board.maxLayer; L++) {
-    const s = stackCopper('inner', L);
-    if (s) add(`inner copper L${L}`, 'copper', s.z0, s.t, COPPER, copperObjects(snap, L));
-  }
-  if (cuBot) add('bottom copper', 'copper', cuBot.z0, cuBot.t, fin.c, copperObjects(snap, d.bottom.copper));
-  const maskC = mk.c || MASKS.green.c, silkC = silkColor() || SILK_COLORS.white;
+  const feature = { pad: want('cuPads'), via: want('cuVias'), trace: want('cuTraces'), pour: want('cuPours') };
+  const anyFeat = feature.pad || feature.via || feature.trace || feature.pour;
+  const cuTop = anyFeat && want('cuTop') && stackCopper('top'), cuBot = anyFeat && want('cuBottom') && stackCopper('bottom');
   const mTop = want('maskTop'), mBot = want('maskBottom');
-  if (mTop) add('top soldermask', 'mask', T, H_MASK, maskC, maskObjects(d.top));
-  if (mBot) add('bottom soldermask', 'mask', -H_MASK, H_MASK, maskC, maskObjects(d.bottom));
+  if (cuTop) add('top copper', 'copper', cuTop.z0, cuTop.t, fin.c, copperObjects(snap, d.top.copper, feature), null, { side: 'top', clipMask: mTop });
+  if (anyFeat && want('cuInner')) for (let L = 2; L < board.maxLayer; L++) {
+    const s = stackCopper('inner', L);
+    if (s) add(`inner copper L${L}`, 'copper', s.z0, s.t, COPPER, copperObjects(snap, L, feature));
+  }
+  if (cuBot) add('bottom copper', 'copper', cuBot.z0, cuBot.t, fin.c, copperObjects(snap, d.bottom.copper, feature), null, { side: 'bottom', clipMask: mBot });
+  const maskC = mk.c || MASKS.green.c, silkC = silkColor() || SILK_COLORS.white;
+  // with copper of its own on a side, the coat fills the copper layer's height:
+  // the copper is only where the coat opens, so no gap is left around it
+  const cuT = cuTop ? cuTop.t : 0, cuB = cuBot ? cuBot.t : 0;
+  if (mTop) add('top soldermask', 'mask', T - cuT, H_MASK + cuT, maskC, maskObjects(d.top), null, { side: 'top' });
+  if (mBot) add('bottom soldermask', 'mask', -H_MASK, H_MASK + cuB, maskC, maskObjects(d.bottom), null, { side: 'bottom' });
   const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
   if (want('silkTop')) add('top silkscreen', 'silk', T + (mTop ? H_MASK : 0), H_SILK, silkC, silkObjects(d.top), hasMask('top') && maskObjects(d.top));
   if (want('silkBottom')) add('bottom silkscreen', 'silk', -(mBot ? H_MASK : 0) - H_SILK, H_SILK, silkC, silkObjects(d.bottom), hasMask('bottom') && maskObjects(d.bottom));

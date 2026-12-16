@@ -221,3 +221,28 @@ test('simplifyLines: a staircase of tiny lines thins to its corners, arcs stay',
   assert.deepEqual(out[0].slice(1), [0, 0, 10, 0]);
   assert.deepEqual(out[2].slice(1), [10, 5, 0, 5]);
 });
+
+test('layers: copper clipped to the mask openings keeps only exposed copper', () => {
+  const board = { regions: [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [] }], caps: [] };
+  // a trace across the whole board and a pad; the coat opens only a 2 mm disc over the pad
+  const open = [{ c: [5, 5, 1] }];
+  const copper = { kind: 'copper', prims: [{ s: [0, 5, 20, 5], w: 0.5 }, { c: [5, 5, 1] }] };
+  const clip = SL.paint(open);
+  const polys = SL.merge(copper, board, clip);
+  assert.ok(Math.abs(area(polys) - Math.PI) < 0.02, 'exposed copper ' + area(polys));
+  assert.strictEqual(area(SL.merge(copper, board, [])), 0, 'a closed coat hides all copper');
+  assert.ok(area(SL.merge(copper, board)) > 10, 'unclipped copper keeps the trace');
+});
+
+test('copper features: pads, vias, traces and pours are told apart', () => {
+  const B = require('../www/board3d-data.js');
+  assert.strictEqual(B.copperKind({ cls: 'pad' }), 'pad');
+  assert.strictEqual(B.copperKind({ cls: 'via' }), 'via');
+  assert.strictEqual(B.copperKind({ cls: 'trace' }), 'trace');
+  assert.strictEqual(B.copperKind({ cls: 'copper' }), 'pour');
+  assert.strictEqual(B.copperKind({ cls: 'pourout' }), 'pour');
+  assert.strictEqual(B.copperOpKind({ rec: 'P', attrs: {} }), 'pad');
+  assert.strictEqual(B.copperOpKind({ rec: 'P', attrs: { '.pad_usage': '1' } }), 'via');
+  assert.strictEqual(B.copperOpKind({ rec: 'S' }), 'pour');
+  assert.strictEqual(B.copperOpKind({ rec: 'L' }), 'trace');
+});

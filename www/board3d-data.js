@@ -291,6 +291,20 @@
   const isCopperMetal = it => !COPPER_SKIP.has(it.cls) && !(it.t === 'text' && it.part);
   // Pads that open the soldermask when no mask layer exists.
   const isPad = it => it.cls === 'pad' || it.ot === 'pad';
+  // Feature group of a copper object: pad, via, trace or pour (filled copper).
+  function copperKind(it) {
+    const c = it.cls, o = it.ot;
+    if (c === 'pad' || o === 'pad') return 'pad';
+    if (c === 'via' || o === 'via') return 'via';
+    if (c === 'copper' || c === 'pour' || c === 'pourout' || o === 'copper') return 'pour';
+    return 'trace';
+  }
+  // Feature group of one ODB++ feature operation.
+  function copperOpKind(op) {
+    if (op.rec === 'P') return op.attrs && op.attrs['.pad_usage'] === '1' ? 'via' : 'pad';
+    if (op.rec === 'S') return 'pour';
+    return 'trace';
+  }
 
   // Uniform grid over the holes for the board shader: cell -> list of hole
   // indices. A cell keeps at most maxPerCell holes (the shader's loop bound);
@@ -673,5 +687,5 @@
     return out;
   }
 
-  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, offPanelMask, strayMask, solidRegions, regionTest, ringPieces, cutInside, keepRuns, extract };
+  return { mmPerUnit, ringArea, inRing, ringBB, circleRing, chainPolylines, outlineLoops, boardRegions, drillHoles, dropEdgeRoutes, sideLayers, silkPartItems, holeGrid, isCopperMetal, isPad, copperKind, copperOpKind, offPanelMask, strayMask, solidRegions, regionTest, ringPieces, cutInside, keepRuns, extract };
 });

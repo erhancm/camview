@@ -115,7 +115,9 @@
   // One layer of the export: { kind: 'copper' | 'mask' | 'silk', prims, open }
   // (open: the soldermask openings' primitives, for mask and silk);
   // board: { regions, caps } (the outline and every drill hole and router slot).
-  function merge(layer, board) {
+  // clip (copper only, optional): Clipper paths (as paint() returns) the copper
+  // is kept inside, e.g. the soldermask openings on that side.
+  function merge(layer, board, clip = null) {
     const outline = union(regionPaths(board.regions), C.PolyFillType.pftEvenOdd);
     const drills = board.caps.length ? union(capPaths(board.caps)) : [];
     const cut = (a, b) => b.length && a.length ? run(C.ClipType.ctDifference, a, b) : a;
@@ -124,6 +126,7 @@
     if (layer.kind === 'mask') res = cut(cut(outline, paint(layer.prims)), drills);
     else {
       res = keep(paint(layer.prims), outline);
+      if (clip != null) res = clip.length ? keep(res, clip) : [];
       if (layer.kind === 'silk' && layer.open && layer.open.length) res = cut(res, paint(layer.open));
       res = cut(res, drills);
     }

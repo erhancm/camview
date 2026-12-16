@@ -24,11 +24,16 @@ self.onmessage = async e => {
     say(0, 'Loading the solid modeller…');
     if (layers.length) {
       await layersLoaded;
+      const SL = self.Board3DStepLayers;
+      // the mask openings first: outer copper is clipped to what the coat exposes
+      const openings = {};
+      for (const l of layers) if (l.kind === 'mask') openings[l.side] = SL.paint(l.prims);
       const total = layers.reduce((n, l) => n + l.prims.length + (l.open ? l.open.length : 0) + 50, 0);
       let done = 0;
       for (const l of layers) {
         say(pre * done / total, `${l.name}: merging ${l.prims.length.toLocaleString('en')} objects…`);
-        l.polys = self.Board3DStepLayers.merge(l, plan.mergeBoard);
+        const clip = l.kind === 'copper' && l.clipMask ? (openings[l.side] || []) : null;
+        l.polys = SL.merge(l, plan.mergeBoard, clip);
         done += l.prims.length + (l.open ? l.open.length : 0) + 50;
         l.prims = l.open = null;
       }
