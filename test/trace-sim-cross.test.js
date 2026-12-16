@@ -84,7 +84,13 @@ test('the stripline solve matches conformal mapping and moves with er', () => {
 //   eps_eff = (1 + er R) / (1 + R)
 //   Z0 = 60 pi / sqrt(eps_eff) / (K(k)/K(k') + K(k1)/K(k1'))
 // The optional copper-thickness correction widens the trace and narrows the
-// slot by about t/2 each side; it is a first-order estimate only.
+// slot by about t/2 each side.  That is exact as t -> 0 but it is a planar
+// re-geometry: it widens metal in air and dielectric alike, so it cannot move
+// eps_eff, while real sidewalls add air capacitance (the 2*eps0*t/gap estimate
+// gets both the sign and the order of magnitude right).  Item 061 measured the
+// solve against this form: 0.6 % in Z0 and 0.9 % in eps_eff at t/gap = 0.005,
+// growing to 3.4 % / 7.5 % at t/gap = 0.175.  So the closed form is the oracle
+// only in the thin limit; the sweep test below pins the field solve instead.
 function cpwgRef(w, gap, h, er, t = 0) {
   const we = w + t / 2, ge = Math.max(gap - t / 2, 1e-6);
   const b = we + 2 * ge, k = we / b, kp = Math.sqrt(1 - k * k);
@@ -96,25 +102,71 @@ function cpwgRef(w, gap, h, er, t = 0) {
   return { Z0: z, epsEff: ee };
 }
 
-test('CPWG matches the Wadell closed form and the thickness trend', () => {
+test('CPWG matches the Wadell closed form in the thin limit', () => {
   const thin = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.001 });
   const refThin = cpwgRef(0.3, 0.2, 0.2, 4.4, 0.001);
   assert.strictEqual(thin.type, 'cpwg');
-  assert.ok(Math.abs(thin.Z0 - refThin.Z0) / refThin.Z0 < 0.03,
+  // t/gap = 0.005: the t/2 rule is still valid here.
+  assert.ok(Math.abs(thin.Z0 - refThin.Z0) / refThin.Z0 < 0.01,
     `thin CPWG ${thin.Z0.toFixed(2)} vs ${refThin.Z0.toFixed(2)}`);
-  assert.ok(Math.abs(thin.epsEff - refThin.epsEff) / refThin.epsEff < 0.02);
+  assert.ok(Math.abs(thin.epsEff - refThin.epsEff) / refThin.epsEff < 0.015);
   assert.ok(thin.delayPsMm > 4 && thin.delayPsMm < 9);
+});
 
+// Grid-converged field solves for w = 0.3, gap = 0.2, h = 0.2, er = 4.4 at
+// quality 1 (quality 2 moves Z0 by <= 0.3 %).  Side by side with the Wadell
+// t/2 form the bias grows with t/gap:
+//   t (mm)   solve Z0   Wadell Z0   dZ0     solve eps   Wadell eps   deps
+//   0.001    55.65      55.33       +0.6 %  3.101       3.129        -0.9 %
+//   0.0175   53.15      54.29       -2.1 %  2.983       3.128        -4.6 %
+//   0.035    51.38      53.20       -3.4 %  2.892       3.126        -7.5 %
+//   0.07     48.53      51.09       -5.0 %  2.744       3.122        -12.1 %
+// The solve is the authority above t/gap ~ 0.01: its microstrip thickness
+// handling reproduces Hammerstad-Jensen (which does model the sidewalls)
+// within 2 %, and the eps_eff drop tracks the added air capacitance.
+const CPWG_SWEEP = [
+  { t: 0.001, Z0: 55.65, epsEff: 3.101 },
+  { t: 0.0175, Z0: 53.15, epsEff: 2.983 },
+  { t: 0.035, Z0: 51.38, epsEff: 2.892 },
+  { t: 0.07, Z0: 48.53, epsEff: 2.744 },
+];
+
+test('CPWG thickness sweep follows the field solve, not the t/2 rule', () => {
+  let prevZ = Infinity, prevEps = Infinity;
+  for (const c of CPWG_SWEEP) {
+    const z = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: c.t });
+    assert.ok(Math.abs(z.Z0 - c.Z0) / c.Z0 < 0.007,
+      `CPWG t=${c.t} ${z.Z0.toFixed(2)} vs converged ${c.Z0}`);
+    assert.ok(Math.abs(z.epsEff - c.epsEff) / c.epsEff < 0.007,
+      `CPWG t=${c.t} eps ${z.epsEff.toFixed(3)} vs converged ${c.epsEff}`);
+    assert.ok(z.Z0 < prevZ, 'Z0 falls as the copper thickens');
+    assert.ok(z.epsEff < prevEps, 'eps_eff falls as the copper thickens');
+    prevZ = z.Z0; prevEps = z.epsEff;
+  }
+  // The documented limit: at t/gap = 0.175 the t/2 rule is 3.4 % high in Z0
+  // and 7.5 % high in eps_eff, and 5.0 % / 12.1 % at t/gap = 0.35.
+  for (const [t, dZ, dE] of [[0.035, 0.03, 0.06], [0.07, 0.045, 0.10]]) {
+    const z = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t });
+    const r = cpwgRef(0.3, 0.2, 0.2, 4.4, t);
+    assert.ok((r.Z0 - z.Z0) / r.Z0 > dZ, `Wadell Z0 bias at t=${t} should exceed ${dZ * 100} %`);
+    assert.ok((r.epsEff - z.epsEff) / r.epsEff > dE, `Wadell eps bias at t=${t} should exceed ${dE * 100} %`);
+  }
+  // Added air capacitance (C_air = C/eps_eff) is 1.2-1.5x 2*eps0*t/gap: the
+  // sidewalls really do add air-side capacitance.  eps0 in pF/m, C in pF/m.
+  const C0 = 299792458, EPS0 = 8.8541878128e-12;
+  const cOf = z => Math.sqrt(z.epsEff) / (C0 * z.Z0);
+  let base = null;
+  for (const t of [0.001, 0.0175, 0.035, 0.07]) {
+    const z = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t });
+    const cair = cOf(z) / z.epsEff;
+    if (base === null) { base = cair; continue; }
+    const ratio = (cair - base) / (2 * EPS0 * t / 0.2);
+    assert.ok(ratio > 1.0 && ratio < 1.7, `sidewall air C ratio ${ratio.toFixed(2)} at t=${t}`);
+  }
+});
+
+test('CPWG solder mask lowers Z0 and raises eps_eff', () => {
   const fab = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035 });
-  const refFab = cpwgRef(0.3, 0.2, 0.2, 4.4, 0.035);
-  // Wadell's t/2 widening is first-order; at t/gap = 0.175 it overstates the
-  // shift, so allow 5 % while the thin case above stays within 3 %.
-  assert.ok(Math.abs(fab.Z0 - refFab.Z0) / refFab.Z0 < 0.05,
-    `CPWG 35um ${fab.Z0.toFixed(2)} vs ${refFab.Z0.toFixed(2)}`);
-  assert.ok(fab.Z0 > 45 && fab.Z0 < 60, 'plausible 50-ohm class CPWG, got ' + fab.Z0);
-  assert.ok(fab.Z0 < thin.Z0, 'copper thickness lowers the impedance');
-  assert.ok(fab.epsEff > 1 && fab.epsEff < 4.4);
-
   const masked = T.cpwg({ w: 0.3, gap: 0.2, h: 0.2, er: 4.4, t: 0.035, mask: { t: 0.0152, er: 3.8 } });
   assert.ok(masked.Z0 < fab.Z0, 'solder mask slightly lowers CPWG Z0');
   assert.ok(masked.epsEff > fab.epsEff, 'mask raises eps_eff above air');

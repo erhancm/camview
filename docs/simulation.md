@@ -109,6 +109,19 @@ The UI caches per unique `(layer, width)` so a typical net costs one solve per
 different trace width (often 1–3). A multigrid/WASM solver is still the way
 to make it interactive, but the current runtime is fine for the report path.
 
+CPWG accuracy envelope (item 061, 2026-12-16): the 2D solve is the authority
+for thick copper. Against Wadell's closed form (which widens the strip and
+narrows the slot by t/2) it agrees within 0.6 % in Z0 and 0.9 % in ε_eff at
+t/gap = 0.005, but the closed form falls behind as the sidewalls grow: 2.1 % /
+4.6 % at t/gap = 0.09, 3.4 % / 7.5 % at 0.175, 5.0 % / 12.1 % at 0.35. The
+reason is that the t/2 rule re-draws the planar geometry, adding capacitance
+in air and dielectric alike, so it cannot change ε_eff; real sidewalls add
+air-side capacitance (measured 1.2–1.5× the naive 2ε₀t/gap). The solve's own
+thickness handling is validated by the microstrip check, which reproduces
+Hammerstad–Jensen's sidewall-aware formula within 2 %. Use the closed form
+only below t/gap ≈ 0.01 or as a sanity bound; `test/trace-sim-cross.test.js`
+pins four converged sweep values instead.
+
 ---
 
 ## 3. Stackup data: what the fabs publish
