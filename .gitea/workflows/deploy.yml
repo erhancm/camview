@@ -41,11 +41,16 @@ jobs:
       - name: Wait for healthy
         run: |
           set -euo pipefail
+          # A cancelled recreate can leave compose's replacement container under
+          # a temporary name; find the service by its compose labels instead.
           for i in $(seq 1 30); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' camview 2>/dev/null || echo missing)
+            cid=$(docker ps -q \
+              --filter label=com.docker.compose.project=camview \
+              --filter label=com.docker.compose.service=camview | head -n 1)
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo missing)
             echo "health: $status"
             [ "$status" = "healthy" ] && exit 0
             sleep 2
           done
-          docker logs --tail 60 camview || true
+          docker logs --tail 60 "${cid:-camview}" || true
           exit 1
