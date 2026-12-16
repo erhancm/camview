@@ -27,7 +27,7 @@ import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
-import { TRACE_POOL_MAX, panelTraceable, traceChannels } from './board3d-trace-plan.js?v=20261216a';
+import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -844,8 +844,8 @@ function warmTraceWorkers(n) {
 }
 // One channel per message, in parallel across the pool: one worker each is
 // what makes a six-channel trace keep to its slowest channel.
-function traceOff(make, W, H) {
-  const here = () => TR.traceChannel(make(), W, H, WALL_TOL);
+function traceOff(make, W, H, region = null) {
+  const here = () => TR.traceChannel(make(), W, H, WALL_TOL, region);
   if (traceWorkers === false || typeof Worker === 'undefined') return Promise.resolve(here());
   return new Promise(resolve => {
     let w = tracePool.pop();
@@ -853,13 +853,15 @@ function traceOff(make, W, H) {
     catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; resolve(here()); return; }
     const v = make();
     w.traceJob = { resolve, here };
-    w.postMessage({ v, W, H, tol: WALL_TOL }, [v.buffer]);
+    w.postMessage({ v, W, H, tol: WALL_TOL, region }, [v.buffer]);
   });
 }
 // Leaving the 3D view: the idle workers go, so a closed view holds no threads.
 function dropTraceWorkers() { while (tracePool.length) tracePool.pop().terminate(); }
 // cut: { rect: [x, y, w, h] } traces only that part of the canvas (pixels);
-// { blank: [[x, y, w, h], …] } traces the canvas with those parts left empty
+// { blank: [[x, y, w, h], …] } traces the canvas with those parts left empty —
+// and reads only what is left: the rail strips beside the copies, not the
+// copies' blanked pixels (railRects, board3d-trace-plan.js)
 async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
   let T = tex, px;
   if (cut && cut.rect) {
@@ -867,9 +869,15 @@ async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
     px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h).data;
     T = { W: w, H: h, s: tex.s, bb: [tex.bb[0] + x / tex.s, tex.bb[3] - (y + h) / tex.s, tex.bb[0] + (x + w) / tex.s, tex.bb[3] - y / tex.s] };
   } else px = layerPixels(canvas, tex);
-  if (cut && cut.blank) for (const [x, y, w, h] of cut.blank) for (let j = y; j < y + h; j++) px.fill(0, (j * tex.W + x) * 4, (j * tex.W + x + w) * 4);
   const { W, H } = T;
-  const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(() => TR.channel(px, W, H, ch, ch === 1), W, H)));
+  let rails = null;
+  if (cut && cut.blank) {
+    for (const [x, y, w, h] of cut.blank) for (let j = y; j < y + h; j++) px.fill(0, (j * tex.W + x) * 4, (j * tex.W + x + w) * 4);
+    rails = railRects(cut.blank, W, H);
+  }
+  const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(
+    () => TR.channel(px, W, H, ch, ch === 1, rails), W, H,
+    rails && { rects: rails, out: ch === 1 ? 255 : 0 })));
   return wallsFromOutlines(perCh, T, top, k, cx, cy, px);
 }
 function dataTexture(arr, rows) {

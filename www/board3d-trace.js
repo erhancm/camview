@@ -13,10 +13,23 @@
   else root.Board3DTrace = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  // one channel of an RGBA raster, inverted if asked
-  function channel(px, W, H, ch, invert) {
+  // one channel of an RGBA raster, inverted if asked; with `rects` only those
+  // [x, y, w, h] rectangles hold pixels and the rest is the fill (0, or 255 when
+  // inverted — a raster blanked outside them), so a panel's rails pass reads
+  // the rail strips and not the copies beside them.
+  function channel(px, W, H, ch, invert, rects) {
     const v = new Uint8Array(W * H);
-    for (let i = 0, n = W * H; i < n; i++) v[i] = invert ? 255 - px[i * 4 + ch] : px[i * 4 + ch];
+    if (invert) v.fill(255);
+    if (!rects) {
+      for (let i = 0, n = W * H; i < n; i++) v[i] = invert ? 255 - px[i * 4 + ch] : px[i * 4 + ch];
+      return v;
+    }
+    for (const [rx, ry, rw, rh] of rects) {
+      const x0 = Math.max(0, rx), x1 = Math.min(W, rx + rw), y0 = Math.max(0, ry), y1 = Math.min(H, ry + rh);
+      for (let j = y0; j < y1; j++) {
+        for (let i = x0, o = j * W + x0, p = (j * W + x0) * 4 + ch; i < x1; i++, o++, p += 4) v[o] = invert ? 255 - px[p] : px[p];
+      }
+    }
     return v;
   }
   // Edge pairs for the 16 corner states (k bit 3..0 = a, b, c, d inside), in
@@ -31,7 +44,7 @@
   pair(5, 3, 0, 2, 1); pair(10, 0, 1, 3, 2);
   pair(16, 0, 1, 3, 2); pair(17, 3, 0, 2, 1);
 
-  function traceChannel(v, W, H, tol) {
+  function traceChannel(v, W, H, tol, region) {
     // per piece: x1, y1, x2, y2 (pixels) and the two cell-edge ids; typed
     // buffers that double as needed, written by index (no array pushes, and no
     // helper closing over the cell's terms: those would live in a context
@@ -45,14 +58,38 @@
     // dense board are uniform). Only the cells a word marks are looked at.
     const ww = (W + 31) >> 5, cells = W - 1;
     let rowA = new Uint32Array(ww), rowB = new Uint32Array(ww);
+    // region: { rects, out } — every pixel outside `rects` holds `out` (0, or
+    // 255 for an inverted channel), so the words those pixels span are filled
+    // without reading the raster; only words a rect touches are built from its
+    // bytes. The scan then sees the raster a panel's rails pass would have
+    // blanked, word for word, without reading the blanked part.
+    const tailMask = (W & 31) ? (1 << (W & 31)) - 1 : -1;
+    const outWord = region && region.out ? -1 : 0;
+    const words = (base, w, dst) => {
+      const p0 = w << 5, e = Math.min(p0 + 32, W);
+      let word = 0;
+      for (let p = p0; p < e; p++) word |= (v[base + p] >> 7) << (p - p0);
+      dst[w] = word;
+    };
     const flags = (row, dst) => {
-      const base = row * W;
-      for (let w = 0; w < ww; w++) {
-        const p0 = w << 5, e = Math.min(p0 + 32, W);
-        let word = 0;
-        for (let p = p0; p < e; p++) word |= (v[base + p] >> 7) << (p - p0);
-        dst[w] = word;
+      if (!region) {
+        const base = row * W;
+        for (let w = 0; w < ww; w++) {
+          const p0 = w << 5, e = Math.min(p0 + 32, W);
+          let word = 0;
+          for (let p = p0; p < e; p++) word |= (v[base + p] >> 7) << (p - p0);
+          dst[w] = word;
+        }
+        return;
       }
+      dst.fill(outWord);
+      const base = row * W;
+      for (const q of region.rects) {
+        if (row < q[1] || row >= q[1] + q[3]) continue;
+        const x0 = Math.max(0, q[0]), x1 = Math.min(W, q[0] + q[2]);
+        for (let w = x0 >> 5, we = (x1 - 1) >> 5; w <= we; w++) words(base, w, dst);
+      }
+      if (W & 31) dst[ww - 1] &= tailMask;
     };
     flags(0, rowA); flags(1, rowB);
     for (j = 0; j < H - 1; j++) {

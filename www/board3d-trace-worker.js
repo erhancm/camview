@@ -3,6 +3,6 @@
 // unavailable. The page passes its board3d-trace.js version as the query.
 importScripts('board3d-trace.js' + self.location.search);
 self.onmessage = e => {
-  const { v, W, H, tol } = e.data;
-  self.postMessage(Board3DTrace.traceChannel(v, W, H, tol));
+  const { v, W, H, tol, region } = e.data;
+  self.postMessage(Board3DTrace.traceChannel(v, W, H, tol, region));
 };

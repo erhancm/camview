@@ -368,8 +368,11 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   assert.ok(warm > 0, 'build asks for the workers up front');
   assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
   assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');
-  assert.match(src, /function traceOff\(make, W, H\) \{[^}]*tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
+  assert.match(src, /function traceOff\(make, W, H, region = null\) \{[^}]*tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
   assert.match(src, /function warmTraceWorkers\(n\) \{[\s\S]{0,200}tracePool\.push\(spawnTraceWorker\(\)\)/);
-  assert.match(src, /import \{ TRACE_POOL_MAX, panelTraceable, traceChannels \} from '\.\/board3d-trace-plan\.js\?v=/);
+  assert.match(src, /import \{ TRACE_POOL_MAX, panelTraceable, railRects, traceChannels \} from '\.\/board3d-trace-plan\.js\?v=/);
   assert.match(src, /if \(!panelTraceable\(snap\)\) return null;/);
+  // the rails pass reads the rail strips only, never the blanked copies beside them
+  assert.match(src, /rails = railRects\(cut\.blank, W, H\)/);
+  assert.match(src, /rails && \{ rects: rails, out: ch === 1 \? 255 : 0 \}/);
 });
