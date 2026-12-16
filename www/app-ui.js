@@ -8,8 +8,8 @@ function setInfo(html) {
   const copy = b ? `<div class="infoVariant">Copy ${state.selInst + 1} of ${panelP.boards.length}: column ${b.col + 1}, row ${b.row + 1} from the bottom${b.rot ? `, turned ${b.rot}°` : ''}. Positions are the board's own.</div>` : '';
   $('info').innerHTML = label + copy + html;
 }
-const netLink = n => n ? `<a class="lnk" data-net="${esc(n)}">${esc(n)}</a>` : '<span style="color:#777">(none)</span>';
-const partLink = r => `<a class="lnk" data-part="${esc(r)}">${esc(r)}</a>`;
+const netLink = n => n ? InfoLinks.lnk('net', n, n) : '<span style="color:#777">(none)</span>';
+const partLink = r => InfoLinks.lnk('part', r, r);
 const layerName = L => { const l = D.layers[L]; return l ? (l.pseudo ? l.name : `${l.num} – ${l.name}`) : L; };
 const rowsHtml = rows => '<table>' + rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
 
@@ -58,7 +58,7 @@ function showItem(it, net = it.net) {
       rows.push(['Width', fmt(it.w) + ' ' + D.unit]);
       rows.push(['Segment length', fmt(len(p)) + ' ' + D.unit], ['From', `${fmt(p[0])}, ${fmt(p[1])}`], ['To', `${fmt(p[p.length - 2])}, ${fmt(p[p.length - 1])}`]);
       if (it.conn) rows.push(['Connection', `${esc(it.conn.a)} → ${esc(it.conn.b)}`]);
-      rows.push(['Simulate', '<a class="lnk" data-sim="item">Transmission-line report…</a>']);
+      rows.push(['Simulate', InfoLinks.lnk('sim', 'item', 'Transmission-line report…')]);
       break;
     }
     case 'keepout':
@@ -91,8 +91,8 @@ function showNet(name) {
     const sn = XREF.layoutNetMap[name];
     rows.push(['Schematic net(s)', sn && sn.size ? [...sn].map(esc).join(', ') + (sn.size > 1 ? ' <span class="bad">(short?)</span>' : '') : '<span class="warn">—</span>']);
   }
-  rows.push(['Simulate', '<a class="lnk" data-sim="net">Transmission-line report…</a>']);
-  setInfo(rowsHtml(rows) + '<div class="grp">Pins</div><div>' + pins.map(p => `<a class="lnk" data-part="${esc(p.split('.')[0])}">${esc(p)}</a>`).join(', ') + '</div>');
+  rows.push(['Simulate', InfoLinks.lnk('sim', 'net', 'Transmission-line report…')]);
+  setInfo(rowsHtml(rows) + '<div class="grp">Pins</div><div>' + pins.map(p => InfoLinks.lnk('part', p.split('.')[0], p)).join(', ') + '</div>');
   if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote();
 }
 

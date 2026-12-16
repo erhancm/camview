@@ -158,8 +158,9 @@
   .row.primary { border-left: 2px solid #3a5a7a; }
   .row.comparison { border-left: 2px solid #74e9ff; }
   .row.comparison .a { color: #74e9ff; }
-  a.lnk { color: #4fc1ff; cursor: pointer; text-decoration: none; }
-  a.lnk:hover { text-decoration: underline; }
+  button.lnk { background: none; border: 0; padding: 0; font: inherit; color: #4fc1ff; cursor: pointer; text-decoration: none; }
+  button.lnk:hover { text-decoration: underline; }
+  button.lnk:focus-visible { outline: 2px solid #f0b429; outline-offset: 1px; }
   .ok { color: #6a9955; } .bad { color: #f48771; } .warn { color: #dcdcaa; }
   .grp { margin-top: 8px; color: #ccc; font-weight: bold; }
   #status { position: absolute; bottom: 0; left: 0; right: 0; height: 22px; background: #007acc; color: #fff; display: flex; gap: 18px; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden; }
