@@ -150,6 +150,9 @@
   .listHead .ln { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .listHead .c { color: #999; font-weight: normal; }
   .listHead.active::after { content: 'inspecting'; font-size: 10px; font-weight: normal; color: #ccc; background: #0e639c; border-radius: 3px; padding: 0 4px; }
+  button.listHead { width: 100%; border: 0; border-left: 3px solid #9cdcfe; font: inherit; font-weight: 600; text-align: left; color: #9cdcfe; }
+  button.listHead.comparison { border-left-color: #74e9ff; color: #74e9ff; }
+  .listHead:focus-visible { outline: 2px solid #f0b429; outline-offset: -2px; }
   .listEmpty { display: block; padding: 2px 8px; color: #777; }
   .row.primary { border-left: 2px solid #3a5a7a; }
   .row.comparison { border-left: 2px solid #74e9ff; }

@@ -130,7 +130,14 @@ function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem 
 
 for (const el of [$('info'), $('list')]) el.addEventListener('click', e => {
   const toggle = e.target.closest('[data-toggle]');
-  if (toggle) { const id = toggle.dataset.toggle; listCollapsed.has(id) ? listCollapsed.delete(id) : listCollapsed.add(id); renderList(); return; }
+  if (toggle) {
+    const id = toggle.dataset.toggle;
+    listCollapsed.has(id) ? listCollapsed.delete(id) : listCollapsed.add(id);
+    renderList();
+    const again = document.getElementById(ListHead.headId(id)); // innerHTML replaced the focused button
+    if (again) again.focus();
+    return;
+  }
   const a = e.target.closest('[data-net],[data-part],[data-nets]'); if (!a || !D) return;
   const id = a.dataset.variant;
   if (id && id !== activeVariant && variants[id].model) setActiveVariant(id);
@@ -180,9 +187,9 @@ function renderList() {
       }
       if (!multi) { h += rows; continue; }
       const collapsed = listCollapsed.has(id), label = variantLabel(id);
-      h += `<div class="listHead ${id}${id === activeVariant ? ' active' : ''}" data-toggle="${id}" title="${esc(label + ': ' + variants[id].files.layout)} - click to ${collapsed ? 'expand' : 'collapse'}">`
-        + `<span class="tw">${collapsed ? '▸' : '▾'}</span><span class="ln">${label}: ${esc(variants[id].files.layout)}</span><span class="c">${n}</span></div>`;
-      if (!collapsed) h += rows || '<i class="listEmpty">No matches.</i>';
+      const o = { id, cls: id, label, layout: variants[id].files.layout, count: n, unit: curTab === 'parts' ? 'parts' : 'nets', unitOne: curTab === 'parts' ? 'part' : 'net', collapsed, active: id === activeVariant };
+      h += ListHead.head(o);
+      h += ListHead.rows(o, !collapsed && (rows || '<i class="listEmpty">No matches.</i>'), collapsed);
     }
   }
   box.innerHTML = h || '<i style="color:#777">Nothing to show.</i>';
