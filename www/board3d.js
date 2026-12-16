@@ -27,6 +27,7 @@ import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216b';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
+import { TRACE_POOL_MAX, panelTraceable, traceChannels } from './board3d-trace-plan.js?v=20261216a';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -723,8 +724,7 @@ function copyMats(snap, k, cx, cy) {
 // A panel's copies in the side rasters' pixels ([x, y, w, h], whole pixels around each),
 // when every copy is turned by a multiple of 90° (then one copy's traced walls serve all).
 function copyRects(snap, tex) {
-  if (!snap.source || !snap.copies || snap.copies.length < 2) return null;
-  if (!snap.copies.every(m => [m[0], m[1], m[2], m[3]].every(v => Math.abs(v) < 1e-9 || Math.abs(Math.abs(v) - 1) < 1e-9))) return null;
+  if (!panelTraceable(snap)) return null;
   return snap.copies.map(m => {
     const b = mBB(m, snap.srcBB);
     const x0 = Math.max(0, Math.floor((b[0] - tex.bb[0]) * tex.s)), x1 = Math.min(tex.W, Math.ceil((b[2] - tex.bb[0]) * tex.s));
@@ -814,7 +814,6 @@ function wallsFromOutlines(perCh, tex, top, k, cx, cy, px) {
 function layerPixels(canvas, tex) { return canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tex.W, tex.H).data; }
 let traceWorkers = null; // false once workers have failed: trace on the page
 const tracePool = []; // idle trace workers, kept warm across traces and builds
-const TRACE_POOL_MAX = 6;
 // One job per worker: the worker traces (board3d-trace-worker.js) and answers
 // with the outlines. Spawning a worker costs more than the trace of a small
 // channel — a cold worker has to load and compile board3d-trace.js and run its
@@ -945,9 +944,9 @@ async function build(reason) {
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
-  // the six channels of a board (three a side) are traced right after the
-  // rasters; a panel's extra jobs spawn a worker when they are asked for
-  warmTraceWorkers(TRACE_POOL_MAX);
+  // every channel job the build will post is given a worker now: a board's six
+  // (three a side), a panel's twelve (one copy and the rails, both sides)
+  warmTraceWorkers(traceChannels(snap));
   const t0 = performance.now();
   const model = snap.model;
   await step('Reading the board outline and drill data…', 0.05);

@@ -360,13 +360,16 @@ test('3D: a wall stands only where it faces material — hole barrels and router
 
 test('3D: the trace workers are spawned before the rasters are painted', () => {
   // a cold worker's load and compile is what the first build paid at the walls:
-  // the pool has to be filled while the rasters are still being painted
+  // the pool has to be filled while the rasters are still being painted, with
+  // one worker per channel job the build will post (a panel's twelve included)
   const fs = require('node:fs'), path = require('node:path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
-  const warm = src.indexOf('warmTraceWorkers(TRACE_POOL_MAX)');
+  const warm = src.indexOf('warmTraceWorkers(traceChannels(snap))');
   assert.ok(warm > 0, 'build asks for the workers up front');
   assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
   assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');
   assert.match(src, /function traceOff\(make, W, H\) \{[^}]*tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
   assert.match(src, /function warmTraceWorkers\(n\) \{[\s\S]{0,200}tracePool\.push\(spawnTraceWorker\(\)\)/);
+  assert.match(src, /import \{ TRACE_POOL_MAX, panelTraceable, traceChannels \} from '\.\/board3d-trace-plan\.js\?v=/);
+  assert.match(src, /if \(!panelTraceable\(snap\)\) return null;/);
 });
