@@ -368,7 +368,7 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   assert.ok(warm > 0, 'build asks for the workers up front');
   assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
   assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');
-  assert.match(src, /function traceOff\(make, W, H, region = null\) \{[^}]*tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
+  assert.match(src, /function traceOff\(make, W, H, region = null, ready = null\) \{[\s\S]{0,300}tracePool\.pop\(\);[\s\S]{0,200}spawnTraceWorker\(\)/);
   assert.match(src, /function warmTraceWorkers\(n\) \{[\s\S]{0,200}tracePool\.push\(spawnTraceWorker\(\)\)/);
   assert.match(src, /import \{ TRACE_POOL_MAX, panelTraceable, railRects, traceChannels \} from '\.\/board3d-trace-plan\.js\?v=/);
   assert.match(src, /if \(!panelTraceable\(snap\)\) return null;/);
@@ -377,7 +377,21 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   assert.match(src, /function railStrips\(canvas, tex, blank\) \{[^}]*rects = railRects\(blank, tex\.W, tex\.H\)/);
   assert.match(src, /TR\.channelStrips\(strips\.pieces, rails, W, H, ch, ch === 1\)/);
   assert.match(src, /TR\.layerStatePieces\(strips\.pieces, W, H\)/);
-  assert.match(src, /strips \? \{ rects: rails, out: ch === 1 \? 255 : 0, packed: true \} : null/);
+  assert.match(src, /\{ rects: rails, out: ch === 1 \? 255 : 0, packed: true \}/);
   // no full-canvas readback on the rails pass (the blanked copies stay in the canvas)
   assert.doesNotMatch(src, /if \(cut && cut\.blank\) \{\s*for \(const \[x, y, w, h\] of cut\.blank\)/);
+});
+
+test('3D: the side rasters are split into channels in a worker, one post per channel', () => {
+  // walking 13 M pixels for three channels blocked the page for ~0.6 s a build;
+  // the worker walks them now and posts each channel as soon as it is ready,
+  // keeping traceOff's per-channel readiness for the siblings that trace them
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const wsrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d-trace-worker.js'), 'utf8');
+  assert.match(src, /: await traceRaster\(px, W, H\);/);
+  assert.match(src, /w\.postMessage\(\{ raster: true, px: copy, W, H, chs: \[0, 1, 2\] \}, \[copy\.buffer\]\)/);
+  assert.match(src, /if \(d && d\.split !== undefined\) \{[\s\S]{0,200}if \(d\.last\)/);
+  assert.match(wsrc, /if \(d\.raster\) \{[\s\S]{0,250}self\.postMessage\(\{ split: c, last: i === chs\.length - 1, v \}, \[v\.buffer\]\)/);
+  assert.match(wsrc, /Board3DTrace\.channel\(px, W, H, c, c === 1\)/);
 });

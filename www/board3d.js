@@ -824,9 +824,20 @@ function spawnTraceWorker() {
   const tag = document.querySelector('script[src^="board3d-trace.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
   const w = new Worker('board3d-trace-worker.js' + (q ? '?' + q : ''));
   w.onmessage = e => {
-    const job = w.traceJob; w.traceJob = null;
+    const d = e.data, job = w.traceJob;
+    // a raster job answers once per channel: free the worker after the last,
+    // before the channel is handed on (its trace may take this same worker)
+    if (d && d.split !== undefined) {
+      if (d.last) {
+        w.traceJob = null;
+        if (tracePool.length < TRACE_POOL_MAX) tracePool.push(w); else w.terminate();
+      }
+      if (job && job.split) job.split(d);
+      return;
+    }
+    w.traceJob = null;
     if (tracePool.length < TRACE_POOL_MAX) tracePool.push(w); else w.terminate();
-    if (job) job.resolve(e.data);
+    if (job) job.resolve(d);
   };
   w.onerror = e => {
     e.preventDefault(); console.warn('3D view: trace worker failed:', e.message); traceWorkers = false;
@@ -844,16 +855,45 @@ function warmTraceWorkers(n) {
 }
 // One channel per message, in parallel across the pool: one worker each is
 // what makes a six-channel trace keep to its slowest channel.
-function traceOff(make, W, H, region = null) {
+function traceOff(make, W, H, region = null, ready = null) {
   const here = () => TR.traceChannel(make(), W, H, WALL_TOL, region);
   if (traceWorkers === false || typeof Worker === 'undefined') return Promise.resolve(here());
   return new Promise(resolve => {
     let w = tracePool.pop();
     try { if (!w) w = spawnTraceWorker(); }
     catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; resolve(here()); return; }
-    const v = make();
+    const v = ready || make(); // ready: a sibling worker split the channel out already
     w.traceJob = { resolve, here };
     w.postMessage({ v, W, H, tol: WALL_TOL, region }, [v.buffer]);
+  });
+}
+// The three channels of one side, split in a worker: the page reads the raster
+// out of its canvas (one getImageData) and hands a copy over; that worker walks
+// every pixel for each channel and posts it as soon as it is ready, so the
+// siblings trace the first channels while the next is still being walked. The
+// page keeps its own pixels, so a failed worker can still be worked around here.
+function traceRaster(px, W, H) {
+  const build = ch => TR.channel(px, W, H, ch, ch === 1);
+  const here = ch => TR.traceChannel(build(ch), W, H, WALL_TOL);
+  if (traceWorkers === false || typeof Worker === 'undefined') return Promise.all([0, 1, 2].map(ch => Promise.resolve(here(ch))));
+  return new Promise(resolve => {
+    let w;
+    try { w = tracePool.pop() || spawnTraceWorker(); }
+    catch (e) { console.warn('3D view: trace worker unavailable:', e); traceWorkers = false; resolve([0, 1, 2].map(here)); return; }
+    const out = [null, null, null], started = [false, false, false];
+    let left = 3;
+    const done = (ch, r) => { out[ch] = r; if (!--left) resolve(out); };
+    const post = (ch, v) => {
+      started[ch] = true;
+      (v ? traceOff(() => build(ch), W, H, null, v) : Promise.resolve(here(ch))).then(r => done(ch, r));
+    };
+    w.traceJob = {
+      split: d => post(d.split, d.v),
+      resolve: () => {}, // each channel finishes through traceOff, not this worker
+      here: () => { for (const ch of [0, 1, 2]) if (!started[ch]) post(ch, null); return null; },
+    };
+    const copy = px.slice();
+    w.postMessage({ raster: true, px: copy, W, H, chs: [0, 1, 2] }, [copy.buffer]);
   });
 }
 // Leaving the 3D view: the idle workers go, so a closed view holds no threads.
@@ -880,9 +920,11 @@ async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
   else px = layerPixels(canvas, tex);
   const { W, H } = T;
   const rails = strips ? strips.rects : null;
-  const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(
-    () => strips ? TR.channelStrips(strips.pieces, rails, W, H, ch, ch === 1) : TR.channel(px, W, H, ch, ch === 1, rails), W, H,
-    strips ? { rects: rails, out: ch === 1 ? 255 : 0, packed: true } : null)));
+  const perCh = strips
+    ? await Promise.all([0, 1, 2].map(ch => traceOff(
+        () => TR.channelStrips(strips.pieces, rails, W, H, ch, ch === 1), W, H,
+        { rects: rails, out: ch === 1 ? 255 : 0, packed: true })))
+    : await traceRaster(px, W, H);
   return wallsFromOutlines(perCh, T, top, k, cx, cy,
     strips ? TR.layerStatePieces(strips.pieces, W, H) : TR.layerState(px, W, H));
 }
