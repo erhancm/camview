@@ -363,7 +363,7 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   // the pool has to be filled while the rasters are still being painted
   const fs = require('node:fs'), path = require('node:path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
-  const warm = src.indexOf('warmTraceWorkers(snap.source');
+  const warm = src.indexOf('warmTraceWorkers(TRACE_POOL_MAX)');
   assert.ok(warm > 0, 'build asks for the workers up front');
   assert.ok(warm < src.indexOf('const top = rasterSide(snap'), 'before the top raster');
   assert.ok(warm < src.indexOf('const bottom = rasterSide(snap'), 'before the bottom raster');

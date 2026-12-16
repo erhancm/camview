@@ -945,9 +945,9 @@ async function build(reason) {
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
-  // six channels are traced for a board (three a side); a panel also traces the
-  // rails beside a copy: twelve jobs
-  warmTraceWorkers(snap.source && snap.copies && snap.copies.length >= 2 ? TRACE_POOL_MAX : 6);
+  // the six channels of a board (three a side) are traced right after the
+  // rasters; a panel's extra jobs spawn a worker when they are asked for
+  warmTraceWorkers(TRACE_POOL_MAX);
   const t0 = performance.now();
   const model = snap.model;
   await step('Reading the board outline and drill data…', 0.05);
