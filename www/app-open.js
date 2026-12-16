@@ -225,22 +225,18 @@ async function libarchiveExtract(u8, name) {
       await run(archive.usePassword(pw));
     }
     let tree;
-    try { tree = await run(archive.extractFiles()); }
-    catch (e) {
+    try {
+      // Listing only: no entry is unpacked here. Archive.collect refuses an
+      // archive whose headers promise more than 1 GiB and then reads its
+      // files one at a time, so a bomb is stopped before it costs memory.
+      tree = await run(archive.getFilesObject());
+      return await Archive.collect(tree);
+    } catch (e) {
       if (!locked) throw e;
       // libarchive decrypts zip (ZipCrypto, AES) but not RAR or 7z encryption
       const k = Archive.kind(u8);
       throw new Error(k === 'zip' ? 'Wrong password (' + e.message + ').' : 'Encrypted ' + (k || 'archive') + ' files cannot be opened here: unpack it first, or send it as an encrypted zip (' + e.message + ').');
     }
-    const out = new Map();
-    const walk = async (node, dir) => {
-      for (const [k, v] of Object.entries(node)) {
-        if (v instanceof File) out.set(dir + k, new Uint8Array(await v.arrayBuffer()));
-        else if (v && typeof v === 'object') await walk(v, dir + k + '/');
-      }
-    };
-    await walk(tree, '');
-    return out;
   } finally { archive.close(); }
 }
 function gerberSetLabel(entries) {

@@ -125,3 +125,39 @@ test('a file that is not an archive is refused', async () => {
 test('zstd is refused with a reason, not read as empty', async () => {
   await assert.rejects(A.read(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0, 0), 'set.tar.zst', { external: async () => new Map() }), /Zstandard/);
 });
+
+// Rewrite the uncompressed size a zip entry declares (local and central copy).
+function lieUsize(z, nameLen, usize) {
+  const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
+  dv.setUint32(22, usize, true);
+  dv.setUint32(z.length - 22 - 46 - nameLen + 24, usize, true);
+  return z;
+}
+
+test('the unpacked-size cap counts real bytes, not only the size a zip declares', async () => {
+  // A deflate stream that expands 8192:1 but claims to be 8 bytes.
+  const lied = lieUsize(await zip([['a.gbr', 'x'.repeat(64 * 1024), { method: 8 }]]), 5, 8);
+  await assert.rejects(A.read(lied, 'set.zip', { limit: 4096 }), /more than 4 KiB/);
+  const ok = await A.read(lied, 'set.zip', { limit: 1 << 20 });
+  assert.equal(ok.get('a.gbr').length, 64 * 1024);
+});
+
+test('an external listing is refused from its headers, before any entry is unpacked', async () => {
+  const read = [];
+  const entry = (size, n) => ({ size, extract: async () => { read.push(size); return new Uint8Array(n); } });
+  const tree = { odb: { matrix: entry(9, 9), 'big.bin': entry(2 * (1 << 30), 4) } };
+  await assert.rejects(A.collect(tree), /more than 1 GiB/);
+  assert.deepEqual(read, []);
+});
+
+test('an external listing is read one entry at a time and counted for real', async () => {
+  const lying = { 'a.bin': { size: 4, extract: async () => new Uint8Array(4096) } };
+  await assert.rejects(A.collect(lying, { limit: 1000 }), /more than 1000 bytes/);
+  // Nested folders keep their path (lower-cased); one extract per file, none for folders.
+  let reads = 0;
+  const tree = { ODB: { MATRIX: { size: 3, extract: async () => { reads++; return new Uint8Array([1, 2, 3]); } } } };
+  const m = await A.collect(tree);
+  assert.deepEqual([...m.keys()], ['odb/matrix']);
+  assert.deepEqual([...m.get('odb/matrix')], [1, 2, 3]);
+  assert.equal(reads, 1);
+});
