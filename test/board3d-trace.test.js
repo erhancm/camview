@@ -69,6 +69,16 @@ test('channel picks and inverts one channel', () => {
   assert.deepEqual([...T.channel(px, 2, 1, 1, true)], [235, 205]);
 });
 
+test('channels splits several channels of a raster in one pass, matching channel()', () => {
+  const W = 5, H = 3, px = new Uint8Array(W * H * 4);
+  for (let i = 0; i < px.length; i++) px[i] = (i * 37 + 11) & 255;
+  for (let ch = 0; ch < 3; ch++) assert.deepEqual([...T.channels(px, W, H, [0, 1, 2])[ch]], [...T.channel(px, W, H, ch, ch === 1)], 'channel ' + ch);
+  const sub = T.channels(px, W, H, [2, 1]);
+  assert.deepEqual([...sub[0]], [...T.channel(px, W, H, 2, false)]);
+  assert.deepEqual([...sub[1]], [...T.channel(px, W, H, 1, true)]);
+  assert.equal(T.channels(px, W, H, []).length, 0);
+});
+
 test('a wall edge gets vertices either side of where the other layers change', () => {
   // copper (red) everywhere; the coat is opened (green) for x >= 30.4
   const W = 60, H = 10, px = new Uint8Array(W * H * 4);

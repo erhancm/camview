@@ -874,9 +874,9 @@ function traceOff(make, W, H, region = null, ready = null) {
 }
 // The three channels of one side, split in a worker: the page reads the raster
 // out of its canvas (one getImageData) and hands a copy over; that worker walks
-// every pixel for each channel and posts it as soon as it is ready, so the
-// siblings trace the first channels while the next is still being walked. The
-// page keeps its own pixels, so a failed worker can still be worked around here.
+// every pixel once for all three channels and posts each, so the siblings
+// trace them as they arrive. The page keeps its own pixels, so a failed
+// worker can still be worked around here.
 function traceRaster(px, W, H) {
   const build = ch => TR.channel(px, W, H, ch, ch === 1);
   const here = ch => TR.traceChannel(build(ch), W, H, WALL_TOL);

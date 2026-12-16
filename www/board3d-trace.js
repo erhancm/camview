@@ -32,6 +32,25 @@
     }
     return v;
   }
+  // Several channels of an RGBA raster in one pass over the pixels: the same
+  // bytes as channel() for each of `chs` (channel 1, soldermask, inverted),
+  // returned as Uint8Arrays in the order of `chs`. One read of the RGBA per
+  // pixel instead of one per channel: the 12 M-pixel split walk reads 48 MB
+  // once instead of 144 MB in three passes.
+  function channels(px, W, H, chs) {
+    const n = W * H, out = [];
+    if (chs.length === 3 && chs[0] === 0 && chs[1] === 1 && chs[2] === 2) {
+      const r = new Uint8Array(n), g = new Uint8Array(n), b = new Uint8Array(n);
+      for (let i = 0, p = 0; i < n; i++, p += 4) { r[i] = px[p]; g[i] = 255 - px[p + 1]; b[i] = px[p + 2]; }
+      return [r, g, b];
+    }
+    for (let k = 0; k < chs.length; k++) {
+      const ch = chs[k], v = new Uint8Array(n), inv = ch === 1;
+      for (let i = 0, p = ch; i < n; i++, p += 4) v[i] = inv ? 255 - px[p] : px[p];
+      out.push(v);
+    }
+    return out;
+  }
   // One channel of the rail strips (a panel's rails pass): `rects` are the
   // strips [x, y, w, h] inside the raster, `pieces` their RGBA pixels read in
   // the same order ({ data }). The bytes are packed strip after strip — each
@@ -420,5 +439,5 @@
     if (!closed) out.push(p[2 * (n - 1)], p[2 * (n - 1) + 1]);
     return out;
   }
-  return { channel, channelStrips, traceChannel, simplify, layerState, layerStatePieces, splitAtLayers };
+  return { channel, channels, channelStrips, traceChannel, simplify, layerState, layerStatePieces, splitAtLayers };
 });

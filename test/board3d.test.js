@@ -401,14 +401,15 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
 
 test('3D: the side rasters are split into channels in a worker, one post per channel', () => {
   // walking 13 M pixels for three channels blocked the page for ~0.6 s a build;
-  // the worker walks them now and posts each channel as soon as it is ready,
-  // keeping traceOff's per-channel readiness for the siblings that trace them
+  // the worker walks them once for all three channels and posts each, keeping
+  // traceOff's per-channel readiness for the siblings that trace them
   const fs = require('node:fs'), path = require('node:path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
   const wsrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d-trace-worker.js'), 'utf8');
   assert.match(src, /: await traceRaster\(px, W, H\);/);
   assert.match(src, /w\.postMessage\(\{ raster: true, px: copy, W, H, chs: \[0, 1, 2\] \}, \[copy\.buffer\]\)/);
   assert.match(src, /if \(d && d\.split !== undefined\) \{[\s\S]{0,200}if \(d\.last\)/);
-  assert.match(wsrc, /if \(d\.raster\) \{[\s\S]{0,250}self\.postMessage\(\{ split: c, last: i === chs\.length - 1, v \}, \[v\.buffer\]\)/);
-  assert.match(wsrc, /Board3DTrace\.channel\(px, W, H, c, c === 1\)/);
+  assert.match(wsrc, /Board3DTrace\.channels\(px, W, H, chs\)/);
+  assert.match(wsrc, /vs\.forEach\(\(v, i\) => \{[\s\S]{0,120}self\.postMessage\(\{ split: chs\[i\], last: i === vs\.length - 1, v \}, \[v\.buffer\]\)/);
+  assert.doesNotMatch(wsrc, /Board3DTrace\.channel\(px, W, H, c/);
 });
