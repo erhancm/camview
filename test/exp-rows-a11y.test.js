@@ -118,9 +118,9 @@ test('panel layer rows show in the preview on focus and clear on blur', () => {
   assert.match(exp, /const partStop = ExpRows\.stop\(rows\.map\(k => ExpRows\.key\(\{ part: k \}\)\), expStop\.part\);/);
   assert.match(exp, /data-part="\$\{k\}" role="img" tabindex="\$\{ki === partStop \? 0 : -1\}" aria-label="\$\{escHtml\(ExpRows\.partLabel\(name, sub\)\)\}"/);
   // Focus sets the same hover state the mouse uses; blur clears only its own.
-  assert.match(exp, /const r = e\.target\.closest\('\.expIn'\), o = e\.target\.closest\('\.expOut'\), pa = e\.target\.closest\('\.expPart'\);/);
+  assert.match(exp, /const r = e\.target\.closest\('\.expIn'\), o = e\.target\.closest\('\.expOut'\), pa = e\.target\.closest\('\.expPart'\), tk = e\.target\.closest\('\.tk'\);/);
   assert.match(exp, /if \(pa && !r\) \{[^}]*expHover = \{ t: 'part', id: pa\.dataset\.part \}; drawExportPreview\(\); drawExpWires\(\);/s);
-  assert.match(exp, /box\.addEventListener\('focusout', e => \{\s*\n\s*const pa = e\.target\.closest\('\.expPart'\); if \(!pa\) return;/);
+  assert.match(exp, /box\.addEventListener\('focusout', e => \{\s*\n\s*const pa = e\.target\.closest\('\.expPart'\), tk = e\.target\.closest\('\.tk'\);/);
   assert.match(exp, /if \(expHover && expHover\.t === 'part' && expHover\.id === pa\.dataset\.part\) \{ expHover = null; drawExportPreview\(\); drawExpWires\(\); \}/);
 });
 
