@@ -881,8 +881,8 @@ async function layerWallsAsync(canvas, tex, top, k, cx, cy, cut = null) {
   const { W, H } = T;
   const rails = strips ? strips.rects : null;
   const perCh = await Promise.all([0, 1, 2].map(ch => traceOff(
-    () => strips ? TR.channelPieces(strips.pieces, W, H, ch, ch === 1) : TR.channel(px, W, H, ch, ch === 1, rails), W, H,
-    rails && { rects: rails, out: ch === 1 ? 255 : 0 })));
+    () => strips ? TR.channelStrips(strips.pieces, rails, W, H, ch, ch === 1) : TR.channel(px, W, H, ch, ch === 1, rails), W, H,
+    strips ? { rects: rails, out: ch === 1 ? 255 : 0, packed: true } : null)));
   return wallsFromOutlines(perCh, T, top, k, cx, cy,
     strips ? TR.layerStatePieces(strips.pieces, W, H) : TR.layerState(px, W, H));
 }

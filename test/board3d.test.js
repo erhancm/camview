@@ -375,9 +375,9 @@ test('3D: the trace workers are spawned before the rasters are painted', () => {
   // the rails pass reads the rail strips only, never the blanked copies beside them:
   // their pixels are read rect by rect, not as one full-canvas getImageData
   assert.match(src, /function railStrips\(canvas, tex, blank\) \{[^}]*rects = railRects\(blank, tex\.W, tex\.H\)/);
-  assert.match(src, /TR\.channelPieces\(strips\.pieces, W, H, ch, ch === 1\)/);
+  assert.match(src, /TR\.channelStrips\(strips\.pieces, rails, W, H, ch, ch === 1\)/);
   assert.match(src, /TR\.layerStatePieces\(strips\.pieces, W, H\)/);
-  assert.match(src, /rails && \{ rects: rails, out: ch === 1 \? 255 : 0 \}/);
+  assert.match(src, /strips \? \{ rects: rails, out: ch === 1 \? 255 : 0, packed: true \} : null/);
   // no full-canvas readback on the rails pass (the blanked copies stay in the canvas)
   assert.doesNotMatch(src, /if \(cut && cut\.blank\) \{\s*for \(const \[x, y, w, h\] of cut\.blank\)/);
 });

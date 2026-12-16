@@ -53,6 +53,40 @@ test('a region-indexed trace gives the same outlines as the blanked raster', () 
   }
 });
 
+test('the packed strip layout traces as the plane it stands for, across rect borders', () => {
+  const R = rng(53);
+  // rectangles that touch each other and the raster edges, start off a word
+  // boundary, and leave fill between them: a chain must carry on from one
+  // rect's row bytes into the next
+  const sets = [
+    { W: 70, H: 33, rects: [[0, 0, 5, 33], [5, 0, 7, 33], [20, 0, 10, 33], [0, 10, 70, 3]] },
+    { W: 33, H: 20, rects: [[0, 0, 33, 20]] },
+    { W: 97, H: 61, rects: [[0, 0, 40, 61], [40, 0, 57, 61]] },
+  ];
+  for (const [t, { W, H, rects }] of sets.entries()) {
+    const px = new Uint8Array(W * H * 4);
+    for (let i = 0; i < px.length; i++) px[i] = R() < 0.35 ? 255 : (R() * 256) | 0;
+    const pieces = rects.map(([x, y, w, h]) => {
+      const data = new Uint8Array(w * h * 4);
+      for (let j = 0; j < h; j++) data.set(px.subarray(((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4), j * w * 4);
+      return { data };
+    });
+    for (const ch of [0, 2]) for (const inv of [false, true]) {
+      const out = inv ? 255 : 0;
+      const v = T.channelStrips(pieces, rects, W, H, ch, inv), plane = T.channel(px, W, H, ch, inv, rects);
+      assert.equal(v.length, rects.reduce((n, r) => n + r[2] * r[3], 0), `set ${t} keeps only the rects' pixels`);
+      const want = JSON.stringify(T.traceChannel(plane, W, H, 0.2, { rects, out }));
+      const got = JSON.stringify(T.traceChannel(v, W, H, 0.2, { rects, out, packed: true }));
+      assert.equal(got, want, `set ${t} channel ${ch} invert ${inv}`);
+      // a single rect covering the raster: same size, still the same outlines
+      if (rects.length === 1) {
+        assert.equal(v.length, plane.length);
+        assert.deepEqual([...v], [...plane], `set ${t} channel ${ch} invert ${inv}`);
+      }
+    }
+  }
+});
+
 test('the rail strips read as pixel pieces build the same channel and layer state', () => {
   const R = rng(29), W = 53, H = 37, px = new Uint8Array(W * H * 4);
   for (let i = 0; i < px.length; i++) px[i] = (R() * 256) | 0;
@@ -63,8 +97,30 @@ test('the rail strips read as pixel pieces build the same channel and layer stat
     for (let j = 0; j < h; j++) data.set(px.subarray(((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4), j * w * 4);
     return { x, y, w, h, data };
   });
+  // the strips' bytes are packed rect after rect (channelStrips); laid back
+  // into a plane they are what channel() makes for the same rectangles
+  const plane = (v, inv) => {
+    const a = new Uint8Array(W * H).fill(inv ? 255 : 0);
+    for (let q = 0, off = 0; q < rects.length; q++) {
+      const [x, y, w, h] = rects[q];
+      for (let j = 0; j < h; j++) a.set(v.subarray(off + j * w, off + (j + 1) * w), (y + j) * W + x);
+      off += w * h;
+    }
+    return a;
+  };
   for (const ch of [0, 1, 2]) for (const inv of [false, true]) {
-    assert.deepEqual([...T.channelPieces(pieces, W, H, ch, inv)], [...T.channel(px, W, H, ch, inv, rects)], `channel ${ch} invert ${inv}`);
+    const v = T.channelStrips(pieces, rects, W, H, ch, inv);
+    assert.equal(v.length, rects.reduce((n, r) => n + r[2] * r[3], 0), `packed length, channel ${ch}`);
+    assert.deepEqual([...plane(v, inv)], [...T.channel(px, W, H, ch, inv, rects)], `channel ${ch} invert ${inv}`);
+    // and the packed raster traces to the same outlines as the blanked plane
+    const blank = T.channel(px, W, H, ch, inv);
+    for (const [x, y, w, h] of copies) {
+      const x0 = Math.max(0, x), x1 = Math.min(W, x + w), y0 = Math.max(0, y), y1 = Math.min(H, y + h);
+      for (let j = y0; j < y1; j++) blank.fill(inv ? 255 : 0, j * W + x0, j * W + x1);
+    }
+    const want = JSON.stringify(T.traceChannel(blank, W, H, 0.2));
+    const got = JSON.stringify(T.traceChannel(v, W, H, 0.2, { rects, out: inv ? 255 : 0, packed: true }));
+    assert.equal(got, want, `outlines, channel ${ch} invert ${inv}`);
   }
   // the layer read of the blanked raster the rails pass traced before: the copies blank
   const blank = new Uint8Array(px);

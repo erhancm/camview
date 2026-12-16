@@ -32,18 +32,24 @@
     }
     return v;
   }
-  // One channel of a raster given as pixel pieces ({ x, y, w, h, data }): the
-  // bytes channel(px, W, H, ch, invert, rects) makes for the same rectangles,
-  // read from the pieces' own rows. Everything outside the pieces is the fill.
-  function channelPieces(pieces, W, H, ch, invert) {
-    const v = new Uint8Array(W * H);
-    if (invert) v.fill(255);
-    for (const p of pieces) {
-      const { x, y, w, h, data } = p;
-      for (let j = 0; j < h; j++) {
-        let o = (y + j) * W + x, q = j * w * 4 + ch;
-        for (let i = 0; i < w; i++, o++, q += 4) v[o] = invert ? 255 - data[q] : data[q];
+  // One channel of the rail strips (a panel's rails pass): `rects` are the
+  // strips [x, y, w, h] inside the raster, `pieces` their RGBA pixels read in
+  // the same order ({ data }). The bytes are packed strip after strip — each
+  // row rw bytes — so the buffer holds only the strips' pixels: 3.4 MB of a
+  // 2779 x 4096 panel's 11.4 MB rail plane. traceChannel rebuilds one row of
+  // the raster at a time from that layout (region.packed); the pixels between
+  // the rects read as `out` (0, or 255 for an inverted channel).
+  function channelStrips(pieces, rects, W, H, ch, invert) {
+    let n = 0;
+    for (const r of rects) n += r[2] * r[3];
+    const v = new Uint8Array(n);
+    for (let q = 0, off = 0; q < rects.length; q++) {
+      const rw = rects[q][2], rh = rects[q][3], data = pieces[q].data;
+      for (let j = 0; j < rh; j++) {
+        let o = off + j * rw, s = j * rw * 4 + ch;
+        for (let i = 0; i < rw; i++, o++, s += 4) v[o] = invert ? 255 - data[s] : data[s];
       }
+      off += rw * rh;
     }
     return v;
   }
@@ -80,13 +86,22 @@
     // blanked, word for word, without reading the blanked part.
     const tailMask = (W & 31) ? (1 << (W & 31)) - 1 : -1;
     const outWord = region && region.out ? -1 : 0;
-    const words = (base, w, dst) => {
+    // packed: v holds the region's rects one after the other (channelStrips),
+    // each row rw bytes. A raster row is rebuilt into a byte buffer, `out`
+    // between the rects, so the cells read four bytes as from a full plane
+    // without that plane ever existing.
+    const pk = region && region.packed ? region.rects : null;
+    const outByte = region && region.out ? 255 : 0;
+    const offs = pk ? new Int32Array(pk.length) : null;
+    if (pk) for (let q = 0, acc = 0; q < pk.length; q++) { offs[q] = acc; acc += pk[q][2] * pk[q][3]; }
+    let byteA = pk ? new Uint8Array(W) : null, byteB = pk ? new Uint8Array(W) : null;
+    const words = (src, base, w, dst) => {
       const p0 = w << 5, e = Math.min(p0 + 32, W);
       let word = 0;
-      for (let p = p0; p < e; p++) word |= (v[base + p] >> 7) << (p - p0);
+      for (let p = p0; p < e; p++) word |= (src[base + p] >> 7) << (p - p0);
       dst[w] = word;
     };
-    const flags = (row, dst) => {
+    const flags = (row, dst, bytes) => {
       if (!region) {
         const base = row * W;
         for (let w = 0; w < ww; w++) {
@@ -98,16 +113,30 @@
         return;
       }
       dst.fill(outWord);
+      if (pk) {
+        bytes.fill(outByte);
+        for (let q = 0; q < pk.length; q++) {
+          const r = pk[q], x = r[0];
+          if (row < r[1] || row >= r[1] + r[3]) continue;
+          const src = offs[q] + (row - r[1]) * r[2];
+          bytes.set(v.subarray(src, src + r[2]), x);
+          for (let w = x >> 5, we = (x + r[2] - 1) >> 5; w <= we; w++) words(bytes, 0, w, dst);
+        }
+        if (W & 31) dst[ww - 1] &= tailMask;
+        return;
+      }
       const base = row * W;
       for (const q of region.rects) {
         if (row < q[1] || row >= q[1] + q[3]) continue;
         const x0 = Math.max(0, q[0]), x1 = Math.min(W, q[0] + q[2]);
-        for (let w = x0 >> 5, we = (x1 - 1) >> 5; w <= we; w++) words(base, w, dst);
+        for (let w = x0 >> 5, we = (x1 - 1) >> 5; w <= we; w++) words(v, base, w, dst);
       }
       if (W & 31) dst[ww - 1] &= tailMask;
     };
-    flags(0, rowA); flags(1, rowB);
+    flags(0, rowA, byteA); flags(1, rowB, byteB);
     for (j = 0; j < H - 1; j++) {
+      // the bytes a cell reads: the plane itself, or the packed raster's rows
+      const RA = pk ? byteA : v, RB = pk ? byteB : v, ro = pk ? 0 : j * W, rn = pk ? 0 : ro + W;
       for (let w = 0; w < ww; w++) {
         const x = rowA[w], y = rowB[w];
         const nx = w + 1 < ww ? rowA[w + 1] : 0, ny = w + 1 < ww ? rowB[w + 1] : 0;
@@ -122,7 +151,7 @@
           i = p0 + t;
           const k = ((x >>> t) & 1) << 3 | ((b1 >>> t) & 1) << 2 | ((c1 >>> t) & 1) << 1 | ((y >>> t) & 1);
           const o = j * W + i;
-          const a = v[o], b = v[o + 1], c = v[o + W + 1], d = v[o + W];
+          const a = RA[ro + i], b = RA[ro + i + 1], c = RB[rn + i + 1], d = RB[rn + i];
           const mid = (a + b + c + d) / 4 >= 128;
           // the corner flags, and the piece list this state leaves the cell with
           const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
@@ -161,7 +190,8 @@
       }
       if (j + 2 < H) {
         const t = rowA; rowA = rowB; rowB = t;
-        flags(j + 2, rowB);
+        if (pk) { const tb = byteA; byteA = byteB; byteB = tb; }
+        flags(j + 2, rowB, byteB);
       }
     }
     // chain: each crossing ends one piece and starts the next. The edge ids are
@@ -390,5 +420,5 @@
     if (!closed) out.push(p[2 * (n - 1)], p[2 * (n - 1) + 1]);
     return out;
   }
-  return { channel, channelPieces, traceChannel, simplify, layerState, layerStatePieces, splitAtLayers };
+  return { channel, channelStrips, traceChannel, simplify, layerState, layerStatePieces, splitAtLayers };
 });
