@@ -224,6 +224,59 @@ test('parses an Excellon G85 slot', () => {
   near(d.items[0].pts[2] / MM, 2.1463, 1e-6);
 });
 
+test('Excellon route G02/G03 arcs sample around the I/J centre', () => {
+  const head = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1'];
+  const run = lines => G.parseExcellon([...head, ...lines, 'M30'].join('\n'), 'arc.exc');
+  const ptsOf = d => { assert.equal(d.items.length, 1); assert.equal(d.items[0].t, 'poly'); return d.items[0].pts; };
+
+  // CW quarter: (1,1) -> (1.5,1.5) about (1.5,1), bulging up-left.
+  const cw = ptsOf(run(['G00X1.0Y1.0', 'M15', 'G02X1.5Y1.5I0.5J0.0', 'M16']));
+  assert.ok(cw.length > 10, 'arc is sampled, not a chord');
+  near(cw[0], 1, 1e-9); near(cw[1], 1, 1e-9);
+  near(cw[cw.length - 2], 1.5, 1e-9); near(cw[cw.length - 1], 1.5, 1e-9);
+  for (let k = 0; k < cw.length; k += 2) near(Math.hypot(cw[k] - 1.5, cw[k + 1] - 1), 0.5, 1e-9);
+  let maxY = -Infinity; for (let k = 1; k < cw.length; k += 2) maxY = Math.max(maxY, cw[k]);
+  near(maxY, 1.5, 1e-6);
+
+  // CCW half: (2,1) -> (2,2) about (2,1.5), passing through (2.5,1.5).
+  const ccw = ptsOf(run(['G00X2.0Y1.0', 'M15', 'G03X2.0Y2.0I0.0J0.5', 'M16']));
+  let maxX = -Infinity; for (let k = 0; k < ccw.length; k += 2) maxX = Math.max(maxX, ccw[k]);
+  near(maxX, 2.5, 1e-6);
+  for (let k = 0; k < ccw.length; k += 2) near(Math.hypot(ccw[k] - 2, ccw[k + 1] - 1.5), 0.5, 1e-9);
+
+  // Full circle: the start point is repeated as the endpoint.
+  const full = ptsOf(run(['G00X3.0Y1.5', 'M15', 'G02X3.0Y1.5I0.5J0.0', 'M16']));
+  assert.ok(full.length >= 140, 'a full circle gets the whole 72-segment loop');
+  let minY = Infinity, hiY = -Infinity; for (let k = 1; k < full.length; k += 2) { minY = Math.min(minY, full[k]); hiY = Math.max(hiY, full[k]); }
+  near(minY, 1.0, 1e-6); near(hiY, 2.0, 1e-6);
+  near(full[full.length - 2], 3, 1e-6); near(full[full.length - 1], 1.5, 1e-6);
+
+  // Offsets may sit in the block before the move (Excellon is modal).
+  const modal = ptsOf(run(['G00X1.0Y1.0', 'M15', 'G02I0.5J0.0', 'X1.5Y1.5', 'M16']));
+  assert.equal(modal.length, cw.length);
+  for (let k = 0; k < cw.length; k++) near(modal[k], cw[k], 1e-9);
+});
+
+test('Excellon route A-radius arcs pick the minor arc in the commanded direction', () => {
+  const head = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1'];
+  const run = lines => G.parseExcellon([...head, ...lines, 'M30'].join('\n'), 'arc-a.exc');
+  let maxY = d => { let m = -Infinity; const p = d.items[0].pts; for (let k = 1; k < p.length; k += 2) m = Math.max(m, p[k]); return m; };
+  let minY = d => { let m = Infinity; const p = d.items[0].pts; for (let k = 1; k < p.length; k += 2) m = Math.min(m, p[k]); return m; };
+  const cw = run(['G00X0.0Y0.0', 'M15', 'G02X1.0Y0.0A1.0', 'M16']);
+  const ccw = run(['G00X0.0Y0.0', 'M15', 'G03X1.0Y0.0A1.0', 'M16']);
+  assert.equal(cw.items.length, 1); assert.equal(ccw.items.length, 1);
+  near(maxY(cw), 1 - Math.sqrt(3) / 2, 1e-6);
+  near(minY(ccw), -(1 - Math.sqrt(3) / 2), 1e-6);
+});
+
+test('Excellon route arc with a zero radius warns and stays a straight segment', () => {
+  const text = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1', 'G00X1.0Y1.0', 'M15', 'G02X1.5Y1.5I0.0J0.0', 'M16', 'M30'].join('\n');
+  const d = G.parseExcellon(text, 'arc-bad.exc');
+  assert.equal(d.items.length, 1);
+  assert.deepEqual(d.items[0].pts, [1, 1, 1.5, 1.5]);
+  assert.ok(d.warnings.some(w => /radius/.test(w)));
+});
+
 test('parses CAM350/P-CAD tool select lines that repeat the diameter and feed', () => {
   const text = [
     'M48',

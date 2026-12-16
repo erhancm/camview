@@ -95,6 +95,12 @@ test('a routed path cannot add more points than the point budget', () => {
     /This drill file would draw more than 10 points/);
 });
 
+test('a route arc sampled into many points counts against the point budget', () => {
+  const txt = drill(['G00X1000Y1000', 'M15', 'G02X1000Y1000I1000J0', 'M16']);
+  assert.throws(() => G.parseExcellon(txt, 'arc.drl', true, { maxPts: 20 }),
+    /This drill file would draw more than 20 points/);
+});
+
 test('G85 slots count against the Excellon point budget', () => {
   const txt = drill(['X1000Y1000G85X2000Y1000', 'X3000Y1000G85X4000Y1000']);
   assert.throws(() => G.parseExcellon(txt, 'slots.exc', true, { maxPts: 4 }),

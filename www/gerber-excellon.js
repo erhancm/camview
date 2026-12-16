@@ -9,7 +9,7 @@
   else root.GerberExcellon = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil) {
   'use strict';
-  const { MM_PER_INCH, bboxOf, unionBB } = GerberUtil;
+  const { EPS, MM_PER_INCH, TAU, bboxOf, sampleArc, unionBB } = GerberUtil;
 
   // One coordinate line is one hole, so a short drill file can still ask for
   // millions of objects (or a route for millions of vertices). Same budget as
@@ -41,7 +41,7 @@
     let unit = MM_PER_INCH, unitKnown = false, zero = 'TZ'; // TZ keeps trailing zeros -> pad left
     let fmt = null, abs = true, inHeader = true, sawHeader = false;
     let tool = null, tools = {}, x = 0, y = 0;
-    let route = null, routeMode = false, currentOp = 1;
+    let route = null, routeMode = false, currentOp = 1, arcOff = null;
     let plated = !!isPlated;
     // Pooling X2 attributes in the drill header: CAM tools state the plating
     // there (TF.FileFunction,Plated/NonPlated/MixedPlating) and per tool
@@ -94,7 +94,26 @@
           else warn('Route with non-positive tool diameter.');
         } else warn('Route with non-finite coordinates.');
       }
-      route = null; routeMode = false;
+      route = null; routeMode = false; arcOff = null;
+    }
+    // Centre of an arc given only its radius (Excellon A#): the minor arc
+    // whose sweep runs in the commanded direction. Returns null when the
+    // radius cannot span the chord (the control fits it to the chord) or
+    // when start and end coincide (no direction to choose from).
+    function centerFromRadius(x0, y0, x1, y1, rad, cw) {
+      const dx = x1 - x0, dy = y1 - y0, chord = Math.hypot(dx, dy);
+      if (!(chord > EPS)) return null;
+      const half = chord / 2, h = Math.sqrt(Math.max(0, rad * rad - half * half));
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      const nx = -dy / chord, ny = dx / chord;
+      for (const s of [1, -1]) {
+        const cx = mx + s * h * nx, cy = my + s * h * ny;
+        const a0 = Math.atan2(y0 - cy, x0 - cx), a1 = Math.atan2(y1 - cy, x1 - cx);
+        let d = a1 - a0;
+        if (cw) { if (d >= -EPS) d -= TAU; } else { if (d <= EPS) d += TAU; }
+        if (Math.abs(d) <= Math.PI + 1e-6) return { cx, cy };
+      }
+      return null;
     }
     function handleHeaderLine(line) {
       if (/^M48\b/.test(line)) { sawHeader = true; return; }
@@ -151,7 +170,11 @@
       }
       const gm = /G0?([0123])/.exec(line);
       const xm = /X([+-]?[0-9.]+)/.exec(line), ym = /Y([+-]?[0-9.]+)/.exec(line);
+      const im = /I([+-]?[0-9.]+)/.exec(line), jm = /J([+-]?[0-9.]+)/.exec(line), am = /A([+-]?[0-9.]+)/.exec(line);
       if (gm) currentOp = +gm[1];
+      // G02/G03 arc centre offsets may share a line with the move or sit in
+      // the block before it (Excellon is modal: the next block carries X/Y).
+      if ((im || jm || am) && (currentOp === 2 || currentOp === 3)) arcOff = { i: im, j: jm, a: am };
       const nx = xm ? (abs ? parseCoord(xm[1], 'x') : x + parseCoord(xm[1], 'x')) : x;
       const ny = ym ? (abs ? parseCoord(ym[1], 'y') : y + parseCoord(ym[1], 'y')) : y;
       if (!xm && !ym) return;
@@ -164,6 +187,35 @@
           route = (Number.isFinite(nx) && Number.isFinite(ny)) ? [nx, ny] : null;
           if (route) takePts(2);
           if (route === null) warn('Route with non-finite coordinates.');
+        } else if (currentOp === 2 || currentOp === 3) {
+          // Circular routing: I/J are offsets from the start point to the arc
+          // centre (opposite of Gerber, where they run centre-ward from the
+          // start); A is the arc radius. Join the sampled arc to the polyline.
+          const iRaw = im || (arcOff && arcOff.i), jRaw = jm || (arcOff && arcOff.j), aRaw = am || (arcOff && arcOff.a);
+          arcOff = null;
+          let cx = NaN, cy = NaN, r = 0;
+          if (iRaw || jRaw) {
+            const i = iRaw ? parseCoord(iRaw[1], 'x') : 0, j = jRaw ? parseCoord(jRaw[1], 'y') : 0;
+            cx = x + i; cy = y + j; r = Math.hypot(i, j);
+          } else if (aRaw) {
+            const rad = parseCoord(aRaw[1], 'x');
+            if (Number.isFinite(rad) && rad > 0) {
+              const c = centerFromRadius(x, y, nx, ny, rad, currentOp === 2);
+              if (c) { cx = c.cx; cy = c.cy; r = rad; }
+            }
+          }
+          if (Number.isFinite(nx) && Number.isFinite(ny)) {
+            if (r > EPS) {
+              const pts = sampleArc(cx, cy, r, x, y, nx, ny, currentOp === 2);
+              if (pts && pts.length >= 4) { takePts(pts.length - 2); for (let k = 2; k < pts.length; k++) route.push(pts[k]); }
+              else { route.push(nx, ny); takePts(2); }
+            } else {
+              if (iRaw || jRaw || aRaw) warn('Route arc with zero or unusable radius.');
+              route.push(nx, ny); takePts(2);
+            }
+          } else {
+            warn('Route arc with non-finite coordinates.');
+          }
         } else if (Number.isFinite(nx) && Number.isFinite(ny)) {
           route.push(nx, ny);
           takePts(2);

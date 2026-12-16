@@ -110,6 +110,24 @@
     }
     return out;
   }
+  // Sample a circular arc from (x0,y0) to (x1,y1) around (cx,cy) as a flat
+  // polyline, 5 degrees per segment (at least 6). Shared by the Gerber arc
+  // command and the Excellon G02/G03 route arc so both flatten identically.
+  function sampleArc(cx, cy, r, x0, y0, x1, y1, cw) {
+    const a0 = Math.atan2(y0 - cy, x0 - cx), a1 = Math.atan2(y1 - cy, x1 - cx);
+    let d = a1 - a0;
+    if (cw) { if (d >= -EPS) d -= TAU; } else { if (d <= EPS) d += TAU; }
+    // Quantize the segment count: atan2 of exact 90/180-degree arcs lands a
+    // few ulps either side of the 5-degree step boundary, so the same arc
+    // could get 18 or 19 segments (and change count again on re-export).
+    const n = Math.max(6, Math.ceil(Math.abs(d) / (Math.PI / 36) - 1e-9));
+    const pts = [x0, y0];
+    for (let k = 1; k <= n; k++) {
+      const a = a0 + d * k / n;
+      pts.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    }
+    return pts;
+  }
   function ringPts(cx, cy, rOut, rIn, seg = 64) {
     const outer = circlePts(cx, cy, rOut, seg), inner = circlePts(cx, cy, rIn, seg).reverse();
     return { pts: outer, holes: [inner] };
@@ -368,6 +386,6 @@
 
   return {
     EPS, MAX_POLYGON_SIDES, MM_PER_INCH, TAU, bboxOf, circlePts, classifyFile, convexHull, evalExpr, friendlyName, isConvexPoly, layerFromFilename,
-    layerFromFunction, rectPts, regularPolygon, ringPts, rotatePts, stadiumPts, tokens, unionBB
+    layerFromFunction, rectPts, regularPolygon, ringPts, rotatePts, sampleArc, stadiumPts, tokens, unionBB
   };
 });
