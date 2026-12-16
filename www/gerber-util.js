@@ -162,13 +162,13 @@
     let i = 0;
     const n = text.length;
     while (i < n) {
-      const c = text[i];
-      if (c === '%') {
+      const c = text.charCodeAt(i);
+      if (c === 37) { // '%'
         const j = text.indexOf('%', i + 1);
         if (j < 0) { yield { ext: true, body: text.slice(i + 1) }; break; }
         yield { ext: true, body: text.slice(i + 1, j) };
         i = j + 1;
-      } else if (c === '*' || /\s/.test(c)) {
+      } else if (c === 42 || c <= 32) { // '*' or whitespace
         i++;
       } else {
         const j = text.indexOf('*', i);
