@@ -17,6 +17,7 @@
   function key(ds) {
     if (!ds) return '';
     if (ds.in != null) return 'in:' + ds.in;
+    if (ds.part != null) return 'part:' + ds.part;
     if (ds.id != null) return 'out:' + ds.id;
     return '';
   }
@@ -52,6 +53,11 @@
   function wireLabel(from, to) {
     return 'Remove the link from ' + from + ' to ' + to;
   }
+  // An own panel layer (fiducials, V-scores…): it is not linked like a design
+  // layer; focusing its row shows it in the preview, as hovering does.
+  function partLabel(name, sub) {
+    return name + ' (panel, ' + sub + '). Focus shows it in the preview.';
+  }
 
   return {
     key,
@@ -60,6 +66,7 @@
     inLabel,
     outLabel,
     wireLabel,
+    partLabel,
     stop: (keys, wanted) => listRows().stop(keys, wanted),
     activates: k => listRows().activates(k),
     step: (k, i, n, page) => listRows().step(k, i, n, page),

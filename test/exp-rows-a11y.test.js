@@ -101,6 +101,33 @@ test('the helper loads before the export window code', () => {
   const at = html.indexOf('exp-rows.js'), expAt = html.indexOf('app-export.js');
   assert.ok(at > 0 && at < expAt, 'exp-rows.js loads before app-export.js');
   assert.ok(html.indexOf('list-rows.js') < at, 'list-rows.js loads before exp-rows.js');
-  assert.match(html, /<script src="exp-rows\.js\?v=20261216er1"><\/script>/);
-  assert.match(html, /<script src="app-export\.js\?v=20261216er1"><\/script>/);
+  assert.match(html, /<script src="exp-rows\.js\?v=20261216er2"><\/script>/);
+  assert.match(html, /<script src="app-export\.js\?v=20261216er2"><\/script>/);
+});
+
+test('a panel layer row is its own key and says it previews on focus', () => {
+  assert.equal(E.key({ part: 'fid' }), 'part:fid');
+  // A panel layer, a design layer and an output keep their own prefixes.
+  assert.notEqual(E.key({ part: 'x' }), E.key({ in: 'x' }));
+  assert.notEqual(E.key({ part: 'x' }), E.key({ id: 'x' }));
+  assert.equal(E.partLabel('Fiducials', '2 files'), 'Fiducials (panel, 2 files). Focus shows it in the preview.');
+});
+
+test('panel layer rows show in the preview on focus and clear on blur', () => {
+  // Rows are focusable, one tab stop among them, named for a screen reader.
+  assert.match(exp, /const partStop = ExpRows\.stop\(rows\.map\(k => ExpRows\.key\(\{ part: k \}\)\), expStop\.part\);/);
+  assert.match(exp, /data-part="\$\{k\}" role="img" tabindex="\$\{ki === partStop \? 0 : -1\}" aria-label="\$\{escHtml\(ExpRows\.partLabel\(name, sub\)\)\}"/);
+  // Focus sets the same hover state the mouse uses; blur clears only its own.
+  assert.match(exp, /const r = e\.target\.closest\('\.expIn'\), o = e\.target\.closest\('\.expOut'\), pa = e\.target\.closest\('\.expPart'\);/);
+  assert.match(exp, /if \(pa && !r\) \{[^}]*expHover = \{ t: 'part', id: pa\.dataset\.part \}; drawExportPreview\(\); drawExpWires\(\);/s);
+  assert.match(exp, /box\.addEventListener\('focusout', e => \{\s*\n\s*const pa = e\.target\.closest\('\.expPart'\); if \(!pa\) return;/);
+  assert.match(exp, /if \(expHover && expHover\.t === 'part' && expHover\.id === pa\.dataset\.part\) \{ expHover = null; drawExportPreview\(\); drawExpWires\(\); \}/);
+});
+
+test('panel layer rows keep arrow keys and the focus across a re-render', () => {
+  assert.match(exp, /const partEl = e\.target\.closest\('\.expPart'\);/);
+  assert.match(exp, /const rows = \[\.\.\.\$\(\'expIns\'\)\.querySelectorAll\('\.expPart'\)\], i = rows\.indexOf\(partEl\);/);
+  assert.match(exp, /if \(part\) return ExpRows\.key\(\{ part: part\.dataset\.part \}\);/);
+  assert.match(exp, /kind === 'part' \? e\.dataset\.part : e\.dataset\.in/);
+  assert.match(css, /#expRows \.expPart:focus-visible \{ outline: 2px solid #f0b429; outline-offset: -2px; background: #37373d; \}/);
 });

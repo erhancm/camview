@@ -418,12 +418,14 @@ function expPickOutput(id) {
 
 // The row that keeps the tab stop in each list, so Tab comes back where you left
 // it, and the row / wire that gets the focus back after a re-render.
-const expStop = { in: '', out: '' };
+const expStop = { in: '', out: '', part: '' };
 function expFocusKey() {
   const a = document.activeElement;
   if (!a || !a.closest) return '';
   const row = a.closest('.expIn');
   if (row) return ExpRows.key({ in: row.dataset.in });
+  const part = a.closest('.expPart');
+  if (part) return ExpRows.key({ part: part.dataset.part });
   const out = a.closest('.expOut');
   if (out && a.classList.contains('lbl')) return ExpRows.key({ id: out.dataset.id });
   const w = a.closest('.wire');
@@ -433,7 +435,7 @@ function expFocusRow(k) {
   if (!k) return;
   const at = k.indexOf(':'), kind = k.slice(0, at), id = k.slice(at + 1);
   const list = kind === 'out' ? $('expOuts') : $('expIns');
-  const row = [...list.children].find(e => (kind === 'out' ? e.dataset.id : e.dataset.in) === id);
+  const row = [...list.children].find(e => (kind === 'out' ? e.dataset.id : kind === 'part' ? e.dataset.part : e.dataset.in) === id);
   const el = row && (kind === 'out' ? row.querySelector('.lbl') : row);
   if (el) el.focus();
 }
@@ -522,7 +524,9 @@ function expPanelGroup(d, O) {
   const own = odb
     ? { outline: { name: mill ? 'Routed contour' : 'Panel outline', file: 'profile of the panel step', sub: 'step profile' }, vcut: { name: 'V-scores', file: 'ROUT layer' }, mill: { name: 'Router slots', file: 'ROUT layer' } }
     : {};
-  const rows = Object.keys(EXP_PART).filter(k => expPartHas(k)).map(k => {
+  const rows = Object.keys(EXP_PART).filter(k => expPartHas(k));
+  const partStop = ExpRows.stop(rows.map(k => ExpRows.key({ part: k })), expStop.part);
+  const list = rows.map((k, ki) => {
     const n = own[k] ? 0 : O.filter(o => expLive(o) && o.panel.some(p => p.part === k && p.on && expPartHas(k, o))).length;
     const name = own[k] ? own[k].name : EXP_PART[k].name, color = own[k] ? (L[k] || {}).color || expPartColor(k) : expPartColor(k);
     const unit = odb ? ' layer' : ' file';
@@ -530,9 +534,9 @@ function expPanelGroup(d, O) {
     const to = !own[k] && EXP_PART[k].to.replace(/files$/, odb ? 'layers' : 'files');
     const tip = own[k] ? name + ': written to ' + (own[k].sub ? 'the ' + own[k].file : 'a ' + own[k].file + ' of its own') : name + ' (panel): ' + EXP_PART[k].what + '. Goes to ' + to + '; in ' + sub + ' now. Tick it in the ' + EXP_PART[k].sym + ' column of the output files to add it to one or leave it out' + (k === 'fidpad' ? '. Inner copper takes the pads for lamination or X-ray registration; the assembly machines only see the outer ones' : '');
     const sym = own[k] ? '' : `<span class="sym" style="color:${escHtml(color)}">${escHtml(EXP_PART[k].sym)}</span>`;
-    return `<div class="expPart${own[k] ? ' own' : ''}${n || own[k] ? '' : ' un'}" data-part="${k}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span>${sym}</div>`;
+    return `<div class="expPart${own[k] ? ' own' : ''}${n || own[k] ? '' : ' un'}" data-part="${k}" role="img" tabindex="${ki === partStop ? 0 : -1}" aria-label="${escHtml(ExpRows.partLabel(name, sub))}" title="${escHtml(tip)}"><span class="sw" style="background:${escHtml(color)}"></span><span class="lbl">${escHtml(name)}</span><span class="src">${escHtml(sub)}</span>${sym}</div>`;
   });
-  return rows.length ? '<div class="expGroup" title="What the panel adds: its own layers, not part of the design">Panel</div>' + rows.join('') : '';
+  return list.length ? '<div class="expGroup" title="What the panel adds: its own layers, not part of the design">Panel</div>' + list.join('') : '';
 }
 
 // ---- the window ----
@@ -933,13 +937,31 @@ async function runExport() {
   // keyboard: the layer and output rows are buttons, arrows move inside their
   // list, the wires come off with Enter. Tab reaches them in reading order.
   box.addEventListener('focusin', e => {
-    const r = e.target.closest('.expIn'), o = e.target.closest('.expOut');
+    const r = e.target.closest('.expIn'), o = e.target.closest('.expOut'), pa = e.target.closest('.expPart');
     if (r) expStop.in = ExpRows.key(r.dataset);
+    if (pa && !r) { // a panel layer row: show it in the preview, as a hover does
+      expStop.part = ExpRows.key(pa.dataset);
+      if (!expHover || expHover.t !== 'part' || expHover.id !== pa.dataset.part) { expHover = { t: 'part', id: pa.dataset.part }; drawExportPreview(); drawExpWires(); }
+      return;
+    }
     if (o && e.target.classList.contains('lbl')) expStop.out = ExpRows.key(o.dataset);
+  });
+  box.addEventListener('focusout', e => {
+    const pa = e.target.closest('.expPart'); if (!pa) return;
+    const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.expPart');
+    if (to) return;
+    if (expHover && expHover.t === 'part' && expHover.id === pa.dataset.part) { expHover = null; drawExportPreview(); drawExpWires(); }
   });
   box.addEventListener('keydown', e => {
     const wireG = e.target.closest('.wire');
     if (wireG) { if (ExpRows.activates(e.key)) { e.preventDefault(); expUnlink(wireG.dataset.in, wireG.dataset.out); } return; }
+    const partEl = e.target.closest('.expPart');
+    if (partEl && !e.target.closest('input, select, textarea, button')) {
+      const rows = [...$('expIns').querySelectorAll('.expPart')], i = rows.indexOf(partEl);
+      const t = i < 0 ? -1 : ExpRows.step(e.key, i, rows.length, 8);
+      if (t >= 0) { e.preventDefault(); rows[t].focus(); rows[t].scrollIntoView({ block: 'nearest' }); expStop.part = ExpRows.key(rows[t].dataset); }
+      return;
+    }
     const inEl = e.target.closest('.expIn'), outEl = e.target.closest('.expOut');
     if ((!inEl && !outEl) || e.target.closest('input, select, textarea, button')) return;
     const row = inEl || outEl, list = inEl ? $('expIns') : $('expOuts');

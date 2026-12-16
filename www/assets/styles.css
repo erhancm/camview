@@ -718,6 +718,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #expRows .port { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #8a929a; box-sizing: border-box; background: #252526; cursor: crosshair; }
 #expRows .expIn:not(.un) .port, #expRows .expOut:not(.empty) .port { background: #8a929a; }
 #expRows .expIn:focus-visible, #expRows .expOut > .lbl:focus-visible { outline: 2px solid #f0b429; outline-offset: -2px; background: #37373d; }
+#expRows .expPart:focus-visible { outline: 2px solid #f0b429; outline-offset: -2px; background: #37373d; }
 #expWires .wire:focus-visible { outline: none; }
 #expWires .wire:focus-visible .ln { stroke: #f0b429 !important; stroke-width: 3; opacity: 1; }
 #expRows .lbl, #expRows .src { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
