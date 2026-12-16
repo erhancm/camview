@@ -26,6 +26,7 @@ import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
 import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216a';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
+import { stepLayers } from './board3d-step-export.js?v=20261216a';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -2650,7 +2651,9 @@ function copperCounts() {
 // what the design has for each option (false: greyed out), and a detail line
 function stepAvail() {
   const d = board.data, inner = Math.max(0, board.maxLayer - 2), plated = board.holes.some(h => h.plated);
-  const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
+  // a coat of the file's own: without a soldermask layer there is nothing to
+  // model (the 3D view's coat opened at the pads is a look, not in the file)
+  const hasMask = s => d[s].mask.length > 0;
   const hasSilk = s => d[s].silk.length > 0 || d[s].silkFrom === 'parts';
   const cu = s => (stackCopper(s) || {}).t, cc = copperCounts();
   const feat = (k, label) => [cc[k] > 0, cc[k] ? `${cc[k].toLocaleString('en')} ${label}` : `no ${label} on the copper layers`];
@@ -2664,8 +2667,8 @@ function stepAvail() {
     cuVias: feat('via', 'vias'),
     cuTraces: feat('trace', 'traces'),
     cuPours: feat('pour', 'pours'),
-    maskTop: [hasMask('top'), hasMask('top') ? (d.top.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
-    maskBottom: [hasMask('bottom'), hasMask('bottom') ? (d.bottom.mask.length ? 'the coat, with its openings' : 'the coat, opened at the pads') : 'no soldermask'],
+    maskTop: [hasMask('top'), hasMask('top') ? 'the coat, with its openings' : 'no soldermask layer in the file'],
+    maskBottom: [hasMask('bottom'), hasMask('bottom') ? 'the coat, with its openings' : 'no soldermask layer in the file'],
     silkTop: [hasSilk('top'), hasSilk('top') ? (d.top.silkFrom === 'parts' ? 'the parts\' outlines' : 'the print, cut at mask openings') : 'no silkscreen'],
     silkBottom: [hasSilk('bottom'), hasSilk('bottom') ? (d.bottom.silkFrom === 'parts' ? 'the parts\' outlines' : 'the print, cut at mask openings') : 'no silkscreen'],
   };
@@ -2701,7 +2704,7 @@ function openStepDialog() {
     '<div class="grp">Soldermask</div>' + row('maskTop', 'Top') + row('maskBottom', 'Bottom') +
     '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom') +
     '<div class="grp">CAD tree</div>' + row('perLayer', 'A part per layer');
-  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. With a soldermask in the file only the copper it exposes is modelled, so no copper is buried under the coat to show through in CAD; turn the coat off for the full copper. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. With a soldermask layer in the file only the copper it exposes is modelled, so no copper is buried under the coat to show through in CAD; without one the copper is exported whole. Turn the coat off for the full copper. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
   dlg.onclose = () => {
     if (dlg.returnValue !== 'export') return;
     const pick = {};
@@ -2765,38 +2768,37 @@ function exportStep(pick = stepOpts()) {
   const T = stackTotal(), snap = board.snap, k = board.k, d = board.data;
 
   // the layers, as vector primitives in design mm, with their place in the stackup
-  const layers = [];
-  let skipped = 0;
-  const add = (name, kind, z0, t, color, objects, open, extra) => {
-    const v = vectorLayer(snap, k, objects);
-    skipped += v.skipped;
-    if (!v.prims.length && kind !== 'mask') return;
-    layers.push(Object.assign({ name, kind, z0, t, color, prims: v.prims, open: open ? vectorLayer(snap, k, open).prims : null }, extra));
-  };
   const feature = { pad: want('cuPads'), via: want('cuVias'), trace: want('cuTraces'), pour: want('cuPours') };
   const anyFeat = feature.pad || feature.via || feature.trace || feature.pour;
-  const cuTop = anyFeat && want('cuTop') && stackCopper('top'), cuBot = anyFeat && want('cuBottom') && stackCopper('bottom');
-  const mTop = want('maskTop'), mBot = want('maskBottom');
-  if (cuTop) add('top copper', 'copper', cuTop.z0, cuTop.t, fin.c, copperObjects(snap, d.top.copper, feature), null, { side: 'top', clipMask: mTop });
+  const inner = [];
   if (anyFeat && want('cuInner')) for (let L = 2; L < board.maxLayer; L++) {
     const s = stackCopper('inner', L);
-    if (s) add(`inner copper L${L}`, 'copper', s.z0, s.t, COPPER, copperObjects(snap, L, feature));
+    if (s) inner.push({ L, z0: s.z0, t: s.t });
   }
-  if (cuBot) add('bottom copper', 'copper', cuBot.z0, cuBot.t, fin.c, copperObjects(snap, d.bottom.copper, feature), null, { side: 'bottom', clipMask: mBot });
-  const maskC = mk.c || MASKS.green.c, silkC = silkColor() || SILK_COLORS.white;
-  // with copper of its own on a side, the coat fills the copper layer's height:
-  // the copper is only where the coat opens, so no gap is left around it
-  const cuT = cuTop ? cuTop.t : 0, cuB = cuBot ? cuBot.t : 0;
-  if (mTop) add('top soldermask', 'mask', T - cuT, H_MASK + cuT, maskC, maskObjects(d.top), null, { side: 'top' });
-  if (mBot) add('bottom soldermask', 'mask', -H_MASK, H_MASK + cuB, maskC, maskObjects(d.bottom), null, { side: 'bottom' });
-  const hasMask = s => d[s].mask.length > 0 || d[s].copper != null;
-  if (want('silkTop')) add('top silkscreen', 'silk', T + (mTop ? H_MASK : 0), H_SILK, silkC, silkObjects(d.top), hasMask('top') && maskObjects(d.top));
-  if (want('silkBottom')) add('bottom silkscreen', 'silk', -(mBot ? H_MASK : 0) - H_SILK, H_SILK, silkC, silkObjects(d.bottom), hasMask('bottom') && maskObjects(d.bottom));
+  const sides = {};
+  for (const side of ['top', 'bottom']) sides[side] = { mask: d[side].mask.length > 0, copper: d[side].copper != null };
+  const made = stepLayers({
+    T, hMask: H_MASK, hSilk: H_SILK,
+    stack: { top: stackCopper('top'), bottom: stackCopper('bottom'), inner },
+    sides,
+    pick: {
+      cuTop: anyFeat && want('cuTop'), cuInner: anyFeat && want('cuInner'), cuBottom: anyFeat && want('cuBottom'),
+      maskTop: want('maskTop'), maskBottom: want('maskBottom'), silkTop: want('silkTop'), silkBottom: want('silkBottom'),
+    },
+    colors: { copper: fin.c, mask: mk.c || MASKS.green.c, silk: silkColor() || SILK_COLORS.white },
+    objects: {
+      copper: sel => copperObjects(snap, sel === 'top' ? d.top.copper : sel === 'bottom' ? d.bottom.copper : sel, feature),
+      mask: side => maskObjects(d[side]),
+      silk: side => silkObjects(d[side]),
+    },
+    vectorize: objs => vectorLayer(snap, k, objs),
+  });
+  const layers = made.layers, skipped = made.skipped;
 
   const plan = ST.stepPlan({
     name: base, thickness: T, plating: want('plating') ? 0.025 : 0,
     // the body stops at the outer copper where that is a solid of its own
-    bodyZ: [cuBot ? cuBot.t : 0, cuTop ? T - cuTop.t : T],
+    bodyZ: made.bodyZ,
     regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
     holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
     colors: { board: mk.c || FR4.face, plating: fin.c }, layers, parts: pick.perLayer ? 'layers' : 'one',
