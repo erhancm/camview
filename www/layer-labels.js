@@ -50,5 +50,20 @@
     return null;
   }
 
-  return { layerName, layerCheckbox, typeCheckbox, layerNameButton, nameAction };
+  // The panel's own view layers, listed above the design's layers while
+  // Panelize is on. The row name is a real <label for> the checkbox, so the
+  // text is both the control's name and its click target; the count ("2
+  // scores") rides along in the spoken name because the row shows it too.
+  function panelLayerControl(layer) {
+    const name = layer && layer.name ? String(layer.name).trim() : 'panel layer';
+    const count = layer && layer.count != null ? String(layer.count).trim() : '';
+    const key = layer && layer.key ? String(layer.key).replace(/[^a-z0-9_-]/gi, '') : '';
+    return {
+      id: 'pnLayVis-' + (key || 'row'),
+      label: count ? name + ', ' + count : name,
+      title: layer && layer.note ? String(layer.note) : name,
+    };
+  }
+
+  return { layerName, layerCheckbox, typeCheckbox, layerNameButton, nameAction, panelLayerControl };
 });

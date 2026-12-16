@@ -101,7 +101,7 @@ function renderPanelLayers() {
       const col = document.createElement('input'); col.type = 'color'; col.setAttribute('aria-label', PANEL_LAYER_DEF[key].name + ' colour');
       cell.append(cb, col);
       const lab = document.createElement('span'); lab.className = 'layerLabel';
-      const ln = document.createElement('span'); ln.className = 'ln';
+      const ln = document.createElement('label'); ln.className = 'ln';
       const lc = document.createElement('span'); lc.className = 'lc';
       lab.append(ln, lc); row.append(cell, lab);
       cb.onchange = () => {
@@ -109,14 +109,15 @@ function renderPanelLayers() {
         if (mode3d && view3d) view3d.panelLayersChanged(panelLayerVis());
       };
       col.oninput = () => { L[key].color = col.value; savePanelLayerConfig(); requestDraw(); };
-      ln.onclick = () => { cb.checked = !cb.checked; cb.onchange(); };
-      ln.title = note;
       box.append(row);
     }
     const cb = row.querySelector('input[type=checkbox]'), col = row.querySelector('input[type=color]');
+    const name = PANEL_LAYER_DEF[key].name;
+    const ctl = LayerLabels.panelLayerControl({ key, name, count, note });
+    cb.id = ctl.id; cb.setAttribute('aria-label', ctl.label);
     cb.checked = L[key].vis; col.value = L[key].color;
-    row.querySelector('.ln').textContent = PANEL_LAYER_DEF[key].name;
-    row.querySelector('.ln').title = note;
+    const ln = row.querySelector('.ln');
+    ln.htmlFor = ctl.id; ln.textContent = name; ln.title = ctl.title;
     row.querySelector('.lc').textContent = count;
   }
 }
