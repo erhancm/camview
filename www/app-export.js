@@ -48,11 +48,26 @@ let expCache = null;
 function exportData() {
   const V = variants.primary, M = V.model, src = V.source, format = exportSettings().format, scope = expScope();
   if (!M || !src || !SRC_NAME[src.kind]) return null;
-  if (expCache && expCache.M === M && expCache.format === format && expCache.scope === scope) return expCache;
+  const mixed = !!(scope === 'panel' && panelOn && panelP && panelSettings && panelSettings.members.length);
+  const mkey = mixed ? JSON.stringify(panelSettings.members) + '|' + panelP.w + 'x' + panelP.h : '';
+  if (expCache && expCache.M === M && expCache.format === format && expCache.scope === scope &&
+      expCache.panel === (mixed ? panelP : null) && expCache.mkey === mkey) return expCache;
   // every layer row needs its objects to be mapped, including default-hidden ones
   if (typeof odbMaterializeAll === 'function') odbMaterializeAll(M);
   const name = panelSourceName() || 'board', d = { M, format, scope, name, notes: [], skipped: [] };
-  if (format === src.kind) {
+  if (mixed) {
+    // one true-geometry board in panel coordinates from every member design, then written as the chosen format
+    const designs = {};
+    for (const m of panelSettings.members) {
+      if (designs[m.design]) continue;
+      const design = m.design === 'primary' ? { source: src, model: M } : panelDesigns.find(q => q.id === m.design);
+      if (design && design.source && design.model) designs[m.design] = { source: design.source, model: design.model };
+    }
+    const R = PanelExportMixed.mergeDesigns(designs, panelP, { name });
+    d.notes = R.notes.slice(); d.skipped = R.skipped.slice(); d.converted = true; d.mixed = true;
+    if (format === 'gerber') d.entries = PanelConvert.toGerber(R.board, { name });
+    else { const J = PanelConvert.toOdb(R.board, { name }); d.files = J.files; d.step = J.step; }
+  } else if (format === src.kind) {
     if (format === 'gerber') d.entries = src.entries; else { d.files = src.files; d.step = M.step; }
   } else {
     // keepAll: the layers without a fabrication role come along, for the layer map
@@ -74,7 +89,8 @@ function exportData() {
   // a converted file's layer in the source design
   if (d.converted && format === 'gerber') { const by = new Map(d.entries.map(e => [e.name, e])); for (const r of d.rows) { const e = by.get(r.id); if (e && e.layer) r.srcLayer = String(e.layer.name); } }
   for (const r of d.rows) { r.nums = previewNums(r, d); r.color = r.nums[0] === 'DRILL' ? '#9aa4ae' : (r.nums[0] && M.layers[r.nums[0]] && M.layers[r.nums[0]].color) || '#777'; }
-  return (expCache = d);
+  expCache = d; expCache.panel = mixed ? panelP : null; expCache.mkey = mkey;
+  return d;
 }
 // The viewer's layers that show a row, for the preview.
 function previewNums(r, d) {
@@ -630,7 +646,7 @@ function renderExportDialog() {
     : partWarn.map(w => w + ' ').join('') + (clashes.length ? clashes.map(o => '“' + expTyped(d, o.id) + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
       (unknown ? unknown + ' layer' + (unknown === 1 ? '' : 's') + ' (marked ?) ' + (unknown === 1 ? 'has' : 'have') + ' no known role and ' + (unknown === 1 ? 'is' : 'are') + ' not exported: drag ' + (unknown === 1 ? 'it' : 'them') + ' onto an output to include ' + (unknown === 1 ? 'it' : 'them') + '. ' : '') +
       (d.converted ? 'Converted from ' + SRC_NAME[variants.primary.source.kind] + ': lines, arcs and pad shapes are kept; anything approximated is listed in the read-me. ' : '') +
-      (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length ? ', assembly XY' : '') + ').'
+      (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length && !(panelSettings && panelSettings.members.length) ? ', assembly XY' : '') + ').'
         : gerber ? (d.converted ? '' : 'A file from one layer in its own role is written as it is; a job file in the set is rewritten to match.') : 'The ODB++ job with the layers as mapped.'));
   drawExportPreview();
   expFocusRow(keepFocus); // rows are rebuilt: put the focus back where it was
@@ -712,13 +728,17 @@ async function runExport() {
     const R = gerber ? ExportMap.applyGerber(d.entries, map, { names: sel.names, base: expBase(), scheme: S.scheme, panelOff: scope === 'panel' ? sel.panelOff : null, own: expOwnKinds(d) }) : ExportMap.applyOdb(d.files, map, { names: sel.names, panelOff: scope === 'panel' ? sel.panelOff : null });
     const left = R.unused.map(id => [String(id).split('/').pop(), 'not assigned to an output in the export window']);
     if (scope === 'panel') {
-      const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = panelParts();
+      const mixed = !!panelSettings.members.length;
+      const P = mixed ? PanelExportMixed.flatPanel(panelP) : panelP;
+      const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = mixed ? [] : panelParts();
       const src = variants.primary.source;
       const warn = expPartWarnings(expOutputs(d).filter(o => o.ins.length));
-      const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface: 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).' } : { notes: R.notes.concat(warn), skipped: left };
+      const preface = mixed ? 'Mixed panel: every design converted and moved into the panel by CAMView; what is approximated is in the notes.'
+        : 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).';
+      const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface } : { notes: R.notes.concat(warn), skipped: left };
       let x;
-      if (gerber) x = PanelExport.exportGerber(R.entries, panelP, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own }, pre));
-      else x = PanelExport.exportOdb(R.files, panelP, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel }, pre));
+      if (gerber) x = PanelExport.exportGerber(R.entries, P, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own, mixed }, pre));
+      else x = PanelExport.exportOdb(R.files, P, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel, mixed }, pre));
       files = x.files; report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
     } else if (gerber) {

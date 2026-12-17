@@ -65,15 +65,16 @@
     const files = [], used = new Set();
     // opts.outName(source name): the name the user chose for that file in the export window
     const fileName = n => { let b = (opts.outName && opts.outName(n)) || String(n).replace(/\\/g, '/').split('/').pop() || 'file'; let c = b, i = 2; while (used.has(c.toLowerCase())) c = b.replace(/(\.[^.]*)?$/, '-' + (i++) + '$1'); used.add(c.toLowerCase()); return c; };
-    const sb = P.srcBB, tol = 1e-3;
+    const sb = opts.mixed ? [0, 0, P.w, P.h] : P.srcBB, tol = 1e-3;
     // off-board objects (a disclaimer below the board, a title block) stay out of the panel
     const onBoard = o => o.bb[2] >= sb[0] - tol && o.bb[0] <= sb[2] + tol && o.bb[3] >= sb[1] - tol && o.bb[1] <= sb[3] + tol;
     const scores = P.vscores.filter(s => !s.off);
     // nothing of a board past its cut line on the image layers (Panel.cutLoops): a rectangle
     // cut is crossed by what leaves the board's box; with a milled outline, by what is not inside it
-    const cutRect = !P.cut || (P.cut.length === 1 && P.cut[0].length === 8 && P.cut[0][0] === sb[0] && P.cut[0][1] === sb[1] && P.cut[0][4] === sb[2] && P.cut[0][5] === sb[3]);
+    const cutLoops = opts.mixed ? [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] : P.cut;
+    const cutRect = !cutLoops || (cutLoops.length === 1 && cutLoops[0].length === 8 && cutLoops[0][0] === sb[0] && cutLoops[0][1] === sb[1] && cutLoops[0][4] === sb[2] && cutLoops[0][5] === sb[3]);
     let traps = null, inside = null;
-    const cutP = () => Object.assign({}, P, { cut: P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] });
+    const cutP = () => Object.assign({}, P, { cut: cutLoops || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] });
     const clipFor = () => ({
       traps: traps || (traps = Panel.outsideCut(cutP())),
       inside: inside || (inside = Panel.insideCut(cutP())),
@@ -113,7 +114,10 @@
     copper.forEach((s, i) => { s.side = copper.length === 1 ? (s.info.side || 'top') : i === 0 ? 'top' : i === copper.length - 1 ? 'bottom' : 'inner'; s.layer = i + 1; });
     for (const s of src) if (s.kind !== 'copper') s.side = sideOf(s.info, s.e.name);
 
-    const K = P.marks, M = K.params, copies = P.boards.map((b, i) => Object.assign({}, b, { idx: i, tag: P.boards.length > 1 ? 'Board_' + (i + 1) + '-' : '' }));
+    const K = P.marks, M = K.params;
+    // a mixed panel's source is one board already in panel coordinates (panel-export-mixed.js)
+    const copies = opts.mixed ? [{ m: [1, 0, 0, 1, 0, 0], rot: 0, idx: 0, tag: '' }]
+      : P.boards.map((b, i) => Object.assign({}, b, { idx: i, tag: P.boards.length > 1 ? 'Board_' + (i + 1) + '-' : '' }));
     // copper balancing / thieving: the panel's own copper, by side
     const BAL = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
     const balOn = side => BAL ? BAL.features.filter(f => f.side === side) : [];
@@ -188,7 +192,10 @@
     let strayOut = 0;
     if (mill) {
       let loops = [];
-      if (os) {
+      if (opts.mixed && P.mill && P.mill.contour) {
+        // the layout already built the routed contour of the mixed panel
+        millOut = { C: P.mill.contour, list: [].concat(...P.mill.contour.loops, ...P.mill.contour.open) };
+      } else if (os) {
         const prims = [];
         let inReg = false;
         for (const o of os.R.ops) { if (o.k === 'rs') inReg = true; else if (o.k === 're') inReg = false; else if (!inReg && (o.k === 'ln' || o.k === 'arc')) prims.push(Object.assign({}, o, { src: o })); }
@@ -201,8 +208,10 @@
 
         if (E.bridges.length) report.notes.push('The board outline has ' + E.bridges.length + ' gap(s), largest ' + (Math.round(Math.max(...E.bridges) * 100) / 100) + ' mm: the routed contour closes them with straight lines.');
       }
-      if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('No closed board outline in the outline file: the routed contour follows the board\'s bounding box.'); }
-      millOut = millContourOf(P, loops);
+      if (!millOut) {
+        if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('No closed board outline in the outline file: the routed contour follows the board\'s bounding box.'); }
+        millOut = millContourOf(P, loops);
+      }
       if (millOut.C.open.length) report.notes.push('The routed contour has ' + millOut.C.open.length + ' open piece(s): check the board outline for gaps.');
     }
     for (const s of src) {
@@ -382,7 +391,7 @@
     };
     files.push({ name: dir + fileName(base + '-panel.gbrjob'), data: JSON.stringify(job, null, 2) + '\n' });
     const f2 = v => (Math.round(v * 100) / 100).toString();
-    const info = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
+    const info = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + (opts.mixed ? P.settings.members.length + ' designs, mixed' : P.settings.cols + ' × ' + P.settings.rows) + ')',
       ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)]), ...circleSummary(P)];
     files.push({ name: dir + fileName(base + '-panel-drawing.svg'), data: drawingSvg(P, info) });
     const pdfName = fileName(base + '-panel-fab.pdf');

@@ -179,7 +179,8 @@
 
     // the board step's image layers cut at the cut line (copper, mask, silkscreen, paste and their
     // plots filed as documents): no copy reaches the rails, the gaps or the copy beside it
-    const sb = P.srcBB, ctol = 1e-3, cutLoops = P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]];
+    const sb = opts.mixed ? [0, 0, P.w, P.h] : P.srcBB, ctol = 1e-3;
+    const cutLoops = opts.mixed ? [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]] : (P.cut || [[sb[0], sb[1], sb[2], sb[1], sb[2], sb[3], sb[0], sb[3]]]);
     const cutRect = cutLoops.length === 1 && cutLoops[0].length === 8 && cutLoops[0][0] === sb[0] && cutLoops[0][1] === sb[1] && cutLoops[0][4] === sb[2] && cutLoops[0][5] === sb[3];
     const cut = {
       loops: cutLoops,
@@ -243,7 +244,8 @@
     const hdr = ['UNITS=MM', 'X_DATUM=0', 'Y_DATUM=0', 'X_ORIGIN=0', 'Y_ORIGIN=0',
       'TOP_ACTIVE=' + num(P.h - a[3]), 'BOTTOM_ACTIVE=' + num(a[1]), 'RIGHT_ACTIVE=' + num(P.w - a[2]), 'LEFT_ACTIVE=' + num(a[0]),
       'AFFECTING_BOM=', 'AFFECTING_BOM_CHANGED=0', ''].join('\n') + '\n';
-    const reps = P.boards.map(b => {
+    // a mixed panel's child step is one board already in panel coordinates: repeat it once
+    const reps = (opts.mixed ? [{ m: [1, 0, 0, 1, 0, 0], rot: 0 }] : P.boards).map(b => {
       const m = b.m, x = m[0] * dx + m[2] * dy + m[4], y = m[1] * dx + m[3] * dy + m[5];
       return odbBlock('STEP-REPEAT', { NAME: boardStep.NAME.toUpperCase(), X: num(x), Y: num(y), DX: 0, DY: 0, NX: 1, NY: 1, ANGLE: num((360 - b.rot) % 360), FLIP: 'NO', MIRROR: 'NO' });
     });
@@ -255,8 +257,12 @@
     const boardLoops = odbLoops(cpText, cpUnits);
     if (mill) {
       let loops = boardLoops.slice();
-      if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('Step ' + boardStep.NAME + ' has no closed profile: the routed contour follows the board\'s bounding box.'); }
-      const { C } = millContourOf(P, loops);
+      let C;
+      if (opts.mixed && P.mill && P.mill.contour) C = P.mill.contour;
+      else {
+        if (!loops.length) { loops = [PM.rectPrims(P.srcBB)]; report.notes.push('Step ' + boardStep.NAME + ' has no closed profile: the routed contour follows the board\'s bounding box.'); }
+        C = millContourOf(P, loops).C;
+      }
       if (C.open.length) report.notes.push('The routed contour has ' + C.open.length + ' open piece(s): check the board profile for gaps.');
       prof0 = [{ rec: 'S', polys: C.loops.map((loop, i) => ({ hole: i !== C.outer, loop })) }];
     }
@@ -282,18 +288,18 @@
     if (stripped.failed && globalEdges.length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt for its edge half-holes: they stay routed there and no drill hits were added for them.');
     const profChanged = (stripped.removed || stripped.edges) && !stripped.failed, layersCut = cutCount.cut || cutCount.gone;
     const changes = [profChanged ? 'profile without the drilled round cut-outs / edge half-holes' : '', layersCut ? 'image layers cut at the ' + (mill ? 'board edge' : 'V-score line') : ''].filter(Boolean);
-    report.written.unshift(['steps/' + stepName, P.boards.length + ' × step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (changes.length ? ', step ' + boardStep.NAME.toUpperCase() + ': ' + changes.join('; ') : ' unchanged')]);
+    report.written.unshift(['steps/' + stepName, (opts.mixed ? '1 ×' : P.boards.length + ' ×') + ' step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (changes.length ? ', step ' + boardStep.NAME.toUpperCase() + ': ' + changes.join('; ') : ' unchanged')]);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
-    const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + ')',
+    const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + (opts.mixed ? P.settings.members.length + ' designs, mixed' : P.settings.cols + ' × ' + P.settings.rows) + ')',
       ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)]), ...circleSummary(P)];
     files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...sum, '',
-      (changes.length ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; in step ' + boardStep.NAME.toUpperCase() + (profChanged ? ' the profile no longer draws the drilled round cut-outs and edge half-holes' : '') + (profChanged && layersCut ? ', and' : '') + (layersCut ? ' nothing on the copper, mask, silkscreen or paste layers reaches past the ' + (mill ? 'board edge' : 'V-score line') + ' (crossing objects cut there, objects outside left out)' : '') + '.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + ' ' + P.boards.length + ' times (stephdr STEP-REPEAT).',
+      (changes.length ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; in step ' + boardStep.NAME.toUpperCase() + (profChanged ? ' the profile no longer draws the drilled round cut-outs and edge half-holes' : '') + (profChanged && layersCut ? ', and' : '') + (layersCut ? ' nothing on the copper, mask, silkscreen or paste layers reaches past the ' + (mill ? 'board edge' : 'V-score line') + ' (crossing objects cut there, objects outside left out)' : '') + '.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + (opts.mixed ? ' once (the child step holds all mixed designs in panel coordinates)' : ' ' + P.boards.length + ' times') + ' (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (drillHoles.length) rd.push('', 'Round holes: ' + P.circles.length + ' exact circular cut-out' + (P.circles.length === 1 ? '' : 's') + ' and ' + (edgeHitsOut ? edgeHitsOut.length : 0) + ' semicircular edge half-hole' + ((edgeHitsOut ? edgeHitsOut.length : 0) === 1 ? '' : 's') + ' from the board outline were drilled: ' + circleToolText(circleTools) + '. Each diameter is a new tool on drill layer ' + String(drillLayer).toUpperCase() + '; the board step\'s profile draws a straight chord where a notch was.');
     if (P.edgeHolesSkipped && P.edgeHolesSkipped.size) rd.push('', P.edgeHolesSkippedCount + ' edge half-hole' + (P.edgeHolesSkippedCount === 1 ? '' : 's') + ' on a section that is routed anyway ' + (P.edgeHolesSkippedCount === 1 ? 'was' : 'were') + ' skipped as a drill: no drill tool, no extra operation.');
