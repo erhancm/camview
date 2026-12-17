@@ -166,13 +166,16 @@
   };
 
   // Place the thieving of every zone. opts.geom: Panel.boardGeom(P, board) for a
-  // milled panel (its true outline); P carries the rest (rails, scores, slots,
+  // milled panel (its true outline), or (i) -> geom for a mixed panel whose
+  // boards have their own outlines; P carries the rest (rails, scores, slots,
   // tabs, marks). Returns { on, zones, features, counts, area, findings }.
   function generate(P, settings, opts) {
     const b = normalize(settings.balance);
     const out = { on: !!b.on, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] };
     if (!b.on) return out;
-    const G = opts && opts.geom, milled = P.settings.method === 'milling';
+    const gOpt = opts && opts.geom, milled = P.settings.method === 'milling';
+    const G = typeof gOpt === 'function' ? null : gOpt;
+    const geoms = typeof gOpt === 'function' ? P.boards.map((_, i) => gOpt(i)) : null;
     const inv = P.boards.map(bd => invert(bd.m));
     const clearanceToScore = Math.max(P.rules.vcutCopper || 0, 0.3);
     // the score lines, as segments in panel mm
@@ -232,7 +235,7 @@
           const bd = P.boards[i], reach = R + clear;
           if (x < bd.bb[0] - reach || x > bd.bb[2] + reach || y < bd.bb[1] - reach || y > bd.bb[3] + reach) continue;
           if (!milled) { if (rectDist(bd.bb, x, y) < reach) return false; }
-          else if (G && copyDist(G, inv[i], x, y, reach) < reach) return false;
+          else { const Gi = geoms ? geoms[i] : G; if (Gi && copyDist(Gi, inv[i], x, y, reach) < reach) return false; }
         }
         // score lines (copper may not come near a groove)
         const sc = Math.max(clear, clearanceToScore);

@@ -322,7 +322,7 @@
     files.push({ name: out + 'user/README.txt', data: rd.join('\n') + '\n' });
     files.push({ name: out + pdfName, data: PanelPdf.fabDrawing(P, { name: base, source: opts.source || base, format: 'ODB++', outline: boardLoops, layers: copper.length,
       files: [...report.written, ['user/' + base + '-panel-drawing.svg', 'panel drawing (SVG)'], ['user/' + base + '-panel.json', 'panel settings (CAMView)'], ['user/README.txt', 'read-me']],
-      notes: report.notes, vcutFile: vLayer ? 'ROUT layer ' + vLayer.toUpperCase() : null, millFile: rLayer ? 'ROUT layer ' + rLayer.toUpperCase() : null, outlineFile: 'profile of step ' + stepName.toUpperCase(), date: opts.date }) });
+      notes: report.notes.concat(opts.mixed ? [mixedBoardsNote(P, opts.designNames)].filter(Boolean) : []), designNames: opts.designNames, vcutFile: vLayer ? 'ROUT layer ' + vLayer.toUpperCase() : null, millFile: rLayer ? 'ROUT layer ' + rLayer.toUpperCase() : null, outlineFile: 'profile of step ' + stepName.toUpperCase(), date: opts.date }) });
     return { files, report, base, step: stepName };
   }
 

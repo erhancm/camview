@@ -91,7 +91,9 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
    members, V-cut/milling rules; tests.
 5. Exports: Gerber + Excellon and ODB++ writers for mixed members; STEP/3D flatten;
    round-trip tests on two small boards.
-6. Polish: PDF drawing/README, assembly XY, balance zones on mixed layouts.
+6. Polish: PDF drawing/README, assembly XY, balance zones on mixed layouts. Done:
+   README design ranges + assembly XY (120), mixed balance (per-member milled geometry)
+   and per-design board ranges in the fabrication drawing PDF (122).
 
 ## 5. Verification plan
 

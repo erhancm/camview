@@ -121,12 +121,18 @@
       if (s.method === 'milling') P.mill = millTabs(P, board);
       else if (s.method === 'vcut') P.routes = vcutRoutes(P, board);
     }
+    // copper balancing / thieving: each copy keeps clear of its own member's
+    // outline when milled; the rails, scores, tabs and marks cover every member
+    P.balance = !(opts && opts.lite) ? PanelBalance.generate(P, s, {
+      geom: s.method === 'milling' && P.memberBoards ? (i => boardGeom(P, P.memberBoards[P.boards[i].member] || null)) : null,
+    }) : { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] };
     P.findings = check(P).concat(errors);
     P.findings.push(...marksDrc(P));
     P.findings.push(...PanelMembers.memberDrc(P));
     P.findings.push(...overhangDrc(P, board));
     if (P.mill) P.findings.push(...P.mill.findings);
     if (P.routes) P.findings.push(...P.routes.findings);
+    if (P.balance && P.balance.findings) P.findings.push(...P.balance.findings);
     if (s.method === 'vcut' && P.vcut) {
       const seen = new Set(P.findings.map(f => f.text));
       for (const f of vcutDrc(P, board)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }

@@ -423,7 +423,7 @@
     if (opts.parts && opts.parts.length) { const xy = fileName(base + '-panel-xy.csv'); addAssembly(files, report, rd, P, opts, dir + xy, xy); }
     files.push({ name: dir + 'README.txt', data: rd.join('\n') + '\n' });
     files.push({ name: dir + pdfName, data: PanelPdf.fabDrawing(P, { name: base, source: opts.source || base, format: 'Gerber', outline: boardLoops, layers: copper.length,
-      files: [...report.written.filter(([n]) => n !== pdfName), [base + '-panel.gbrjob', 'Gerber job file'], [base + '-panel-drawing.svg', 'panel drawing (SVG)'], [base + '-panel.json', 'panel settings (CAMView)'], ['README.txt', 'read-me']], notes: report.notes, vcutFile: vcutName, millFile: millName, outlineFile: outlineName, date: opts.date }) });
+      files: [...report.written.filter(([n]) => n !== pdfName), [base + '-panel.gbrjob', 'Gerber job file'], [base + '-panel-drawing.svg', 'panel drawing (SVG)'], [base + '-panel.json', 'panel settings (CAMView)'], ['README.txt', 'read-me']], notes: report.notes.concat(opts.mixed ? [mixedBoardsNote(P, opts.designNames)].filter(Boolean) : []), designNames: opts.designNames, vcutFile: vcutName, millFile: millName, outlineFile: outlineName, date: opts.date }) });
     return { files, report, base };
   }
 

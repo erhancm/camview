@@ -177,6 +177,31 @@
       const p = fidPos.find(q => Math.abs(q.x - f.x) < 1e-6 && Math.abs(q.y - f.y) < 1e-6);
       if (p) { if (!p.sides.includes(f.side)) p.sides.push(f.side); } else fidPos.push({ x: f.x, y: f.y, sides: [f.side] });
     }
+    // a mixed panel is drawn as one flat board; P.assemblyBoards keeps the real
+    // boards in panel order (the same numbering as the README and assembly XY)
+    const mixedBoards = P.assemblyBoards && P.assemblyBoards.length && P.members && P.members.length ? P.assemblyBoards : null;
+    const mixedInfo = mixedBoards ? (() => {
+      const groups = new Map();
+      mixedBoards.forEach((b, i) => {
+        const id = b.design || '';
+        if (!groups.has(id)) {
+          const m = P.members[b.member], bd = m && m.board;
+          groups.set(id, { id, name: (o.designNames && o.designNames[id]) || id || 'Board', nums: [], w: bd ? bd.w : 0, h: bd ? bd.h : 0 });
+        }
+        groups.get(id).nums.push(i + 1);
+      });
+      return { boards: mixedBoards, groups: [...groups.values()] };
+    })() : null;
+    const numRanges = arr => {
+      const out = [];
+      for (let i = 0; i < arr.length;) {
+        let j = i;
+        while (j + 1 < arr.length && arr[j + 1] === arr[j] + 1) j++;
+        out.push(i === j ? String(arr[i]) : arr[i] + '-' + arr[j]);
+        i = j + 1;
+      }
+      return out.join(', ');
+    };
     // board outlines, per copy, as page-independent panel-mm polylines
     const loops = o.outline && o.outline.length ? o.outline : [PM.rectPrims(P.srcBB)];
     const boardPolys = [];
@@ -244,7 +269,7 @@
       pg.op('B*');
       if (contour) { pg.stroke(on('rout') ? COL.routLine : COL.greyLine).lw(on('rout') ? 0.3 : 0.15); for (const l of contour) pg.poly(tp(l), true); pg.op('S'); }
       else pg.stroke(COL.ink).lw(0.3).rect(X(0), Y(0), P.w * s, P.h * s).op('S');
-      P.boards.forEach((b, i) => {
+      (mixedInfo ? mixedInfo.boards : P.boards).forEach((b, i) => {
         const cx = X((b.bb[0] + b.bb[2]) / 2), cy = Y((b.bb[1] + b.bb[3]) / 2), sz = Math.max(5, Math.min(14, (b.bb[2] - b.bb[0]) * s / 4));
         pg.text(cx, cy - sz * 0.13, String(i + 1) + (b.rot ? ' (' + b.rot + '°)' : ''), { size: sz, bold: true, align: 'c', color: hl === 'all' ? '#5f7f57' : '#bdbdbd' });
       });
@@ -382,11 +407,15 @@
       dim(pg, T.X(0), T.Y(0) - 9, T.X(P.w), T.Y(0) - 9, f2(P.w) + ' mm');
       dim(pg, T.X(0) - 9, T.Y(0), T.X(0) - 9, T.Y(P.h), f2(P.h) + ' mm');
       let y = heading(pg, tcol[0], 272, 'Panel');
-      const rotSet = [...new Set(P.boards.map(b => b.rot))];
+      const rotSet = [...new Set((mixedInfo ? mixedInfo.boards : P.boards).map(b => b.rot))];
+      const boardRows = mixedInfo
+        ? [['Boards', mixedInfo.boards.length + ' (' + mixedInfo.groups.length + ' design' + (mixedInfo.groups.length === 1 ? '' : 's') + ')' + (rotSet.length > 1 || rotSet[0] ? ', turned ' + rotSet.map(r => r + '°').join(' / ') : '')],
+          ...mixedInfo.groups.map((g, i) => ['Design ' + (i + 1), g.name + ': ' + f2(g.w) + ' × ' + f2(g.h) + ' mm, board' + (g.nums.length === 1 ? ' ' : 's ') + numRanges(g.nums)])]
+        : [['Boards', P.boards.length + ' (' + P.settings.cols + ' columns × ' + P.settings.rows + ' rows)' + (rotSet.length > 1 || rotSet[0] ? ', turned ' + rotSet.map(r => r + '°').join(' / ') : '')],
+          ['Board size', f2(P.board.w) + ' × ' + f2(P.board.h) + ' mm']];
       y = kv(pg, tcol[0], y, [
         ['Panel size', f2(P.w) + ' × ' + f2(P.h) + ' mm'],
-        ['Boards', P.boards.length + ' (' + P.settings.cols + ' columns × ' + P.settings.rows + ' rows)' + (rotSet.length > 1 || rotSet[0] ? ', turned ' + rotSet.map(r => r + '°').join(' / ') : '')],
-        ['Board size', f2(P.board.w) + ' × ' + f2(P.board.h) + ' mm'],
+        ...boardRows,
         ['Separation', mill ? 'milled (routed contour, tabs' + (bites.length ? ' with mouse bites' : '') + ')' : 'V-scored' + (slots.length ? ', with router slots' : '')],
         ['Thickness', f2(vc.thickness) + ' mm'],
         ...(o.layers ? [['Copper layers', String(o.layers)]] : []),
@@ -586,7 +615,9 @@
 
     // ---- instructions, files, findings, notes ----
     const instr = [];
-    instr.push('Manufacture as one panel of ' + f2(P.w) + ' × ' + f2(P.h) + ' mm holding ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + '). Keep the layout, spacing and rotation as drawn.');
+    instr.push(mixedInfo
+      ? 'Manufacture as one panel of ' + f2(P.w) + ' × ' + f2(P.h) + ' mm holding ' + mixedInfo.boards.length + ' boards of ' + mixedInfo.groups.length + ' design' + (mixedInfo.groups.length === 1 ? '' : 's') + ' (numbered 1 to ' + mixedInfo.boards.length + ' in panel order: ' + mixedInfo.groups.map((g, i) => 'design ' + (i + 1) + ' is ' + g.name + ', board' + (g.nums.length === 1 ? ' ' : 's ') + numRanges(g.nums)).join('; ') + '). Keep the layout, spacing and rotation as drawn.'
+      : 'Manufacture as one panel of ' + f2(P.w) + ' × ' + f2(P.h) + ' mm holding ' + P.boards.length + ' boards (' + P.settings.cols + ' × ' + P.settings.rows + '). Keep the layout, spacing and rotation as drawn.');
     instr.push('All coordinates are in mm from the panel\'s lower-left corner (0,0), seen from the top side. The panel edge is drawn on every layer.');
     if (scores.length) instr.push('V-score the ' + plural(scores.length, 'line') + ' of the V-scoring sheet on both sides: ' + vc.angle + '°, residual web ' + f2(vc.web) + ' mm in ' + f2(vc.thickness) + ' mm material. Every line runs across the whole panel.' + (o.vcutFile ? ' Data: ' + o.vcutFile + ' (not on the outline layer).' : ''));
     if (slots.length) instr.push('Rout the ' + plural(slots.length, 'router slot') + ' of the routing sheet with a Ø ' + [...new Set(slots.map(q => Number(q.bit) || defBit))].map(f2).join(' / ') + ' mm bit.' + (o.millFile ? ' Data: ' + o.millFile + ' (cutter centre lines).' : ''));

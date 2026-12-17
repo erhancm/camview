@@ -391,7 +391,7 @@ function panelBalanceHtml(s, P) {
 function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
-  if (s.members.length) {
+  if (s.members.length && panelTabShown !== 'balance') {
     body.innerHTML = '<p class="note">This panel mixes boards. Edit the board types and their copies in the Boards list; use Export panel… for the output. The detailed panel settings below are for single-design panels.</p>';
     $('dpCheckBadge').innerHTML = '';
     for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
@@ -401,7 +401,10 @@ function renderPanelDialog() {
   // keep the field being typed in: rebuilding would drop its focus
   const focused = document.activeElement && body.contains(document.activeElement) ? document.activeElement.id : null;
   let h = '';
-  if (panelTabShown === 'profile') {
+  if (s.members.length) {
+    h += '<p class="note">This panel mixes boards. The copper balance zones are placed on the panel and keep clear of every board of every design; each board itself is left unchanged.</p>';
+    h += panelBalanceHtml(s, P);
+  } else if (panelTabShown === 'profile') {
     const R = PanelProfiles.resolve(s.profile);
     const show = (k, v) => Array.isArray(v) ? v.join(' × ') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : k === 'vcutWeb' || k === 'biteInset' ? '⅓' : fmtMM(v);
     h += `<div class="grid"><label for="dpProfile">Fab profile</label><select id="dpProfile">${PanelProfiles.PROFILES.map(p => `<option value="${p.id}"${p.id === s.profile ? ' selected' : ''}>${escHtml(p.name)}</option>`).join('')}</select><span></span></div>`;
