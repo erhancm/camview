@@ -9,11 +9,12 @@
     root.Panel || req('./panel.js'),
     root.PanelMill || req('./panel-mill.js'),
     root.PanelExportRead || req('./panel-export-read.js'),
-    root.PanelClip || req('./panel-clip.js')
+    root.PanelClip || req('./panel-clip.js'),
+    root.CsvCell || req('./csv-cell.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelExportWrite = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PM, PanelExportRead, PanelClip) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (G, Panel, PM, PanelExportRead, PanelClip, CsvCell) {
   'use strict';
   const { apRadius, ci, macroBody, nowIso, num, tagAttr, turned } = PanelExportRead;
 
@@ -37,7 +38,7 @@
     });
     const K = P.marks, ids = [...new Set(K.fids.map(f => f.id))];
     for (const f of K.fids) rows.push({ ref: 'FID_P' + (ids.indexOf(f.id) + 1), value: 'Fiducial', pkg: 'Fiducial_' + num(K.params.fid.d) + 'mm', x: f.x, y: f.y, rot: 0, side: f.side, board: '', src: 'panel' });
-    const q = v => '"' + String(v).replace(/"/g, '""') + '"', f6 = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
+    const q = v => CsvCell.quoted(v), f6 = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
     const csv = ['Ref,Val,Package,PosX,PosY,Rot,Side,Board,SourceRef',
       ...rows.map(r => [q(r.ref), q(r.value), q(r.pkg), f6(r.x), f6(r.y), f6(r.rot), r.side, r.board, q(r.src)].join(','))].join('\n') + '\n';
     return { csv, rows, parts: list.length, copies: P.boards.length, fids: K.fids.length };

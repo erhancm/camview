@@ -12,10 +12,11 @@
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
   const api = factory(root.TraceSim || req('./trace-sim.js'),
-    root.TraceSimCoupled || req('./trace-sim-coupled.js'));
+    root.TraceSimCoupled || req('./trace-sim-coupled.js'),
+    root.CsvCell || req('./csv-cell.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TraceSimDiff = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (SIM, Coupled) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (SIM, Coupled, CsvCell) {
   'use strict';
 
   const C0 = 299792458;
@@ -987,10 +988,7 @@
   // CSV of the summary, checks, coupled sections and per-layer table.
   function reportCsv(r) {
     if (!r) return '';
-    const q = v => {
-      const s = v == null ? '' : String(v);
-      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-    };
+    const q = v => CsvCell.quote(v);
     const lines = [];
     const row = arr => lines.push(arr.map(q).join(','));
     row(['metric', 'value']);
