@@ -39,3 +39,35 @@ export function sectionClip(sec) {
   if (!(x1 > x0) || !(y1 > y0)) return null;
   return { x0, y0, x1, y1 };
 }
+
+// The eight resize grips of a section rectangle: four corners and four edge
+// midpoints, placed by fraction of the rectangle (0 = min edge, 1 = max edge).
+export const SECTION_HANDLES = Object.freeze({
+  nw: { fx: 0, fy: 1 }, n: { fx: 0.5, fy: 1 }, ne: { fx: 1, fy: 1 }, e: { fx: 1, fy: 0.5 },
+  se: { fx: 1, fy: 0 }, s: { fx: 0.5, fy: 0 }, sw: { fx: 0, fy: 0 }, w: { fx: 0, fy: 0.5 },
+});
+
+// Design-mm positions of the resize grips for a section rectangle.
+export function sectionHandlePoints(rect) {
+  return Object.keys(SECTION_HANDLES).map(id => {
+    const { fx, fy } = SECTION_HANDLES[id];
+    return { id, x: rect.x0 + fx * (rect.x1 - rect.x0), y: rect.y0 + fy * (rect.y1 - rect.y0) };
+  });
+}
+
+// Drag one grip to design-mm point pt: the edges that grip owns follow the
+// pointer while the opposite edges stay put; the rectangle keeps at least
+// minSize in both directions (a grip dragged past the far edge stops there).
+export function resizeSection(rect, handle, pt, minSize = 0.05) {
+  const h = typeof handle === 'string' ? SECTION_HANDLES[handle] : handle;
+  if (!rect || !h || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
+  let x0 = Math.min(rect.x0, rect.x1), x1 = Math.max(rect.x0, rect.x1);
+  let y0 = Math.min(rect.y0, rect.y1), y1 = Math.max(rect.y0, rect.y1);
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+  if (h.fx === 0) x0 = Math.min(pt.x, x1 - minSize);
+  else if (h.fx === 1) x1 = Math.max(pt.x, x0 + minSize);
+  if (h.fy === 0) y0 = Math.min(pt.y, y1 - minSize);
+  else if (h.fy === 1) y1 = Math.max(pt.y, y0 + minSize);
+  if (!(x1 - x0 >= minSize - 1e-9 && y1 - y0 >= minSize - 1e-9)) return null;
+  return { x0, y0, x1, y1 };
+}

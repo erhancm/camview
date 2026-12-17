@@ -32,6 +32,6 @@ test('spot findings are focusable buttons in the markup', () => {
 
 test('the helper loads before the panel code and spot findings get a focus ring', () => {
   const at = html.indexOf('panel-findings.js?v=20261216pf1');
-  assert.ok(at > 0 && at < html.indexOf('app-panel.js?v=20261216pn2'));
+  assert.ok(at > 0 && at < html.indexOf('app-panel.js?v=20261217mb1'));
   assert.match(css, /#pnFindings li\.spot:focus-visible/);
 });

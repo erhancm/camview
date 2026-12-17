@@ -34,3 +34,36 @@ test('sectionClip: normalises and rejects empty rectangles', async () => {
   assert.strictEqual(sectionClip({ x0: 2, y0: Infinity, x1: 5, y1: 3 }), null);
   assert.strictEqual(sectionClip(null), null);
 });
+
+test('sectionHandlePoints: eight grips at the corners and edge midpoints', async () => {
+  const { sectionHandlePoints } = await load();
+  const pts = sectionHandlePoints({ x0: 10, y0: 20, x1: 30, y1: 60 });
+  assert.strictEqual(pts.length, 8);
+  const at = Object.fromEntries(pts.map(p => [p.id, [p.x, p.y]]));
+  assert.deepStrictEqual(at.nw, [10, 60]);
+  assert.deepStrictEqual(at.n, [20, 60]);
+  assert.deepStrictEqual(at.ne, [30, 60]);
+  assert.deepStrictEqual(at.e, [30, 40]);
+  assert.deepStrictEqual(at.se, [30, 20]);
+  assert.deepStrictEqual(at.s, [20, 20]);
+  assert.deepStrictEqual(at.sw, [10, 20]);
+  assert.deepStrictEqual(at.w, [10, 40]);
+});
+
+test('resizeSection: corner moves two edges, edge grip moves one, opposite edges stay', async () => {
+  const { resizeSection } = await load();
+  const r = { x0: 10, y0: 20, x1: 30, y1: 60 };
+  // east midpoint drags only the right edge; y stays untouched
+  assert.deepStrictEqual(resizeSection(r, 'e', { x: 45, y: 999 }), { x0: 10, y0: 20, x1: 45, y1: 60 });
+  // south midpoint drags only the bottom edge
+  assert.deepStrictEqual(resizeSection(r, 's', { x: 999, y: 5 }), { x0: 10, y0: 5, x1: 30, y1: 60 });
+  // north-west corner moves left and top edges
+  assert.deepStrictEqual(resizeSection(r, 'nw', { x: 4, y: 70 }), { x0: 4, y0: 20, x1: 30, y1: 70 });
+  // dragging a grip past the far side clamps at minSize instead of flipping
+  assert.deepStrictEqual(resizeSection(r, 'w', { x: 100, y: 0 }, 0.05), { x0: 29.95, y0: 20, x1: 30, y1: 60 });
+  assert.deepStrictEqual(resizeSection(r, 'ne', { x: -50, y: -50 }), { x0: 10, y0: 20, x1: 10.05, y1: 20.05 });
+  // invalid input leaves the rectangle alone
+  assert.strictEqual(resizeSection(r, 'bogus', { x: 1, y: 1 }), null);
+  assert.strictEqual(resizeSection(null, 'n', { x: 1, y: 1 }), null);
+  assert.strictEqual(resizeSection(r, 'n', { x: NaN, y: 1 }), null);
+});
