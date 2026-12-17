@@ -230,6 +230,8 @@ function viewBoxLocal(scale) {
 // ODB++ to ODB++ (route B) repeats the board step whole, off-board objects included: the preview shows them too.
 function panelOnBoardBox(scale = 1) {
   if (!panelOn || !panelP || panelExportState().route === 'B') return null;
+  // multi-board members still preview without per-copy cut clipping
+  if (panelP.members && panelP.members.length) return null;
   const k = panelUnit(), t = 1e-3;
   return [(panelP.srcBB[0] - t) / k / scale, (panelP.srcBB[1] - t) / k / scale, (panelP.srcBB[2] + t) / k / scale, (panelP.srcBB[3] + t) / k / scale];
 }
@@ -238,7 +240,7 @@ function panelOnBoardBox(scale = 1) {
 // nothing of a copy shows past its cut line. Not the outline, drill and rout layers or component layers.
 const panelCutLayer = l => !!l && !l.pseudo && !/^(DRILL|ROUT|COMPONENT|KEEPOUT)/.test(l.type || '');
 // The preview cuts them as the Gerber writers do; an ODB++ panel repeats the board step as it is.
-const panelCutOn = () => !!(panelOn && panelP && panelP.cut);
+const panelCutOn = () => !!(panelOn && panelP && panelP.cut && !(panelP.members && panelP.members.length));
 // A layer the preview cuts: on a V-score panel (cut line = the board box) only one holding objects that
 // cross the box, since a cut layer is drawn isolated (WebGL); with a milled outline every image layer.
 const panelCutsLayer = l => panelCutLayer(l) && (panelP.settings.method === 'milling' || panelBoardData().crossLayers.has(String(l.num)));
@@ -275,10 +277,26 @@ function panelCutErase(g, grp) {
   g.save(); g.setTransform(c * vx, si * vx, -si * vy, c * vy, view.ox * d, view.oy * d);
   g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fill(p); g.restore();
 }
-// Copies a design is drawn as: every panel copy for the primary design in panel mode.
-const instsOf = model => (panelOn && panelInsts && model === variants.primary.model ? panelInsts : [null]);
-// Designs drawn: panel mode shows only the primary design.
-const sceneVariants = () => (panelOn ? shownVariants().filter(([id]) => id === 'primary') : shownVariants());
+// Copies a design is drawn as: every panel copy of that design in panel mode
+// (one transform list per member design).
+const instsOf = model => {
+  if (panelOn && panelInsts) {
+    if (panelInstsByModel && panelInstsByModel.has(model)) return panelInstsByModel.get(model);
+    return [];
+  }
+  return [null];
+};
+// Designs drawn: panel mode shows every design that has at least one placed member.
+const sceneVariants = () => {
+  if (!panelOn) return shownVariants();
+  if (!panelInsts || !panelInstsByModel) return [];
+  const out = [];
+  for (const [M, insts] of panelInstsByModel) {
+    if (!insts.length) continue;
+    out.push([M === variants.primary.model ? 'primary' : 'panel', { model: M, visible: true }]);
+  }
+  return out;
+};
 
 function strokeItem(it, minW) {
   ctx.lineWidth = Math.max(it.w || 0, minW);

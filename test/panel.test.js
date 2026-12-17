@@ -783,6 +783,11 @@ test('multi-board: explicit at places a block, the outline wraps the placed boxe
   assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 20, 40, 50]);
   assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [42, 0, 67, 20]);
   assert.deepStrictEqual(P.array, [0, 0, 67, 50]);
+  // the block origins in content coordinates are what drag placement edits
+  assert.strictEqual(P.members[0].atX, 10);
+  assert.strictEqual(P.members[0].atY, 20);
+  assert.strictEqual(P.members[1].atX, 52);
+  assert.strictEqual(P.members[1].atY, 0);
 });
 
 test('multi-board: missing design geometry is reported, not thrown', () => {

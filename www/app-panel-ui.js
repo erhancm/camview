@@ -9,6 +9,7 @@ const SRC_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
 function panelExportState() {
   const src = variants.primary.source;
   if (!src || !SRC_NAME[src.kind]) return { ok: false, why: 'Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.' };
+  if (panelSettings && panelSettings.members.length) return { ok: false, why: 'Mixed-board export follows with the panel export step.' };
   const out = exportSettings().format; // chosen in the export window (app-export.js), kept per board
   const route = src.kind === out ? (out === 'gerber' ? 'A' : 'B') : 'C';
   if (src.kind === 'odb' && variants.primary.model && variants.primary.model.copies) return { ok: false, kind: src.kind, out, route, why: 'This ODB++ job is already a panel (step ' + variants.primary.model.step + ' repeats other steps); it cannot be panelized again.' };
@@ -24,19 +25,109 @@ function panelParts() {
     return { ref: p.label || p.ref, value: (v && v[1]) || p.ptype || '', pkg: p.decal || '', x: p.x * k, y: p.y * k, rot: p.rot, side: p.mir ? 'bottom' : 'top' };
   });
 }
+const PANEL_KIND_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
+function renderPanelBoards() {
+  const box = $('pnBoards');
+  if (!box || !panelP) return;
+  const s = panelSettings, multi = s.members.length > 0;
+  for (const id of ['pnCols', 'pnRows', 'pnRot', 'pnFill']) {
+    const el = $(id);
+    if (!el) continue;
+    el.disabled = multi;
+    el.title = multi ? 'Mixed boards: use the Boards list below' : (el.title || '');
+  }
+  if (!multi) {
+    box.innerHTML = `<div class="hint" style="white-space:nowrap">This board · ${s.cols} × ${s.rows} grid</div>`;
+    return;
+  }
+  const rows = s.members.map(m => {
+    const d = panelDesignById(m.design), name = m.design === 'primary' ? 'This board' : panelDesignTitle(m.design);
+    const kind = d && d.kind ? ` <span class="hint">${escHtml(PANEL_KIND_NAME[d.kind] || d.kind)}</span>` : '';
+    const copies = `<input type="number" min="1" max="100" step="1" value="${m.copies}" data-mem-copies="${escHtml(m.id)}" aria-label="${escHtml(name)}: copies" title="Copies of this board in the panel" style="width:3.4em">`;
+    const rot = `<select data-mem-rot="${escHtml(m.id)}" aria-label="${escHtml(name)}: rotation" title="Turn every copy counter-clockwise">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === m.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select>`;
+    const auto = m.at ? `<button type="button" class="rb-btn sm" data-mem-auto="${escHtml(m.id)}" title="Back to automatic flow">Auto</button>` : '';
+    const del = m.design === 'primary' ? '' : `<button type="button" class="rb-btn sm" data-mem-del="${escHtml(m.id)}" aria-label="Remove ${escHtml(name)}" title="Remove this board from the panel">✕</button>`;
+    return `<div style="display:flex;align-items:center;gap:3px;white-space:nowrap" data-mem-row="${escHtml(m.id)}">` +
+      `<span style="min-width:5.5em;max-width:9em;overflow:hidden;text-overflow:ellipsis" title="${escHtml(name + (d && d.kind ? ' · ' + (PANEL_KIND_NAME[d.kind] || d.kind) : ''))}">${escHtml(name)}${kind}</span>${copies}${rot}${auto}${del}</div>`;
+  }).join('');
+  box.innerHTML = rows;
+}
+function panelAddFromTab(tab) {
+  const v = tab && tab.primary;
+  if (!v || !v.model || !v.source) return;
+  const design = { id: panelNewDesignId(), title: tabTitle(tab) || v.files.layout || 'Board', kind: v.source.kind, source: panelCloneSource(v.source), files: Object.assign({}, v.files), model: v.model };
+  panelAddDesign(design);
+}
+function panelOpenTabPicker() {
+  const tabs = tabSet.items.filter(t => t.id !== tabSet.activeId && t.restoreState === 'ready' && t.primary && t.primary.model && t.primary.source);
+  if (!tabs.length) { alert('No other open design tab to add. Open the design in another tab first.'); return; }
+  let dlg = $('pnTabDlg');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'pnTabDlg';
+    dlg.setAttribute('aria-label', 'Add a board from an open tab');
+    dlg.innerHTML = '<h3 style="margin:0 0 8px">Add a board from an open tab</h3><div id="pnTabList" style="display:flex;flex-direction:column;gap:6px;min-width:240px"></div><div style="margin-top:10px;text-align:right"><button type="button" id="pnTabCancel">Cancel</button></div>';
+    document.body.append(dlg);
+    dlg.querySelector('#pnTabCancel').onclick = () => dlg.close();
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  }
+  const host = dlg.querySelector('#pnTabList');
+  host.innerHTML = '';
+  for (const t of tabs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `${tabTitle(t)} · ${PANEL_KIND_NAME[t.primary.source.kind] || t.primary.source.kind}`;
+    b.style.textAlign = 'left';
+    b.onclick = () => { dlg.close(); panelAddFromTab(t); };
+    host.append(b);
+  }
+  dlg.showModal();
+}
+async function panelImportFromFile(files) {
+  if (!files || !files.length || panelImportFromFile.busy) return;
+  panelImportFromFile.busy = true;
+  const fromId = tabSet.activeId;
+  try {
+    await newTab({ skipImportsWait: true });
+    const tmpId = tabSet.activeId;
+    if (!tmpId || tmpId === fromId) return;
+    await openFiles(files, 'primary', { replace: true, ask: false });
+    const v = variants.primary;
+    if (!v.model || !v.source) {
+      await closeTab(tmpId);
+      if (tabSet.activeId !== fromId) await switchToTab(fromId);
+      alert('No supported design found in that file. Pick Gerber + drills, an ODB++ job or a PADS layout.');
+      return;
+    }
+    const design = { title: v.files.layout || v.source.name || 'Board', kind: v.source.kind, source: panelCloneSource(v.source), files: Object.assign({}, v.files), model: v.model };
+    await closeTab(tmpId);
+    if (tabSet.activeId !== fromId) await switchToTab(fromId);
+    design.id = panelNewDesignId();
+    panelAddDesign(design);
+  } catch (e) {
+    console.error(e);
+    if (tabSet.activeId !== fromId) { try { await switchToTab(fromId); } catch (err) { /* ignore */ } }
+    alert('Could not add that design: ' + e.message);
+  } finally {
+    panelImportFromFile.busy = false;
+  }
+}
 function syncPanelUI() {
   if (!panelP) return;
   panelCutFinding();
   renderPanelLayers();
+  renderPanelBoards();
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
   const setIf = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
   setIf('pnProfile', s.profile); setIf('pnFrame', s.frame); setIf('pnRot', String(s.rot));
   setIf('pnCols', s.cols); setIf('pnRows', s.rows);
   $('pnVcut').classList.toggle('on', s.method === 'vcut'); $('pnVcut').setAttribute('aria-pressed', String(s.method === 'vcut'));
   $('pnMill').classList.toggle('on', s.method === 'milling'); $('pnMill').setAttribute('aria-pressed', String(s.method === 'milling'));
-  $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} (${s.cols} × ${s.rows})<br>` +
+  $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} ${s.members.length ? `(${P.members.length} board type${P.members.length === 1 ? '' : 's'})` : `(${s.cols} × ${s.rows})`}<br>` +
     `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
-  if (s.method === 'vcut') {
+  if (s.members.length) {
+    $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks, marks and export follow in the next steps.</span>';
+  } else if (s.method === 'vcut') {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
       (n || off ? '<br><span class="hint">Click a score to remove or restore it; drag it to move it.</span>' : '');
@@ -59,7 +150,7 @@ function syncPanelUI() {
     $('pnSummary').innerHTML += `<br>${on} tab${on === 1 ? '' : 's'} of ${fmtMM(MP.w)} mm${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · ${P.mill.bites.length} mouse-bite holes Ø${fmtMM(MP.d)} mm · slots ${fmtMM(MP.cutter)} mm` +
       (T.length ? '<br><span class="hint">Click a tab to remove or restore it; drag it along its edge.</span>' : '');
   }
-  {
+  if (P.marks) {
     const K = P.marks, nf = new Set(K.fids.map(f => f.id)).size, bf = panelBoardData().fids;
     const sides = (K.params.fid.sides === 'both' ? 'top and bottom' : K.params.fid.sides) + (panelSettings.fid.sides === 'auto' ? ', as on the board' : '');
     $('pnSummary').innerHTML += `<br>${K.params.fid.sides === 'none' ? 'No panel fiducials' : `${nf} fiducial${nf === 1 ? '' : 's'} (${escHtml(sides)}, ${fmtMM(K.params.fid.d)} mm)`} · ${K.tools.length} tooling hole${K.tools.length === 1 ? '' : 's'}` +
@@ -272,6 +363,12 @@ function panelBalanceHtml(s, P) {
 function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
+  if (s.members.length) {
+    body.innerHTML = '<p class="note">This panel mixes boards. The fab rules, checks, marks and exports for mixed boards arrive with the next panel steps.</p>';
+    $('dpCheckBadge').innerHTML = '';
+    for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
+    return;
+  }
   for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
   // keep the field being typed in: rebuilding would drop its focus
   const focused = document.activeElement && body.contains(document.activeElement) ? document.activeElement.id : null;
@@ -596,4 +693,43 @@ function renderPanelDialog() {
   on('dpOut', 'change', e => setExportSetting({ format: e.target.value }));
   on('dpTxAdd', 'click', () => setPanelSetting({ texts: panelSettings.texts.concat([{ text: '{source} · {boards} boards · {date}', side: 'top', size: 1.5, rail: P.gaps.rail.b > 0 ? 'b' : P.gaps.rail.l > 0 ? 'l' : 'b', align: 'l' }]) }));
   if (focused && $(focused)) $(focused).focus();
+}
+
+// ---- Boards list and add-board controls (Panel tab) ----
+{
+  const box = $('pnBoards');
+  if (box) {
+    box.addEventListener('change', e => {
+      const c = e.target.closest('[data-mem-copies]');
+      if (c) {
+        const v = Math.round(+c.value);
+        if (Number.isFinite(v) && v >= 1) panelUpdateMember(c.dataset.memCopies, { copies: Math.min(100, v) });
+        return;
+      }
+      const r = e.target.closest('[data-mem-rot]');
+      if (r) panelUpdateMember(r.dataset.memRot, { rot: +r.value || 0 });
+    });
+    box.addEventListener('click', e => {
+      const del = e.target.closest('[data-mem-del]');
+      if (del) { panelRemoveMember(del.dataset.memDel); return; }
+      const auto = e.target.closest('[data-mem-auto]');
+      if (auto) panelUpdateMember(auto.dataset.memAuto, { at: null });
+    });
+  }
+  const addFile = $('pnAddFile'), addTab = $('pnAddTab');
+  if (addFile) {
+    const input = document.createElement('input');
+    input.type = 'file'; input.multiple = true; input.hidden = true;
+    input.id = 'pnFileInput';
+    const ref = $('file');
+    if (ref && ref.accept) input.accept = ref.accept;
+    document.body.append(input);
+    addFile.onclick = () => { if (!panelP) return; input.click(); };
+    input.onchange = () => {
+      const files = [...input.files];
+      input.value = '';
+      if (files.length) panelImportFromFile(files);
+    };
+  }
+  if (addTab) addTab.onclick = () => { if (panelP) panelOpenTabPicker(); };
 }

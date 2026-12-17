@@ -376,7 +376,9 @@ function measLabel(r) {
 // Panel mode: picks name a copy (inst); the board's items are found in its own frame.
 function measPick(wx, wy, alt) {
   if (panelOn && panelInsts) {
-    const at = panelLocate(wx, wy), h = at && hitTest(at.x, at.y, 'primary');
+    const at = panelLocate(wx, wy);
+    if (!at || at.design !== 'primary') return null;
+    const h = panelHit(at, 3);
     return h ? { id: 'primary', M: variants.primary.model, inst: at.i, ...h } : null;
   }
   const other = otherVariant();
@@ -411,7 +413,12 @@ function measSnap(wx, wy) {
   const pt = (x, y, kind) => { [x, y] = out(x, y); const d = Math.hypot(x - X, y - Y); if (d < bd) { bd = d; best = { p: [x, y], kind }; } };
   const ep = (x, y, e) => { if (e < ed) { ed = e; edge = { p: out(x, y), kind: 'edge' }; } };
   if (panelOn && panelP) measSnapPanel(X, Y, pt, ep);
-  const copies = panelOn && panelInsts ? panelInsts.map(m => ['primary', variants.primary, m]) : shownVariants().map(([id, v]) => [id, v, null]);
+  const copies = panelOn && panelInsts
+    ? panelP.boards.map((b, i) => {
+        const id = (b && b.design) || 'primary', M = panelDesignModel(id);
+        return M ? [id, { model: M }, panelInsts[i]] : null;
+      }).filter(Boolean)
+    : shownVariants().map(([id, v]) => [id, v, null]);
   for (const [, v, inst] of copies) {
     I = inst;
     const M = v.model, k = unitMM(M.units);
@@ -453,6 +460,7 @@ function measSnap(wx, wy) {
 // Snap targets the panel itself adds (mm): the frame and rails (corners, mids, edges), fiducials, tooling holes.
 function measSnapPanel(X, Y, pt, ep) {
   const sn = meas.snap, K = panelP.marks;
+  if (!K) return;
   for (const q of [[0, 0, panelP.w, panelP.h], ...panelP.rails]) {
     const c = [q[0], q[1], q[2], q[1], q[2], q[3], q[0], q[3]];
     for (let i = 0; i < 8; i += 2) {
@@ -728,6 +736,10 @@ function canvasDown(e) {
     if (v) { scoreDrag = { anchor: v.anchor, x: e.offsetX, y: e.offsetY, moved: false }; return; }
     const t = panelTabAt(...s2w(e.offsetX, e.offsetY));
     if (t) { tabDrag = { id: t.id, x: e.offsetX, y: e.offsetY, moved: false }; return; }
+    if (panelP && panelSettings.members.length) {
+      const [wx, wy] = s2w(e.offsetX, e.offsetY);
+      panelMemberDown(wx, wy, e.offsetX, e.offsetY);
+    }
   }
   drag = { x: e.offsetX, y: e.offsetY, ox: view.ox, oy: view.oy, moved: false, btn: e.button, touch: e.pointerType !== 'mouse',
     lastX: e.offsetX, lastY: e.offsetY, lastT: performance.now(), vx: 0, vy: 0 };
@@ -738,13 +750,14 @@ function canvasUp(e, inside) {
   if (scoreDrag) { scoreDragEnd(); return; }
   if (tabDrag) { tabDragEnd(); return; }
   if (markDrag) { markDrag = null; requestDraw(); return; }
+  if (panelMemberDrag && panelMemberUp()) return;
   if (!drag) return;
   const d = drag; drag = null;
   if (d.moved || d.btn !== 0 || !D || !inside) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
   if (state.measure) { measClick(e); return; }
   const touch = e.pointerType !== 'mouse', px = touch ? 11 : 3;
-  if (panelOn) { const at = panelLocate(wx, wy); if (at) state.selInst = at.i; selectHit(at && hitTest(at.x, at.y, 'primary', px), e.ctrlKey); return; }
+  if (panelOn) { panelSelectAt(panelLocate(wx, wy), e, px); return; }
   // Prefer the inspected design; fall back to the other one. Alt+click prefers the other design.
   const other = otherVariant();
   const order = e.altKey && other ? [other, activeVariant] : [activeVariant, other].filter(Boolean);
@@ -765,6 +778,24 @@ function selectHit(h, add) {
   showItem(it, net);
   requestDraw();
 }
+// A click on a panel board: primary boards keep the full item inspector; an
+// added member design highlights its item and names the board and item.
+function panelSelectAt(at, e, px = 3) {
+  if (!at) { clearSel(); return; }
+  state.selInst = at.i;
+  const h = panelHit(at, px);
+  if (!h) { clearSel(); return; }
+  if (at.design === 'primary') { selectHit(h, e.ctrlKey); return; }
+  if (!e.ctrlKey) state.hiNets.clear();
+  state.selPart = null;
+  const it = h.part ? (h.part.items.find(x => x.t !== 'text') || null) : h.item;
+  state.selItem = it || null;
+  state.selNet = h.part ? null : (h.net || (it && it.net) || null);
+  if (state.selNet) state.hiNets.add(state.selNet);
+  const what = h.part ? ('part ' + esc(h.part.ref || h.part.decal || '')) : (it ? esc(it.cls || it.t || 'item') : 'item');
+  setInfo(`<div class="infoVariant">Board: ${esc(panelDesignTitle(at.design))} · copy ${at.i + 1} · ${what}</div>`);
+  requestDraw();
+}
 function canvasMove(e) {
   if (!D) return;
   const [wx, wy] = s2w(e.offsetX, e.offsetY);
@@ -783,6 +814,10 @@ function canvasMove(e) {
     if (!scoreDrag.moved && Math.hypot(e.offsetX - scoreDrag.x, e.offsetY - scoreDrag.y) > 3) scoreDrag.moved = true;
     if (scoreDrag.moved) scoreDragMove(wx, wy);
     return;
+  }
+  if (panelMemberDrag) {
+    if (!panelMemberDrag.moved && Math.hypot(e.offsetX - panelMemberDrag.x, e.offsetY - panelMemberDrag.y) > 3) panelMemberDrag.moved = true;
+    if (panelMemberDrag.moved) { panelMemberMove(wx, wy, e.offsetX, e.offsetY); return; }
   }
   if (tabDrag) {
     if (!tabDrag.moved && Math.hypot(e.offsetX - tabDrag.x, e.offsetY - tabDrag.y) > 3) tabDrag.moved = true;
