@@ -1395,10 +1395,7 @@ function simRenderBatchTable() {
   el.innerHTML = `<table class="sim-table"><thead><tr><th>Net</th><th>Length mm</th><th>Z₀ min Ω</th><th>Z₀ max Ω</th><th>Worst dev</th><th>IL @ fmax dB</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function simBatchCsvText() {
-  const q = v => {
-    const s = String(v ?? '');
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
+  const q = v => CsvCell.quote(v);
   const lines = ['Net,Length mm,Z0 min ohm,Z0 max ohm,Worst deviation %,IL at fmax dB,Status'];
   for (const row of simBatchSortRows(simBatchRows, 'net')) {
     lines.push([row.net, simSf(row.lengthMm, 3), simSf(row.zMin, 2), simSf(row.zMax, 2), simSf(row.worstPct, 2), simSf(row.ilDb, 3), row.err ? 'error' : (row.pass ? 'pass' : 'warn')].map(q).join(','));

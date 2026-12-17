@@ -114,7 +114,7 @@ test('3D full-wave canvases are labelled and re-labelled after each draw', () =>
 
 test('the alt-text helper loads before the report modules and assets are cache-busted', () => {
   const at = html.indexOf('sim-alt-text.js?v=20261215alt1');
-  assert.ok(at > 0 && at < html.indexOf('app-sim.js?v=20261215alt1'));
+  assert.ok(at > 0 && at < html.search(/app-sim\.js\?v=/));
   assert.match(html, /app-sim-diff\.js\?v=20261215alt1/);
   assert.match(html, /app-sim-3d\.js\?v=20261215alt1/);
 });

@@ -630,10 +630,7 @@ function testpointReportCsv(report) {
       row.before && row.after ? fmt(Math.hypot(row.after.x - row.before.x, row.after.y - row.before.y), 6) : '']),
     [], ['Net', 'Coverage change', 'Reference testpoints', 'Compared testpoints'],
     ...r.nets.map(n => [n.net, n.status, n.before.join(', '), n.after.join(', ')])];
-  return '\uFEFF' + rows.map(row => row.map(value => {
-    const s = String(value);
-    return '"' + (/^[\s]*[=+\-@]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"';
-  }).join(',')).join('\r\n');
+  return '\uFEFF' + rows.map(row => row.map(value => CsvCell.quoted(value)).join(',')).join('\r\n');
 }
 let tpReport = null, tpBusy = false, tpMirrorTouched = false;
 function invalidateTestpointReport() {
