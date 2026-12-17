@@ -8,11 +8,12 @@
     root.PanelProfiles || req('./panel-profiles.js'),
     root.PanelMill || req('./panel-mill.js'),
     root.PanelGeom || req('./panel-geom.js'),
-    root.PanelVcut || req('./panel-vcut.js')
+    root.PanelVcut || req('./panel-vcut.js'),
+    root.PanelMembers || req('./panel-members.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelTabs = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelMembers) {
   'use strict';
   const { apply, invert, loopDrilled, normalize } = PanelGeom;
   const { fmt } = PanelVcut;
@@ -35,7 +36,7 @@
   function boardGeom(P, board) {
     const key = board && board.outline;
     if (key && key._millGeom) return key._millGeom;
-    const b = P.srcBB;
+    const b = (board && Array.isArray(board.bb) && board.bb.length === 4) ? board.bb : P.srcBB;
     const E = PM.edgeLoops(key && key.length ? PM.fromPolylines(key) : [], b);
     let loops = E.loops;
     const rect = !loops.length;
@@ -63,18 +64,33 @@
   // board end(s), into the board by inset × d. Then the routed contour
   // (boards ∪ frame ∪ tabs) for the preview, and the milling checks.
   function millTabs(P, board, lite) {
-    const s = P.settings, MP = millParams(P), g = P.gaps, G = boardGeom(P, board);
-    const tabs = [], byRC = new Map(P.boards.map((b, i) => [b.row + ',' + b.col, i]));
+    const s = P.settings, MP = millParams(P), g = P.gaps;
+    const geomFor = i => {
+      const b = P.boards[i];
+      let bd = board;
+      if (P.memberBoards) bd = P.memberBoards[b.member];
+      else if (P.members && board && b.member != null) bd = board[P.members[b.member].design] || board;
+      return boardGeom(P, bd || board);
+    };
+    const uniqG = [...new Set(P.boards.map((_, i) => geomFor(i)))];
+    const N = PanelMembers.memberNeighbours(P);
+    const tabs = [];
     const railEdge = { r: P.w - g.rail.r, t: P.h - g.rail.t, l: g.rail.l, b: g.rail.b };
     const W = MP.w, spanOf = a => Math.max(...a) - Math.min(...a);
     for (let i = 0; i < P.boards.length; i++) {
       const A = P.boards[i];
       for (const dir of ['R', 'T', 'L', 'B']) {
         let other = -1, rail = null;
-        if (dir === 'R') { const j = byRC.get(A.row + ',' + (A.col + 1)); if (j !== undefined) other = j; else if (g.rail.r > 0) rail = 'r'; else continue; }
-        else if (dir === 'T') { const j = byRC.get((A.row + 1) + ',' + A.col); if (j !== undefined) other = j; else if (g.rail.t > 0) rail = 't'; else continue; }
-        else if (dir === 'L') { if (A.col !== 0 || !(g.rail.l > 0)) continue; rail = 'l'; }
-        else { if (A.row !== 0 || !(g.rail.b > 0)) continue; rail = 'b'; }
+        const j = N[i] && N[i][dir];
+        if (dir === 'R' || dir === 'T') {
+          if (j >= 0) other = j;
+          else if (g.rail[dir.toLowerCase()] > 0) rail = dir.toLowerCase();
+          else continue;
+        } else {
+          if (j >= 0) continue; // the neighbour side creates the shared tab
+          if (g.rail[dir.toLowerCase()] > 0) rail = dir.toLowerCase();
+          else continue;
+        }
         const axis = dir === 'R' || dir === 'L' ? 'y' : 'x', sgn = dir === 'R' || dir === 'T' ? 1 : -1;
         // along the side, the stretch shared with the neighbour (copies of mixed turns differ in size)
         const Bb = other >= 0 ? P.boards[other].bb : null;
@@ -82,23 +98,24 @@
         const hi = Math.min(axis === 'y' ? A.bb[3] : A.bb[2], Bb ? (axis === 'y' ? Bb[3] : Bb[2]) : Infinity), len = hi - lo;
         const n = MP.tabs ?? (len < 2.5 * W ? 1 : Math.max(2, Math.ceil(len / MP.every)));
         const Bm = other >= 0 ? P.boards[other].m : null;
+        const GA = geomFor(i), GB = other >= 0 ? geomFor(other) : null;
         // the edges across the band [v - W/2, v + W/2], sampled, plus just outside it (a step there would make a tab side run along an edge)
         const probe = v => {
           const us = [v - W / 2 - 0.01, v + W / 2 + 0.01];
           for (let k = 0; k <= 6; k++) us.push(v - W / 2 + 0.02 + (W - 0.04) * k / 6);
           const fa = [], fb = [];
           for (const u of us) {
-            const ha = copyHits(G, A.m, axis, u);
+            const ha = copyHits(GA, A.m, axis, u);
             if (!ha.length) return { missing: true };
             fa.push(sgn > 0 ? ha[ha.length - 1] : ha[0]);
-            if (Bm) { const hb = copyHits(G, Bm, axis, u); if (!hb.length) return { missing: true }; fb.push(sgn > 0 ? hb[0] : hb[hb.length - 1]); }
+            if (Bm) { const hb = copyHits(GB, Bm, axis, u); if (!hb.length) return { missing: true }; fb.push(sgn > 0 ? hb[0] : hb[hb.length - 1]); }
             else fb.push(railEdge[rail]);
           }
           const gapOk = fa.every((x, k) => sgn * (fb[k] - x) > 0.05);
           return { fa, fb, uneven: spanOf(fa) > MP.flat || spanOf(fb) > MP.flat || !gapOk, gapOk };
         };
         for (let k = 0; k < n; k++) {
-          const id = dir + A.row + '_' + A.col + '_' + k, e = s.tedit[id];
+          const id = dir + (P.members ? (A.member || 0) + '_' : '') + A.row + '_' + A.col + '_' + k, e = s.tedit[id];
           const rlo = lo + len * k / n, rhi = lo + len * (k + 1) / n, nominal = (rlo + rhi) / 2;
           const vmin = Math.min(nominal, rlo + W / 2 + 0.5), vmax = Math.max(nominal, rhi - W / 2 - 0.5);
           const t = { id, a: i, b: other, rail, dir, axis, sgn, nominal, w: W, lo: lo + W / 2, hi: hi - W / 2, off: e === 'off', shift: typeof e === 'number' ? e : 0, moved: typeof e === 'number', len };
@@ -145,9 +162,9 @@
       const pitch = MP.d + MP.spacing;
       for (const [ci, into] of [[t.a, -t.sgn], [t.b, t.sgn]]) {
         if (ci < 0) continue;
-        const m = P.boards[ci].m;
+        const m = P.boards[ci].m, Gc = geomFor(ci);
         for (let q = 0; q < MP.n; q++) {
-          const u = t.v - (MP.n - 1) * pitch / 2 + q * pitch, h = copyHits(G, m, t.axis, u);
+          const u = t.v - (MP.n - 1) * pitch / 2 + q * pitch, h = copyHits(Gc, m, t.axis, u);
           if (!h.length) continue;
           const face = into < 0 ? h[h.length - 1] : h[0], c = face + into * MP.inset * MP.d;
           const hole = t.axis === 'y' ? { x: c, y: u, d: MP.d, copy: ci, tab: t.id } : { x: u, y: c, d: MP.d, copy: ci, tab: t.id };
@@ -155,9 +172,9 @@
         }
       }
     }
-    const out = { params: MP, tabs, bites, rect: G.rect, bridges: G.bridges, contour: null, findings: [] };
+    const out = { params: MP, tabs, bites, rect: uniqG.some(gm => gm.rect), bridges: [].concat(...uniqG.map(gm => gm.bridges || [])), contour: null, findings: [] };
     if (lite) return out;
-    out.contour = millContour(P, G.loops, tabs);
+    out.contour = millContour(P, P.boards.map((_, i) => geomFor(i).loops), tabs);
     out.findings = millDrc(P, out, board);
     return out;
   }
@@ -171,9 +188,14 @@
   // The routed contour: boundary of copies ∪ frame ∪ tabs that are on.
   // loops: the board's edge loops in its own frame (lines and arcs).
   function millContour(P, loops, tabs) {
+    // loops: one loop list for every copy, or one list per copy (mixed members)
+    const per = Array.isArray(loops[0]) && Array.isArray(loops[0][0]);
     // a round cut-out that is drilled is not routed: the material stays until the drill takes it
-    const routed = loops.filter(l => !loopDrilled(P, l));
-    const shapes = P.boards.map(b => ({ ix: PM.index([].concat(...routed).map(p => PM.transform(p, b.m))) }));
+    const shapes = P.boards.map((b, i) => {
+      const ls = per ? loops[i] : loops;
+      const routed = ls.filter(l => !loopDrilled(P, l));
+      return { ix: PM.index([].concat(...routed).map(p => PM.transform(p, b.m))) };
+    });
     for (const ix of frameShapes(P)) shapes.push({ ix });
     const C = PM.contour(shapes, tabs.filter(t => !t.off && t.rect).map(t => t.rect));
     // the largest loop is the panel's outside; the rest are routed slots and cut-outs
@@ -225,11 +247,20 @@
     }
     // copper near the mouse-bite holes, per tab end (the worst hole)
     const rule = r.biteCopper;
-    if (board && (board.copperDist || (board.copper && board.copper.length)) && Mi.bites.length && rule > 0) {
-      const boxDist = (x, y) => { let d = Infinity; for (const q of board.copper) { const dx = Math.max(q[0] - x, 0, x - q[2]), dy = Math.max(q[1] - y, 0, y - q[3]); d = Math.min(d, Math.hypot(dx, dy)); } return d; };
-      const dist = board.copperDist || boxDist;
+    const geomFor = i => {
+      const b = P.boards[i];
+      let bd = board;
+      if (P.memberBoards) bd = P.memberBoards[b.member];
+      else if (P.members && board && b.member != null) bd = board[P.members[b.member].design] || board;
+      return bd;
+    };
+    if (Mi.bites.length && rule > 0 && P.boards.some((_, i) => { const gd = geomFor(i); return gd && (gd.copperDist || (gd.copper && gd.copper.length)); })) {
       const worst = new Map();
       for (const h of Mi.bites) {
+        const gd = geomFor(h.copy);
+        if (!gd || !(gd.copperDist || (gd.copper && gd.copper.length))) continue;
+        const boxDist = (x, y) => { let d = Infinity; for (const q of gd.copper) { const dx = Math.max(q[0] - x, 0, x - q[2]), dy = Math.max(q[1] - y, 0, y - q[3]); d = Math.min(d, Math.hypot(dx, dy)); } return d; };
+        const dist = gd.copperDist || boxDist;
         const [bx, by] = apply(invert(P.boards[h.copy].m), h.x, h.y), d = dist(bx, by) - h.d / 2;
         const k = h.tab + ':' + h.copy;
         if (d < rule - 1e-6 && (!worst.has(k) || d < worst.get(k).d)) worst.set(k, { d, h });
