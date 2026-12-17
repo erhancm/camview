@@ -126,3 +126,34 @@ test('mixed assembly XY: each board gets only its own design parts, README maps 
   const oxy = o.files.find(f => /user\/mix-panel-xy\.csv$/.test(f.name));
   assert.ok(oxy && oxy.data === A.csv, 'ODB++ job has the same mixed assembly XY');
 });
+
+test('mixed panel: fab drawing lists boards per design and balance copper is exported', () => {
+  const P = layout({ balance: { on: true, zones: [{ where: 'rails', pattern: 'dot', size: 1, pitchX: 3, pitchY: 3 }] } });
+  assert.ok(P.balance.features.length > 20, 'mixed layout has balance features');
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const ge = PC.toGerber(M.board, { name: 'mix' });
+  const P1 = PMx.flatPanel(P);
+  const names = { a: 'Board A', b: 'Board B' };
+  const x = PE.exportGerber(ge, P1, { name: 'mix', source: 'mix', mixed: true, notes: M.notes, designNames: names });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  const top = G.parseGerber(by['mix-F_Cu.gbr'], 'top').items.filter(it => it.t === 'circ');
+  assert.equal(top.length, 6 + P.balance.counts.top, 'mixed copper flashes include the balance features');
+  const pdfText = d => {
+    const s = Buffer.isBuffer(d) ? d.toString('latin1') : d instanceof Uint8Array ? Buffer.from(d).toString('latin1') : String(d);
+    return [...s.matchAll(/\(((?:\\.|[^\\)])*)\)/g)].map(m => m[1].replace(/\\([()\\])/g, '$1')).join(' ');
+  };
+  const txt = pdfText(by['mix-panel-fab.pdf']);
+  assert.match(txt, /holding 3 boards of 2 designs/);
+  assert.match(txt, /design 1 is Board A, boards 1-2; design 2 is Board B, board 3/);
+  assert.match(txt, /Board A: 30 .* 20 mm, boards 1-2/);
+  assert.match(txt, /Board B: 20 .* 15 mm, board 3/);
+  assert.match(txt, /Boards 3 \(2 designs\)/);
+  assert.match(txt, /Mixed panel: 2 designs; boards are numbered in panel order: Board A \(boards 1-2\), Board B \(board 3\)\./);
+  assert.match(txt, /Copper balance:/);
+  // the ODB++ job's drawing carries the same notes and copper
+  const J = PC.toOdb(M.board, { name: 'mix' });
+  const o = PE.exportOdb(J.files, P1, { name: 'mix', source: 'mix', step: J.step, mixed: true, notes: M.notes, designNames: names });
+  const opdf = pdfText(o.files.find(f => /user\/mix-panel-fab\.pdf$/.test(f.name)).data);
+  assert.match(opdf, /holding 3 boards of 2 designs/);
+  assert.match(opdf, /Mixed panel: 2 designs; boards are numbered in panel order: Board A \(boards 1-2\), Board B \(board 3\)\./);
+});

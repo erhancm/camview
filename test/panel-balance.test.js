@@ -121,6 +121,43 @@ test('a milled panel keeps the thieving clear of its true outline', () => {
   for (const f of P.balance.features) { const [x, y] = inBoard(f); assert.ok(!inL(x, y), 'nothing on the L-shaped board'); }
 });
 
+test('mixed panels: balance zones keep clear of every board of every design', () => {
+  const P = Panel.layout({ a: [0, 0, 40, 30], b: [0, 0, 25, 20] }, {
+    profile: 'jlcpcb', method: 'vcut', frame: 'frame', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 2 }, { id: 'm1', design: 'b', copies: 1, rot: 90 }],
+    balance: { on: true, zones: [zone({ where: 'panel', pattern: 'dot', size: 0.8, pitchX: 2, pitchY: 2, clearance: 0.4, margin: 0.8 })] },
+  });
+  assert.equal(P.members.length, 2);
+  assert.ok(P.balance.on && P.balance.features.length > 50, 'the free panel gets features: ' + P.balance.features.length);
+  assert.ok(P.balance.features.some(f => f.x > 42), 'features also go round the second design');
+  for (const f of P.balance.features) for (const b of P.boards) {
+    const d = Math.hypot(Math.max(b.bb[0] - f.x, 0, f.x - b.bb[2]), Math.max(b.bb[1] - f.y, 0, f.y - b.bb[3]));
+    assert.ok(d >= 0.4 + 0.4 - 1e-9, 'clear of board ' + b.id + ' at ' + f.x + ',' + f.y);
+  }
+});
+
+test('mixed milled panels: balance uses each member outline, not one shared geometry', () => {
+  const PG = require('../www/panel-geom.js');
+  const rectA = [[0, 0, 40, 0, 40, 30, 0, 30, 0, 0]];
+  const notchB = [[0, 0, 25, 0, 25, 20, 0, 20, 0, 15, 3, 15, 3, 5, 0, 5, 0, 0]];
+  const bdA = { bb: [0, 0, 40, 30], copper: [], outline: rectA, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const bdB = { bb: [0, 0, 25, 20], copper: [], outline: notchB, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const P = Panel.layout({ a: [0, 0, 40, 30], b: [0, 0, 25, 20] }, {
+    profile: 'jlcpcb', method: 'milling', frame: 'frame', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 1 }, { id: 'm1', design: 'b', copies: 1 }],
+    balance: { on: true, zones: [zone({ where: 'panel', pattern: 'dot', size: 0.8, pitchX: 2, pitchY: 2, clearance: 0.4, margin: 0.8 })] },
+  }, { a: bdA, b: bdB });
+  assert.ok(P.memberBoards && P.balance.features.length > 50, 'features placed: ' + P.balance.features.length);
+  // every feature clears every board's own outline (not just its box)
+  for (const f of P.balance.features) for (const b of P.boards) {
+    const G = Panel.boardGeom(P, P.memberBoards[b.member]);
+    assert.ok(PG.copyDist(G, Panel.invert(b.m), f.x, f.y, 100) >= 0.4 + 0.4 - 1e-9, 'clear of ' + b.id + ' outline at ' + f.x + ',' + f.y);
+  }
+  // the notch in member B is free panel and gets features: its own outline was used
+  const b = P.boards.find(q => q.design === 'b'), inv = Panel.invert(b.m);
+  assert.ok(P.balance.features.some(f => { const [x, y] = Panel.apply(inv, f.x, f.y); return x > 0.4 && x < 2.6 && y > 5.4 && y < 14.6; }), 'the notch of member B is filled');
+});
+
 test('new patterns and the fill target normalise; old saved settings keep working', () => {
   for (const p of ['tri', 'line', 'grid', 'zig', 'wave', 'honey', 'ring']) assert.ok(PB.PATTERNS[p], p);
   const q = PB.normalize({ on: true, zones: [{ pattern: 'grid', fill: 42 }] });
