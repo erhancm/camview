@@ -196,3 +196,12 @@ test('default-hidden mask, paste and component layers stay unparsed until shown'
   }
   assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), false);
 });
+
+test('features without attributes share one empty attrs object', () => {
+  const ops = OF.parseOdbFeatures('UNITS=MM\n$0 r1 M 0\nP 1 2 0 P 0 0 0 ~~\nP 3 4 0 P 0 0 0 ~~\n', () => undefined);
+  assert.equal(ops.length, 2);
+  assert.equal(ops[0].attrs, ops[1].attrs);
+  assert.ok(Object.isFrozen(ops[0].attrs));
+  const attr = OF.parseOdbFeatures('UNITS=MM\n$0 r1 M 0\n@0 Value\nP 1 2 0 P 0 0 0 ~~;0=value\n', () => undefined);
+  assert.equal(attr[0].attrs.Value, 'value');
+});
