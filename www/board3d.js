@@ -593,12 +593,31 @@ function wallGeometry(rings, z0, z1) {
 function routeWallLines(caps, regions, cutIn, base = 0) {
   if (!caps.length) return [];
   const inOther = capTest(caps), material = D3.regionTest(regions);
-  const out = [];
+  const out = [], MAX_PTS = 1 << 16;
+  // A capsule with a non-finite coordinate is skipped, and a shared step keeps
+  // the sampled points across all slots within MAX_PTS: a huge edge or a
+  // 1e12 mm router slot cannot keep the loop running for hours.
+  const rings = [];
+  let total = 0;
+  for (const c of caps) {
+    const ok = Number.isFinite(c.x1) && Number.isFinite(c.y1) && Number.isFinite(c.x2) && Number.isFinite(c.y2) && Number.isFinite(c.r) && c.r >= 0;
+    const ring = ok ? holeRing(c) : null;
+    let len = 0;
+    if (ring) for (let i = 0; i < ring.length; i += 2) {
+      const j = (i + 2) % ring.length, l = Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]);
+      if (!Number.isFinite(l)) { len = NaN; break; }
+      len += l;
+    }
+    if (!ring || !Number.isFinite(len)) { rings.push(null); continue; }
+    rings.push(ring); total = Math.min(Number.MAX_VALUE, total + len);
+  }
+  const step = Math.max(0.1, total / MAX_PTS);
   caps.forEach((c, ci) => {
-    const ring = holeRing(c), n = ring.length / 2, pts = [];
+    const ring = rings[ci]; if (!ring) return;
+    const n = ring.length / 2, pts = [];
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
-      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.1));
+      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
       for (let q = 0; q < m; q++) pts.push(ax + (bx - ax) * q / m, ay + (by - ay) * q / m);
     }
     const N = pts.length / 2, keep = new Uint8Array(N);
@@ -624,9 +643,24 @@ function routeWallLines(caps, regions, cutIn, base = 0) {
 // (x, y, self) -> is the point inside a router slot capsule (other than caps[self])?
 function capTest(caps) {
   const CELL = 2, grid = new Map(), key = (a, b) => a + ',' + b;
+  // A malformed capsule can be non-finite or span billions of cells: bound
+  // the grid so it stays small, testing a capsule too large for it (at most
+  // MAX_BIG of them) directly on each lookup.
+  const MAX_CELLS = 1 << 12, MAX_TOTAL = 1 << 18, MAX_BIG = 64, big = [];
+  let total = 0;
   caps.forEach((c, i) => {
-    for (let a = Math.floor((Math.min(c.x1, c.x2) - c.r) / CELL); a <= Math.floor((Math.max(c.x1, c.x2) + c.r) / CELL); a++)
-      for (let b = Math.floor((Math.min(c.y1, c.y2) - c.r) / CELL); b <= Math.floor((Math.max(c.y1, c.y2) + c.r) / CELL); b++) {
+    const x0 = Math.min(c.x1, c.x2) - c.r, x1 = Math.max(c.x1, c.x2) + c.r;
+    const y0 = Math.min(c.y1, c.y2) - c.r, y1 = Math.max(c.y1, c.y2) + c.r;
+    if (!(c.r >= 0) || !Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
+    const a0 = Math.floor(x0 / CELL), a1 = Math.floor(x1 / CELL), b0 = Math.floor(y0 / CELL), b1 = Math.floor(y1 / CELL);
+    const cells = (a1 - a0 + 1) * (b1 - b0 + 1);
+    if (!(cells > 0) || cells > MAX_CELLS || total + cells > MAX_TOTAL) {
+      if (big.length < MAX_BIG) big.push(i);
+      return;
+    }
+    total += cells;
+    for (let a = a0; a <= a1; a++)
+      for (let b = b0; b <= b1; b++) {
         const kk = key(a, b); if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push(i);
       }
   });
@@ -636,7 +670,9 @@ function capTest(caps) {
     const ddx = x - c.x1 - t * dx, ddy = y - c.y1 - t * dy;
     return ddx * ddx + ddy * ddy - c.r * c.r;
   };
-  return (x, y, self = -1) => (grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) || []).some(i => i !== self && capDist(caps[i], x, y) < 0);
+  return (x, y, self = -1) =>
+    (grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) || []).some(i => i !== self && capDist(caps[i], x, y) < 0)
+    || big.some(i => i !== self && capDist(caps[i], x, y) < 0);
 }
 // The board's edge walls: { edgeRings, slotEdges }. A V-cut panel's regions
 // (copies and rails) butt along the V-scores: no wall where one meets another,
@@ -797,8 +833,15 @@ function chainWalls(chains, z0, z1, sm = 0) {
 // counter-clockwise it bounds the inside (facing out), clockwise the outside.
 // Their outer end is the laminate.
 function skirtWalls(x0, y0, x1, y1, step, ccw, top) {
+  const empty = () => top ? chainWalls([], 0, 1) : chainWalls([], 1, 0);
+  if (![x0, y0, x1, y1, step].every(Number.isFinite) || !(x1 > x0) || !(y1 > y0) || !(step > 0)) return empty();
+  // A huge rectangle or a hairline step is coarsened to at most MAX_PTS
+  // points along its border instead of looping for hours.
+  const MAX_PTS = 1 << 16;
+  const st = Math.max(step, 2 * ((x1 - x0) + (y1 - y0)) / MAX_PTS);
+  if (!Number.isFinite(st)) return empty();
   const pts = [];
-  const edge = (ax, ay, bx, by) => { const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step)); for (let i = 0; i < n; i++) pts.push(ax + (bx - ax) * i / n, ay + (by - ay) * i / n); };
+  const edge = (ax, ay, bx, by) => { const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / st)); for (let i = 0; i < n; i++) pts.push(ax + (bx - ax) * i / n, ay + (by - ay) * i / n); };
   edge(x0, y0, x1, y0); edge(x1, y0, x1, y1); edge(x1, y1, x0, y1); edge(x0, y1, x0, y0);
   if (!ccw) { const r = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); pts.splice(0, pts.length, ...r); }
   return top ? chainWalls([{ pts, closed: true, ch: 3 }], 0, 1) : chainWalls([{ pts, closed: true, ch: 3 }], 1, 0);

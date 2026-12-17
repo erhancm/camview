@@ -391,15 +391,29 @@
   // Returns { [cls]: [pieces] }; a piece is the whole ring when all of it is
   // one class, else an open chain (pts.open = true).
   function ringPieces(r, cls, opts = {}) {
-    const step = opts.step || 0.1, off = opts.off || 0.02, n = r.length / 2, out = {};
+    const off = opts.off || 0.02, n = r.length / 2, out = {};
     if (n < 3) return out;
+    // A non-finite vertex makes no wall. A huge edge (or a hairline step) is
+    // sampled at most MAX_PTS times: past that the step is coarsened, so a
+    // malformed outline cannot keep this loop running for hours. 65536 samples
+    // is 6.5 km of edge at the 0.1 mm default.
+    const MAX_PTS = 1 << 16;
+    for (let i = 0; i < r.length; i++) if (!Number.isFinite(r[i])) return out;
+    const step0 = opts.step > 0 && Number.isFinite(opts.step) ? opts.step : 0.1;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
+      const l = Math.hypot(bx - ax, by - ay);
+      if (l > 0 && Number.isFinite(l)) total = Math.min(Number.MAX_VALUE, total + l);
+    }
+    const step = Math.max(step0, total / MAX_PTS);
     const at = (ax, ay, bx, by, t, nx, ny) => cls(ax + (bx - ax) * t + nx * off, ay + (by - ay) * t + ny * off);
     // runs: [class, x, y] at each change, along the ring from vertex 0
     const runs = [];
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
       const l = Math.hypot(bx - ax, by - ay);
-      if (!(l > 0)) continue;
+      if (!(l > 0) || !Number.isFinite(l)) continue;
       const nx = (by - ay) / l, ny = -(bx - ax) / l, m = Math.max(1, Math.ceil(l / step));
       let prevT = 0, prev = null;
       for (let q = 0; q < m; q++) {
