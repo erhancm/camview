@@ -144,3 +144,34 @@ test('alternating strokes and fills keep ordered runs; merged joins them except 
   assert.deepEqual(P.merged.map(r => [r.neg, r.cn, r.tn]), [[false, 1, 3], [true, 1, 3], [false, 1, 0]]);
   assert.equal(t.layers[3].merged[0].c0, P.merged[2].c0 + P.merged[2].cn); // layers stay contiguous and separate
 });
+
+test('large fill polygons are triangulated by the scanline path, holes included', () => {
+  // 100 x 100 square with 260 segments per side (more than SCAN_FILL_COORDS
+  // coordinates) and a 10 x 10 hole: the scanline path must keep exact area.
+  const sub = (x0, y0, x1, y1, n, out) => {
+    for (let i = 0; i < n; i++) { const t = i / n; out.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t); }
+  };
+  const outer = [];
+  sub(0, 0, 100, 0, 260, outer); sub(100, 0, 100, 100, 260, outer); sub(100, 100, 0, 100, 260, outer); sub(0, 100, 0, 0, 260, outer);
+  const hole = [];
+  sub(40, 40, 60, 40, 60, hole); sub(60, 40, 60, 60, 60, hole); sub(60, 60, 40, 60, 60, hole); sub(40, 60, 40, 40, 60, hole);
+  const t = tess({ 1: [{ t: 'poly', pts: outer, holes: [hole], w: 0, closed: true, fill: true, ot: 'copper' }] });
+  const [r] = t.layers[1].runs;
+  assert.ok(r.tn > 0);
+  assert.ok(Math.abs(triArea(t, r) - (10000 - 400)) < 1e-6);
+  assert.ok(t.tris.every(Number.isFinite));
+});
+
+test('large concave fill polygons keep their shape in the scanline path', () => {
+  // An L-shape with 256 subdivisions per edge: area = 10*10 - 8*8 = 36.
+  const sub = (x0, y0, x1, y1, n, out) => {
+    for (let i = 0; i < n; i++) { const t = i / n; out.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t); }
+  };
+  const pts = [];
+  const ring = [[0, 0], [10, 0], [10, 2], [2, 2], [2, 10], [0, 10]];
+  for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; sub(a[0], a[1], b[0], b[1], 128, pts); }
+  const t = tess({ 1: [{ t: 'poly', pts, w: 0, closed: true, fill: true, ot: 'copper' }] });
+  const [r] = t.layers[1].runs;
+  assert.ok(r.tn > 0);
+  assert.ok(Math.abs(triArea(t, r) - 36) < 1e-6);
+});
