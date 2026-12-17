@@ -175,7 +175,7 @@
     o.routAdd = Array.isArray(s && s.routAdd) ? s.routAdd.filter(q => q && fin(q.x0) && fin(q.y0) && fin(q.x1) && fin(q.y1)).slice(0, 50).map(q => ({ x0: +q.x0, y0: +q.y0, x1: +q.x1, y1: +q.y1 })) : [];
     const ve = (s && s.vedit && typeof s.vedit === 'object') ? s.vedit : {};
     o.vedit = {};
-    for (const [k, v] of Object.entries(ve)) if (/^(l|r|b|t|c\d+[ab]?|r\d+[ab]?)$/.test(k) && (v === 'off' || (Number.isFinite(+v) && v !== null && v !== ''))) o.vedit[k] = v === 'off' ? 'off' : +v;
+    for (const [k, v] of Object.entries(ve)) if (/^(l|r|b|t|c\d+[ab]?|r\d+[ab]?|[xy]@-?\d+(?:\.\d+)?)$/.test(k) && (v === 'off' || (Number.isFinite(+v) && v !== null && v !== ''))) o.vedit[k] = v === 'off' ? 'off' : +v;
     return o;
   }
   // What a new design takes over from the last one panelized: the general
