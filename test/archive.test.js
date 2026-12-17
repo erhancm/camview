@@ -177,6 +177,25 @@ test('a nested RAR inside a zip is refused, not unpacked', async () => {
   await assert.rejects(A.read(z, 'job.zip'), /RAR archives are not opened/);
 });
 
+// The bundled libarchive 3.7.2 also has published ISO/zisofs fixes (CVE-2026-4426,
+// USN-8292-1) and the wasm is 32-bit, so ISO images are refused the same way as RAR.
+test('ISO images are refused before the external reader is called', async () => {
+  const noReader = () => assert.fail('the external reader must not be called for ISO');
+  const iso = new Uint8Array(0x8100);
+  iso.set([0x43, 0x44, 0x30, 0x30, 0x31], 0x8001);
+  assert.equal(A.kind(iso), 'iso');
+  await assert.rejects(A.read(iso, 'set.iso', { external: noReader }), /ISO disc images are not opened/);
+  // A damaged file that only claims to be ISO by name is refused the same way.
+  await assert.rejects(A.read(enc('not an archive at all'), 'disc.ISO', { external: noReader }), /ISO disc images are not opened/);
+});
+
+test('a nested ISO inside a zip is refused, not unpacked', async () => {
+  const iso = new Uint8Array(0x8100);
+  iso.set([0x43, 0x44, 0x30, 0x30, 0x31], 0x8001);
+  const z = await zip([['inner.iso', iso, { method: 0 }]]);
+  await assert.rejects(A.read(z, 'job.zip'), /ISO disc images are not opened/);
+});
+
 test('an archive holding only an archive is unpacked one level further', async () => {
   const inner = await pack(tar([['odb/matrix/matrix', 'STEP {\n}\n']]), 'gzip');
   const m = text(await A.read(await zip([['export/job.tgz', inner, { method: 0 }], ['readme.txt', 'hi']]), 'job.zip'));
