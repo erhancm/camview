@@ -39,6 +39,76 @@
     textStrokes, textWidth
   } = PanelMarks;
 
+  // Resolve one member's geometry: array of bboxes/boards by index, a map
+  // keyed by design id, or a single value shared by every member.
+  function pickGeom(g, i, design) {
+    if (!g) return undefined;
+    if (Array.isArray(g)) return typeof g[0] === 'number' ? g : g[i];
+    if (typeof g === 'object' && design && Object.prototype.hasOwnProperty.call(g, design)) return g[design];
+    return g;
+  }
+
+  // Multi-board layout (settings.members): each member holds its own design,
+  // copies (near-square grid), rotation and optional block position. Auto
+  // members flow left to right, bottom-aligned; the panel outline wraps all
+  // placed boxes plus the rails and gaps. Single-board geometry/DRC/marks
+  // consumers wait for the later items, so those fields stay empty here.
+  function layoutMembers(bb, s, board, rules, e, opts) {
+    const gapX = e.gapX, gapY = e.gapY, place = [], errors = [];
+    let cursor = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    s.members.forEach((m, i) => {
+      const b = pickGeom(bb, i, m.design);
+      if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[2] <= b[0] || b[3] <= b[1]) {
+        errors.push({ level: 'error', text: `Member ${m.id} (${m.design}): no board outline available, skipped.` });
+        return;
+      }
+      const bw = b[2] - b[0], bh = b[3] - b[1], quarter = m.rot === 90 || m.rot === 270;
+      const fw = quarter ? bh : bw, fh = quarter ? bw : bh;
+      const cols = Math.ceil(Math.sqrt(m.copies)), rows = Math.ceil(m.copies / cols);
+      const w = cols * fw + (cols - 1) * gapX, h = rows * fh + (rows - 1) * gapY;
+      const x = m.at ? m.at.x : cursor, y = m.at ? m.at.y : 0;
+      cursor = Math.max(cursor, x + w + gapX);
+      place.push({ m, b: b.slice(), bw, bh, fw, fh, cols, rows, w, h, x, y });
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x + w);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y + h);
+    });
+    if (!place.length) { minX = maxX = minY = maxY = 0; }
+    const sx = -minX, sy = -minY, contentW = maxX - minX, contentH = maxY - minY;
+    const ox = e.rail.l + (e.rail.l ? e.railGap : 0), oy = e.rail.b + (e.rail.b ? e.railGap : 0);
+    const w = ox + contentW + (e.rail.r ? e.railGap : 0) + e.rail.r;
+    const h = oy + contentH + (e.rail.t ? e.railGap : 0) + e.rail.t;
+    const boards = [], members = [];
+    for (const pl of place) {
+      const mi = members.length, bx = pl.x + sx + ox, by = pl.y + sy + oy, first = boards.length;
+      for (let r = 0; r < pl.rows; r++) for (let c = 0; c < pl.cols; c++) {
+        if (r * pl.cols + c >= pl.m.copies) continue;
+        const x = bx + c * (pl.fw + gapX), y = by + r * (pl.fh + gapY);
+        const m = transformOf(pl.b, pl.m.rot, x + pl.fw / 2, y + pl.fh / 2);
+        boards.push({ member: mi, id: pl.m.id, design: pl.m.design, row: r, col: c, rot: pl.m.rot, m, bb: mapBB(m, pl.b), cell: [x, y, x + pl.fw, y + pl.fh] });
+      }
+      members.push({ id: pl.m.id, design: pl.m.design, bb: pl.b, board: { w: pl.bw, h: pl.bh }, copies: pl.m.copies, rot: pl.m.rot,
+        cols: pl.cols, rows: pl.rows, w: pl.w, h: pl.h, x: bx, y: by, cell: { w: pl.fw, h: pl.fh }, first, count: boards.length - first });
+    }
+    const rails = [];
+    if (e.rail.b) rails.push([0, 0, w, e.rail.b]);
+    if (e.rail.t) rails.push([0, h - e.rail.t, w, h]);
+    if (e.rail.l) rails.push([0, e.rail.b, e.rail.l, h - e.rail.t]);
+    if (e.rail.r) rails.push([w - e.rail.r, e.rail.b, w, h - e.rail.t]);
+    const f = members[0];
+    const P = {
+      settings: s, rules, w, h, srcBB: f ? f.bb.slice() : [0, 0, 0, 0], board: f ? { w: f.board.w, h: f.board.h } : { w: 0, h: 0 },
+      cell: f ? f.cell : { w: 0, h: 0 }, cols: [], rows: [], uniform: false, boards, rails, gaps: e,
+      array: [ox, oy, ox + contentW, oy + contentH], members,
+      circlesFound: [], circles: [], edgeHolesFound: [], edgeHoles: [], holes: [], edgeHits: [],
+      edgeHolesGlobal: [], edgeHitsGlobal: [], edgeHolesDrilled: 0, edgeHolesSkipped: new Set(), edgeHolesSkippedCount: 0,
+      circleTools: [], vcut: null, vscores: [], marks: null, mill: null, routes: null, cut: [],
+      balance: { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] },
+      findings: errors,
+    };
+    P.findings = check(P).concat(errors);
+    return P;
+  }
+
   // Lay out the panel. bb: the board's outline bounding box in mm.
   // Returns { settings, rules, w, h, boards: [{ row, col, rot, m, bb }], rails: [[x0,y0,x1,y1]], gaps, findings }.
   // board (optional): the copper and outline the V-cut checks need (see vcutDrc).
@@ -48,13 +118,15 @@
     // a profile-width rail that carries fiducials grows (to the whole mm) until a
     // fiducial sits at the edge distance with its clear area on the panel;
     // a width typed in stays as it is
-    const FM = markParams({ settings: s, rules }, (board && board.fiducial) || null).fid;
+    const fidBoard = s.members.length ? pickGeom(board, 0, s.members[0].design) : board;
+    const FM = markParams({ settings: s, rules }, (fidBoard && fidBoard.fiducial) || null).fid;
     if (FM.sides !== 'none') {
       const fidRails = e.rail.t > 0 && e.rail.b > 0 ? ['t', 'b'] : e.rail.l > 0 && e.rail.r > 0 ? ['l', 'r'] : [];
       const need = Math.ceil(FM.edge + FM.clear / 2 - 1e-6);
       for (const k of fidRails) if (s.rail[k] == null && e.rail[k] < need) e.rail[k] = need;
       e.railAuto = fidRails.some(k => s.rail[k] == null && e.rail[k] > rules.railWidth) ? need : 0;
     }
+    if (s.members.length) return layoutMembers(bb, s, board, rules, e, opts);
     const bw = bb[2] - bb[0], bh = bb[3] - bb[1];
     const quarter = r => r === 90 || r === 270;
     // a copy turned a quarter takes the board's height as its width; each column

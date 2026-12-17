@@ -59,6 +59,10 @@
       balance: { on: false, zones: [] },
       // output format: 'gerber' | 'odb'; null = the source's own (Gerber for PADS)
       out: null,
+      // multi-board panel members: [{ id, design, copies, rot, at }]. Empty =
+      // the single-design grid above (rows × cols). `at` places the member
+      // block's lower-left in the panel content area; null = auto-flow.
+      members: [],
     };
   }
   // Fill in anything missing or invalid (settings come from storage or a file).
@@ -81,6 +85,26 @@
     };
     o.rowRot = turns(o.rowRot, /^\d{1,2}$/); o.colRot = turns(o.colRot, /^\d{1,2}$/); o.cellRot = turns(o.cellRot, /^\d{1,2}_\d{1,2}$/);
     o.out = o.out === 'gerber' || o.out === 'odb' ? o.out : null;
+    // multi-board members: design references are kept as strings; geometry is
+    // resolved by the caller (layout's bb map). Bad entries are dropped.
+    o.members = [];
+    const mm = s && Array.isArray(s.members) ? s.members : [];
+    for (const m of mm) {
+      if (o.members.length >= 12) break;
+      if (!m || typeof m !== 'object') continue;
+      const design = typeof m.design === 'string' ? m.design.trim().slice(0, 80) : '';
+      if (!design) continue;
+      const copies = Number.isFinite(+m.copies) && +m.copies >= 1 ? Math.min(100, Math.round(+m.copies)) : 1;
+      const rot = ROTATIONS.includes(+m.rot) ? +m.rot : 0;
+      let id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(m.id) ? m.id : 'm' + o.members.length;
+      for (let k = o.members.length; o.members.some(q => q.id === id); k++) id = 'm' + k;
+      let at = null;
+      if (m.at && typeof m.at === 'object' && Number.isFinite(+m.at.x) && Number.isFinite(+m.at.y) && m.at.x !== null && m.at.y !== null && m.at.x !== '' && m.at.y !== '') {
+        const cl = v => Math.max(-10000, Math.min(10000, Math.round(+v * 1000) / 1000));
+        at = { x: cl(m.at.x), y: cl(m.at.y) };
+      }
+      o.members.push({ id, design, copies, rot, at });
+    }
     // hand-edited ends of the automatic router slots, by id: [x0, y0, x1, y1] in panel mm
     o.routEnds = {};
     if (s && s.routEnds && typeof s.routEnds === 'object') for (const [k, v] of Object.entries(s.routEnds)) {

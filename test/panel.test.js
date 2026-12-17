@@ -714,3 +714,91 @@ test('overhang: room enough (a wide gap and a rail) gives no finding; small poke
   const none = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 1, cols: 3, frame: 'tb' }, { copper: [], outline: [] });
   assert.ok(!none.findings.some(f => /reach past the board edge/.test(f.text)));
 });
+
+test('multi-board: normalize members, carry resets them', () => {
+  const s = Panel.normalize({ members: [
+    { id: 'a', design: 'd1', copies: 4, rot: 90, at: { x: 1.2345, y: -2 } },
+    { design: 'd2', copies: 0 },
+    { id: 'a', design: 'd3' },
+    { design: '' }, null, 'x',
+    { design: 'd4', copies: 1000, rot: 45 },
+  ] });
+  assert.deepStrictEqual(s.members.map(m => m.id), ['a', 'm1', 'm2', 'm3']);
+  assert.deepStrictEqual(s.members.map(m => m.design), ['d1', 'd2', 'd3', 'd4']);
+  assert.deepStrictEqual(s.members.map(m => m.copies), [4, 1, 1, 100]);
+  assert.deepStrictEqual(s.members.map(m => m.rot), [90, 0, 0, 0]);
+  assert.deepStrictEqual(s.members[0].at, { x: 1.235, y: -2 });
+  assert.strictEqual(s.members[1].at, null);
+  assert.strictEqual(Panel.carry({ members: s.members, profile: 'generic' }).members.length, 0, 'carry drops the layout');
+});
+
+test('multi-board: auto-flow of mixed designs with copies and rotation', () => {
+  const bb = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const P = Panel.layout(bb, {
+    profile: 'generic', method: 'vcut', frame: 'none', gapX: 0, gapY: 0, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 2, rot: 0 }, { id: 'm1', design: 'b', copies: 3, rot: 90 }],
+  });
+  near(P.w, 120, 'w'); near(P.h, 50, 'h');
+  assert.strictEqual(P.boards.length, 5);
+  assert.deepStrictEqual(P.members.map(m => [m.id, m.design, m.first, m.count, m.cols, m.rows]), [
+    ['m0', 'a', 0, 2, 2, 1], ['m1', 'b', 2, 3, 2, 2],
+  ]);
+  assert.deepStrictEqual(P.boards.map(b => b.member), [0, 0, 1, 1, 1]);
+  assert.deepStrictEqual(P.boards.map(b => [b.row, b.col, b.rot]), [[0, 0, 0], [0, 1, 0], [0, 0, 90], [0, 1, 90], [1, 0, 90]]);
+  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 0, 40, 30]);
+  assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [40, 0, 80, 30]);
+  assert.deepStrictEqual(P.boards[2].bb.map(n => +n.toFixed(9)), [80, 0, 100, 25]);
+  assert.deepStrictEqual(P.boards[4].bb.map(n => +n.toFixed(9)), [80, 25, 100, 50]);
+  const [x, y] = Panel.apply(P.boards[2].m, 12.5, 10);
+  near(x, 90, 'turned board centre x'); near(y, 12.5, 'turned board centre y');
+  const [, ey] = Panel.apply(P.boards[2].m, 25, 10);
+  near(ey, 25, '+x edge turns up');
+  assert.deepStrictEqual(P.members[1].cell, { w: 20, h: 25 });
+  assert.deepStrictEqual(P.array, [0, 0, 120, 50]);
+});
+
+test('multi-board: rails wrap every placed block, gaps between blocks', () => {
+  const bb = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const P = Panel.layout(bb, {
+    profile: 'generic', method: 'vcut', frame: 'frame', gapX: 2, gapY: 3, fid: { sides: 'none' },
+    rail: { t: 5, b: 5, l: 5, r: 5 },
+    members: [{ id: 'm0', design: 'a' }, { id: 'm1', design: 'b' }],
+  });
+  near(P.w, 5 + 40 + 2 + 25 + 5, 'width');
+  near(P.h, 5 + 30 + 5, 'height');
+  assert.deepStrictEqual(P.rails, [[0, 0, 77, 5], [0, 35, 77, 40], [0, 5, 5, 35], [72, 5, 77, 35]]);
+  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [5, 5, 45, 35]);
+  assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [47, 5, 72, 25]);
+});
+
+test('multi-board: explicit at places a block, the outline wraps the placed boxes', () => {
+  const bb = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const P = Panel.layout(bb, {
+    profile: 'generic', method: 'vcut', frame: 'none', gapX: 2, gapY: 0, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', at: { x: 10, y: 20 } }, { id: 'm1', design: 'b' }],
+  });
+  // m0 at (10,20) spans x 10..50, y 20..50; m1 auto flows after it at x 52, y 0
+  near(P.w, 67, 'content x 10..77 shifted to 0');
+  near(P.h, 50, 'content y 0..50');
+  assert.deepStrictEqual(P.boards[0].bb.map(n => +n.toFixed(9)), [0, 20, 40, 50]);
+  assert.deepStrictEqual(P.boards[1].bb.map(n => +n.toFixed(9)), [42, 0, 67, 20]);
+  assert.deepStrictEqual(P.array, [0, 0, 67, 50]);
+});
+
+test('multi-board: missing design geometry is reported, not thrown', () => {
+  const P = Panel.layout({}, {
+    profile: 'generic', method: 'vcut', frame: 'none', fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'nope' }],
+  });
+  assert.strictEqual(P.boards.length, 0);
+  assert.strictEqual(P.members.length, 0);
+  assert.ok(P.findings.some(f => f.level === 'error' && /Member m0 \(nope\): no board outline/.test(f.text)));
+});
+
+test('multi-board: empty members list keeps the legacy single-board layout identical', () => {
+  const base = { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 3, frame: 'tb' };
+  const A = Panel.layout(BB, base), B = Panel.layout(BB, Object.assign({}, base, { members: [] }));
+  assert.strictEqual(A.w, B.w); assert.strictEqual(A.h, B.h);
+  assert.deepStrictEqual(A.boards.map(b => [b.row, b.col, b.rot, b.bb]), B.boards.map(b => [b.row, b.col, b.rot, b.bb]));
+  assert.deepStrictEqual(A.rails, B.rails);
+});
