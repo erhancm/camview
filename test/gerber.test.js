@@ -269,6 +269,18 @@ test('Excellon route A-radius arcs pick the minor arc in the commanded direction
   near(minY(ccw), -(1 - Math.sqrt(3) / 2), 1e-6);
 });
 
+test('Excellon route arc reuses a standalone A setup block (radius for later arcs)', () => {
+  const head = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1'];
+  const run = lines => G.parseExcellon([...head, ...lines, 'M30'].join('\n'), 'arc-setup.exc');
+  let maxY = d => { let m = -Infinity; const p = d.items[0].pts; for (let k = 1; k < p.length; k += 2) m = Math.max(m, p[k]); return m; };
+  const d = run(['G00X0.0Y0.0', 'M15', 'G02 A1.0', 'G02 X1.0 Y0.0', 'M16']);
+  assert.equal(d.items.length, 1);
+  near(maxY(d), 1 - Math.sqrt(3) / 2, 1e-6);
+  // and a second arc after it reuses the same radius
+  const d2 = run(['G00X0.0Y0.0', 'M15', 'G02 A1.0', 'G02 X1.0 Y0.0', 'G02 X2.0 Y0.0', 'M16']);
+  assert.equal(d2.items.length, 1);
+});
+
 test('Excellon G32/G33 routed circles draw the loop, reusing the last radius', () => {
   const head = ['M48', 'METRIC,TZ', 'T1C0.100', '%', 'T1'];
   const d = G.parseExcellon([...head, 'G00X0.0Y0.0', 'G32X1.0Y1.0A0.25', 'G33X2.0Y1.0', 'M30'].join('\n'), 'circ.exc');
