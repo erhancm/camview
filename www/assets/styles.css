@@ -646,6 +646,18 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #stepDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 12px; font: inherit; border-radius: 3px; cursor: pointer; }
 #stepDialog button:hover { background: #505050; }
 #stepDialog #stepGo { background: #0e639c; border-color: #1177bb; color: #fff; }
+#stepDialog #stepGo:disabled { opacity: .5; cursor: default; }
+#stepNetsDialog { width: min(420px, 92vw); max-height: min(80vh, 640px); background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 16px; }
+#stepNetsDialog::backdrop { background: #0006; }
+#stepNetsDialog h2 { margin: 0 0 8px; font-size: 18px; }
+#stepNetsDialog input[type=search] { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 4px 6px; font: inherit; margin: 0 0 8px; }
+#stepNetsList { max-height: 46vh; overflow: auto; border: 1px solid #444; border-radius: 3px; padding: 4px 6px; background: #1e1e1e; margin: 0 0 8px; }
+#stepNetsList label { display: flex; gap: 6px; align-items: baseline; font-size: 12px; padding: 1px 0; }
+#stepNetsDialog .note { margin: 0 0 10px; color: #9aa4ae; font-size: 12px; }
+#stepNetsDialog .stepButtons { display: flex; gap: 8px; justify-content: flex-end; }
+#stepNetsDialog button { background: #3c3c3c; color: #ddd; border: 1px solid #666; padding: 5px 12px; font: inherit; border-radius: 3px; cursor: pointer; }
+#stepNetsDialog button:hover { background: #505050; }
+#stepNetsDialog #stepNetsOk { background: #0e639c; border-color: #1177bb; color: #fff; }
 #exportDialog { width: min(1400px, 98vw); max-height: 96vh; box-sizing: border-box; overflow: hidden; background: #252526; color: #ddd; border: 1px solid #666; border-radius: 5px; padding: 16px; }
 #exportDialog::backdrop { background: #0006; }
 #exportDialog h2 { margin: 0 0 10px; font-size: 18px; }

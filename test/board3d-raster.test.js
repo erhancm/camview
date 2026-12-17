@@ -113,3 +113,36 @@ test('clear-polarity copper in a later channel still erases its scratch layer', 
   const sc = tex.scratch.getContext();
   assert.ok(sc.gco.includes('destination-out'), 'scratch erase kept for later channels');
 });
+
+test('copperObjects: a net filter keeps only the chosen nets, and their split pours whole', () => {
+  D3.copperKind = it => it.cls;
+  D3.copperOpKind = op => op.kind || 'pour';
+  const snap = { odbMode: 'asc' };
+  const M = { byLayer: { 0: [
+    { cls: 'trace', net: 'GND', id: 1 },
+    { cls: 'trace', net: 'VCC', id: 2 },
+    { cls: 'trace', id: 3 },
+    { cls: 'pour', id: 4, islands: [{ net: 'GND' }, { net: 'VCC' }] },
+    { cls: 'pour', id: 5, islands: [{ net: 'NOPE' }] },
+  ] } };
+  const got = (feature, nets, model = M, sn = snap) => {
+    const out = [];
+    R.copperObjects(sn, 0, feature, nets)(model, { item: it => out.push(it.id), op: op => out.push(op.id) });
+    return out;
+  };
+  assert.deepStrictEqual(got(null, null), [1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(got(null, new Set(['GND'])), [1, 4], 'the split pour comes whole; items without a net go');
+  assert.deepStrictEqual(got({ trace: false }, new Set(['GND'])), [4]);
+  assert.deepStrictEqual(got(null, new Set(['VCC'])), [2, 4]);
+  assert.deepStrictEqual(got(null, new Set()), []);
+
+  // an ODB++ model's raw feature list carries no nets: with a net filter the
+  // model's own items (same copper, with nets) are filtered instead
+  const M2 = { odb: { layers: { 0: { ops: [{ id: 'op1', kind: 'pour' }] } } }, byLayer: { 0: [
+    { cls: 'copper', ot: 'copper', net: 'GND', id: 'it1' },
+    { cls: 'copper', ot: 'copper', net: 'VCC', id: 'it2' },
+  ] } };
+  const snapOdb = { odbMode: 'odb' };
+  assert.deepStrictEqual(got(null, null, M2, snapOdb), ['op1']);
+  assert.deepStrictEqual(got(null, new Set(['GND']), M2, snapOdb), ['it1']);
+});

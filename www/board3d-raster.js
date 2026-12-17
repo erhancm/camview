@@ -293,14 +293,19 @@ export function vectorLayer(snap, k, perModel) {
 }
 // One copper layer's objects, as drawCopper picks them. feature (optional):
 // { pad, via, trace, pour } flags; a false flag leaves that kind out.
-export function copperObjects(snap, L, feature = null) {
+// nets (optional): a Set of net names; only objects of those nets stay (an
+// object of a split pour stays when any of its islands' nets is in the set).
+// With a net filter the ODB++ copper is taken from the model's items, which
+// carry the nets, instead of the raw .odb feature list.
+export function copperObjects(snap, L, feature = null, nets = null) {
   const on = k => !feature || feature[k] !== false;
+  const inNets = it => !nets || (it.net != null && nets.has(it.net)) || !!(it.islands && it.islands.some(s => s.net != null && nets.has(s.net)));
   return (M, add) => {
     const odbMode = M.odbDesign ? 'odb' : snap.odbMode;
-    const ol = odbMode !== 'asc' && M.odb && M.odb.layers[L];
+    const ol = !nets && odbMode !== 'asc' && M.odb && M.odb.layers[L];
     const replace = ol && odbMode === 'odb';
-    if (ol) for (const op of ol.ops) if (on(D3.copperOpKind(op))) add.op(op);
-    for (const it of (M.byLayer || {})[L] || []) if (D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)) && on(D3.copperKind(it))) add.item(it);
+    if (ol) for (const op of ol.ops) if (on(D3.copperOpKind(op)) && inNets(op)) add.op(op);
+    for (const it of (M.byLayer || {})[L] || []) if (D3.isCopperMetal(it) && !(replace && ODB_REPLACES.has(it.ot)) && on(D3.copperKind(it)) && inNets(it)) add.item(it);
   };
 }
 // The soldermask openings of a side, as rasterSide's green channel.

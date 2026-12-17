@@ -24,7 +24,7 @@
 //     pulled apart along Z, with plated barrels stretched through the stack.
 import * as THREE from './vendor/three-r187.min.js';
 import { TrackControls } from './board3d-controls.js?v=20261214a';
-import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261216c';
+import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf, copperObjects, maskObjects, rasterChannels, rasterSide, silkObjects, source, vectorLayer } from './board3d-raster.js?v=20261217a';
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
@@ -2761,9 +2761,10 @@ function screenshot() {
 // vector primitives (board3d-raster.js vectorLayer), and step-worker.js
 // merges them and builds the solids with OpenCascade.
 // Options: board (always), plating, copper top / inner / bottom and its feature
-// kinds (pads, vias, traces, pours), soldermask and silkscreen per side; one
-// coloured part (for enclosure design) or a part per layer.
-const STEP_DEFAULTS = { perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, cuPads: true, cuVias: true, cuTraces: true, cuPours: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
+// kinds (pads, vias, traces, pours), copper nets (all, or the chosen ones),
+// soldermask and silkscreen per side; one coloured part (for enclosure design)
+// or a part per layer; output as one file or a .zip with one file per layer.
+const STEP_DEFAULTS = { singleFile: true, netMode: 'all', nets: [], perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, cuPads: true, cuVias: true, cuTraces: true, cuPours: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
 const stepOpts = () => Object.assign({}, STEP_DEFAULTS, settings.step || {});
 // how many copper objects of each feature kind the design has
 function copperCounts() {
@@ -2795,7 +2796,8 @@ function stepAvail() {
   const cu = s => (stackCopper(s) || {}).t, cc = copperCounts();
   const feat = (k, label) => [cc[k] > 0, cc[k] ? `${cc[k].toLocaleString('en')} ${label}` : `no ${label} on the copper layers`];
   return {
-    perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids'],
+    singleFile: [true, 'one .step file; off: a .zip holding one .step per layer'],
+    perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids (single file only)'],
     plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
     cuTop: [d.top.copper != null, d.top.copper != null ? `copper objects, ${fmtT(cu('top'))}` : 'no top copper layer'],
     cuInner: [im.layers.length > 0, innerDetail],
@@ -2813,6 +2815,59 @@ function stepAvail() {
 const fmtT = t => t ? (t * 1000).toFixed(0) + ' µm' : '';
 // a stackup copper layer: the outer one of a side, or the first inner one, with its z range (laminate bottom = 0)
 const stackCopper = (which, designL) => stackCopperOf(board.stack, stackTotal(), board.maxLayer, which, designL);
+
+// The copper nets the board in view has: the source design's nets (a panel's
+// copies share them by name), plus any net that only sits on a copper item.
+function stepNetNames() {
+  if (!board) return [];
+  const snap = board.snap, names = new Set();
+  for (const M of (snap.source ? [snap.source] : [snap.model])) {
+    if (!M) continue;
+    for (const n of Object.keys(M.nets || {})) names.add(n);
+    for (const l of Object.values(M.layers || {})) if (l.copper) for (const it of (M.byLayer || {})[l.num] || []) {
+      if (it.net) names.add(it.net);
+      if (it.islands) for (const s of it.islands) if (s.net) names.add(s.net);
+    }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+}
+let stepNetsApply = null;
+// The net picker behind "Choose nets…": filter, tick, OK; stepNetsApply gets the set.
+function openStepNets(chosen0) {
+  const all = stepNetNames(), dlg = $('stepNetsDialog'), search = $('stepNetsSearch'), list = $('stepNetsList'), note = $('stepNetsNote');
+  const chosen = new Set(chosen0 || []), LIMIT = 400;
+  let matchCount = 0;
+  const updateNote = () => {
+    note.textContent = `${matchCount.toLocaleString('en')} match${matchCount === 1 ? '' : 'es'}` + (matchCount > LIMIT ? ` (showing the first ${LIMIT}; type to narrow)` : '') + ` · ${chosen.size.toLocaleString('en')} of ${all.length.toLocaleString('en')} chosen`;
+  };
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const want = q ? all.filter(n => n.toLowerCase().includes(q)) : all;
+    matchCount = want.length;
+    list.innerHTML = want.length
+      ? want.slice(0, LIMIT).map(n => `<label><input type="checkbox" value="${escStep(n)}"${chosen.has(n) ? ' checked' : ''}><span>${escStep(n)}</span></label>`).join('')
+      : `<p class="note">${all.length ? 'No net matches the filter.' : 'No nets in this design yet: its copper connectivity may still be worked out.'}</p>`;
+    updateNote();
+  };
+  list.onchange = e => {
+    const c = e.target;
+    if (!c || c.type !== 'checkbox') return;
+    if (c.checked) chosen.add(c.value); else chosen.delete(c.value);
+    updateNote();
+  };
+  search.oninput = draw;
+  dlg.onclose = () => {
+    list.onchange = search.oninput = null;
+    if (dlg.returnValue === 'ok' && stepNetsApply) stepNetsApply(new Set(chosen));
+    stepNetsApply = null;
+  };
+  search.value = '';
+  draw();
+  dlg.returnValue = '';
+  dlg.showModal();
+  search.focus();
+}
+
 function openStepDialog() {
   if (!board || stepBusy) return;
   const dlg = $('stepDialog'), o = stepOpts(), av = stepAvail();
@@ -2820,20 +2875,55 @@ function openStepDialog() {
     const [ok, det] = av[id];
     return `<label class="${ok ? '' : 'off'}"><input type="checkbox" data-step="${id}"${ok && o[id] ? ' checked' : ''}${ok ? '' : ' disabled'}>${label}</label><span class="det">${escStep(det)}</span>`;
   };
+  const nets = stepNetNames(), netOff = o.netMode !== 'selected' || !nets.length;
+  let netsSel = new Set(Array.isArray(o.nets) ? o.nets : []);
+  const netMode = () => { const r = $('stepRows').querySelector('input[name="stepNetMode"]:checked'); return r ? r.value : 'all'; };
   $('stepRows').innerHTML =
+    '<div class="grp">Output</div>' + row('singleFile', 'Output as a single file') +
     '<div class="grp">Board</div>' +
     `<label><input type="checkbox" checked disabled>Board body</label><span class="det">outline with true arcs, holes, slots${board.grooves.length ? ', V-scores' : ''}</span>` +
     row('plating', 'Hole plating') +
     '<div class="grp">Copper</div>' + row('cuTop', 'Top') + row('cuInner', 'Inner layers') + row('cuBottom', 'Bottom') +
     '<div class="grp">Copper features</div>' + row('cuPads', 'Pads') + row('cuVias', 'Vias') + row('cuTraces', 'Traces') + row('cuPours', 'Pours') +
+    '<div class="grp">Copper nets</div>' +
+    `<label><input type="radio" name="stepNetMode" value="all"${netOff ? ' checked' : ''}>All nets</label><span class="det">every copper net</span>` +
+    `<label><input type="radio" name="stepNetMode" value="selected"${netOff ? '' : ' checked'}${nets.length ? '' : ' disabled'}>Selected nets</label><span class="det"><button type="button" id="stepNetsPick"${nets.length ? '' : ' disabled'}>Choose nets…</button> <span id="stepNetsSum"></span></span>` +
     '<div class="grp">Soldermask</div>' + row('maskTop', 'Top') + row('maskBottom', 'Bottom') +
     '<div class="grp">Silkscreen</div>' + row('silkTop', 'Top') + row('silkBottom', 'Bottom') +
     '<div class="grp">CAD tree</div>' + row('perLayer', 'A part per layer');
-  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. With a soldermask layer in the file only the copper it exposes is modelled, so no copper is buried under the coat to show through in CAD; without one the copper is exported whole. Turn the coat off for the full copper. Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+  $('stepNote').textContent = 'By default the board is one part with coloured solids, ready to design an enclosure around. With a soldermask layer in the file only the copper it exposes is modelled, so no copper is buried under the coat to show through in CAD; without one the copper is exported whole. Turn the coat off for the full copper. With Selected nets only the copper of those nets and the plated barrels in their holes are modelled; the board body and its drills stay whole, and a pour split between nets is kept whole. Output as a single file off writes a .zip with one .step per layer (the board and its plating, then each layer). Components are not included: Gerber and ODB++ files carry no 3D models. Inner copper lies inside the board body. Text drawn in a font (not as strokes) is left out. Copper on a large board can take a minute.';
+  // the net choice and the single-file switch drive other controls in the dialog
+  const syncNets = () => {
+    const sel = netMode() === 'selected', have = [...netsSel].filter(n => nets.includes(n)).length;
+    $('stepNetsSum').textContent = !nets.length ? 'no nets in this design yet' : sel ? `${have.toLocaleString('en')} of ${nets.length.toLocaleString('en')} chosen` : `${nets.length.toLocaleString('en')} in the design`;
+    $('stepGo').disabled = sel && !have;
+    $('stepGo').title = sel && !have ? 'Choose at least one net, or pick All nets' : '';
+  };
+  for (const el of $('stepRows').querySelectorAll('input[name="stepNetMode"]')) el.addEventListener('change', syncNets);
+  $('stepNetsPick').addEventListener('click', () => {
+    stepNetsApply = set => {
+      netsSel = set;
+      const sel = $('stepRows').querySelector('input[name="stepNetMode"][value="selected"]');
+      if (sel && !sel.disabled && set.size) sel.checked = true;
+      syncNets();
+    };
+    openStepNets([...netsSel]);
+  });
+  const sf = $('stepRows').querySelector('input[data-step="singleFile"]'), pl = $('stepRows').querySelector('input[data-step="perLayer"]');
+  const syncSingle = () => {
+    const off = !sf.checked;
+    pl.disabled = off;
+    pl.closest('label').classList.toggle('off', off);
+  };
+  sf.addEventListener('change', syncSingle);
+  syncSingle();
+  syncNets();
   dlg.onclose = () => {
     if (dlg.returnValue !== 'export') return;
     const pick = {};
     for (const c of $('stepRows').querySelectorAll('input[data-step]')) pick[c.dataset.step] = c.checked || (c.disabled && o[c.dataset.step]);
+    pick.netMode = netMode() === 'selected' && nets.length ? 'selected' : 'all';
+    pick.nets = [...netsSel];
     settings.step = pick; saveSettings();
     exportStep(pick);
   };
@@ -2895,6 +2985,8 @@ function exportStep(pick = stepOpts()) {
   // the layers, as vector primitives in design mm, with their place in the stackup
   const feature = { pad: want('cuPads'), via: want('cuVias'), trace: want('cuTraces'), pour: want('cuPours') };
   const anyFeat = feature.pad || feature.via || feature.trace || feature.pour;
+  // the chosen nets (null: every net); only their copper objects and plated barrels are modelled
+  const netSel = pick.netMode === 'selected' && Array.isArray(pick.nets) && pick.nets.length ? new Set(pick.nets.filter(n => typeof n === 'string')) : null;
   const inner = anyFeat && want('cuInner') ? innerMap(board.stack, T, board.maxLayer).layers : [];
   const sides = {};
   for (const side of ['top', 'bottom']) sides[side] = { mask: d[side].mask.length > 0, copper: d[side].copper != null };
@@ -2908,7 +3000,7 @@ function exportStep(pick = stepOpts()) {
     },
     colors: { copper: fin.c, mask: mk.c || MASKS.green.c, silk: silkColor() || SILK_COLORS.white },
     objects: {
-      copper: sel => copperObjects(snap, sel === 'top' ? d.top.copper : sel === 'bottom' ? d.bottom.copper : sel, feature),
+      copper: sel => copperObjects(snap, sel === 'top' ? d.top.copper : sel === 'bottom' ? d.bottom.copper : sel, feature, netSel),
       mask: side => maskObjects(d[side]),
       silk: side => silkObjects(d[side]),
     },
@@ -2922,7 +3014,9 @@ function exportStep(pick = stepOpts()) {
     bodyZ: made.bodyZ,
     regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
     holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
-    colors: { board: mk.c || FR4.face, plating: fin.c }, layers, parts: pick.perLayer ? 'layers' : 'one',
+    netFilter: netSel, holeNets: netSel ? holeNets() : null,
+    colors: { board: mk.c || FR4.face, plating: fin.c }, layers,
+    parts: pick.singleFile === false || !pick.perLayer ? 'one' : 'layers', split: pick.singleFile === false,
   });
   const tag = document.querySelector('script[src^="board3d-step.js"]'), q = tag ? tag.getAttribute('src').split('?')[1] : '';
   let w;
@@ -2940,18 +3034,26 @@ function exportStep(pick = stepOpts()) {
     const m = e.data;
     if (m.error) { console.error('STEP export:', m.error); end('STEP export failed: ' + m.error, false); return; }
     if (m.msg) { stepJob.show(m.msg, m.progress, 'busy'); return; }
-    const a = document.createElement('a');
-    const file = base.replace(/[^\w.-]+/g, '_') + '.step';
-    a.href = URL.createObjectURL(new Blob([m.bytes], { type: 'model/step' }));
-    a.download = file;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const safe = base.replace(/[^\w.-]+/g, '_');
+    const all = m.files || [{ name: safe + '.step', bytes: m.bytes }], total = all.reduce((n, f) => n + f.bytes.length, 0);
+    const save = (data, name, type) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([data], { type }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    // one file, or a .zip with one .step per layer
+    const saved = m.files ? safe + '.zip' : safe + '.step';
+    if (m.files) save(window.PanelExportPack.zip(m.files.map(f => ({ name: f.name, data: f.bytes }))), saved, 'application/zip');
+    else save(m.bytes, saved, 'model/step');
     const secs = (performance.now() - t0) / 1000;
     console.log(`STEP export: ${base}: ${plan.bodies.length} bodies, ${plan.bodies.reduce((n, b) => n + b.holes.length, 0)} holes in the faces, ${plan.cuts.length} cut, ${plan.paths.length} router paths, ` +
-      `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels, layers ${(m.solids || []).map(s => s.name + ' ' + s.n).join(', ') || 'none'}; ${(m.bytes.length / 1e6).toFixed(1)} MB in ${secs.toFixed(1)} s (modeller ${(m.ms / 1000).toFixed(1)} s)`);
+      `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels, layers ${(m.solids || []).map(s => s.name + ' ' + s.n).join(', ') || 'none'}; ` +
+      `${all.length} file${all.length === 1 ? '' : 's'}, ${(total / 1e6).toFixed(1)} MB in ${secs.toFixed(1)} s (modeller ${(m.ms / 1000).toFixed(1)} s)`);
     const curves = segs => segs.filter(x => x[0] !== 'L').length;
-    lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((c, h) => c + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: m.bytes.length, ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, layers: m.solids || [], skipped, head: new TextDecoder().decode(m.bytes.subarray(0, 4000)) };
-    end(`Saved ${file}: ${(m.bytes.length / 1e6).toFixed(1)} MB in ${secs.toFixed(0)} s` + (skipped ? ` (${skipped} font texts or hairlines left out)` : '') + '.', true);
+    lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((c, h) => c + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: total, files: all.map(f => f.name), ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, layers: m.solids || [], skipped, head: new TextDecoder().decode((m.bytes || m.files[0].bytes).subarray(0, 4000)) };
+    end(`Saved ${saved}: ${m.files ? `${m.files.length} STEP files, ` : ''}${(total / 1e6).toFixed(1)} MB in ${secs.toFixed(0)} s` + (skipped ? ` (${skipped} font texts or hairlines left out)` : '') + '.', true);
   };
   w.onerror = e => { e.preventDefault(); console.error('STEP export worker:', e.message); end('STEP export failed: ' + (e.message || 'the worker could not start'), false); };
   w.postMessage({ plan });
