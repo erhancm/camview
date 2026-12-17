@@ -13,7 +13,7 @@
   // repeat copies its coordinate numbers. Real jobs (the KiCad ODB++ fixtures)
   // stay under 5,000 objects and 21,000 numbers per file; these caps are ~200x
   // that. `limits` exists so tests can lower them.
-  const MAX_OPS = 1000000, MAX_PTS = 4000000, MAX_SYMBOL_DEPTH = 8;
+  const MAX_OPS = 1000000, MAX_PTS = 8000000, MAX_SYMBOL_DEPTH = 8;
   const tooMany = (what, n) => new Error('This ODB++ features file would draw more than ' + n.toLocaleString('en-US') + ' ' + what + '. CAMView stopped there instead of running out of memory.');
   function odbStdSymbol(name, k) {
     const n = s => +s * k;

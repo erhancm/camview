@@ -316,11 +316,110 @@
     return out;
   }
 
-  // Map(path -> bytes) -> Map(path -> latin-1 text), as the importers expect.
-  function asText(files) {
-    const dec = new TextDecoder('latin1');
-    return new Map([...files].map(([k, v]) => [k, dec.decode(v)]));
+  // A Unix compress (.Z) stream: LZW codes of 9..maxbits bits, packed low byte
+  // first. In block mode the writer flushes its 8-code buffer before widening
+  // the code (or on a clear code), so the reader skips the padding to that
+  // n_bits-byte boundary. Used by ODB++ jobs whose features files are .Z.
+  // Output is capped (a tiny stream can expand to gigabytes): `limit` bytes.
+  function uncompressZ(u8, limit = MAX_TOTAL) {
+    if (u8.length < 3 || u8[0] !== 0x1f || u8[1] !== 0x9d) throw new Error('Not a Unix compress (.Z) file.');
+    const flags = u8[2], maxbits = flags & 0x1f, block = !!(flags & 0x80);
+    if (maxbits < 9 || maxbits > 16) throw new Error('Unsupported .Z code width ' + maxbits + '.');
+    const maxmax = 1 << maxbits;
+    let bitpos = 24, phase = 24, n_bits = 9, maxcode = (1 << 9) - 1, next = block ? 257 : 256;
+    const bitsLen = u8.length * 8;
+    function read(n) {
+      if (bitpos + n > bitsLen) return -1;
+      const p = bitpos >> 3, sh = bitpos & 7; bitpos += n;
+      let v = u8[p] >> sh, got = 8 - sh;
+      if (got < n) { v |= u8[p + 1] << got; got += 8; }
+      if (got < n) { v |= u8[p + 2] << got; }
+      return v & ((1 << n) - 1);
+    }
+    function align() {
+      const blockBits = n_bits * 8;
+      const off = (bitpos - phase) % blockBits;
+      if (off) bitpos += blockBits - off;
+      phase = bitpos;
+    }
+    const prefix = new Int32Array(maxmax), suffix = new Uint8Array(maxmax);
+    for (let i = 0; i < 256; i++) suffix[i] = i;
+    const stack = new Uint8Array(maxmax + 2);
+    let out = new Uint8Array(Math.max(1024, Math.min(limit, u8.length * 4 + 1024)));
+    let outLen = 0;
+    function ensure(n) {
+      if (outLen + n <= out.length) return;
+      if (outLen + n > limit) throw tooBig(limit);
+      let sz = out.length;
+      while (sz < outLen + n) sz *= 2;
+      if (sz > limit) sz = limit;
+      const nw = new Uint8Array(sz);
+      nw.set(out.subarray(0, outLen));
+      out = nw;
+    }
+    // Write the string for code s (root to leaf) and return its first byte.
+    function writeStr(s) {
+      let sp = 0, x = s;
+      while (x >= 256) { stack[sp++] = suffix[x]; x = prefix[x]; }
+      stack[sp++] = suffix[x];
+      ensure(sp);
+      for (let i = sp - 1; i >= 0; i--) out[outLen++] = stack[i];
+      return stack[sp - 1];
+    }
+    let prev = -1;
+    for (;;) {
+      const code = read(n_bits);
+      if (code < 0) break;
+      if (block && code === 256) {
+        align();
+        n_bits = 9; maxcode = (1 << 9) - 1; next = 257; prev = -1;
+        continue;
+      }
+      if (prev < 0) {
+        if (code > 255) throw new Error('Damaged .Z stream: first code ' + code + '.');
+        ensure(1); out[outLen++] = code; prev = code;
+      } else {
+        let fc;
+        if (code < next) fc = writeStr(code);
+        else if (code === next) {
+          let sp = 0, x = prev;
+          while (x >= 256) { stack[sp++] = suffix[x]; x = prefix[x]; }
+          fc = suffix[x]; stack[sp++] = fc;
+          ensure(sp + 1);
+          for (let i = sp - 1; i >= 0; i--) out[outLen++] = stack[i];
+          out[outLen++] = fc;
+        } else throw new Error('Damaged .Z stream: code ' + code + ' is beyond the table (' + next + ').');
+        if (next < maxmax) { prefix[next] = prev; suffix[next] = fc; next++; }
+        prev = code;
+      }
+      if (next > maxcode && n_bits < maxbits) {
+        align();
+        n_bits++;
+        maxcode = n_bits === maxbits ? maxmax : (1 << n_bits) - 1;
+      }
+    }
+    return out.subarray(0, outLen);
   }
 
-  return { read, extract, kind, isArchiveName, asText, untar, unzip, collect, entriesOf, Unsupported, REFUSED, MAX_TOTAL };
+  // Map(path -> bytes) -> Map(path -> latin-1 text), as the importers expect.
+  // A .Z entry is unpacked and stored under the name without ".z" (an
+  // uncompressed copy of the same name wins); other entries are decoded as is.
+  function asText(files, limit = MAX_TOTAL) {
+    const dec = new TextDecoder('latin1'), out = new Map(), zs = [];
+    let ztotal = 0;
+    for (const [k, v] of files) {
+      if (/\.z$/i.test(k) && v.length >= 3 && v[0] === 0x1f && v[1] === 0x9d) { zs.push([k, v]); continue; }
+      out.set(k, dec.decode(v));
+    }
+    for (const [k, v] of zs) {
+      const key = k.slice(0, -2);
+      if (out.has(key)) continue;
+      const raw = uncompressZ(v, limit - ztotal);
+      if ((ztotal += raw.length) > limit) throw tooBig(limit);
+      out.set(key, dec.decode(raw));
+    }
+    return out;
+  }
+
+  return { read, extract, kind, isArchiveName, asText, uncompressZ, untar, unzip, collect, entriesOf, Unsupported, REFUSED, MAX_TOTAL };
 });

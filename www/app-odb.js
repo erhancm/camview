@@ -105,7 +105,7 @@ function buildOdb(files, model, opts = {}) {
   const step = opts.step || odbStep(files, root, matrix, false);
   const insts = opts.insts || [{ step, m: null, tag: '', leaf: true }];
   const copper = odbCopperLayers(matrix);
-  const warnings = new Set(), cache = {}, parsed = new Map();
+  const warnings = new Set(), cache = opts.symbolCache || {}, parsed = opts.parsed || new Map();
   const symbolFeatures = name => get('symbols/' + name + '/features');
   const parse = (s, rel) => {
     const key = s + '/' + rel;
@@ -117,7 +117,7 @@ function buildOdb(files, model, opts = {}) {
     return parsed.get(key);
   };
   const k = 1 / unitMM(model.units);
-  const toModel = ops => { for (const op of ops) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } op.bb = odbOpBB(op); } return ops; };
+  const toModel = ops => { for (const op of ops) { if (k !== 1) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } } op.bb = odbOpBB(op); } return ops; };
   const max = model.maxLayer, out = { step, layers: {}, warnings: [], bb: null };
   if (copper.length !== max) warnings.add(`ODB++ has ${copper.length} copper layers, the layout has ${max}.`);
   copper.forEach((l, i) => {
@@ -378,7 +378,7 @@ function buildOdbDesign(files) {
   const board = M.items.filter(it => it.L === 'BOARD');
   M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
   M.allBB = unionBB(M.items.map(it => it.bb));
-  M.odb = buildOdb(files, M, { step, insts });
+  M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   return M;
 }
