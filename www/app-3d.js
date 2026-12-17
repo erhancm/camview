@@ -39,9 +39,22 @@ function panelFlat() {
     silk[side] = i.silk.length ? i.silk[0] : null;
   }
   const keepOff = panelExportState().route === 'B';
-  if (panelFlatCache && panelFlatCache.P === panelP && panelFlatCache.M === M && panelFlatCache.keepOff === keepOff) return panelFlatCache.flat;
-  const flat = PanelFlat.flatten(M, panelP, { k, sides, silk, board: panelBoardData(), sourceName: panelSourceName(), keepOffBoard: keepOff, instanced: true });
-  panelFlatCache = { P: panelP, M, flat, keepOff };
+  const mixed = !!(panelP.boards && panelP.boards.some(b => b.design && b.design !== 'primary'));
+  if (panelFlatCache && panelFlatCache.P === panelP && panelFlatCache.M === M && panelFlatCache.keepOff === keepOff && panelFlatCache.mixed === mixed) return panelFlatCache.flat;
+  let flat;
+  if (mixed) {
+    const designs = {};
+    for (const b of panelP.boards) {
+      if (designs[b.design]) continue;
+      const d = typeof panelDesignById === 'function' ? panelDesignById(b.design) : null;
+      if (d && d.model) designs[b.design] = d.model;
+    }
+    if (typeof odbMaterializeAll === 'function') for (const m of Object.values(designs)) odbMaterializeAll(m);
+    flat = PanelFlat.flattenMixed(designs, panelP, { k, board: panelBoardData(), sourceName: panelSourceName(), keepOffBoard: keepOff });
+  } else {
+    flat = PanelFlat.flatten(M, panelP, { k, sides, silk, board: panelBoardData(), sourceName: panelSourceName(), keepOffBoard: keepOff, instanced: true });
+  }
+  panelFlatCache = { P: panelP, M, flat, keepOff, mixed };
   return flat;
 }
 window.CAMView3D = {
@@ -51,17 +64,25 @@ window.CAMView3D = {
     // the 3D view needs every layer (mask, silk, paste, component outlines), not only the shown ones
     if (typeof odbMaterializeAll === 'function') odbMaterializeAll(M);
     const F = panelFlat();
+    const mixed = !!(F && F._mixed);
     // a panel: its own objects and drills (model), the board drawn once per copy (source, copies)
-    const pnl = F ? { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard, clip: F.panel.clip, paint: F.panel.paint } : {};
-    return { model: F || M, ...pnl, panel: F ? Object.assign({}, F.panel, { layers: panelLayerVis() }) : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it.src || it, M), typeVis: state.typeVis };
+    const pnl = F ? (mixed
+      ? { source: null, copies: null, srcBB: null, keepOff: F.panel.keepOffBoard, clip: F.panel.clip, paint: F.panel.paint }
+      : { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard, clip: F.panel.clip, paint: F.panel.paint }) : {};
+    return { model: F || M, ...pnl, panel: F ? Object.assign({}, F.panel, { layers: panelLayerVis() }) : null, name: v.files.layout + (F ? ' (panel)' : ''), odbMode: M.odbDesign ? 'odb' : state.odbMode, colorOf: it => itemColor(it, F || M), typeVis: state.typeVis };
   },
   // what is selected in the primary design, for the 3D highlight (in a panel: on the selected copy)
   selection() {
     if (activeVariant !== 'primary' || !variants.primary.model) return null;
     const M = variants.primary.model;
+    const F = panelFlat();
+    if (F && F._mixed) {
+      const S = PanelFlat.selection(F, state.selInst || 0, { item: state.selItem, part: state.selPart, nets: state.hiNets || [] });
+      return { part: S.part, item: S.item, nets: S.nets, lighten, layerColor: n => (F.layers[n] && /^#[0-9a-f]{6}$/i.test(F.layers[n].color) ? F.layers[n].color : '#ffffff') };
+    }
     const sel = { part: state.selPart, item: state.selItem, nets: state.hiNets, lighten, layerColor: n => (M.layers[n] && /^#[0-9a-f]{6}$/i.test(M.layers[n].color) ? M.layers[n].color : '#ffffff') };
     // a panel: the same selection, shown on the copy it was made on
-    if (panelFlat()) sel.copy = state.selInst || 0;
+    if (F) sel.copy = state.selInst || 0;
     return sel;
   },
   // a click on one face of the 3D board, in primary model units; null: off the board
@@ -75,6 +96,7 @@ window.CAMView3D = {
       const at = PanelFlat.locate(F, variants.primary.model.bb, p.x, p.y);
       if (!at) { clearSel(); return false; }
       state.selInst = at.i;
+      if (F._mixed) return pickMixed3d(F, p, at);
       p = Object.assign({}, p, { x: at.x, y: at.y });
     }
     // a copper sheet of the exploded stack: its objects and nets only, no parts
@@ -100,8 +122,8 @@ window.CAMView3D = {
 };
 // The objects on one face of the board: its outer copper, and the checked
 // layers shown on that side (mask, silkscreen, drawings), as hitTest ranks them.
-function hitTest3d(x, y, side, tol) {
-  const M = variants.primary.model, outer = Board3DData.sideLayers(M, side).copper;
+function hitTest3d(x, y, side, tol, M = variants.primary.model) {
+  const outer = Board3DData.sideLayers(M, side).copper;
   const order = Object.values(M.layers).filter(l => M.byLayer[l.num] && l.vis && !l.pseudo &&
     (l.copper ? outer != null && String(l.num) === String(outer) : !l.mirror3d && (l.side3d || (l.side === 'bottom' ? 'bottom' : 'top')) === side));
   order.sort((a, b) => (a.copper ? 1 : 0) - (b.copper ? 1 : 0)); // copper last: it wins ties, as the near side does in 2D
@@ -123,8 +145,8 @@ function hitTest3d(x, y, side, tol) {
   }
   return best ? { item: best, net: itemNet(best, x, y) } : null;
 }
-function hitLayer3d(x, y, L, tol) {
-  const M = variants.primary.model, l = M.layers[L];
+function hitLayer3d(x, y, L, tol, M = variants.primary.model) {
+  const l = M.layers[L];
   if (!l || !l.vis) return null;
   let best = null, bestRank = Infinity;
   for (const [it] of nearItems(M, x, y, tol, [l])) {
@@ -133,6 +155,44 @@ function hitLayer3d(x, y, L, tol) {
     if (r < bestRank) { best = it; bestRank = r; }
   }
   return best;
+}
+// A click on a flat mixed panel: hit-tested against its merged model, then
+// reported as the member design's own item and net (as the 2D view does).
+function pickMixed3d(F, p, at) {
+  const strip = n => typeof n === 'string' ? n.replace(/^Board_\d+-/, '') : n;
+  const info = (what) => {
+    if (at.design === 'primary' && state.selItem && typeof showItem === 'function') { showItem(state.selItem, state.selNet); return; }
+    const title = typeof panelDesignTitle === 'function' ? panelDesignTitle(at.design) : at.design;
+    setInfo(`<div class="infoVariant">Board: ${esc(title)} · copy ${at.i + 1} · ${esc(what)}</div>`);
+  };
+  if (p.L != null) {
+    const h = hitLayer3d(p.x, p.y, p.L, p.tol, F);
+    if (!h) return false;
+    if (!p.add) state.hiNets.clear();
+    const orig = h.src || h, onet = strip(itemNet(h, p.x, p.y));
+    state.selItem = orig; state.selNet = onet; state.selPart = null;
+    if (onet) state.hiNets.add(onet);
+    info(orig.cls || orig.t || 'item');
+    requestDraw();
+    return true;
+  }
+  const h = hitTest3d(p.x, p.y, p.side, p.tol, F);
+  if (!h) { if (!p.add) clearSel(); return true; }
+  if (!p.add) state.hiNets.clear();
+  if (h.part) {
+    const op = h.part.src || h.part;
+    const it0 = (op.items || []).find(x => x.t !== 'text') || null;
+    state.selPart = op.ref || null; state.selItem = it0 || null; state.selNet = null;
+    info('part ' + (op.ref || op.decal || ''));
+    requestDraw();
+    return true;
+  }
+  const hc = h.item, orig = hc.src || hc, onet = strip(itemNet(hc, p.x, p.y));
+  state.selItem = orig; state.selNet = onet; state.selPart = orig.part || null;
+  if (onet) state.hiNets.add(onet);
+  info(orig.cls || orig.t || 'item');
+  requestDraw();
+  return true;
 }
 function notify3D() {
   if (panelOn) {

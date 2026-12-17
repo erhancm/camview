@@ -18,10 +18,10 @@
  */
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
-  const api = factory(root.Panel || req('./panel.js'), root.PanelMill || req('./panel-mill.js'));
+  const api = factory(root.Panel || req('./panel.js'), root.PanelMill || req('./panel-mill.js'), root.Board3DData || req('./board3d-data.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelFlat = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PM) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PM, D3) {
   'use strict';
 
   const ap = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
@@ -50,6 +50,24 @@
   const netName = (n, i) => 'Board_' + (i + 1) + '-' + n;
   const partName = netName;
 
+  // Each copy's board geometry: a mixed panel's members have their own outlines.
+  function geomFor(P, b, board, memo) {
+    let gd = board;
+    if (P.memberBoards && b && b.member != null && P.memberBoards[b.member]) gd = P.memberBoards[b.member];
+    else if (P.members && board && b && b.member != null) { const d = board[P.members[b.member].design]; if (d) gd = d; }
+    if (!gd) return Panel.boardGeom(P, board || null);
+    if (!memo.has(gd)) memo.set(gd, Panel.boardGeom(P, gd));
+    return memo.get(gd);
+  }
+  // A geometry's largest loop is its outline; the rest are cut-outs (or drilled circles).
+  function geomParts(G) {
+    const ring = G.loops.map(l => PM.sample(l, Math.PI / 36));
+    const area = r => { let a = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; a += r[i] * r[j + 1] - r[j] * r[i + 1]; } return Math.abs(a / 2); };
+    let outer = 0;
+    ring.forEach((r, i) => { if (area(r) > area(ring[outer])) outer = i; });
+    return { ring, outer };
+  }
+
   function copyItem(it, m, i) {
     const o = Object.assign({}, it);
     o.src = it; o.copy = i;
@@ -76,15 +94,19 @@
     } else {
       loops.push([0, 0, P.w, 0, P.w, P.h, 0, P.h]);
       // the board's own cut-outs, in every copy: every edge loop but the largest
-      const G = Panel.boardGeom(P, opts.board || null);
-      if (!G.rect && G.loops.length > 1) {
-        const ring = G.loops.map(l => PM.sample(l, Math.PI / 36));
-        const area = r => { let a = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; a += r[i] * r[j + 1] - r[j] * r[i + 1]; } return Math.abs(a / 2); };
-        let outer = 0;
-        ring.forEach((r, i) => { if (area(r) > area(ring[outer])) outer = i; });
-        // a round cut-out that is drilled is a hole of its own, not an outline loop
-        const drilled = G.loops.map(l => Panel.loopDrilled(P, l));
-        for (const b of P.boards) ring.forEach((r, i) => { if (i !== outer && !drilled[i]) loops.push(mapPts(b.m, r)); });
+      const memo = new Map(), parts = new Map();
+      for (const b of P.boards) {
+        const G = geomFor(P, b, opts.board || null, memo);
+        if (G.rect || G.loops.length <= 1) continue;
+        let Q = parts.get(G);
+        if (!Q) {
+          const { ring, outer } = geomParts(G);
+          // a round cut-out that is drilled is a hole of its own, not an outline loop
+          const drilled = G.loops.map(l => Panel.loopDrilled(P, l));
+          Q = { ring, outer, drilled };
+          parts.set(G, Q);
+        }
+        Q.ring.forEach((r, i) => { if (i !== Q.outer && !Q.drilled[i]) loops.push(mapPts(b.m, r)); });
       }
     }
     if (P.mill) for (const b of P.mill.bites) holes.push({ x: b.x, y: b.y, d: b.d, plated: false });
@@ -143,28 +165,61 @@
   // its own edge is PCB.
   function panelBoards(P, opts = {}) {
     const k = opts.k || 1;
-    const G = Panel.boardGeom(P, opts.board || null);
-    const rings = G.loops.map(l => PM.sample(l, Math.PI / 36));
-    const bbs = rings.map(r => ringsBB([r]));
-    const e = 1e-6;
-    const outer = rings.filter((r, i) => {
-      let depth = 0;
-      for (let j = 0; j < rings.length; j++) {
-        if (j === i) continue;
-        const b = bbs[j];
-        if (b[0] <= bbs[i][0] + e && b[1] <= bbs[i][1] + e && b[2] >= bbs[i][2] - e && b[3] >= bbs[i][3] - e
-          && (b[0] < bbs[i][0] - e || b[1] < bbs[i][1] - e || b[2] > bbs[i][2] + e || b[3] > bbs[i][3] + e)) depth++;
-      }
-      return depth % 2 === 0;
-    });
     const out = [];
-    for (const bd of P.boards) for (const r of outer) {
-      const p = mapPts(bd.m, r);
-      for (let i = 0; i < p.length; i++) p[i] /= k;
-      out.push(p);
+    const memo = new Map(), outerOf = new Map();
+    for (const bd of P.boards) {
+      const G = geomFor(P, bd, opts.board || null, memo);
+      let outer = outerOf.get(G);
+      if (!outer) {
+        const rings = G.loops.map(l => PM.sample(l, Math.PI / 36));
+        const bbs = rings.map(r => ringsBB([r]));
+        const e = 1e-6;
+        outer = rings.filter((r, i) => {
+          let depth = 0;
+          for (let j = 0; j < rings.length; j++) {
+            if (j === i) continue;
+            const b = bbs[j];
+            if (b[0] <= bbs[i][0] + e && b[1] <= bbs[i][1] + e && b[2] >= bbs[i][2] - e && b[3] >= bbs[i][3] - e
+              && (b[0] < bbs[i][0] - e || b[1] < bbs[i][1] - e || b[2] > bbs[i][2] + e || b[3] > bbs[i][3] + e)) depth++;
+          }
+          return depth % 2 === 0;
+        });
+        outerOf.set(G, outer);
+      }
+      for (const r of outer) {
+        const p = mapPts(bd.m, r);
+        for (let i = 0; i < p.length; i++) p[i] /= k;
+        out.push(p);
+      }
     }
     const rects = P.rails.map(r => [r[0] / k, r[1] / k, r[2] / k, r[3] / k]);
     return { rings: out, rects };
+  }
+
+  // The panel's own drawing objects: outline loops, holes, fiducials, rail
+  // texts and copper balancing, in model units (u converts mm to them).
+  function addPanelItems(add, S, sides, silk, u) {
+    for (const l of S.loops) add({ t: 'poly', L: 'BOARD', pts: l.map(u), closed: true, w: 0, cls: 'board', panel: true, bb: ringsBB([l.map(u)]) });
+    for (const h of S.holes) add({ t: 'circ', L: 'DRILL', cx: u(h.x), cy: u(h.y), r: u(h.d / 2), plated: h.plated, cls: 'drill', panel: true, bb: [u(h.x - h.d / 2), u(h.y - h.d / 2), u(h.x + h.d / 2), u(h.y + h.d / 2)] });
+    for (const f of S.fids) {
+      const s = sides[f.side] || {};
+      if (s.copper != null) add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.d / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.d / 2), u(f.y - f.d / 2), u(f.x + f.d / 2), u(f.y + f.d / 2)] });
+      if (s.mask && s.mask.length) add({ t: 'circ', L: s.mask[0], cx: u(f.x), cy: u(f.y), r: u(f.mask / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.mask / 2), u(f.y - f.mask / 2), u(f.x + f.mask / 2), u(f.y + f.mask / 2)] });
+    }
+    for (const t of S.texts) {
+      const L = silk[t.side];
+      if (L == null) continue;
+      const pts = t.pts.map(u);
+      add({ t: 'poly', L, pts, w: u(t.w), cls: 'text', panel: true, bb: ringsBB([pts]) });
+    }
+    // copper balancing / thieving: the panel's own copper on the outer layers
+    // (inner ones have no single layer in the 3D view's side map)
+    for (const f of S.balance) {
+      const s = sides[f.side] || {};
+      if (f.side === 'inner' || s.copper == null) continue;
+      if (f.shape === 'dot') add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.size / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.size / 2), u(f.y - f.size / 2), u(f.x + f.size / 2), u(f.y + f.size / 2)] });
+      else { const pts = f.pts.map(u); add({ t: 'poly', L: s.copper, pts, fill: true, closed: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: ringsBB([pts]) }); }
+    }
   }
 
   // A copy's *paint* (copper, soldermask, silkscreen, paste) is cut at the
@@ -192,6 +247,179 @@
     // the loops have to make up the whole board, or the box stands in for them
     if (Math.abs(x0 - b[0]) > tol || Math.abs(y0 - b[1]) > tol || Math.abs(x1 - b[2]) > tol || Math.abs(y1 - b[3]) > tol) return null;
     return loops.map(p => p.map(v => v / k));
+  }
+
+  // ---- mixed members: several designs in one panel ------------------------
+  // Each member design keeps its own layer numbers. For the 3D view and STEP
+  // export they are folded into one layer set by role (outer copper, mask,
+  // silkscreen …), so every copy's objects are painted by the shared model.
+  const unitsMM = u => u === 1 ? 1 : u === 2 ? 25.4 : u === 3 ? 0.0254 :
+    typeof u === 'string' ? (/^mm$/i.test(u) ? 1 : /^(in|inch|inches)$/i.test(u) ? 25.4 : /^(mil|mils)$/i.test(u) ? 0.0254 : 1) : (u == null ? 1 : 0.0254);
+
+  function layerRoles(M) {
+    const layers = M.layers || {}, map = new Map(), rl = new Map();
+    const top = D3.sideLayers(M, 'top'), bot = D3.sideLayers(M, 'bottom');
+    const cu = Object.values(layers).filter(l => l.copper && !l.pseudo).sort((a, b) => (Number(a.num) || 0) - (Number(b.num) || 0));
+    const topL = cu.length ? String(top.copper != null ? top.copper : (cu.find(l => l.side === 'top') || cu[0]).num) : null;
+    const botL = cu.length > 1 ? String(bot.copper != null ? bot.copper : (cu.find(l => l.side === 'bottom') || cu[cu.length - 1]).num) : null;
+    const inner = cu.filter(l => { const L = String(l.num); return L !== topL && L !== botL; });
+    const has = (arr, L) => (arr || []).some(n => String(n) === L);
+    for (const l of Object.values(layers)) {
+      if (l.pseudo) continue;
+      const L = String(l.num);
+      let role;
+      if (l.copper) {
+        if (L === topL) role = 'copper:top';
+        else if (L === botL) role = 'copper:bottom';
+        else role = 'copper:inner:' + Math.max(0, inner.findIndex(q => String(q.num) === L));
+      } else if (has(top.mask, L)) role = 'mask:top';
+      else if (has(bot.mask, L)) role = 'mask:bottom';
+      else if (has(top.silk, L)) role = 'silk:top';
+      else if (has(bot.silk, L)) role = 'silk:bottom';
+      else role = (l.type || 'doc') + ':' + (l.side || 'top');
+      map.set(L, role);
+      if (!rl.has(role)) rl.set(role, L);
+    }
+    return { map, rl, top, bot, cu };
+  }
+
+  const roleName = role => role === 'copper:top' ? 'Top copper' : role === 'copper:bottom' ? 'Bottom copper'
+    : role.indexOf('copper:inner:') === 0 ? 'Inner copper ' + (+role.slice(13) + 1) : role;
+
+  function canonicalLayers(designs) {
+    const entries = Object.entries(designs).filter(([, M]) => M);
+    const primary = designs.primary || (entries[0] && entries[0][1]);
+    const tables = new Map(entries.map(([, M]) => [M, layerRoles(M)]));
+    const pt = tables.get(primary);
+    let maxC = 1;
+    for (const [, M] of entries) maxC = Math.max(maxC, tables.get(M).cu.length);
+    let maxNum = 0;
+    for (const [, M] of entries) for (const l of Object.values(M.layers || {})) if (typeof l.num === 'number' && l.num > maxNum) maxNum = l.num;
+    let next = Math.max(101, maxNum + 1);
+    const roleNum = new Map(), layers = {};
+    const findLayer = role => {
+      if (pt && pt.rl.has(role)) return primary.layers[pt.rl.get(role)];
+      for (const [, M] of entries) { const t = tables.get(M); if (t.rl.has(role)) return M.layers[t.rl.get(role)]; }
+      return null;
+    };
+    const putRole = (role, num, over, visDefault) => {
+      const src = findLayer(role), ps = pt && pt.rl.has(role) ? primary.layers[pt.rl.get(role)] : null;
+      const o = Object.assign({}, src || {}, over || {}, { num });
+      if (ps) { if (ps.vis !== undefined) o.vis = ps.vis; else o.vis = visDefault; if (ps.color != null) o.color = ps.color; }
+      else o.vis = visDefault;
+      if (o.name == null) o.name = roleName(role);
+      roleNum.set(role, num);
+      layers[num] = o;
+    };
+    if (entries.some(([, M]) => tables.get(M).cu.length > 0)) {
+      putRole('copper:top', 1, { copper: true, side: 'top', type: 'ROUTING' }, true);
+      if (maxC > 1) putRole('copper:bottom', maxC, { copper: true, side: 'bottom', type: 'ROUTING' }, true);
+      for (let i = 0; i < maxC - 2; i++) putRole('copper:inner:' + i, 2 + i, { copper: true, side: 'inner', type: 'ROUTING' }, true);
+    }
+    const addRoles = (t, M) => {
+      for (const role of t.rl.keys()) {
+        if (roleNum.has(role)) continue;
+        let num = next++;
+        if (M === primary) { const src = primary.layers[t.rl.get(role)]; if (typeof src.num === 'number' && !(src.num in layers)) num = src.num; }
+        const vis = /^(mask|silk):/.test(role);
+        putRole(role, num, role.indexOf('copper:') === 0 ? { copper: true } : { copper: false }, vis);
+      }
+    };
+    if (pt) addRoles(pt, primary);
+    for (const [, M] of entries) addRoles(tables.get(M), M);
+    const addPseudo = M => {
+      for (const l of Object.values(M.layers || {})) if (l.pseudo && !(String(l.num) in layers)) layers[l.num] = Object.assign({}, l);
+    };
+    addPseudo(primary);
+    for (const [, M] of entries) addPseudo(M);
+    if (!layers.BOARD) layers.BOARD = { num: 'BOARD', name: 'Board outline', pseudo: true };
+    if (!layers.DRILL) layers.DRILL = { num: 'DRILL', name: 'Drill holes', pseudo: true };
+    const maps = new Map();
+    for (const [, M] of entries) {
+      const t = tables.get(M), mp = new Map();
+      for (const [L, role] of t.map) mp.set(L, roleNum.get(role));
+      for (const l of Object.values(M.layers || {})) if (l.pseudo) mp.set(String(l.num), l.num);
+      maps.set(M, mp);
+    }
+    return { layers, maxC, maps };
+  }
+
+  // designs: { [id]: model } (one includes 'primary'), P: Panel.layout with settings.members.
+  // Flattens every member copy into one model already in panel coordinates.
+  function flattenMixed(designs, P, opts = {}) {
+    const primary = designs.primary || Object.values(designs).find(Boolean);
+    const k = opts.k || unitsMM(primary && primary.units), u = v => v / k;
+    const C = canonicalLayers(designs);
+    const insts = [], copyInfo = [], maps = [];
+    const items = [], byLayer = {}, parts = {};
+    let dropped = 0;
+    const add = it => { items.push(it); (byLayer[it.L] || (byLayer[it.L] = [])).push(it); };
+    const seen = new Set();
+    P.boards.forEach((b, i) => {
+      const M = designs[b.design];
+      if (!M) return;
+      const kd = unitsMM(M.units), sc = kd / k;
+      const m = [b.m[0] * sc, b.m[1] * sc, b.m[2] * sc, b.m[3] * sc, b.m[4] / k, b.m[5] / k];
+      insts.push(m); maps[i] = new Map();
+      const mem = P.members && P.members[b.member], bd = P.memberBoards && P.memberBoards[b.member];
+      const bbmm = (bd && bd.bb) || (mem && mem.bb) || null;
+      const sb = (bbmm && bbmm.length === 4 ? bbmm.map(v => v / kd) : (M.bb ? M.bb.slice() : null));
+      const eps = sb ? Math.max(1e-9, Math.hypot(sb[2] - sb[0], sb[3] - sb[1]) * 1e-6) : 0;
+      const off = bb => !opts.keepOffBoard && !!bb && !!sb && (bb[2] < sb[0] - eps || bb[0] > sb[2] + eps || bb[3] < sb[1] - eps || bb[1] > sb[3] + eps);
+      copyInfo.push({ m, model: M, design: b.design, bb: sb || M.bb, kd });
+      const mp = maps[i], cmap = C.maps.get(M) || new Map();
+      const first = !seen.has(b.design);
+      seen.add(b.design);
+      for (const [L, list] of Object.entries(M.byLayer || {})) {
+        if (L === 'BOARD') continue;
+        for (const it of list) {
+          let cL = cmap.get(String(it.L));
+          if (cL == null) { if (it.L === 'BOARD' || it.L === 'DRILL') cL = it.L; else continue; }
+          if (off(it.bb)) { if (first) dropped++; continue; }
+          const c = copyItem(it, m, i);
+          c.L = cL;
+          mp.set(it, c);
+          add(c);
+        }
+      }
+      for (const p of Object.values(M.parts || {})) {
+        const ref = partName(p.ref, i);
+        const [x, y] = Number.isFinite(p.x) && Number.isFinite(p.y) ? ap(m, p.x, p.y) : [p.x, p.y];
+        parts[ref] = Object.assign({}, p, { ref, label: p.label || p.ref, x, y, bb: p.bb && mapBB(m, p.bb), items: (p.items || []).map(it => mp.get(it)).filter(Boolean), pins: [], src: p, copy: i });
+      }
+    });
+    // what the 3D view draws of the panel as a surface: its own layers
+    const tmp = { layers: C.layers, byLayer, maxLayer: C.maxC, odb: null };
+    const sides = {}, silk = {};
+    for (const side of ['top', 'bottom']) {
+      const i = D3.sideLayers(tmp, side);
+      sides[side] = { copper: i.copper, mask: i.mask };
+      silk[side] = i.silk.length ? i.silk[0] : null;
+    }
+    const o2 = Object.assign({}, opts, { k });
+    const S = panelShapes(P, o2);
+    addPanelItems(add, S, sides, silk, u);
+    const v = P.vscores ? Panel.vcutParams(P) : null;
+    const bb = [0, 0, u(P.w), u(P.h)];
+    const sb0 = P.members && P.members[0] && P.members[0].bb ? P.members[0].bb.map(u) : (primary && primary.bb ? primary.bb.slice() : bb);
+    const flat = Object.assign({}, primary, {
+      units: primary.units, unit: primary.unit,
+      items, byLayer, parts, nets: {}, pinNet: {}, odb: null,
+      layers: C.layers, maxLayer: C.maxC,
+      bb, allBB: bb.slice(),
+      panel: { copies: insts.length, insts, srcBB: sb0, keepOffBoard: !!opts.keepOffBoard, instanced: false, dropped,
+        grooves: S.grooves.map(g => ({ axis: g.axis, at: u(g.at), from: u(g.from), to: u(g.to) })),
+        routes: { r: u(S.routes.r), paths: S.routes.paths.map(p => p.map(u)), radii: S.routes.radii.map(u) },
+        angle: v ? v.angle : 90, web: v ? v.web : 0,
+        solid: P.settings && P.settings.method === 'vcut' ? panelSolid(P, o2) : null,
+        boards: P.settings && P.settings.method === 'vcut' ? panelBoards(P, o2) : null,
+        clip: P.cut ? P.cut.map(r => r.map(u)) : null,
+        paint: null, mixed: true },
+    });
+    Object.defineProperty(flat, 'copyMaps', { value: maps, enumerable: false });
+    Object.defineProperty(flat, '_mixed', { value: true, enumerable: false });
+    Object.defineProperty(flat, '_copyInfo', { value: copyInfo, enumerable: false });
+    return flat;
   }
 
   // opts: { k: mm per model unit, keepOffBoard (route B: the board step is repeated whole),
@@ -251,28 +479,8 @@
 
     // the panel's own objects
     const S = panelShapes(P, opts);
-    for (const l of S.loops) add({ t: 'poly', L: 'BOARD', pts: l.map(u), closed: true, w: 0, cls: 'board', panel: true, bb: ringsBB([l.map(u)]) });
-    for (const h of S.holes) add({ t: 'circ', L: 'DRILL', cx: u(h.x), cy: u(h.y), r: u(h.d / 2), plated: h.plated, cls: 'drill', panel: true, bb: [u(h.x - h.d / 2), u(h.y - h.d / 2), u(h.x + h.d / 2), u(h.y + h.d / 2)] });
     const sides = opts.sides || {}, silk = opts.silk || {};
-    for (const f of S.fids) {
-      const s = sides[f.side] || {};
-      if (s.copper != null) add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.d / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.d / 2), u(f.y - f.d / 2), u(f.x + f.d / 2), u(f.y + f.d / 2)] });
-      if (s.mask && s.mask.length) add({ t: 'circ', L: s.mask[0], cx: u(f.x), cy: u(f.y), r: u(f.mask / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.mask / 2), u(f.y - f.mask / 2), u(f.x + f.mask / 2), u(f.y + f.mask / 2)] });
-    }
-    for (const t of S.texts) {
-      const L = silk[t.side];
-      if (L == null) continue;
-      const pts = t.pts.map(u);
-      add({ t: 'poly', L, pts, w: u(t.w), cls: 'text', panel: true, bb: ringsBB([pts]) });
-    }
-    // copper balancing / thieving: the panel's own copper on the outer layers
-    // (inner ones have no single layer in the 3D view's side map)
-    for (const f of S.balance) {
-      const s = sides[f.side] || {};
-      if (f.side === 'inner' || s.copper == null) continue;
-      if (f.shape === 'dot') add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.size / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.size / 2), u(f.y - f.size / 2), u(f.x + f.size / 2), u(f.y + f.size / 2)] });
-      else { const pts = f.pts.map(u); add({ t: 'poly', L: s.copper, pts, fill: true, closed: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: ringsBB([pts]) }); }
-    }
+    addPanelItems(add, S, sides, silk, u);
 
     const v = P.vscores ? Panel.vcutParams(P) : null;
     const bb = [0, 0, u(P.w), u(P.h)];
@@ -306,6 +514,16 @@
   // The copy under a point of the flat model and the point in the source's frame
   // (bb: the source board's box, model units; pad: slack around it).
   function locate(flat, bb, x, y, pad = 0) {
+    const info = flat._copyInfo;
+    if (info) {
+      for (let i = 0; i < info.length; i++) {
+        const c = info[i];
+        if (!c.m || !c.bb) continue;
+        const [sx, sy] = ap(Panel.invert(c.m), x, y);
+        if (sx >= c.bb[0] - pad && sx <= c.bb[2] + pad && sy >= c.bb[1] - pad && sy <= c.bb[3] + pad) return { i, x: sx, y: sy, design: c.design, model: c.model };
+      }
+      return null;
+    }
     const ins = flat.panel.insts;
     for (let i = 0; i < ins.length; i++) {
       const [sx, sy] = ap(Panel.invert(ins[i]), x, y);
@@ -314,5 +532,5 @@
     return null;
   }
 
-  return { flatten, panelShapes, panelSolid, selection, locate, netName, partName, mapBB };
+  return { flatten, flattenMixed, panelShapes, panelSolid, selection, locate, netName, partName, mapBB };
 });
