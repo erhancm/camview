@@ -922,3 +922,11 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 #simPickRect{position:absolute;border:1.5px dashed #f0b429;background:rgba(240,180,41,.12);pointer-events:none}
 #simPickBadge{position:absolute;padding:3px 7px;background:#11131a;color:#f0b429;border:1px solid #f0b42966;border-radius:4px;font:12px/1.3 sans-serif;pointer-events:none;white-space:nowrap}
 .sim-pick-btn{padding:2px 7px;font-size:11px;margin-left:6px}
+
+/* 3D section selection: drag overlay and panel controls */
+#secPick { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; }
+#secPick[hidden] { display: none; }
+#secBox { position: absolute; display: none; border: 1.5px dashed #ffd24a; background: rgba(255, 210, 74, .14); pointer-events: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
+#view3d.sectionPick #view { cursor: crosshair; }
+#dSection .secBtns { display: flex; gap: 6px; margin: 6px 0; }
+#dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }

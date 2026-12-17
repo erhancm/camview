@@ -28,6 +28,7 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
+import { sectionRect, sectionPlanes } from './board3d-section.js?v=20261217a';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -152,6 +153,9 @@ function setFlip(v) {
 // ---------------------------------------------------------------- state
 let board = null;     // the design on screen: data, geometry inputs, textures, stackup
 let building = null;  // promise of the build in progress
+// The STEP export's section: a rectangle in design mm ({ x0, y0, x1, y1 }),
+// drawn over the 3D view; preview clips the scene to it, export cuts the solids.
+let section = null, sectionPreview = true, secDraw = false, secOutline = null, sectionModel = null;
 let dirty = true;
 // 0 assembled .. 1 apart by explodeHeight() .. EXPLODE_MAX: further apart, the same way
 const EXPLODE_MAX = 4;
@@ -1049,6 +1053,7 @@ async function build(reason) {
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
+  if (sectionModel !== snap.model) { sectionModel = snap.model; section = null; sectionPreview = true; }
   // every channel job the build will post is given a worker now: a board's six
   // (three a side), a panel's twelve (one copy and the rails, both sides)
   warmTraceWorkers(traceChannels(snap) + 2); // two more: each side's raster is split while the traces run
@@ -1165,6 +1170,7 @@ async function build(reason) {
   buildMeshes();
   setupDecals();
   applyLayers(true);
+  updateSectionUI();
   tm.meshes = performance.now() - t1;
   t1 = performance.now();
   if (reason !== 'refresh') goTo('angled', true);
@@ -2109,6 +2115,7 @@ function loop(now) {
   camera.updateProjectionMatrix();
   placeLights();
   placeEnvironment();
+  syncSectionClip();
   renderer.render(scene, camera);
   placeLabels();
   drawGizmo();
@@ -2532,6 +2539,117 @@ function pickAt(clientX, clientY, add, touch) {
   src.pick({ x: p.x / board.k + board.cx, y: p.y / board.k + board.cy, side: hit.object.userData.side, tol: (touch ? 12 : 4) * pxMM / board.k, add });
 }
 
+// ---------------------------------------------------------------- section
+// A rectangle drawn over the 3D view in the design's x-y plane. Preview clips
+// the rendered board to it (three.js global clipping planes, four sides);
+// STEP export cuts every solid to the same rectangle in plan.clip.
+function screenToBoard(clientX, clientY) {
+  if (!board) return null;
+  const r = canvas.getBoundingClientRect();
+  _ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(_ndc, camera);
+  const o = boardRoot.worldToLocal(raycaster.ray.origin.clone());
+  const d = boardRoot.worldToLocal(raycaster.ray.origin.clone().add(raycaster.ray.direction)).sub(o);
+  if (Math.abs(d.z) < 1e-9) return null;
+  const t = -o.z / d.z; // the board's mid-plane (z = 0 in board-local units)
+  if (!(t > 0)) return null;
+  o.addScaledVector(d, t);
+  return { x: o.x / board.k + board.cx, y: o.y / board.k + board.cy };
+}
+function syncSectionClip() {
+  const clipped = !!(section && sectionPreview && board);
+  if (clipped) {
+    renderer.clippingPlanes = sectionPlanes(section, board.k, board.cx, board.cy).map(p => {
+      const pl = new THREE.Plane(new THREE.Vector3(...p.normal), p.constant);
+      return pl.applyMatrix4(boardRoot.matrixWorld);
+    });
+  } else if (renderer.clippingPlanes.length) renderer.clippingPlanes = [];
+  // the shadow catcher and screen labels do not clip with the board: hide
+  // them while previewing a section so only the section is shown
+  ground.visible = !clipped;
+  const labels = $('labels');
+  if (labels && labels.style.visibility !== (clipped ? 'hidden' : '')) labels.style.visibility = clipped ? 'hidden' : '';
+}
+function updateSectionOutline() {
+  if (!secOutline) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+    secOutline = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: 0xffd24a, depthTest: false, transparent: true, opacity: 0.95 }));
+    secOutline.renderOrder = 10; secOutline.frustumCulled = false; secOutline.visible = false;
+    boardRoot.add(secOutline);
+  }
+  if (!section || !board) { secOutline.visible = false; return; }
+  const lx0 = (section.x0 - board.cx) * board.k, lx1 = (section.x1 - board.cx) * board.k;
+  const ly0 = (section.y0 - board.cy) * board.k, ly1 = (section.y1 - board.cy) * board.k;
+  const z = stackTotal() / 2 + 0.08;
+  secOutline.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([lx0, ly0, z, lx1, ly0, z, lx1, ly1, z, lx0, ly1, z]), 3));
+  secOutline.visible = true;
+}
+function updateSectionUI() {
+  const note = $('secNote'), draw = $('btnSectionDraw'), clear = $('btnSectionClear'), prev = $('chkSectionPreview');
+  if (!note) return;
+  note.textContent = section
+    ? `${(section.x1 - section.x0).toFixed(1)} × ${(section.y1 - section.y0).toFixed(1)} mm at (${section.x0.toFixed(1)}, ${section.y0.toFixed(1)}) – click Select area to redraw; STEP export can write only this section`
+    : 'Draw a rectangle over the board to limit the STEP export to that area. Both files and preview stay in the design\'s own mm coordinates.';
+  draw.textContent = secDraw ? 'Cancel' : section ? 'Change area…' : 'Select area…';
+  draw.setAttribute('aria-pressed', String(secDraw));
+  clear.disabled = !section;
+  prev.disabled = !section;
+  prev.checked = sectionPreview;
+  $('secPick').hidden = !secDraw;
+  $('view3d').classList.toggle('sectionPick', secDraw);
+  updateSectionOutline();
+  requestRender();
+}
+function stopSectionDraw() {
+  if (!secDraw) return;
+  secDraw = false;
+  const b = $('secBox'); if (b) b.style.display = 'none';
+  updateSectionUI();
+}
+const secPick = $('secPick'), secBox = $('secBox');
+let secDrag = null;
+function showSecBox(endX, endY) {
+  const r = secPick.getBoundingClientRect();
+  const x0 = Math.min(secDrag.x, endX) - r.left, y0 = Math.min(secDrag.y, endY) - r.top;
+  const w = Math.abs(endX - secDrag.x), h = Math.abs(endY - secDrag.y);
+  secBox.style.display = 'block';
+  secBox.style.left = x0 + 'px'; secBox.style.top = y0 + 'px'; secBox.style.width = w + 'px'; secBox.style.height = h + 'px';
+}
+secPick.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  secDrag = { x: e.clientX, y: e.clientY };
+  try { secPick.setPointerCapture(e.pointerId); } catch (err) { /* older pointer events */ }
+  showSecBox(e.clientX, e.clientY);
+});
+secPick.addEventListener('pointermove', e => { if (secDrag) showSecBox(e.clientX, e.clientY); });
+const endSecDrag = (e, ok) => {
+  if (!secDrag) return;
+  const d = secDrag; secDrag = null;
+  try { secPick.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
+  if (ok) {
+    const a = screenToBoard(d.x, d.y), b = screenToBoard(e.clientX, e.clientY);
+    const rect = sectionRect(a, b);
+    if (rect) { section = rect; sectionPreview = true; }
+    else if (a && b) { $('secNote').textContent = 'The selected area is too small; drag a larger rectangle over the board.'; }
+  }
+  stopSectionDraw();
+  if (section) updateSectionOutline();
+};
+secPick.addEventListener('pointerup', e => endSecDrag(e, true));
+secPick.addEventListener('pointercancel', e => endSecDrag(e, false));
+$('btnSectionDraw').addEventListener('click', () => {
+  if (secDraw) { stopSectionDraw(); return; }
+  if (!board) return;
+  secDraw = true; secDrag = null; updateSectionUI();
+});
+$('btnSectionClear').addEventListener('click', () => {
+  section = null; sectionPreview = true; stopSectionDraw();
+  renderer.clippingPlanes = []; updateSectionUI();
+});
+$('chkSectionPreview').addEventListener('change', e => { sectionPreview = e.target.checked; requestRender(); });
+
 // ---------------------------------------------------------------- UI
 function fillSelect(sel, entries, value) {
   sel.innerHTML = '';
@@ -2600,6 +2718,7 @@ btnSpaceMouse.addEventListener('click', async () => {
 if (spaceMouse && settings.spaceMouse) spaceMouse.resume().then(ok => { if (ok) syncSpaceMouseUI(); });
 addEventListener('keydown', e => {
   if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape' && secDraw) { stopSectionDraw(); e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled'); else if (k === 'h') goTo('home');
   else if (k === 'p') setProjection(settings.projection === 'ortho' ? 'persp' : 'ortho');
@@ -2764,7 +2883,7 @@ function screenshot() {
 // kinds (pads, vias, traces, pours), copper nets (all, or the chosen ones),
 // soldermask and silkscreen per side; one coloured part (for enclosure design)
 // or a part per layer; output as one file or a .zip with one file per layer.
-const STEP_DEFAULTS = { singleFile: true, netMode: 'all', nets: [], perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, cuPads: true, cuVias: true, cuTraces: true, cuPours: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
+const STEP_DEFAULTS = { singleFile: true, section: true, netMode: 'all', nets: [], perLayer: false, plating: true, cuTop: true, cuInner: false, cuBottom: true, cuPads: true, cuVias: true, cuTraces: true, cuPours: true, maskTop: true, maskBottom: true, silkTop: true, silkBottom: true };
 const stepOpts = () => Object.assign({}, STEP_DEFAULTS, settings.step || {});
 // how many copper objects of each feature kind the design has
 function copperCounts() {
@@ -2797,6 +2916,7 @@ function stepAvail() {
   const feat = (k, label) => [cc[k] > 0, cc[k] ? `${cc[k].toLocaleString('en')} ${label}` : `no ${label} on the copper layers`];
   return {
     singleFile: [true, 'one .step file; off: a .zip holding one .step per layer'],
+    section: [!!section, section ? `only the area ${(section.x1 - section.x0).toFixed(1)} × ${(section.y1 - section.y0).toFixed(1)} mm at (${section.x0.toFixed(1)}, ${section.y0.toFixed(1)})` : 'Select area… in the 3D tab first'],
     perLayer: [true, 'each layer its own part; off: one PCB part with coloured solids (single file only)'],
     plating: [plated, plated ? 'barrels in the plated holes, 25 µm' : 'no plated holes'],
     cuTop: [d.top.copper != null, d.top.copper != null ? `copper objects, ${fmtT(cu('top'))}` : 'no top copper layer'],
@@ -2880,6 +3000,7 @@ function openStepDialog() {
   const netMode = () => { const r = $('stepRows').querySelector('input[name="stepNetMode"]:checked'); return r ? r.value : 'all'; };
   $('stepRows').innerHTML =
     '<div class="grp">Output</div>' + row('singleFile', 'Output as a single file') +
+    '<div class="grp">Section</div>' + row('section', 'Only the selected area') +
     '<div class="grp">Board</div>' +
     `<label><input type="checkbox" checked disabled>Board body</label><span class="det">outline with true arcs, holes, slots${board.grooves.length ? ', V-scores' : ''}</span>` +
     row('plating', 'Hole plating') +
@@ -3012,6 +3133,7 @@ function exportStep(pick = stepOpts()) {
     name: base, thickness: T, plating: want('plating') ? 0.025 : 0,
     // the body stops at the outer copper where that is a solid of its own
     bodyZ: made.bodyZ,
+    clip: want('section') && section ? { x0: section.x0, y0: section.y0, x1: section.x1, y1: section.y1 } : null,
     regions: board.regions.map(r => ({ outer: sh(r.outer), holes: r.holes.map(sh) })),
     holes: board.holes.map(cap), routes: (board.routeCaps || []).map(cap), grooves, vcut: board.vcut,
     netFilter: netSel, holeNets: netSel ? holeNets() : null,
@@ -3050,7 +3172,7 @@ function exportStep(pick = stepOpts()) {
     const secs = (performance.now() - t0) / 1000;
     console.log(`STEP export: ${base}: ${plan.bodies.length} bodies, ${plan.bodies.reduce((n, b) => n + b.holes.length, 0)} holes in the faces, ${plan.cuts.length} cut, ${plan.paths.length} router paths, ` +
       `${plan.grooves.length} V-scores, ${plan.barrels.length} barrels, layers ${(m.solids || []).map(s => s.name + ' ' + s.n).join(', ') || 'none'}; ` +
-      `${all.length} file${all.length === 1 ? '' : 's'}, ${(total / 1e6).toFixed(1)} MB in ${secs.toFixed(1)} s (modeller ${(m.ms / 1000).toFixed(1)} s)`);
+      `${plan.clip ? `section ${plan.clip.x0}–${plan.clip.x1} × ${plan.clip.y0}–${plan.clip.y1} mm, ` : ''}${all.length} file${all.length === 1 ? '' : 's'}, ${(total / 1e6).toFixed(1)} MB in ${secs.toFixed(1)} s (modeller ${(m.ms / 1000).toFixed(1)} s)`);
     const curves = segs => segs.filter(x => x[0] !== 'L').length;
     lastStep = { arcs: plan.bodies.reduce((n, b) => n + curves(b.outer) + b.inner.reduce((c, h) => c + curves(h), 0), 0), lines: plan.bodies.reduce((n, b) => n + b.outer.length - curves(b.outer), 0), bytes: total, files: all.map(f => f.name), ms: performance.now() - t0, bodies: plan.bodies.length, cuts: plan.cuts.length, paths: plan.paths.length, barrels: plan.barrels.length, grooves: plan.grooves.length, layers: m.solids || [], skipped, head: new TextDecoder().decode((m.bytes || m.files[0].bytes).subarray(0, 4000)) };
     end(`Saved ${saved}: ${m.files ? `${m.files.length} STEP files, ` : ''}${(total / 1e6).toFixed(1)} MB in ${secs.toFixed(0)} s` + (skipped ? ` (${skipped} font texts or hairlines left out)` : '') + '.', true);
@@ -3126,6 +3248,13 @@ window.CAMView3DView = {
   geoBytes: () => { const out = {}; scene.traverse(o => { if (!o.geometry) return; let n = 0; for (const a of Object.values(o.geometry.attributes)) n += a.array.byteLength; if (o.geometry.index) n += o.geometry.index.array.byteLength; const key = o.name || (o.userData.level != null ? 'plane:' + o.userData.side : o === board.edgeMesh ? 'edge' : o === faces.top.walls ? 'walls:top' : o === faces.bottom.walls ? 'walls:bottom' : o.type); out[key] = (out[key] || 0) + n; }); return out; },
   stats: () => board && { W: board.Wmm, H: board.Hmm, holes: board.holes.length, regions: board.regions.length, outline: board.data.outlineFound, sides: board.stats, tex: [board.tex.top.image.width, board.tex.top.image.height], copper: board.copper, stack: board.stack.id, thickness: stackTotal() },
   exportStep, lastStep: () => lastStep, stepBusy: () => stepBusy,
+  section: () => section && Object.assign({}, section),
+  setSection: (sec, preview = true) => {
+    section = sec && ['x0', 'y0', 'x1', 'y1'].every(k => Number.isFinite(sec[k]))
+      ? { x0: Math.min(sec.x0, sec.x1), x1: Math.max(sec.x0, sec.x1), y0: Math.min(sec.y0, sec.y1), y1: Math.max(sec.y0, sec.y1) } : null;
+    sectionPreview = preview; stopSectionDraw(); updateSectionUI();
+  },
+  sectionState: () => ({ rect: section && Object.assign({}, section), preview: sectionPreview, drawing: secDraw, planes: renderer.clippingPlanes.length, outline: !!(secOutline && secOutline.visible) }),
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), lookAxis, rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack

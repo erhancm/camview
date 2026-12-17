@@ -342,3 +342,49 @@ test('buildStep: split output writes the board and each layer as its own STEP fi
   assert.ok(single instanceof Uint8Array);
   assert.strictEqual((Buffer.from(single).toString('latin1').match(/MANIFOLD_SOLID_BREP/g) || []).length, 4);
 });
+
+test('stepPlan: clip is normalised to a finite rectangle, otherwise null', () => {
+  const base = { thickness: 1.6, regions: [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [] }] };
+  assert.strictEqual(S.stepPlan(base).clip, null);
+  assert.deepStrictEqual(S.stepPlan({ ...base, clip: { x0: 12, y0: 8, x1: 2, y1: 1 } }).clip, { x0: 2, x1: 12, y0: 1, y1: 8 });
+  assert.strictEqual(S.stepPlan({ ...base, clip: { x0: 5, y0: 1, x1: 5, y1: 9 } }).clip, null);
+  assert.strictEqual(S.stepPlan({ ...base, clip: { x0: NaN, y0: 1, x1: 9, y1: 8 } }).clip, null);
+});
+
+test('buildStep: clip cuts body, plating and holes to the rectangle in design coordinates', { timeout: 120000 }, async () => {
+  const oc = await occt();
+  const T = 1.6, pl = 0.025, r = 0.4;
+  const base = {
+    name: 'clip', thickness: T, plating: pl,
+    regions: [{ outer: [0, 0, 40, 0, 40, 20, 0, 20], holes: [] }],
+    holes: [{ x1: 20, y1: 10, x2: 20, y2: 10, r, plated: true }],
+    colors: { board: '#0d5a26', plating: '#f0c46e' },
+  };
+  // a section inside the board, round the hole: the left 10 mm are gone
+  let got = null;
+  const bytes = S.buildStep(oc, S.stepPlan({ ...base, clip: { x0: 10, y0: 0, x1: 40, y1: 20 } }), () => {}, s => { got = s; });
+  const wantBody = (30 * 20 - Math.PI * (r + pl) ** 2) * T;
+  const wantPl = Math.PI * ((r + pl) ** 2 - r ** 2) * T;
+  assert.ok(Math.abs(volume(got.body) - wantBody) / wantBody < 2e-3, `body ${volume(got.body)} vs ${wantBody}`);
+  assert.ok(Math.abs(volume(got.plating) - wantPl) / wantPl < 2e-3, `plating ${volume(got.plating)} vs ${wantPl}`);
+  // read the file back: valid solid, same volume, and the bounding box starts at x = 10
+  oc.FS.writeFile('/clip.step', bytes);
+  const rd = new oc.STEPControl_Reader();
+  assert.strictEqual(rd.ReadFile('/clip.step'), oc.IFSelect_ReturnStatus.IFSelect_RetDone);
+  rd.TransferRoots(new oc.Message_ProgressRange());
+  const shape = rd.OneShape();
+  assert.ok(new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), 'clipped STEP is valid');
+  const wantTotal = (30 * 20 - Math.PI * r ** 2) * T;
+  assert.ok(Math.abs(volume(shape) - wantTotal) / wantTotal < 2e-3, `total ${volume(shape)} vs ${wantTotal}`);
+  const bb = new oc.Bnd_Box();
+  oc.BRepBndLib.Add(shape, bb, false);
+  const lo = bb.CornerMin(), hi = bb.CornerMax();
+  assert.ok(Math.abs(lo.X() - 10) < 1e-2, `min x ${lo.X()}`);
+  assert.ok(Math.abs(hi.X() - 40) < 1e-2, `max x ${hi.X()}`);
+  assert.ok(Math.abs(lo.Y()) < 1e-2 && Math.abs(hi.Y() - 20) < 1e-2, `y ${lo.Y()}..${hi.Y()}`);
+  // a section away from the hole: no hole and no plating remain
+  let got2 = null;
+  S.buildStep(oc, S.stepPlan({ ...base, clip: { x0: 0, y0: 0, x1: 5, y1: 20 } }), () => {}, s => { got2 = s; });
+  assert.ok(Math.abs(volume(got2.body) - 5 * 20 * T) < 1e-3, `body2 ${volume(got2.body)}`);
+  assert.ok(Math.abs(volume(got2.plating)) < 1e-6, `plating2 ${volume(got2.plating)}`);
+});
