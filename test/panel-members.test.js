@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const Panel = require('../www/panel.js');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const AB = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
@@ -204,4 +206,16 @@ test('multi-board V-cut: router slots and auto-route run on each member outline'
   assert.equal(new Set(P.routes.slots.map(q => q.id)).size, P.routes.slots.length, 'slot ids unique');
   const r = Panel.autoRoute(AB2, s, { a: bdA, b: bdB });
   assert.ok(r.report && r.report.sections > 0 && Number.isFinite(r.report.totalGap));
+});
+
+test('a member is laid out by its board outline box, not its raw model box', () => {
+  // A model's own bbox can be a little larger than its outline (an off-board
+  // note, a wide stroke). Laying the copy out by that box leaves the outline
+  // inside its cell, off the V-scores, so the router cuts all the way round
+  // and the copy drops out of the panel. panelDesignBox must use the same
+  // outline geometry the checks and the router read.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'app-panel.js'), 'utf8');
+  const fn = src.slice(src.indexOf('function panelDesignBox(id)'), src.indexOf('function panelDesignBoxes()'));
+  assert.match(fn, /panelBoardDataForModel\(M, k\)/);
+  assert.match(fn, /Array\.isArray\(M\.bb\)[^\n]*fallback|no usable outline/);
 });

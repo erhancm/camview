@@ -168,18 +168,19 @@
       const all = gd.copper || [];
       const copper = all.filter(onBoard);
       if (copper.length < all.length) out.push({ level: 'info', text: `${all.length - copper.length} copper object${all.length - copper.length === 1 ? '' : 's'} lie outside the board outline and are left out of the V-cut checks.` });
-      geos.set(key, { copper, cache: new Map() }); // board-frame line -> { d, box }
+      geos.set(key, { copper, silk: gd.silk || [], cache: new Map() }); // board-frame line -> { d, box, cross }
     }
     const lim = r.vcutCopper, rec = r.vcutCopperRec;
     const reach = Math.max(lim, rec || 0);
     const nearest = (entry, bax, c) => {
       const key = bax + ':' + c.toFixed(6);
       if (entry.cache.has(key)) return entry.cache.get(key);
-      let best = { d: Infinity, box: null };
+      let best = { d: Infinity, box: null, cross: false };
       for (const q of entry.copper) {
         const lo = bax === 'x' ? q[0] : q[1], hi = bax === 'x' ? q[2] : q[3];
         const d = Math.max(0, lo - c, c - hi);
-        if (d < best.d) best = { d, box: q };
+        const cross = lo < c - 1e-6 && hi > c + 1e-6;
+        if (d < best.d || (d === best.d && cross && !best.cross)) best = { d, box: q, cross };
       }
       entry.cache.set(key, best);
       return best;
@@ -194,17 +195,45 @@
         const [ax, ay] = apply(inv, p[0], p[1]), [bx2] = apply(inv, q[0], q[1]);
         const bax = Math.abs(bx2 - ax) < 1e-9 ? 'x' : 'y', c = bax === 'x' ? ax : ay;
         const n = nearest(geos.get(keyOf(b)), bax, c);
-        if (n.box && (!worst || n.d < worst.d - 1e-9)) {
+        if (n.box && (!worst || n.d < worst.d - 1e-9 || (Math.abs(n.d - worst.d) <= 1e-9 && n.cross && !worst.cross))) {
           // mark only the strip of that copper next to the score, not all of a plane
           const q = n.box.slice(), band = n.d + 1;
           if (bax === 'x') { q[0] = Math.max(q[0], c - band); q[2] = Math.min(q[2], c + band); } else { q[1] = Math.max(q[1], c - band); q[3] = Math.min(q[3], c + band); }
-          worst = { d: n.d, i, box: mapBB(b.m, q) };
+          worst = { d: n.d, i, box: mapBB(b.m, q), cross: n.cross };
         }
       });
       if (!worst) continue;
       const b = P.boards[worst.i], copy = `copy ${worst.i + 1} (column ${b.col + 1}, row ${b.row + 1})`;
-      if (worst.d < lim - 1e-6) out.push({ level: 'error', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}; ${name} needs at least ${fmt(lim)} mm.`, bb: worst.box });
+      if (worst.cross) out.push({ level: 'error', text: `Copper crosses the score at ${where(v)}, in ${copy}: the V-score cuts through the copper. Keep the copper inside the board edge or move the score.`, bb: worst.box });
+      else if (worst.d < lim - 1e-6) out.push({ level: 'error', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}; ${name} needs at least ${fmt(lim)} mm.`, bb: worst.box });
       else if (rec && worst.d < rec - 1e-6) out.push({ level: 'warn', text: `Copper ${fmt(worst.d)} mm from the score at ${where(v)}, in ${copy}: allowed, ${name} recommends ${fmt(rec)} mm.`, bb: worst.box });
+    }
+
+    // silkscreen that crosses a score: the V-score cuts the printed legend
+    // (and a V-score through a legend line is a layout mistake, not a fab rule)
+    for (const v of live) {
+      const hits = [];
+      P.boards.forEach((b, i) => {
+        const entry = geos.get(keyOf(b));
+        if (!entry || !entry.silk.length) return;
+        const inv = invert(b.m), p = v.axis === 'x' ? [v.at, 0] : [0, v.at], q = v.axis === 'x' ? [v.at, 1] : [1, v.at];
+        const [ax, ay] = apply(inv, p[0], p[1]), [bx2] = apply(inv, q[0], q[1]);
+        const bax = Math.abs(bx2 - ax) < 1e-9 ? 'x' : 'y', c = bax === 'x' ? ax : ay;
+        let box = null;
+        for (const s of entry.silk) {
+          const lo = bax === 'x' ? s[0] : s[1], hi = bax === 'x' ? s[2] : s[3];
+          if (lo < c - 1e-4 && hi > c + 1e-4) {
+            const q2 = s.slice(), band = 1;
+            if (bax === 'x') { q2[0] = Math.max(q2[0], c - band); q2[2] = Math.min(q2[2], c + band); } else { q2[1] = Math.max(q2[1], c - band); q2[3] = Math.min(q2[3], c + band); }
+            box = mapBB(b.m, q2);
+            break;
+          }
+        }
+        if (box) hits.push({ i, box });
+      });
+      if (!hits.length) continue;
+      const list = hits.slice(0, 4).map(h => `copy ${h.i + 1}`).join(', ') + (hits.length > 4 ? ` and ${hits.length - 4} more` : '');
+      out.push({ level: 'warn', text: `Silkscreen crosses the score at ${where(v)} in ${list}: the V-score cuts the printed legend. Keep the silkscreen inside the board edge or move the score.`, bb: hits[0].box });
     }
 
     // the board's edges along a score must be straight from end to end; with

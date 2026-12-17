@@ -215,13 +215,15 @@ function panelOnEdge(pts, w, k, edge) {
 function panelBoardDataForModel(M, k) {
   if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(M);
   if (M._panelBoard && M._panelBoard.k === k && M._panelBoard.rev === (M._odbRev || 0)) return M._panelBoard;
-  const copper = [], outline = [], marking = [];
+  const copper = [], outline = [], marking = [], silk = [];
   const isCu = L => M.layers[L] && M.layers[L].copper;
   // silkscreen and assembly drawings: what reaches past the board edge (a
   // connector hanging over it) lands on whatever is beside the copy
   const isMarking = L => M.layers[L] && /SILK|ASSEMBLY|COMPONENT/.test(M.layers[L].type || '');
+  const isSilk = L => M.layers[L] && /SILK/.test(M.layers[L].type || '');
   for (const it of M.items) {
     if (it.bb && isMarking(it.L)) marking.push(it.bb.map(v => v * k));
+    if (it.bb && isSilk(it.L)) silk.push(it.bb.map(v => v * k));
     if (it.L === 'BOARD') {
       let pl = null;
       if (it.t === 'circ') { pl = []; for (let i = 0; i < 64; i++) { const a = i / 64 * 2 * Math.PI; pl.push((it.cx + it.r * Math.cos(a)) * k, (it.cy + it.r * Math.sin(a)) * k); } pl.closed = true; }
@@ -234,6 +236,7 @@ function panelBoardDataForModel(M, k) {
   const notCu = it => it.neg || /^(pourout|void|keepout)$/.test(it.cls || '') || (!it.fill && ((it.w || 0) * k <= HAIRLINE_MM || panelOnEdge(it.pts, it.w || 0, k, edge)));
   for (const it of M.items) if (it.bb && it.L !== 'BOARD' && isCu(it.L) && !notCu(it)) copper.push(it.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isMarking(num)) for (const op of ol.ops) if (op.bb) marking.push(op.bb.map(v => v * k));
+  if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isSilk(num)) for (const op of ol.ops) if (op.bb) silk.push(op.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && ((op.w || 0) * k <= HAIRLINE_MM || panelOnEdge(op.pts, op.w || 0, k, edge)))) copper.push(op.bb.map(v => v * k));
   // the board's edge is the outline's centreline, not the outside of its line width.
   // A profile that yields no usable box (empty or degenerate points) falls back
@@ -242,7 +245,7 @@ function panelBoardDataForModel(M, k) {
   let bb = O ? O.bb : null;
   if (!panelBoxOk(bb)) { const mb = Array.isArray(M.bb) && M.bb.length === 4 ? M.bb.map(n => n * k) : null; if (panelBoxOk(mb)) bb = mb; }
   if (!panelBoxOk(bb)) throw new Error('The board has no usable outline box to panelize.');
-  const D = { k, copper, outline, bb };
+  const D = { k, copper, outline, bb, silk };
   // How far markings that cross the edge reach past each side of the outline's
   // box. Objects wholly outside it are not panelized (the export leaves them out).
   D.overhang = { l: 0, b: 0, r: 0, t: 0 };
@@ -460,8 +463,17 @@ function panelDesignTitle(id) { const d = panelDesignById(id); return d ? (d.tit
 function panelDesignBox(id) {
   if (!id || id === 'primary') { try { return panelBoardData().bb; } catch (e) { return null; } }
   const M = panelDesignModel(id);
-  if (!M || !Array.isArray(M.bb) || M.bb.length !== 4) return null;
-  const k = unitMM(M.units), b = M.bb.map(n => n * k);
+  if (!M) return null;
+  const k = unitMM(M.units);
+  // The board's outline box, exactly as the primary board's: a member model's
+  // own `bb` can include an off-board object or a wider stroke, and laying the
+  // copy out by that box leaves the outline 0.1-0.3 mm inside its cell. Then
+  // no edge lands on a V-score and the router cuts all the way round the copy,
+  // so it falls out of the panel (the "floating" member). Fall back to M.bb
+  // only when the model has no usable outline.
+  let b = null;
+  try { const D = panelBoardDataForModel(M, k); if (D && Array.isArray(D.bb)) b = D.bb; } catch (e) { b = null; }
+  if (!panelBoxOk(b)) b = Array.isArray(M.bb) && M.bb.length === 4 ? M.bb.map(n => n * k) : null;
   return panelBoxOk(b) ? b : null;
 }
 // Design boxes available in this tab: the primary board plus the extra designs

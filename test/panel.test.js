@@ -301,9 +301,22 @@ test('copper outside the board does not count against a score', () => {
   const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B);
   assert.strictEqual(errs(P).length + warns(P).length, 0);
   assert.ok(P.findings.some(f => f.level === 'info' && /outside the board outline/.test(f.text)));
-  // copper crossing the board edge is 0 mm from the score
+  // copper crossing the board edge is an error that says it crosses the score
   B.copper.push([59, 25, 61, 26]);
-  assert.ok(errs(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B)).some(f => /Copper 0 mm/.test(f.text)));
+  assert.ok(errs(Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, B)).some(f => /Copper crosses the score at x = 50 mm/.test(f.text)));
+});
+
+test('silkscreen crossing a score is flagged', () => {
+  const ring = [10, 20, 60, 20, 60, 50, 10, 50]; ring.closed = true;
+  const board = { bb: [10, 20, 60, 50], copper: [], outline: [ring], silk: [[57, 30, 63, 32]] };
+  const P = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, board);
+  const f = P.findings.filter(x => /Silkscreen crosses the score at x = 50 mm/.test(x.text));
+  assert.strictEqual(f.length, 1);
+  assert.strictEqual(f[0].level, 'warn');
+  assert.match(f[0].text, /in copy 1:/);
+  // silk drawn inside the board does not cross either score
+  const inside = Panel.layout(BB, { profile: 'jlcpcb', method: 'vcut', rows: 1, cols: 2, frame: 'none' }, Object.assign({}, board, { silk: [[30, 30, 40, 32]] }));
+  assert.ok(!inside.findings.some(x => /Silkscreen crosses/.test(x.text)));
 });
 
 // ---- fiducials, tooling holes, texts (P3) ----
