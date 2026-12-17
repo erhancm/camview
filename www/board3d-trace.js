@@ -270,42 +270,74 @@
     }
     scratch.buf = buf; scratch.cap = cap;
     // a walk that comes back to where it started is a loop
-    if (open && m > 2 && Math.hypot(buf[0] - buf[2 * m - 2], buf[1] - buf[2 * m - 1]) < 1e-6) open = false;
+    if (open && m > 2) {
+      const _dx = buf[0] - buf[2 * m - 2], _dy = buf[1] - buf[2 * m - 1];
+      if (_dx * _dx + _dy * _dy < 1e-12) open = false;
+    }
     if (!open) m--; // the loop's last point is its first
-    const r = simplifyBuf(buf, m, !open, tol);
+    const r = simplifyBuf(buf, m, !open, tol, scratch);
     return r.length >= (open ? 4 : 6) ? { pts: r, closed: !open } : null;
   }
   // Douglas-Peucker on a flat [x, y, ...] polyline of n points (a typed buffer
   // or an array); a closed one keeps its two farthest-apart points.
   function simplify(p, closed, tol) { return simplifyBuf(p, p.length / 2, closed, tol); }
-  function simplifyBuf(p, n, closed, tol) {
+  function simplifyBuf(p, n, closed, tol, scratch) {
     if (n < 3) { const o = []; for (let i = 0; i < 2 * n; i++) o.push(p[i]); return o; }
-    const keep = new Uint8Array(n);
-    let stk = new Int32Array(64), sp = 0;
+    // Reuse per-chain buffers instead of allocating a keep mask and a stack for
+    // every outline: channels with many small loops call this thousands of times.
+    const sc = scratch || {};
+    if (!sc.keep || sc.keep.length < n) sc.keep = new Uint8Array(Math.max(n, (sc.keep ? sc.keep.length * 2 : 64)));
+    const keep = sc.keep;
+    keep.fill(0, 0, n);
+    if (!sc.stk) sc.stk = new Int32Array(64);
+    let stk = sc.stk, sp = 0;
+    const ensureStk = (need) => {
+      if (need > stk.length) {
+        const nl = Math.max(need, stk.length * 2);
+        const t = new Int32Array(nl); t.set(stk); stk = t; sc.stk = t;
+      }
+    };
     keep[0] = 1;
+    const tol2 = tol * tol;
     if (closed) {
       let far = 0, fd = -1;
-      for (let i = 1; i < n; i++) { const d = (p[2 * i] - p[0]) ** 2 + (p[2 * i + 1] - p[1]) ** 2; if (d > fd) { fd = d; far = i; } }
+      for (let i = 1; i < n; i++) { const dx = p[2 * i] - p[0], dy = p[2 * i + 1] - p[1]; const d = dx * dx + dy * dy; if (d > fd) { fd = d; far = i; } }
       keep[far] = 1;
-      stk[sp++] = 0; stk[sp++] = far; stk[sp++] = far; stk[sp++] = n;
+      ensureStk(sp + 4); stk[sp++] = 0; stk[sp++] = far; stk[sp++] = far; stk[sp++] = n;
     } else {
       keep[n - 1] = 1;
-      stk[sp++] = 0; stk[sp++] = n - 1;
+      ensureStk(2); stk[sp++] = 0; stk[sp++] = n - 1;
     }
     while (sp) {
       const e = stk[--sp], s = stk[--sp];
-      const ax = p[2 * s], ay = p[2 * s + 1], bx = p[2 * (e % n)], by = p[2 * (e % n) + 1], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+      const ax = p[2 * s], ay = p[2 * s + 1];
+      const ei = e % n;
+      const bx = p[2 * ei], by = p[2 * ei + 1];
+      const dx = bx - ax, dy = by - ay;
+      const l2 = dx * dx + dy * dy;
       let md = -1, mi = -1;
-      // from the chord, or from its point when the ends meet
-      for (let i = s + 1; i < e; i++) { const d = l > 1e-9 ? Math.abs((p[2 * i] - ax) * dy - (p[2 * i + 1] - ay) * dx) / l : Math.hypot(p[2 * i] - ax, p[2 * i + 1] - ay); if (d > md) { md = d; mi = i; } }
-      if (md > tol) {
+      // from the chord, or from its point when the ends meet (squared distances,
+      // so no sqrt / Math.hypot on the hot path; comparison is monotonic)
+      for (let i = s + 1; i < e; i++) {
+        const px_i = p[2 * i], py_i = p[2 * i + 1];
+        let d;
+        if (l2 > 1e-18) {
+          const cross = (px_i - ax) * dy - (py_i - ay) * dx;
+          d = (cross * cross) / l2;
+        } else {
+          const ddx = px_i - ax, ddy = py_i - ay;
+          d = ddx * ddx + ddy * ddy;
+        }
+        if (d > md) { md = d; mi = i; }
+      }
+      if (md > tol2) {
         keep[mi] = 1;
-        if (sp + 4 > stk.length) { const t = new Int32Array(stk.length * 2); t.set(stk); stk = t; }
-        stk[sp++] = s; stk[sp++] = mi; stk[sp++] = mi; stk[sp++] = e;
+        ensureStk(sp + 4); stk[sp++] = s; stk[sp++] = mi; stk[sp++] = mi; stk[sp++] = e;
       }
     }
     const o = [];
     for (let i = 0; i < n; i++) if (keep[i]) o.push(p[2 * i], p[2 * i + 1]);
+    if (sc) { sc.keep = keep; sc.stk = stk; }
     return o;
   }
   // What the layers other than `skip` (0 copper, 1 coat, 2 ink) put at a point
