@@ -63,3 +63,21 @@ test('aperture kit still forwards macro flashes', () => {
   assert.strictEqual(out[0].t, 'poly');
   assert.ok(out[0].pts.length === 8);
 });
+
+test('cached macro flashes translate independently and follow unit scale', () => {
+  const warnings = [];
+  let unit = 1;
+  const { createApertureKit } = require('../www/gerber-aperture.js');
+  const { flashItems } = createApertureKit({ warn: m => warnings.push(m), scale: () => unit });
+  const ap = { type: 'M1', params: [], macro: { prims: [{ code: 4, args: ['1', '4', '0', '0', '1', '0', '1', '1', '0', '1', '0', '0', '0'] }] } };
+  const a = flashItems(ap, 10, 20), b = flashItems(ap, 30, 40);
+  assert.deepStrictEqual(a[0].pts.slice(0, 2), [10, 20]);
+  assert.deepStrictEqual(b[0].pts.slice(0, 2), [30, 40]);
+  a[0].pts[0] = -999;
+  const c = flashItems(ap, 50, 60);
+  assert.strictEqual(c[0].pts[0], 50);
+  unit = 2;
+  const d = flashItems(ap, 0, 0);
+  assert.ok(Math.abs(d[0].pts[2] - 2) < 1e-9);
+  assert.strictEqual(warnings.length, 0);
+});

@@ -18,6 +18,12 @@
 
   function createApertureKit({ warn, scale }) {
     const { macroItems } = createMacroKit({ warn, scale });
+    // A macro's geometry depends only on its definition, the aperture's
+    // parameters and the unit scale — not on where it is flashed. Re-evaluating
+    // the expressions for every flash made a board of 1M star flashes spend
+    // most of its parse time in evalExpr; build the shape at the origin once
+    // per aperture and shift copies to each flash point.
+    const macroCache = new WeakMap();
     function apValue(ap, idx, def = 0) {
       const v = ap && ap.params && ap.params[idx];
       return v === undefined ? def : v;
@@ -75,7 +81,12 @@
         }
         default: {
           if (!ap.macro) { warn('Unknown aperture type "' + ap.type + '" ignored.'); return []; }
-          return macroItems(ap.macro, ap.params, px, py);
+          let base = macroCache.get(ap);
+          if (!base || base.k !== k) {
+            base = { k, shapes: macroItems(ap.macro, ap.params, 0, 0) };
+            macroCache.set(ap, base);
+          }
+          return base.shapes.map(c => shiftItem(c, px, py));
         }
       }
     }
