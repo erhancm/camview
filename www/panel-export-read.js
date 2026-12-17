@@ -46,7 +46,9 @@
     R.ops = ops;
     return R;
   }
-  function readGerber(text) {
+  function readGerber(text, opts) {
+    const maxItems = opts && opts.maxItems > 0 ? opts.maxItems : (G.MAX_ITEMS || 1000000);
+    const tooMany = () => new Error('This file would draw more than ' + maxItems.toLocaleString('en-US') + ' objects. CAMView stopped there instead of running out of memory.');
     text = String(text).replace(/^﻿/, '');
     const R = { tf: [], macros: {}, aps: {}, ops: [], notes: [], units: null, inner: {} };
     const note = m => { if (R.notes.length < 40 && !R.notes.includes(m)) R.notes.push(m); };
@@ -79,7 +81,11 @@
       }
       return best;
     }
-    const push = (...os) => { if (!inBlock) ops.push(...os); };
+    const push = (...os) => {
+      if (inBlock) return;
+      if (ops.length + os.length > maxItems) throw tooMany();
+      ops.push(...os);
+    };
     function attr(body) {
       const c = body.indexOf(','), key = (c < 0 ? body : body.slice(0, c)).trim(), val = c < 0 ? '' : body.slice(c + 1).trim();
       if (/^TF\./.test(key)) R.tf.push([key.slice(3), val]);
@@ -91,6 +97,11 @@
     function closeSR() {
       if (!sr) return;
       const block = ops.slice(sr.start);
+      const copies = sr.nx * sr.ny;
+      if (!Number.isFinite(copies) || copies > maxItems) {
+        throw new Error('This file repeats a step-and-repeat block ' + sr.nx + ' × ' + sr.ny + ' times. ' + tooMany().message);
+      }
+      if (ops.length + (copies - 1) * block.length > maxItems) throw tooMany();
       for (let iy = 0; iy < sr.ny; iy++) for (let ix = 0; ix < sr.nx; ix++) {
         if (!ix && !iy) continue;
         const dx = ix * sr.dx, dy = iy * sr.dy;
