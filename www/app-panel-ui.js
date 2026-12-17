@@ -366,16 +366,22 @@ function panelBalanceHtml(s, P) {
     h += `<label for="dpBalW${i}">Where</label><select id="dpBalW${i}" title="The rails: the frame around the boards. The gaps: the free panel area outside the rails and the boards. The whole free panel: both. No zone places copper inside a board">${Object.entries(PanelBalance.WHERES).map(([k, v]) => `<option value="${k}"${k === z.where ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
     h += `<label for="dpBalS${i}">Sides</label><select id="dpBalS${i}" title="The copper layers that get the thieving, and the solder-mask openings if they are on">${Object.entries(PanelBalance.SIDES).map(([k, v]) => `<option value="${k}"${k === z.sides ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">copper layers</span>`;
     h += `<label for="dpBalP${i}">Pattern</label><select id="dpBalP${i}">${Object.entries(PanelBalance.PATTERNS).map(([k, v]) => `<option value="${k}"${k === z.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span></span>`;
-    h += numRow('dpBalZ' + i, 'Size', z.size, 1, 'mm', 'The width across one feature (a dot\'s diameter, a square\'s side)');
-    h += numRow('dpBalX' + i, 'Pitch across', z.pitchX, 2.5, 'mm', 'Centre to centre, left to right');
-    h += numRow('dpBalY' + i, 'Pitch along', z.pitchY, 2.5, 'mm', 'Centre to centre, bottom to top');
-    h += numRow('dpBalA' + i, 'Turn of the shape', z.angle, 0, '°', 'Turns each feature in place; a diamond is a square 45° on, already');
+    h += numRow('dpBalF' + i, 'Copper fill', z.fill, 0, '%', 'Target share of this zone\'s free area to cover with copper: the pitch is solved to land on it, and the achieved % is shown below. 0 = set the pitch yourself', 'off, own pitch');
+    h += numRow('dpBalZ' + i, 'Size', z.size, 1, 'mm', 'The width across one feature (a dot\'s diameter, a square\'s side) or the width of a line for the rib patterns');
+    if (z.fill > 0) {
+      h += `<label>Pitch</label><span>${zr.pitchX ? `${fmtMM(zr.pitchX)} × ${fmtMM(zr.pitchY)} mm` : '—'} <span class="dflt">solved for ${z.fill}%</span></span><span></span>`;
+    } else {
+      h += numRow('dpBalX' + i, 'Pitch across', z.pitchX, 2.5, 'mm', 'Centre to centre, left to right; for Lines the spacing of the lines is Pitch along');
+      h += numRow('dpBalY' + i, 'Pitch along', z.pitchY, 2.5, 'mm', 'Centre to centre, bottom to top (the spacing between Lines and the rows of Zig Zag, Gyroid waves, Honeycomb and Concentric)');
+    }
+    h += numRow('dpBalA' + i, 'Turn of the shape', z.angle, 0, '°', 'Turns each feature in place; a diamond is a square 45° on, already. Rib patterns turn their lattice; concentric rings follow the zone');
     h += `<label for="dpBalSt${i}">Stagger</label><label><input type="checkbox" id="dpBalSt${i}"${z.stagger ? ' checked' : ''}> shift every other row half a pitch</label><span class="dflt">nesting dots</span>`;
     h += numRow('dpBalC' + i, 'Clearance', z.clearance, 0.5, 'mm', 'Kept from every board edge, score line, slot, tab, fiducial and hole, and from the panel edge (with the margin)');
     h += numRow('dpBalM' + i, 'Margin', z.margin, 1, 'mm', 'Kept from the panel edge and the zone\'s own edge', 'default, mm');
     h += `<label for="dpBalK${i}">Solder mask</label><label><input type="checkbox" id="dpBalK${i}"${z.mask ? ' checked' : ''}> open the mask over each feature</label><span class="dflt">covered by default</span>`;
     h += '</div>';
-    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM(zr.area || 0)} mm².` : escHtml(zr.why || 'Nothing placed: the zone is too small for the feature, its clearance and the margin.')}</p>`;
+    const ns = zr.sides ? Object.keys(zr.sides).length || 1 : 1;
+    h += `<p class="note">${n ? `${n} placed${zr.sides ? ' (' + Object.entries(zr.sides).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''}, ${fmtMM((zr.area || 0) / ns)} mm² per side = ${zr.fill || 0}% of the ${fmtMM(zr.avail || 0)} mm² free area${zr.target ? ` (target ${zr.target}%)` : ''}.` : escHtml(zr.why || 'Nothing placed: the zone is too small for the feature, its clearance and the margin.')}</p>`;
     if (!n && z.where !== 'panel') h += `<p><button data-balfree="${i}" title="Put this zone over every free part of the panel instead: the rails, the gaps and any free strip">Use the whole free panel</button></p>`;
   });
   h += `<p><button id="dpBalAdd"${B.zones.length >= 4 ? ' disabled title="Four zones at most"' : ''}>Add a zone</button></p>`;
@@ -709,7 +715,7 @@ function renderPanelDialog() {
       on('dpBalW' + i, 'change', e => balZone(i, { where: e.target.value }));
       on('dpBalS' + i, 'change', e => balZone(i, { sides: e.target.value }));
       on('dpBalP' + i, 'change', e => balZone(i, { pattern: e.target.value }));
-      for (const [id, key] of [['dpBalZ', 'size'], ['dpBalX', 'pitchX'], ['dpBalY', 'pitchY'], ['dpBalA', 'angle'], ['dpBalC', 'clearance'], ['dpBalM', 'margin']]) numIn(id + i, v => balZone(i, { [key]: v }));
+      for (const [id, key] of [['dpBalF', 'fill'], ['dpBalZ', 'size'], ['dpBalX', 'pitchX'], ['dpBalY', 'pitchY'], ['dpBalA', 'angle'], ['dpBalC', 'clearance'], ['dpBalM', 'margin']]) numIn(id + i, v => balZone(i, { [key]: v }));
       on('dpBalSt' + i, 'change', e => balZone(i, { stagger: e.target.checked }));
       on('dpBalK' + i, 'change', e => balZone(i, { mask: e.target.checked }));
     });

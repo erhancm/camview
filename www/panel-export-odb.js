@@ -135,7 +135,11 @@
     const growPts = (p, x, y, q) => p.map((v, i) => (i % 2 ? y + (v - y) * q : x + (v - x) * q));
     const pushBal = (n, list, grow) => {
       for (const f of list) {
-        if (f.shape === 'dot') push(n, { rec: 'P', x: f.x, y: f.y, d: f.size + (grow || 0) });
+        if (f.w != null) {
+          // a rib pattern: drawn lines at the feature width
+          const d = f.w + (grow || 0), pts = f.pts;
+          for (let j = 2; j < pts.length; j += 2) push(n, { rec: 'L', x0: pts[j - 2], y0: pts[j - 1], x1: pts[j], y1: pts[j + 1], d });
+        } else if (f.shape === 'dot') push(n, { rec: 'P', x: f.x, y: f.y, d: f.size + (grow || 0) });
         else {
           const pts = grow ? growPts(f.pts, f.x, f.y, (f.size + grow) / f.size) : f.pts, pl = pts.slice(); pl.closed = true;
           push(n, { rec: 'S', polys: [{ hole: false, loop: PM.fromPolylines([pl]) }] });

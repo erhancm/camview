@@ -218,6 +218,7 @@
       const s = sides[f.side] || {};
       if (f.side === 'inner' || s.copper == null) continue;
       if (f.shape === 'dot') add({ t: 'circ', L: s.copper, cx: u(f.x), cy: u(f.y), r: u(f.size / 2), fill: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: [u(f.x - f.size / 2), u(f.y - f.size / 2), u(f.x + f.size / 2), u(f.y + f.size / 2)] });
+      else if (f.w != null) { const pts = f.pts.map(u); add({ t: 'poly', L: s.copper, pts, w: u(f.w), cls: 'pad', ot: 'pad', panel: true, bb: ringsBB([pts]) }); }
       else { const pts = f.pts.map(u); add({ t: 'poly', L: s.copper, pts, fill: true, closed: true, w: 0, cls: 'pad', ot: 'pad', panel: true, bb: ringsBB([pts]) }); }
     }
   }
