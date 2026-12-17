@@ -28,35 +28,25 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-16** (sources: npm registry package pages, libarchive release
-notes, Debian security tracker, Ubuntu USN-8292-1).
+Last reviewed: **2026-12-17** — npm `/latest` metadata, OSV API queries (0 advisories
+at every shipped version), GitHub releases for libarchive.
 
-- **three.js 0.187.0** — current npm release, no open advisory against the r187 line;
-  the library is used for rendering only (no loader eval, no user-controlled shader code).
-- **earcut 2.2.4, clipper 6.4.2** — stable final releases of small pure-math libraries;
-  no advisories on record. They parse numbers, not files.
-- **replicad-opencascadejs 1.2.1** — the package has not published since 1.2.1; the
-  wasm is only reachable from the STEP export worker. It parses attacker-supplied STEP
-  geometry, which is the same trust model as the rest of the app (client-side only,
-  inside a sandboxed wasm heap).
-- **libarchive.js 2.0.2** — latest on npm, but its wasm embeds **libarchive 3.7.2** while
-  upstream is at **3.8.11**. Public advisories fixed after 3.7.2 that touch readers this
-  build exposes:
-  - CVE-2024-37407 — ZIP central-directory name out-of-bounds read, fixed in 3.7.4.
-  - CVE-2025-5914 — integer overflow → double free in the RAR parser, fixed in 3.8.0.
-  - CVE-2026-4424 (RAR LZSS out-of-bounds read), CVE-2026-4426 (ISO allocation), and a
-    zisofs heap overflow on 32-bit — fixed in the 3.8.x series (Ubuntu USN-8292-1,
-    2026-05).
-
-  Impact here is bounded: the wasm runs in a worker with no DOM, no network and no
-  filesystem, so a memory-safety bug can corrupt the wasm heap, crash the worker, or
-  leak bytes of the archive the user themselves opened — not read other files or run
-  code on the host. It is still a real bug class for hostile customer archives, so the
-  follow-up is queued: rebuild the wasm against libarchive 3.8.x (needs emscripten; the
-  npm package is not maintained to that level). Until then **RAR and ISO are refused at
-  the open step** (items 074 and 099, `REFUSED` in `www/archive.js`) before the worker or
-  its wasm loads; the same guard catches a RAR or ISO nested inside a zip. ZIP, 7z, tar,
-  xz, bzip2 and encrypted zip still go through the bundled reader.
+- **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
+- **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
+  release is 3.2.5 (major ESM repackaging, no security motivation), so the classic
+  script stays. Both parse numbers, not files.
+- **replicad-opencascadejs 1.2.1** — current release, 0 advisories; only loaded by the
+  STEP export worker (client-side wasm parsing attacker-supplied geometry).
+- **libarchive.js 2.0.2** — current release, 0 OSV advisories, but its wasm embeds
+  **libarchive 3.7.2** while upstream is **3.8.11** (2026-10-30). Advisories fixed
+  after 3.7.2 touching exposed readers: CVE-2024-37407 (ZIP name OOB read, 3.7.4);
+  CVE-2025-5914 (RAR double free, 3.8.0); CVE-2026-4424 (RAR LZSS OOB read),
+  CVE-2026-4426 (ISO allocation) and a 32-bit zisofs overflow (3.8.x, USN-8292-1,
+  2026-05). Impact is bounded — the wasm worker has no DOM, network or filesystem, so
+  bugs corrupt only its heap — but rebuilding against 3.8.x is queued (needs
+  emscripten). Until then **RAR and ISO are refused before the worker/wasm loads**
+  (`REFUSED` in `www/archive.js`, items 074/099), including nested archives. ZIP, 7z,
+  tar, xz, bzip2 and encrypted zip still use the bundled reader.
 
 ## CSP and headers
 
@@ -65,12 +55,19 @@ notes, Debian security tracker, Ubuntu USN-8292-1).
 - Site-wide: `default-src 'none'` with a per-directive allowlist, `frame-ancestors
   'none'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, plus `nosniff`,
   `Referrer-Policy: no-referrer`, a strict `Permissions-Policy`, and COOP/CORP.
+- `Permissions-Policy` also denies `serial`, `bluetooth`, `midi`, `display-capture`,
+  `clipboard-read`, `clipboard-write`, `screen-wake-lock`; fullscreen and WebHID
+  (SpaceMouse) stay available.
+- `frame-src 'self'` is needed for the hidden 3D solver bridge iframe
+  (`app-sim-3d.js` → `/noburf/camview.html`); `/noburf/` allows `frame-ancestors 'self'`.
 - `'unsafe-eval'` exists in exactly one place: `location = /step-worker.js`, because the
   OpenCascade embind glue needs it. `test/vendor-integrity.test.js` asserts it appears
   nowhere else.
 - `/noburf/` is the only location with a looser policy (`default-src 'self'`,
   `worker-src 'self' blob:`, COEP `credentialless`), because the solver build needs WebGPU,
-  blob workers and SharedArrayBuffer.
+  blob workers and SharedArrayBuffer. Since `add_header` replaces server-level headers, it
+  repeats them all — `Cross-Origin-Resource-Policy: same-origin` was missing until
+  2026-12-17 and is now pinned by test.
 - Only `GET`/`HEAD` are accepted anywhere; dotfiles are denied; `autoindex` is off.
 
 ## Adding or updating a dependency
