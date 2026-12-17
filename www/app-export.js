@@ -48,6 +48,7 @@ let expCache = null;
 function exportData() {
   const V = variants.primary, M = V.model, src = V.source, format = exportSettings().format, scope = expScope();
   if (!M || !src || !SRC_NAME[src.kind]) return null;
+  if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(M);
   const mixed = !!(scope === 'panel' && panelOn && panelP && panelSettings && panelSettings.members.length);
   const mkey = mixed ? JSON.stringify(panelSettings.members) + '|' + panelP.w + 'x' + panelP.h : '';
   if (expCache && expCache.M === M && expCache.format === format && expCache.scope === scope &&

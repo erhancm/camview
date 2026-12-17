@@ -91,6 +91,7 @@ function prepareDesignModel(model, target, opts = {}) {
     it.ot = objType(it);
     const l = model.layers[it.L]; l.tc = l.tc || {}; l.tc[it.ot] = (l.tc[it.ot] || 0) + 1;
   }
+  if (typeof odbPrepareCopper === 'function') odbPrepareCopper(model);
   // Keep hidden lazy layers in the layer panel (as an empty list) until shown.
   for (const l of Object.values(model.layers)) {
     if (l.lazy) { l.tc = l.tc || {}; if (!model.byLayer[l.num]) model.byLayer[l.num] = []; }

@@ -915,6 +915,7 @@ function stSimWorkerGet() {
   return w;
 }
 function stSimModel(model) {
+  if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(model);
   // The live model carries colour pickers on its layer records, which cannot
   // cross a worker boundary. TraceSim only reads geometry, units and layer
   // roles, so hand the worker a plain copy of those.

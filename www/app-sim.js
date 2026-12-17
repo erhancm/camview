@@ -252,6 +252,7 @@ function simAutoPorts(t, stack) {
 // Region targets have no routed path: suggest one port on the copper closest to
 // the left edge of the area and one on the copper closest to the right edge.
 function simRegionCopper(t) {
+  if (typeof odbMaterializeCopper === 'function' && D) odbMaterializeCopper(D);
   const rg = t && t.region;
   if (!rg || !D) return [];
   const k = unitMM(D.units), eps = 1e-6;

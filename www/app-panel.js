@@ -213,6 +213,7 @@ function panelOnEdge(pts, w, k, edge) {
   return true;
 }
 function panelBoardDataForModel(M, k) {
+  if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(M);
   if (M._panelBoard && M._panelBoard.k === k && M._panelBoard.rev === (M._odbRev || 0)) return M._panelBoard;
   const copper = [], outline = [], marking = [];
   const isCu = L => M.layers[L] && M.layers[L].copper;

@@ -2,6 +2,7 @@
 // Testpoint comparison dialog, map and report.
 // ---------- independent testpoint comparison ----------
 function collectTestpoints(model) {
+  if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(model);
   const points = new Map(), warnings = [], k = unitMM(model.units);
   const round = n => +n.toFixed(6);
   for (const p of Object.values(model.parts)) {

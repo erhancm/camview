@@ -160,6 +160,81 @@ function odbOpItems(op, L) {
   }
   return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
 }
+// Copper items are kept as compact per-layer metadata instead of one wrapper
+// object per op until a consumer needs them (panel, sim, export, testpoints).
+// The ODB++ copper drawing already lives on model.odb; a large job has ~800k
+// copper ops and built ~800k duplicate item objects on open.
+const ODB_CU_CLS = [undefined, 'pad', 'trace', 'via', 'pour', 'copper'];
+const ODB_CU_OT = [undefined, 'pad', 'trace', 'via', 'copper', 'copper'];
+const odbCuItemBox = op => (op.rec === 'P' && /^r[\d.]+$/.test(op.sym || '') && op.rings && op.rings.length === 1)
+  ? (() => { const r = op.size / 2; return [op.x - r, op.y - r, op.x + r, op.y + r]; })() : odbOpBB(op);
+const odbOpItemCount = op => {
+  if (!op.rings) return 1;
+  if (op.rec === 'P' && /^r[\d.]+$/.test(op.sym || '') && op.rings.length === 1) return 1;
+  let n = 0; op.rings.forEach((r, i) => { if (!(op.holes && op.holes[i] && n)) n++; }); return n;
+};
+function odbCuFillItem(meta, i, it) {
+  const id = meta.cls[i], op = meta.ops[i], net = meta.net[i] >= 0 ? meta.nets[meta.net[i]] : undefined;
+  Object.assign(it, { cls: ODB_CU_CLS[id], net });
+  if (id === 1) {
+    const info = meta.pads.get(i);
+    Object.assign(it, { shape: op.sym, size: op.size, wx: info ? info.wx : op.x, wy: info ? info.wy : op.y, drill: meta.drill[i] });
+    if (info) Object.assign(it, { part: info.part.ref, pin: info.pin.name });
+  } else if (id === 3) Object.assign(it, { via: op.sym, size: op.size, drill: meta.drill[i] });
+  else if (id === 4) it.name = net || '';
+  return it;
+}
+// One copper op's item(s) for a hit-test candidate (relative to the hit grid).
+function odbCuHitItems(meta, i, L) {
+  return odbOpItems(meta.ops[i], L).map(it => {
+    odbCuFillItem(meta, i, it);
+    it.ot = ODB_CU_OT[meta.cls[i]];
+    it.bb = bboxOf(it);
+    return it;
+  });
+}
+// Count copper object types in the layer (for colouring/type toggles) before
+// any copper item exists.
+function odbPrepareCopper(model) {
+  if (!model || !model._odbCu) return false;
+  for (const [L, meta] of Object.entries(model._odbCu)) {
+    if (!model.byLayer[L]) model.byLayer[L] = [];
+    if (meta.tcDone) continue;
+    const l = model.layers[L]; l.tc = l.tc || {};
+    for (let i = 0; i < meta.cls.length; i++) if (meta.cls[i]) { const ot = ODB_CU_OT[meta.cls[i]]; l.tc[ot] = (l.tc[ot] || 0) + 1; }
+    meta.tcDone = true;
+  }
+  return true;
+}
+// Build the deferred copper items for consumers that iterate model.items or
+// pin/part items. The model returns to the same state as a full build.
+function odbMaterializeCopper(model) {
+  if (!model || !model._odbCu) return false;
+  const cu = model._odbCu, objType = typeof globalThis.objType === 'function' ? globalThis.objType : null;
+  model._odbCu = null;
+  const byLayer = model.byLayer;
+  let any = false;
+  for (const [L, meta] of Object.entries(cu)) {
+    const num = +L, layer = model.layers[num];
+    for (let i = 0; i < meta.ops.length; i++) {
+      if (!meta.cls[i]) continue;
+      for (const it of odbOpItems(meta.ops[i], num)) {
+        odbCuFillItem(meta, i, it);
+        any = true;
+        it.bb = bboxOf(it);
+        if (objType) it.ot = objType(it);
+        model.items.push(it);
+        if (byLayer) (byLayer[num] || (byLayer[num] = [])).push(it);
+        if (objType && !meta.tcDone) { layer.tc = layer.tc || {}; layer.tc[it.ot] = (layer.tc[it.ot] || 0) + 1; }
+        const info = meta.cls[i] === 1 ? meta.pads.get(i) : null;
+        if (info) { info.part.items.push(it); info.pin.items.push(it); }
+      }
+    }
+  }
+  model._odbRev = (model._odbRev || 0) + 1;
+  model._grid = null; model._panelBoard = null;
+  return any;
+}
 // Layers the viewer hides by default (assembly/reference drawings, solder
 // mask, paste, component outlines) can hold most of a large job's items. Keep
 // their raw features on the model and build the items the first time the layer
@@ -214,8 +289,9 @@ function odbMaterializeVisible(model) {
   return any;
 }
 function odbMaterializeAll(model) {
-  if (!model || !model._odbLazy) return false;
-  let any = false;
+  if (!model) return false;
+  let any = odbMaterializeCopper(model);
+  if (!model._odbLazy) return any;
   for (const l of Object.values(model.layers)) if (l.lazy && odbMaterializeLayer(model, l.num)) any = true;
   return any;
 }
@@ -461,27 +537,43 @@ function buildOdbDesign(files) {
 
   // ---- copper: classified by the eda/data links (pin pad, via, trace, plane), else by feature type
   const cuOps = new Map();
+  M._odbCu = {};
   copper.forEach((l, i) => {
     const L = i + 1;
     if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
     const moved = featuresOf(l);
     cuOps.set(l.NAME, moved);
+    let m = 0;
+    for (const op of moved) if (!op.neg) m++;
+    if (!m) return;
+    const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), pads: new Map(), count: 0 };
+    let idx = 0;
     for (const op of moved) {
       if (op.neg) continue;
       const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s, op.inst), net = s ? netName(op.inst, s.net) : undefined;
       const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
         : op.rec === 'P' ? (op.attrs['.pad_usage'] === '1' ? 'via' : 'pad')
         : op.rec === 'S' ? (kind === 'PLN' ? 'pour' : 'copper') : kind === 'PLN' ? 'copper' : 'trace';
-      for (const it of opItems(op, L)) {
-        Object.assign(it, { cls, net });
-        if (cls === 'pad') {
-          Object.assign(it, { shape: op.sym, size: op.size, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y, drill: pin ? pin.drill : 0 });
-          if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.items.push(it); }
-        } else if (cls === 'via') Object.assign(it, { via: op.sym, size: op.size, drill: viaDrill.get(key(op.x, op.y)) || 0 });
-        else if (cls === 'pour') it.name = net || '';
-        add(it);
+      meta.ops[idx] = op;
+      const id = cls === 'pad' ? 1 : cls === 'trace' ? 2 : cls === 'via' ? 3 : cls === 'pour' ? 4 : 5;
+      meta.cls[idx] = id;
+      if (net) {
+        let nid = meta.netMap.get(net);
+        if (nid === undefined) { nid = meta.nets.length; meta.netMap.set(net, nid); meta.nets.push(net); }
+        meta.net[idx] = nid;
       }
+      if (cls === 'pad') {
+        if (part) meta.pads.set(idx, { part, pin, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y });
+        meta.drill[idx] = pin ? pin.drill : 0;
+      } else if (cls === 'via') meta.drill[idx] = viaDrill.get(key(op.x, op.y)) || 0;
+      op.bb = odbCuItemBox(op);
+      if (part) part._cuBB = unionBB([part._cuBB, op.bb]);
+      if (net) { const n = netOf(net); n.bb = unionBB([n.bb, op.bb]); }
+      M._cuAllBB = unionBB([M._cuAllBB, op.bb]);
+      meta.count += odbOpItemCount(op);
+      idx++;
     }
+    M._odbCu[L] = meta;
   });
 
   // ---- other layers (mask, paste, documentation, rout) and the board outline
@@ -500,7 +592,8 @@ function buildOdbDesign(files) {
 
   // ---- part outlines, reference designators and bookkeeping
   for (const part of Object.values(M.parts)) {
-    part.bb = unionBB(part.items.map(it => it.bb)) || unionBB(part.pins.map(p => [p.x, p.y, p.x, p.y]));
+    part.bb = unionBB(part.items.map(it => it.bb).concat(part._cuBB ? [part._cuBB] : [])) || unionBB(part.pins.map(p => [p.x, p.y, p.x, p.y]));
+    delete part._cuBB;
     if (!part.bb) continue;
     const h = Math.min(1.5, Math.max(0.4, Math.min(part.bb[2] - part.bb[0], part.bb[3] - part.bb[1]) * 0.3));
     part.items.push(add({ t: 'text', L: compLayer[part.mir ? 'B' : 'T'], m: mT((part.bb[0] + part.bb[2]) / 2, (part.bb[1] + part.bb[3]) / 2), h, hj: 'CENTER', vj: 'CENTER', str: part.label || part.ref, cls: 'label', ref: true, part: part.ref }));
@@ -509,12 +602,15 @@ function buildOdbDesign(files) {
     if (it.net) { const n = netOf(it.net); n.bb = unionBB([n.bb, it.bb]); }
     const l = M.layers[it.L]; l.count = (l.count || 0) + 1;
   }
+  let cuItems = 0;
+  for (const [L, meta] of Object.entries(M._odbCu)) { const l = M.layers[L]; l.count = (l.count || 0) + meta.count; cuItems += meta.count; }
   const board = M.items.filter(it => it.L === 'BOARD');
   M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
-  M.allBB = unionBB(M.items.map(it => it.bb));
+  M.allBB = unionBB(M.items.map(it => it.bb).concat(M._cuAllBB ? [M._cuAllBB] : []));
+  delete M._cuAllBB;
   M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache, layerOps: cuOps });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   // a stable identity for panel/export settings: lazy layers must not change it when shown
-  M._keyItems = M.items.length;
+  M._keyItems = M.items.length + cuItems;
   return M;
 }
