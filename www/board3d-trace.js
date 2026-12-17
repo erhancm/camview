@@ -83,6 +83,11 @@
   pair(6, 0, 2); pair(9, 0, 2); pair(7, 3, 0); pair(8, 3, 0);
   pair(5, 3, 0, 2, 1); pair(10, 0, 1, 3, 2);
   pair(16, 0, 1, 3, 2); pair(17, 3, 0, 2, 1);
+  // interpolation lookup: (127.5 - a)/(b - a) for differing corner values
+  const INTERP = new Float64Array(256*256);
+  for (let a = 0; a < 256; a++) for (let b = 0; b < 256; b++) {
+    INTERP[a*256+b] = (a === b) ? 0 : (127.5 - a)/(b - a);
+  }
 
   function traceChannel(v, W, H, tol, region) {
     // Per piece: x1, y1, x2, y2 (pixels), the index of the piece that follows
@@ -191,14 +196,14 @@
             // crossings on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d);
             // at 127.5, strictly between two pixels: a crossing never sits on a corner
             let x1, y1, x2, y2;
-            if (e1 === 0) { x1 = i + (127.5 - a) / (b - a); y1 = j; }
-            else if (e1 === 1) { x1 = i + 1; y1 = j + (127.5 - b) / (c - b); }
-            else if (e1 === 2) { x1 = i + (127.5 - d) / (c - d); y1 = j + 1; }
-            else { x1 = i; y1 = j + (127.5 - a) / (d - a); }
-            if (e2 === 0) { x2 = i + (127.5 - a) / (b - a); y2 = j; }
-            else if (e2 === 1) { x2 = i + 1; y2 = j + (127.5 - b) / (c - b); }
-            else if (e2 === 2) { x2 = i + (127.5 - d) / (c - d); y2 = j + 1; }
-            else { x2 = i; y2 = j + (127.5 - a) / (d - a); }
+            if (e1 === 0) { x1 = i + INTERP[a*256+b]; y1 = j; }
+            else if (e1 === 1) { x1 = i + 1; y1 = j + INTERP[b*256+c]; }
+            else if (e1 === 2) { x1 = i + INTERP[d*256+c]; y1 = j + 1; }
+            else { x1 = i; y1 = j + INTERP[a*256+d]; }
+            if (e2 === 0) { x2 = i + INTERP[a*256+b]; y2 = j; }
+            else if (e2 === 1) { x2 = i + 1; y2 = j + INTERP[b*256+c]; }
+            else if (e2 === 2) { x2 = i + INTERP[d*256+c]; y2 = j + 1; }
+            else { x2 = i; y2 = j + INTERP[a*256+d]; }
             // towards the inside at the middle, from the corners' inside flags (raw
             // values can cancel out, and a piece facing the wrong way breaks its chain)
             const u = (x1 + x2) / 2 - i, v2 = (y1 + y2) / 2 - j;
