@@ -41,7 +41,7 @@
     let unit = MM_PER_INCH, unitKnown = false, zero = 'TZ'; // TZ keeps trailing zeros -> pad left
     let fmt = null, abs = true, inHeader = true, sawHeader = false;
     let tool = null, tools = {}, x = 0, y = 0;
-    let route = null, routeMode = false, currentOp = 1, arcOff = null, lastR = 0;
+    let route = null, routeMode = false, currentOp = 1, arcOff = null, lastR = 0, lastArcR = NaN;
     let plated = !!isPlated;
     // Pooling X2 attributes in the drill header: CAM tools state the plating
     // there (TF.FileFunction,Plated/NonPlated/MixedPlating) and per tool
@@ -198,6 +198,7 @@
       // G02/G03 arc centre offsets may share a line with the move or sit in
       // the block before it (Excellon is modal: the next block carries X/Y).
       if ((im || jm || am) && (currentOp === 2 || currentOp === 3)) arcOff = { i: im, j: jm, a: am };
+      if (am) { const _ra = parseCoord(am[1], 'x'); if (Number.isFinite(_ra) && _ra > 0) lastArcR = _ra; }
       const nx = xm ? (abs ? parseCoord(xm[1], 'x') : x + parseCoord(xm[1], 'x')) : x;
       const ny = ym ? (abs ? parseCoord(ym[1], 'y') : y + parseCoord(ym[1], 'y')) : y;
       if (!xm && !ym) return;
@@ -220,11 +221,13 @@
           if (iRaw || jRaw) {
             const i = iRaw ? parseCoord(iRaw[1], 'x') : 0, j = jRaw ? parseCoord(jRaw[1], 'y') : 0;
             cx = x + i; cy = y + j; r = Math.hypot(i, j);
-          } else if (aRaw) {
-            const rad = parseCoord(aRaw[1], 'x');
+          } else {
+            let rad = NaN;
+            if (aRaw) rad = parseCoord(aRaw[1], 'x');
+            else if (Number.isFinite(lastArcR) && lastArcR > 0) rad = lastArcR;
             if (Number.isFinite(rad) && rad > 0) {
               const c = centerFromRadius(x, y, nx, ny, rad, currentOp === 2);
-              if (c) { cx = c.cx; cy = c.cy; r = rad; }
+              if (c) { cx = c.cx; cy = c.cy; r = rad; lastArcR = rad; }
             }
           }
           if (Number.isFinite(nx) && Number.isFinite(ny)) {
