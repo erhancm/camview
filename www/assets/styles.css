@@ -926,7 +926,24 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 /* 3D section selection: drag overlay and panel controls */
 #secPick { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; }
 #secPick[hidden] { display: none; }
-#secBox { position: absolute; display: none; border: 1.5px dashed #ffd24a; background: rgba(255, 210, 74, .14); pointer-events: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
+#secBox { position: absolute; display: none; border: 2px solid #ffd24a; background: rgba(255, 210, 74, .12); pointer-events: none; box-shadow: 0 0 0 2px rgba(10, 10, 14, .85), inset 0 0 0 1px rgba(10, 10, 14, .55); }
+#secBoxSize, #secSize { position: absolute; padding: 2px 6px; background: #11131a; color: #ffd24a; border: 1px solid rgba(255, 210, 74, .6); border-radius: 4px; font: 600 12px/1.3 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+#secBoxSize { left: 0; top: 100%; margin-top: 4px; }
+#secBoxSize:empty { display: none; }
+/* the settled section: screen-space two-tone outline, grips and live size */
+#secOverlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+#secOverlay[hidden] { display: none; }
+#secSvg { position: absolute; overflow: visible; }
+#secCase, #secLine { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+#secCase { stroke: #0a0a0e; stroke-width: 7; }
+#secLine { stroke: #ffd24a; stroke-width: 3; }
+#secOverlay .secH { position: absolute; width: 16px; height: 16px; margin: 0; transform: translate(-50%, -50%); background: #ffd24a; border: 2px solid #14141a; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .65); pointer-events: auto; touch-action: none; box-sizing: border-box; }
+@media (pointer: coarse) { #secOverlay .secH { width: 22px; height: 22px; } }
+#secOverlay .secH:hover { background: #fff0b8; }
+#secOverlay .h-nw, #secOverlay .h-se { cursor: nwse-resize; }
+#secOverlay .h-ne, #secOverlay .h-sw { cursor: nesw-resize; }
+#secOverlay .h-n, #secOverlay .h-s { cursor: ns-resize; }
+#secOverlay .h-e, #secOverlay .h-w { cursor: ew-resize; }
 #view3d.sectionPick #view { cursor: crosshair; }
 #dSection .secBtns { display: flex; gap: 6px; margin: 6px 0; }
 #dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }

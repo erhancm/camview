@@ -28,7 +28,8 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionRect, sectionPlanes } from './board3d-section.js?v=20261217a';
+import { sectionRect, sectionPlanes } from './board3d-section.js?v=20261217b';
+import { createSectionOverlay } from './board3d-section-overlay.js?v=20261217b';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
@@ -155,7 +156,7 @@ let board = null;     // the design on screen: data, geometry inputs, textures, 
 let building = null;  // promise of the build in progress
 // The STEP export's section: a rectangle in design mm ({ x0, y0, x1, y1 }),
 // drawn over the 3D view; preview clips the scene to it, export cuts the solids.
-let section = null, sectionPreview = true, secDraw = false, secOutline = null, sectionModel = null;
+let section = null, sectionPreview = true, secDraw = false, sectionOverlay = null, sectionModel = null;
 let dirty = true;
 // 0 assembled .. 1 apart by explodeHeight() .. EXPLODE_MAX: further apart, the same way
 const EXPLODE_MAX = 4;
@@ -2118,6 +2119,7 @@ function loop(now) {
   syncSectionClip();
   renderer.render(scene, camera);
   placeLabels();
+  updateSectionOutline();
   drawGizmo();
   scheduleViewAltText();
 }
@@ -2543,7 +2545,8 @@ function pickAt(clientX, clientY, add, touch) {
 // A rectangle drawn over the 3D view in the design's x-y plane. Preview clips
 // the rendered board to it (three.js global clipping planes, four sides);
 // STEP export cuts every solid to the same rectangle in plan.clip.
-function screenToBoard(clientX, clientY) {
+const sectionZLocal = () => stackTotal() / 2 + 0.08;
+function screenToBoard(clientX, clientY, zPlane = 0) {
   if (!board) return null;
   const r = canvas.getBoundingClientRect();
   _ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
@@ -2551,7 +2554,7 @@ function screenToBoard(clientX, clientY) {
   const o = boardRoot.worldToLocal(raycaster.ray.origin.clone());
   const d = boardRoot.worldToLocal(raycaster.ray.origin.clone().add(raycaster.ray.direction)).sub(o);
   if (Math.abs(d.z) < 1e-9) return null;
-  const t = -o.z / d.z; // the board's mid-plane (z = 0 in board-local units)
+  const t = (zPlane - o.z) / d.z; // the board's top plane by default (outline height)
   if (!(t > 0)) return null;
   o.addScaledVector(d, t);
   return { x: o.x / board.k + board.cx, y: o.y / board.k + board.cy };
@@ -2571,25 +2574,29 @@ function syncSectionClip() {
   if (labels && labels.style.visibility !== (clipped ? 'hidden' : '')) labels.style.visibility = clipped ? 'hidden' : '';
 }
 function updateSectionOutline() {
-  if (!secOutline) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
-    secOutline = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: 0xffd24a, depthTest: false, transparent: true, opacity: 0.95 }));
-    secOutline.renderOrder = 10; secOutline.frustumCulled = false; secOutline.visible = false;
-    boardRoot.add(secOutline);
-  }
-  if (!section || !board) { secOutline.visible = false; return; }
-  const lx0 = (section.x0 - board.cx) * board.k, lx1 = (section.x1 - board.cx) * board.k;
-  const ly0 = (section.y0 - board.cy) * board.k, ly1 = (section.y1 - board.cy) * board.k;
-  const z = stackTotal() / 2 + 0.08;
-  secOutline.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([lx0, ly0, z, lx1, ly0, z, lx1, ly1, z, lx0, ly1, z]), 3));
-  secOutline.visible = true;
+  if (!section || !board || secDraw) { sectionOverlay.hide(); return; }
+  sectionOverlay.place();
 }
+// Project a design-mm point on the section's plane to canvas pixels.
+const _secV = new THREE.Vector3();
+function projectSectionPoint(x, y) {
+  if (!board) return null;
+  _secV.set((x - board.cx) * board.k, (y - board.cy) * board.k, sectionZLocal())
+    .applyMatrix4(boardRoot.matrixWorld).project(camera);
+  if (!Number.isFinite(_secV.z) || _secV.z > 1 || _secV.z < -1) return null;
+  return { x: (_secV.x + 1) / 2 * canvas.clientWidth, y: (1 - _secV.y) / 2 * canvas.clientHeight };
+}
+sectionOverlay = createSectionOverlay({
+  host: $('view3d'), canvas, project: projectSectionPoint,
+  toBoard: (clientX, clientY) => screenToBoard(clientX, clientY, sectionZLocal()),
+  getRect: () => section,
+  setRect: r => { section = r; sectionPreview = true; updateSectionUI(); },
+});
 function updateSectionUI() {
   const note = $('secNote'), draw = $('btnSectionDraw'), clear = $('btnSectionClear'), prev = $('chkSectionPreview');
   if (!note) return;
   note.textContent = section
-    ? `${(section.x1 - section.x0).toFixed(1)} × ${(section.y1 - section.y0).toFixed(1)} mm at (${section.x0.toFixed(1)}, ${section.y0.toFixed(1)}) – click Select area to redraw; STEP export can write only this section`
+    ? `${(section.x1 - section.x0).toFixed(1)} × ${(section.y1 - section.y0).toFixed(1)} mm at (${section.x0.toFixed(1)}, ${section.y0.toFixed(1)}) – drag the handles to resize, or Select area to redraw; STEP export can write only this section`
     : 'Draw a rectangle over the board to limit the STEP export to that area. Both files and preview stay in the design\'s own mm coordinates.';
   draw.textContent = secDraw ? 'Cancel' : section ? 'Change area…' : 'Select area…';
   draw.setAttribute('aria-pressed', String(secDraw));
@@ -2615,6 +2622,9 @@ function showSecBox(endX, endY) {
   const w = Math.abs(endX - secDrag.x), h = Math.abs(endY - secDrag.y);
   secBox.style.display = 'block';
   secBox.style.left = x0 + 'px'; secBox.style.top = y0 + 'px'; secBox.style.width = w + 'px'; secBox.style.height = h + 'px';
+  const a = screenToBoard(secDrag.x, secDrag.y, sectionZLocal()), b = screenToBoard(endX, endY, sectionZLocal());
+  const lbl = $('secBoxSize');
+  if (lbl) lbl.textContent = a && b ? `${Math.abs(b.x - a.x).toFixed(1)} × ${Math.abs(b.y - a.y).toFixed(1)} mm` : '';
 }
 secPick.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
@@ -2629,7 +2639,7 @@ const endSecDrag = (e, ok) => {
   const d = secDrag; secDrag = null;
   try { secPick.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
   if (ok) {
-    const a = screenToBoard(d.x, d.y), b = screenToBoard(e.clientX, e.clientY);
+    const a = screenToBoard(d.x, d.y, sectionZLocal()), b = screenToBoard(e.clientX, e.clientY, sectionZLocal());
     const rect = sectionRect(a, b);
     if (rect) { section = rect; sectionPreview = true; }
     else if (a && b) { $('secNote').textContent = 'The selected area is too small; drag a larger rectangle over the board.'; }
@@ -3235,7 +3245,7 @@ window.CAMView3DView = {
   // way for app-3d.js to say the workspace moved on while the view was hidden
   builtModel: () => board && board.snap.model,
   markStale: () => { stale = true; },
-  capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); return canvas.toDataURL(type); },
+  capture: (type = 'image/png') => { placeLights(); placeEnvironment(); renderer.render(scene, camera); placeLabels(); updateSectionOutline(); return canvas.toDataURL(type); },
   look: (p, t) => { tween = null; camera.position.set(...p); controls.target.set(...t); camera.up.set(0, 0, 1); camera.lookAt(controls.target); requestRender(); },
   flip: () => flipNow, controls, tweening: () => !!tween,
   spaceMouse,
@@ -3254,7 +3264,7 @@ window.CAMView3DView = {
       ? { x0: Math.min(sec.x0, sec.x1), x1: Math.max(sec.x0, sec.x1), y0: Math.min(sec.y0, sec.y1), y1: Math.max(sec.y0, sec.y1) } : null;
     sectionPreview = preview; stopSectionDraw(); updateSectionUI();
   },
-  sectionState: () => ({ rect: section && Object.assign({}, section), preview: sectionPreview, drawing: secDraw, planes: renderer.clippingPlanes.length, outline: !!(secOutline && secOutline.visible) }),
+  sectionState: () => ({ rect: section && Object.assign({}, section), preview: sectionPreview, drawing: secDraw, planes: renderer.clippingPlanes.length, outline: !!sectionOverlay.visible(), handles: sectionOverlay.visible() ? 8 : 0 }),
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), lookAxis, rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack
