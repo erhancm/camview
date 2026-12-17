@@ -86,10 +86,16 @@
   // root (path traversal / zip-slip). The result is lower-cased to match
   // the rest of the reader.
   const cleanPath = p => {
+    // Drop NUL and other control characters: some readers treat a NUL as the
+    // end of a name, and a control char can smuggle a second path past a
+    // naive filter. Backslashes become separators as before.
+    const s = String(p || '').replace(/[\u0000-\u001f\u007f]/g, '');
     const stack = [];
-    for (const seg of String(p || '').replace(/\\/g, '/').split('/')) {
+    for (const seg of s.replace(/\\/g, '/').split('/')) {
       if (!seg || seg === '.') continue;
       if (seg === '..') { if (stack.length) stack.pop(); continue; }
+      // An absolute root or drive letter is not a real segment.
+      if (seg === '' ) continue;
       stack.push(seg);
     }
     return stack.join('/').toLowerCase();

@@ -313,3 +313,11 @@ test('archive entry paths cannot escape the archive root (zip-slip)', async () =
   assert.ok(m.has('b.gbr'));
   assert.ok(m.has('x/y.gbr'));
 });
+
+test('archive entry names with NUL or control chars are sanitised', async () => {
+  const z = await zip([['a\x00/../b.gbr', GBR], ['c\x01d.gbr', GBR]]);
+  const m = text(await A.read(z, 'ctrl.zip', { external: () => assert.fail('no external reader needed') }));
+  for (const k of m.keys()) assert.ok(!/[\x00-\x1f\x7f]/.test(k), k);
+  assert.ok(m.has('a/b.gbr') || m.has('b.gbr'), [...m.keys()].join(','));
+  assert.ok(m.has('cd.gbr'), [...m.keys()].join(','));
+});
