@@ -80,7 +80,20 @@
   }
   const NATIVE = new Set(['zip', 'gzip', 'tar']);
 
-  const cleanPath = p => p.replace(/\\/g, '/').replace(/^(\.?\/)+/, '').toLowerCase();
+  // Normalise an entry name to a relative path inside the archive root.
+  // Backslashes become separators, "." and empty segments are dropped, and
+  // any ".." segment is removed so an entry can never escape the archive
+  // root (path traversal / zip-slip). The result is lower-cased to match
+  // the rest of the reader.
+  const cleanPath = p => {
+    const stack = [];
+    for (const seg of String(p || '').replace(/\\/g, '/').split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') { if (stack.length) stack.pop(); continue; }
+      stack.push(seg);
+    }
+    return stack.join('/').toLowerCase();
+  };
 
   // Decompress with a byte budget. The stream is read in chunks so an entry
   // that expands past `limit` is stopped there instead of being materialised
@@ -128,7 +141,8 @@
         longName = paxName = null;
         if (type === '0' || type === '\0' || type === '7') {
           if ((total += size) > limit) throw tooBig(limit);
-          files.set(cleanPath(name), data);
+          const clean = cleanPath(name);
+          if (clean) files.set(clean, data);
         }
       }
       o += 512 + Math.ceil(size / 512) * 512;
@@ -154,9 +168,11 @@
       const csize = dv.getUint32(o + 20, true), usize = dv.getUint32(o + 24, true);
       const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
       const nameBytes = u8.subarray(o + 46, o + 46 + nl);
-      const name = cleanPath((flags & 0x800 ? utf8 : latin).decode(nameBytes));
+      const rawName = (flags & 0x800 ? utf8 : latin).decode(nameBytes);
       o += 46 + nl + xl + cl;
-      if (name.endsWith('/') || !name) continue;
+      if (rawName.endsWith('/') || !rawName.trim()) continue;
+      const name = cleanPath(rawName);
+      if (!name) continue;
       if (flags & 1) throw new Unsupported('encrypted');
       if (csize === 0xffffffff || usize === 0xffffffff || lo === 0xffffffff) throw new Unsupported('zip64');
       if (method !== 0 && method !== 8) throw new Unsupported('method ' + method);
