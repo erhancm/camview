@@ -50,12 +50,13 @@ function contextOdb() {
   const W = path.join(ROOT, 'www');
   const OF = require(path.join(W, 'odb-features.js'));
   const PE = require(path.join(W, 'panel-export-odb-read.js'));
+  const { loadOdbScripts } = require('../odb-context.js');
   const ctx = { console, performance, Math, Date, Set, Map, Object, Array, Number, String, JSON, Error, setTimeout };
   vm.createContext(ctx);
   ctx.OdbFeatures = OF;
   ctx.PanelExport = PE;
   vm.runInContext(fs.readFileSync(path.join(W, 'pads.js'), 'utf8'), ctx, { filename: 'pads.js' });
-  vm.runInContext(fs.readFileSync(path.join(W, 'app-odb.js'), 'utf8'), ctx, { filename: 'app-odb.js' });
+  loadOdbScripts(ctx, W);
   return ctx;
 }
 const now = () => performance.now();

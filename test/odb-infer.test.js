@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const OF = require('../www/odb-features.js');
+const { loadOdbScripts, ODB_SCRIPTS } = require('./odb-context.js');
 
 function appOdb() {
   const W = path.join(__dirname, '..', 'www');
@@ -13,7 +14,7 @@ function appOdb() {
   ctx.OdbFeatures = OF;
   ctx.PanelExport = require('../www/panel-export-odb-read.js');
   vm.runInContext(fs.readFileSync(path.join(W, 'pads.js'), 'utf8'), ctx, { filename: 'pads.js' });
-  vm.runInContext(fs.readFileSync(path.join(W, 'app-odb.js'), 'utf8'), ctx, { filename: 'app-odb.js' });
+  loadOdbScripts(ctx, W);
   return ctx;
 }
 const buildRaw = (ctx, files) => vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: files }));
@@ -160,4 +161,14 @@ test('copper items are deferred until materialized, with hit items built on dema
   assert.ok(pad && pad.ot === 'pad' && pad.cx === 5);
   assert.equal(model.byLayer[1].length, 2);
   assert.equal(vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model })), false);
+});
+
+test('index.html loads the split ODB++ scripts in loader order', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
+  let prev = -1;
+  for (const f of ODB_SCRIPTS) {
+    const i = html.indexOf('<script src="' + f + '?');
+    assert.ok(i > prev, f + ' must be listed in order');
+    prev = i;
+  }
 });

@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const OF = require('../www/odb-features.js');
+const { loadOdbScripts, ODB_SCRIPTS } = require('./odb-context.js');
 
 // A symbol with a many-point outline, as its own symbols/<name>/features file.
 function bigSymbol(points) {
@@ -64,7 +65,7 @@ function appOdb() {
   ctx.OdbFeatures = OF;
   ctx.PanelExport = require('../www/panel-export-odb-read.js');
   vm.runInContext(fs.readFileSync(path.join(W, 'pads.js'), 'utf8'), ctx, { filename: 'pads.js' });
-  vm.runInContext(fs.readFileSync(path.join(W, 'app-odb.js'), 'utf8'), ctx, { filename: 'app-odb.js' });
+  loadOdbScripts(ctx, W);
   return ctx;
 }
 function jobFiles(nx, ny) {
