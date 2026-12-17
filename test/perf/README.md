@@ -82,16 +82,16 @@ Baseline 2026-12-17 (ms, 1 run; software WebGL):
 | stars-10K | 10,000 | 1410 | 232 | 0.1 | 2.8 | 0.1 | 17468 | 150 | 18 MB |
 | stars-100K | 100,000 | 10983 | 2814 | 0.1 | 25.6 | 0.4 | 46766 | 172 | 102 MB |
 | stars-1M | 1,000,000 | 69196 | 11557 | 0.1 | 12.1 | 0.1 | skipped | 50 | 904 MB |
-| region-72K | 1 | 397 | **157287** | 0.1 | 273 | skipped | skipped | 81 | 6 MB |
+| region-72K | 1 | 1188 | 649 | 0 | 271.3 | 0.2 | skipped | 154 | 6 MB |
 | odb-rigidflex | 10,789 | 1807 | 3453 | 0.1 | 165 | 0.4 | 7256 | 148 | 155 MB |
 
 ### Baseline findings (next hot paths)
 
-1. **2D first paint of a single large region polygon is pathological.** The
-   72K-vertex region takes **157 s** to fill in Canvas2D (and zoom redraws were
-   skipped after the same path hung for minutes). This is the top UI blocker;
-   investigate path tessellation/drawing strategy (e.g. rasterize once with a
-   worker, avoid self-intersection fill mode, or split the region).
+1. **2D first paint of a single large region polygon was pathological (fixed,
+   item 127).** The 72K-vertex region took **157 s** to tessellate for WebGL:
+   earcut's ear clipping is quadratic on long meanders (Canvas2D fill itself is
+   <1 ms). Large fills now use an even-odd scanline triangulator in
+   `glrender.js`; the same sample paints in **~0.6 s** and zooms instantly.
 2. **Gerber parse of star flashes scales badly**: 1M macro flashes take ~25 s
    parse + ~8 s nets. The 1M sample is 20.7 MB; per-item overhead dominates
    (`parseGerber` tokenizing + macro polygon building). 100K → 2.1 s.

@@ -53,8 +53,63 @@
     }
   }
 
+  // Even-odd scanline triangulation for very large fill polygons. Earcut's
+  // ear-clipping is quadratic on long meanders (a 72K-vertex Gerber region
+  // took 157 s to tessellate). Splitting the polygon into horizontal slabs and
+  // pairing the active edges gives O(n log n) output for typical regions; the
+  // even-odd pairing matches the Canvas renderer's fill rule and handles holes.
+  const SCAN_FILL_COORDS = 1024;
+  function scanFill(t, outer, holes, ox, oy, ty) {
+    const rings = [outer];
+    if (holes) for (const h of holes) if (h && h.length >= 6) rings.push(h);
+    let maxE = 0;
+    for (const r of rings) maxE += r.length / 2;
+    const xs = new Float64Array(maxE), ya = new Float64Array(maxE), yb = new Float64Array(maxE), dx = new Float64Array(maxE);
+    const ys = [];
+    let m = 0;
+    for (const r of rings) {
+      let n = r.length;
+      if (n >= 4 && r[n - 2] === r[0] && r[n - 1] === r[1]) n -= 2;
+      for (let i = 0; i < n; i += 2) {
+        const j = (i + 2) % n, x0 = r[i], y0 = r[i + 1], x1 = r[j], y1 = r[j + 1];
+        if (y0 === y1) continue;
+        const up = y0 < y1;
+        xs[m] = up ? x0 : x1; ya[m] = up ? y0 : y1; yb[m] = up ? y1 : y0; dx[m] = (x1 - x0) / (y1 - y0);
+        ys.push(ya[m], yb[m]); m++;
+      }
+    }
+    if (m < 2) return;
+    ys.sort((a, b) => a - b);
+    const uy = [];
+    for (const y of ys) if (!uy.length || y !== uy[uy.length - 1]) uy.push(y);
+    const yIndex = new Map();
+    for (let k = 0; k < uy.length; k++) yIndex.set(uy[k], k);
+    const head = new Int32Array(uy.length).fill(-1), next = new Int32Array(m).fill(-1);
+    for (let e = 0; e < m; e++) { const k = yIndex.get(ya[e]); next[e] = head[k]; head[k] = e; }
+    let active = [];
+    for (let k = 0; k + 1 < uy.length; k++) {
+      const y0 = uy[k], y1 = uy[k + 1];
+      if (active.length) { let w = 0; for (let i = 0; i < active.length; i++) { const e = active[i]; if (yb[e] > y0) active[w++] = e; } active.length = w; }
+      for (let e = head[k]; e >= 0; e = next[e]) active.push(e);
+      if (active.length < 2) continue;
+      const ym = (y0 + y1) / 2;
+      active.sort((a, b) => (xs[a] + (ym - ya[a]) * dx[a]) - (xs[b] + (ym - ya[b]) * dx[b]));
+      for (let i = 0; i + 1 < active.length; i += 2) {
+        const L = active[i], R = active[i + 1];
+        const xl0 = xs[L] + (y0 - ya[L]) * dx[L], xl1 = xs[L] + (y1 - ya[L]) * dx[L];
+        const xr0 = xs[R] + (y0 - ya[R]) * dx[R], xr1 = xs[R] + (y1 - ya[R]) * dx[R];
+        if (xr0 - xl0 <= 1e-12 && xr1 - xl1 <= 1e-12) continue;
+        t.push(xl0 - ox, y0 - oy, ty, xr0 - ox, y0 - oy, ty, xr1 - ox, y1 - oy, ty,
+          xl0 - ox, y0 - oy, ty, xr1 - ox, y1 - oy, ty, xl1 - ox, y1 - oy, ty);
+      }
+    }
+  }
+
   function fill(t, outer, holes, ox, oy, ty) {
     if (!outer || outer.length < 6) return;
+    let coords = outer.length;
+    if (holes) for (const h of holes) if (h && h.length >= 6) coords += h.length;
+    if (coords >= SCAN_FILL_COORDS) { scanFill(t, outer, holes, ox, oy, ty); return; }
     const flat = outer.slice(), hi = [];
     if (holes) for (const h of holes) {
       if (!h || h.length < 6) continue;

@@ -50,6 +50,7 @@ const no3d = getArg('no3d', '') === '1';
 const debug = getArg('debug', '') === '1';
 let dbg = (...a) => {};
 const maxPts3d = parseInt(getArg('maxpts-3d', '20000'), 10);
+const skipZoom = getArg('skip-zoom', '') === '1';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 function serve() {
@@ -134,7 +135,7 @@ async function measureSample(browser, base, s, traceSrc, workloadSrc) {
       zoom = z.sort((a, b) => a - b)[1];
     }
     return { gridBuild, hitMs, queries: N * N, hits, zoom };
-  }, info.maxPts > maxPts3d);
+  }, skipZoom);
 
   dbg('hit done', JSON.stringify(hit));
   let threeD = null, threeDErr = null;
