@@ -147,3 +147,52 @@ test('odbMaterializeAll builds every lazy layer for exports and panel work', () 
   assert.equal(Object.values(model.layers).filter(l => l.lazy).length, 0);
   assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), false);
 });
+
+const hiddenLayerFiles = () => {
+  const f = new Map();
+  const layer = (row, type, name) => 'LAYER {\nROW=' + row + '\nCONTEXT=BOARD\nTYPE=' + type + '\nNAME=' + name + '\nPOLARITY=POSITIVE\n}\n';
+  f.set('job/matrix/matrix',
+    layer(1, 'SIGNAL', 'TOP') + layer(2, 'SOLDER_MASK', 'SM_TOP') + layer(3, 'SOLDER_MASK', 'SM_BOT')
+    + layer(4, 'SOLDER_PASTE', 'SP_TOP') + layer(5, 'COMPONENT', 'COMP_+_TOP')
+    + 'STEP {\nCOL=1\nNAME=CAD\n}\n');
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/steps/cad/stephdr', 'UNITS=MM\n');
+  f.set('job/steps/cad/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 20 0\nOS 20 10\nOS 0 10\nOS 0 0\nOE\nSE\n');
+  f.set('job/steps/cad/layers/top/features', 'UNITS=MM\n$0 r500\nP 5 5 0 P 0 0\n');
+  for (const nm of ['sm_top', 'sm_bot', 'sp_top', 'comp_+_top'])
+    f.set('job/steps/cad/layers/' + nm + '/features', 'UNITS=MM\n$0 r100\nL 1 1 9 1 0 0\nL 1 2 9 2 0 0\n');
+  return f;
+};
+
+test('default-hidden mask, paste and component layers stay unparsed until shown', () => {
+  const ctx = appOdb();
+  const model = vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: hiddenLayerFiles() }));
+  const hidden = Object.values(model.layers).filter(l => ['SM_TOP', 'SM_BOT', 'SP_TOP', 'COMP_+_TOP'].includes(l.name.toUpperCase()));
+  assert.equal(hidden.length, 4, 'two mask, one paste and the top component layer');
+  assert.ok(hidden.every(l => l.lazy), 'all four default-hidden layers are lazy');
+  assert.equal(model.items.length, 2, 'only the copper pad and board outline are built');
+  assert.equal(model._keyItems, 2, 'the panel/export settings key count is fixed at build time');
+  assert.equal(model.items.filter(it => it.L !== 'BOARD' && it.L !== 1).length, 0);
+  // what prepareDesignModel does after the build: group by layer, keeping empty rows for lazy layers
+  model.byLayer = {};
+  for (const it of model.items) (model.byLayer[it.L] || (model.byLayer[it.L] = [])).push(it);
+  for (const l of Object.values(model.layers)) if (l.lazy && !model.byLayer[l.num]) model.byLayer[l.num] = [];
+  model.layers[hidden[0].num].vis = true;
+  for (const l of hidden.slice(1)) l.vis = false;
+  assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.layers[hidden[0].num].lazy, undefined);
+  assert.equal(model.layers[hidden[0].num].count, 2);
+  assert.equal(model.items.length, 4);
+  assert.equal(Object.values(model.layers).filter(l => l.lazy).length, 3, 'the other hidden layers stay unparsed');
+  assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.items.length, 10);
+  assert.equal(model._keyItems, 2, 'materializing layers leaves the settings key count unchanged');
+  assert.equal(Object.values(model.layers).filter(l => l.lazy).length, 0);
+  for (const l of hidden) {
+    assert.equal(l.count, 2);
+    const list = model.byLayer[l.num];
+    assert.equal(list.length, 2, 'materialized items are grouped in byLayer');
+    assert.ok(list.every(it => it.L === l.num && it.cls === 'line'));
+  }
+  assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), false);
+});

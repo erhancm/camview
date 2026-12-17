@@ -107,9 +107,11 @@ function odbOpItems(op, L) {
   }
   return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
 }
-// Structure-only DOCUMENT layers (assembly/reference drawings) are hidden by
-// default and can hold most of a large job's items. Keep their raw features on
-// the model and build the items the first time the layer is shown.
+// Layers the viewer hides by default (assembly/reference drawings, solder
+// mask, paste, component outlines) can hold most of a large job's items. Keep
+// their raw features on the model and build the items the first time the layer
+// is shown (or a consumer such as the panel, 3D view or export asks for all).
+const ODB_LAZY_TYPES = new Set(['DOCUMENT', 'ASSEMBLY', 'SOLDER_MASK', 'PASTE_MASK', 'COMPONENT']);
 function odbMaterializeLayer(model, num) {
   const L = model && model.layers[num], src = model && model._odbLazy;
   if (!L || !L.lazy || !src) return false;
@@ -128,7 +130,8 @@ function odbMaterializeLayer(model, num) {
     }
     return parseOdbFeatures(text, symbolFeatures, cache, w => warnings.push(w));
   };
-  const byL = model.byLayer && model.byLayer[num];
+  let byL = model.byLayer && model.byLayer[num];
+  if (model.byLayer && !byL) byL = model.byLayer[num] = [];
   const objType = typeof globalThis.objType === 'function' ? globalThis.objType : null;
   for (const inst of src.insts) for (const op0 of parse(inst)) {
     const op = odbOpMove(op0, inst.m);
@@ -143,7 +146,6 @@ function odbMaterializeLayer(model, num) {
       L.count = (L.count || 0) + 1;
     }
   }
-  if (model.byLayer && !byL) model.byLayer[num] = [];
   if (warnings.length) {
     const known = new Set(model.warnings || []);
     for (const w of warnings) if (!known.has(w)) { known.add(w); (model.warnings || (model.warnings = [])).push(w); }
@@ -419,10 +421,10 @@ function buildOdbDesign(files) {
   });
 
   // ---- other layers (mask, paste, documentation, rout) and the board outline
-  // DOCUMENT layers (assembly/reference drawings) stay unparsed until shown.
+  // Default-hidden non-copper layers stay unparsed until shown or needed.
   const lazy = new Map();
   for (const [l, num] of others) {
-    if (String(l.TYPE || '').toUpperCase() === 'DOCUMENT') {
+    if (ODB_LAZY_TYPES.has(String(M.layers[num].type || '').toUpperCase())) {
       lazy.set(num, l);
       M.layers[num].lazy = true;
       continue;
@@ -448,5 +450,7 @@ function buildOdbDesign(files) {
   M.allBB = unionBB(M.items.map(it => it.bb));
   M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
+  // a stable identity for panel/export settings: lazy layers must not change it when shown
+  M._keyItems = M.items.length;
   return M;
 }

@@ -48,6 +48,8 @@ window.CAMView3D = {
   snapshot() {
     const v = variants.primary, M = v.model;
     if (!M) return null;
+    // the 3D view needs every layer (mask, silk, paste, component outlines), not only the shown ones
+    if (typeof odbMaterializeAll === 'function') odbMaterializeAll(M);
     const F = panelFlat();
     // a panel: its own objects and drills (model), the board drawn once per copy (source, copies)
     const pnl = F ? { source: M, copies: F.panel.insts, srcBB: F.panel.srcBB, keepOff: F.panel.keepOffBoard, clip: F.panel.clip, paint: F.panel.paint } : {};
