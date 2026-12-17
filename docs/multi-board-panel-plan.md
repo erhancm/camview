@@ -55,6 +55,13 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
 - `design` references a **panel design store** `{id, source, model}` beside the tab; sources
   are saved for session restore like `tab.primary.source`; models travel by reference.
   Absent `members` = today's single-member grid (normalize/carry keep old files readable).
+- A design enters the store either **From file…** (ordinary Gerber/ODB++/PADS import) or
+  **From open tab…** (Erhan, 2026-12-17): pick any other open design tab and copy its
+  `primary`/active variant's `source` + `model` reference into the store — no re-upload and
+  no tab switch. The source tab is untouched and stays independent (later edits there do
+  not change the panel member); the copied `source` is persisted with the tab so the member
+  survives closing the source tab or a session restore. A tab that is still restoring is
+  listed but not pickable until ready.
 - A member has its own copies/rotation and optional block placement (`at`, default auto-flow).
   Panel outline derives from all placed board boxes + rails.
 - Output boards keep `{member,row,col,rot,m,bb}`; `boards` stays the iteration surface for
@@ -71,9 +78,10 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
 1. **(this item)** Design note + coupling audit.
 2. Data model + pure layout API: multi-member `Panel.layout`, one-member compatibility
    snapshots; tests for mixed sizes, auto placement, rails, normalize/carry.
-3. Preview/editing: load extra designs into panel members, Panel tab "Boards" list
-   (add/remove, copies, rotation, drag placement), render/hit-test per member; keep grid UI
-   for one member.
+3. Preview/editing: Panel tab "Boards" list (add/remove, copies, rotation, drag placement),
+   render/hit-test per member; add a board **From file…** or **From open tab…** (list the
+   open tabs with title and design kind, copy the chosen design into the panel store);
+   keep grid UI for one member.
 4. DRC + marks: member geometry, geometric neighbours, fiducial/tooling clearance over all
    members, V-cut/milling rules; tests.
 5. Exports: Gerber + Excellon and ODB++ writers for mixed members; STEP/3D flatten;
@@ -95,3 +103,4 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
 - Can a member be an ODB++ job with its own step-and-repeat (one design block)? Which export
   format wins for mixed sources (Gerber vs ODB++)?
 - Panel fiducials/tooling global once (current) or selectable per member?
+- "From open tab…": only each tab's primary/active design, or its comparison variant too?
