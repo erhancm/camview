@@ -97,6 +97,73 @@ function odbOpMove(op, m) {
   return o;
 }
 const odbCopperLayers = matrix => matrix.layers.filter(l => l.CONTEXT === 'BOARD' && /^(SIGNAL|MIXED|POWER_GROUND)$/.test(l.TYPE));
+// items of one feature: round pads as circles, surfaces as one filled polygon per island (with its holes), lines/arcs stroked
+function odbOpItems(op, L) {
+  if (op.rings) {
+    if (op.rec === 'P' && /^r[\d.]+$/.test(op.sym) && op.rings.length === 1) return [{ t: 'circ', L, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true }];
+    const out = [];
+    op.rings.forEach((r, i) => { if (op.holes && op.holes[i] && out.length) out[out.length - 1].holes.push(r); else out.push({ t: 'poly', L, pts: r, closed: true, fill: true, w: 0, holes: [] }); });
+    return out;
+  }
+  return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
+}
+// Structure-only DOCUMENT layers (assembly/reference drawings) are hidden by
+// default and can hold most of a large job's items. Keep their raw features on
+// the model and build the items the first time the layer is shown.
+function odbMaterializeLayer(model, num) {
+  const L = model && model.layers[num], src = model && model._odbLazy;
+  if (!L || !L.lazy || !src) return false;
+  const def = src.layers.get(num);
+  if (!def) return false;
+  src.layers.delete(num);
+  delete L.lazy;
+  const warnings = [], cache = {};
+  const symbolFeatures = name => src.files.get(src.root + 'symbols/' + name + '/features');
+  const parse = inst => {
+    const rel = 'layers/' + def.NAME.toLowerCase() + '/features';
+    const text = src.files.get(src.root + 'steps/' + inst.step + '/' + rel);
+    if (text === undefined) {
+      if (src.files.get(src.root + 'steps/' + inst.step + '/' + rel + '.z') !== undefined) warnings.push(def.NAME + ': compressed features.z files are not supported; export ODB++ without compression.');
+      return [];
+    }
+    return parseOdbFeatures(text, symbolFeatures, cache, w => warnings.push(w));
+  };
+  const byL = model.byLayer && model.byLayer[num];
+  const objType = typeof globalThis.objType === 'function' ? globalThis.objType : null;
+  for (const inst of src.insts) for (const op0 of parse(inst)) {
+    const op = odbOpMove(op0, inst.m);
+    if (op.neg) continue;
+    for (const it of odbOpItems(op, num)) {
+      Object.assign(it, { cls: 'line' });
+      it.bb = bboxOf(it);
+      if (objType) it.ot = objType(it);
+      model.items.push(it);
+      if (byL) byL.push(it);
+      if (it.ot) { L.tc = L.tc || {}; L.tc[it.ot] = (L.tc[it.ot] || 0) + 1; }
+      L.count = (L.count || 0) + 1;
+    }
+  }
+  if (model.byLayer && !byL) model.byLayer[num] = [];
+  if (warnings.length) {
+    const known = new Set(model.warnings || []);
+    for (const w of warnings) if (!known.has(w)) { known.add(w); (model.warnings || (model.warnings = [])).push(w); }
+  }
+  model._odbRev = (model._odbRev || 0) + 1;
+  model._grid = null;
+  return true;
+}
+function odbMaterializeVisible(model) {
+  if (!model || !model._odbLazy) return false;
+  let any = false;
+  for (const l of Object.values(model.layers)) if (l.lazy && l.vis && odbMaterializeLayer(model, l.num)) any = true;
+  return any;
+}
+function odbMaterializeAll(model) {
+  if (!model || !model._odbLazy) return false;
+  let any = false;
+  for (const l of Object.values(model.layers)) if (l.lazy && odbMaterializeLayer(model, l.num)) any = true;
+  return any;
+}
 // opts: { step, insts } (the design's own); without them the board step (not a panel), for attaching to a layout
 function buildOdb(files, model, opts = {}) {
   const root = odbJobRoot(files);
@@ -268,16 +335,7 @@ function buildOdbDesign(files) {
   M.layers.DRILL = { num: 'DRILL', name: 'Drill holes', pseudo: true };
   M.layers.KEEPOUT = { num: 'KEEPOUT', name: 'Keepouts', pseudo: true };
   const add = it => { it.bb = bboxOf(it); M.items.push(it); return it; };
-  // items of one feature: round pads as circles, surfaces as one filled polygon per island (with its holes), lines/arcs stroked
-  const opItems = (op, L) => {
-    if (op.rings) {
-      if (op.rec === 'P' && /^r[\d.]+$/.test(op.sym) && op.rings.length === 1) return [{ t: 'circ', L, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true }];
-      const out = [];
-      op.rings.forEach((r, i) => { if (op.holes && op.holes[i] && out.length) out[out.length - 1].holes.push(r); else out.push({ t: 'poly', L, pts: r, closed: true, fill: true, w: 0, holes: [] }); });
-      return out;
-    }
-    return [{ t: 'poly', L, pts: op.pts, w: op.w, closed: false, fill: false }];
-  };
+  const opItems = odbOpItems;
 
   // ---- nets, parts and pins (eda/data + components), per copy: names get the copy's tag
   const edas = new Map();
@@ -361,7 +419,17 @@ function buildOdbDesign(files) {
   });
 
   // ---- other layers (mask, paste, documentation, rout) and the board outline
-  for (const [l, num] of others) for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
+  // DOCUMENT layers (assembly/reference drawings) stay unparsed until shown.
+  const lazy = new Map();
+  for (const [l, num] of others) {
+    if (String(l.TYPE || '').toUpperCase() === 'DOCUMENT') {
+      lazy.set(num, l);
+      M.layers[num].lazy = true;
+      continue;
+    }
+    for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
+  }
+  if (lazy.size) M._odbLazy = { files, root, insts, layers: lazy };
   for (const inst of insts) for (const op0 of parse(inst.step, 'profile')) if (op0.rings) for (const r of odbOpMove(op0, inst.m).rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });
 
   // ---- part outlines, reference designators and bookkeeping

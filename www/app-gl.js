@@ -30,12 +30,13 @@ const GL_ERASE = typeof GLR !== 'undefined' ? GLR.colorTable(() => [1, 1, 1, 1])
 const glOneColour = (l, css) => new Set(Object.keys(l.tc || {}).map(css).filter(Boolean)).size <= 1;
 const glIsExtra = it => it.t === 'text' || it.cls === 'keepout' || it.cls === 'pourout';
 function glGeo(model) {
+  if (typeof odbMaterializeVisible === 'function') odbMaterializeVisible(model);
   const scale = modelScale(model), pus = primaryUnitScale();
   // panel copies: a geometry of their own, without what lies wholly outside the board (see viewBoxLocal)
   const ob = instsOf(model)[0] ? panelOnBoardBox(scale) : null;
   // fill boundaries are only tessellated while an outline mode is on
   const edges = state.fillMode > 0;
-  const key = scale + '|' + pus + '|' + (ob ? ob.join(',') : '') + '|' + edges, slot = ob ? '_glPanel' : '_gl';
+  const key = scale + '|' + pus + '|' + (ob ? ob.join(',') : '') + '|' + edges + '|' + (model._odbRev || 0), slot = ob ? '_glPanel' : '_gl';
   let g = model[slot];
   if (g && g.key === key && g.odb === model.odb) return g;
   if (g) glFreeGeo(g);
@@ -392,6 +393,7 @@ function hitItem(it, x, y, tol) {
 // a snap then looks only at the items near the cursor, not every item of every
 // layer: a large board took ~10 ms per mouse event without it.
 function hitGrid(M) {
+  if (typeof odbMaterializeVisible === 'function') odbMaterializeVisible(M);
   if (M._grid) return M._grid;
   const keys = Object.keys(M.byLayer), all = [], lay = [];
   keys.forEach((k, ki) => { for (const it of M.byLayer[k]) if (it.t !== 'text' && it.bb) { all.push(it); lay.push(ki); } });

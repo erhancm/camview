@@ -89,7 +89,7 @@ function buildLayerPanel() {
       const cell = document.createElement('span'); cell.className = 'layerCell ' + id;
       const cb = document.createElement('input'); cb.type = 'checkbox';
       cb.checked = !!(layer && layer.vis); cb.disabled = !layer;
-      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${model.byLayer[l.num].length} items` : `${label}: layer ${l.num} not present`;
+      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${layer.lazy ? 'items load when shown' : model.byLayer[l.num].length + ' items'}` : `${label}: layer ${l.num} not present`;
       cb.setAttribute('aria-label', cb.title);
       cb.onchange = () => { layer.vis = cb.checked; syncLayerChecks(); };
       if (id === 'primary') cell.appendChild(cb);
@@ -113,7 +113,8 @@ function buildLayerPanel() {
     };
     addControls('primary');
     const label = document.createElement('span'); label.className = 'layerLabel';
-    label.innerHTML = `<button type="button" class="ln" aria-pressed="false">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</button><span class="lc" title="Primary item count">${primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'}</span>`;
+    const count = primary.layers[l.num] && primary.layers[l.num].lazy ? '…' : (primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-');
+    label.innerHTML = `<button type="button" class="ln" aria-pressed="false">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</button><span class="lc" title="Primary item count">${count}</span>`;
     const activeLayer = D.byLayer[l.num] && D.layers[l.num];
     const name = label.querySelector('.ln');
     const nameInfo = LayerLabels.layerNameButton(l);
@@ -184,6 +185,7 @@ async function deleteLayer(id, num) {
 }
 function syncLayerChecks() {
   if (!D) return;
+  for (const v of Object.values(variants)) if (v.model && typeof odbMaterializeVisible === 'function') odbMaterializeVisible(v.model);
   updateLayerBulkControls();
   for (const v of Object.values(variants)) for (const l of Object.values(v.model ? v.model.layers : {})) {
     if (l.cb) l.cb.checked = !!l.vis;
@@ -194,6 +196,8 @@ function syncLayerChecks() {
     row.classList.toggle('top', top);
     const btn = row.querySelector('.ln[aria-pressed]');
     if (btn) btn.setAttribute('aria-pressed', String(top));
+    const lc = row.querySelector('.lc'), pm = variants.primary.model;
+    if (lc && pm && pm.byLayer[row.dataset.layer] && !(pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].lazy)) lc.textContent = pm.byLayer[row.dataset.layer].length;
   }
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();
