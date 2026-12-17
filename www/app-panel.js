@@ -131,10 +131,13 @@ function renderPanelLayers() {
 // and layer counts), not by its file name: loose Gerber files are all called
 // "Gerber set (n files)". A board seen for the first time takes the general
 // choices of the last one panelized (Panel.carry), never its layout or hand edits.
+const panelBoxOk = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1];
 function panelDesignKey() {
   const M = variants.primary.model;
   if (!M) return 'design';
-  const b = panelBoardData().bb;
+  let b = null;
+  try { b = panelBoardData().bb; } catch (e) { /* no usable outline: keep a key, the layout reports it */ }
+  if (!panelBoxOk(b)) b = Array.isArray(M.bb) && M.bb.length === 4 && M.bb.every(Number.isFinite) ? M.bb.map(n => n * unitMM(M.units)) : [0, 0, 0, 0];
   return 'b:' + (b[2] - b[0]).toFixed(2) + 'x' + (b[3] - b[1]).toFixed(2) + ':' + M.items.length + ':' + Object.keys(M.layers).length;
 }
 let panelSettingsKey = null;
@@ -231,9 +234,14 @@ function panelBoardData() {
   for (const it of M.items) if (it.bb && it.L !== 'BOARD' && isCu(it.L) && !notCu(it)) copper.push(it.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isMarking(num)) for (const op of ol.ops) if (op.bb) marking.push(op.bb.map(v => v * k));
   if (M.odb) for (const [num, ol] of Object.entries(M.odb.layers)) if (isCu(num)) for (const op of ol.ops) if (op.bb && !op.neg && !(/^[LA]$/.test(op.rec) && ((op.w || 0) * k <= HAIRLINE_MM || panelOnEdge(op.pts, op.w || 0, k, edge)))) copper.push(op.bb.map(v => v * k));
-  // the board's edge is the outline's centreline, not the outside of its line width
+  // the board's edge is the outline's centreline, not the outside of its line width.
+  // A profile that yields no usable box (empty or degenerate points) falls back
+  // to the model's own bounding box, so one odd outline object cannot blank Panelize.
   const O = outline.length ? Panel.outlineSides(outline) : null;
-  const D = { k, copper, outline, bb: O ? O.bb : M.bb.map(n => n * k) };
+  let bb = O ? O.bb : null;
+  if (!panelBoxOk(bb)) { const mb = Array.isArray(M.bb) && M.bb.length === 4 ? M.bb.map(n => n * k) : null; if (panelBoxOk(mb)) bb = mb; }
+  if (!panelBoxOk(bb)) throw new Error('The board has no usable outline box to panelize.');
+  const D = { k, copper, outline, bb };
   // How far markings that cross the edge reach past each side of the outline's
   // box. Objects wholly outside it are not panelized (the export leaves them out).
   D.overhang = { l: 0, b: 0, r: 0, t: 0 };
@@ -444,11 +452,24 @@ function panelDesignById(id) {
 function panelDesignModel(id) { const d = panelDesignById(id); return d && d.model; }
 function panelDesignTitle(id) { const d = panelDesignById(id); return d ? (d.title || 'Board') : id; }
 function panelDesignBox(id) {
-  if (!id || id === 'primary') return panelBoardData().bb;
+  if (!id || id === 'primary') { try { return panelBoardData().bb; } catch (e) { return null; } }
   const M = panelDesignModel(id);
-  if (!M || !Array.isArray(M.bb)) return null;
-  const k = unitMM(M.units);
-  return M.bb.map(n => n * k);
+  if (!M || !Array.isArray(M.bb) || M.bb.length !== 4) return null;
+  const k = unitMM(M.units), b = M.bb.map(n => n * k);
+  return panelBoxOk(b) ? b : null;
+}
+// Design boxes available in this tab: the primary board plus the extra designs
+// still in memory. Unresolvable member designs are simply absent here.
+function panelDesignBoxes() {
+  const out = {};
+  for (const d of panelDesigns) {
+    if (!d || !d.id || d.id === 'primary' || out[d.id]) continue;
+    const b = panelDesignBox(d.id);
+    if (b) out[d.id] = b;
+  }
+  const b = panelDesignBox('primary');
+  if (b) out.primary = b;
+  return out;
 }
 function panelCloneSource(src) {
   if (!src || typeof src !== 'object') return null;
@@ -465,20 +486,60 @@ function panelNextMemberId(s) {
   const used = new Set(s.members.map(m => m.id));
   for (let i = 1; ; i++) if (!used.has('m' + i)) return 'm' + i;
 }
+function panelLayoutUsable(P) {
+  return !!(P && Array.isArray(P.boards) && P.boards.length && Number.isFinite(P.w) && P.w > 0 && Number.isFinite(P.h) && P.h > 0 &&
+    P.boards.every(b => b && Array.isArray(b.m) && b.m.length >= 6 && b.m.every(Number.isFinite) && Array.isArray(b.bb) && b.bb.every(Number.isFinite)));
+}
+function panelRunLayout(boxes, bd, pick) {
+  return Panel.layout(boxes, panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
+}
 function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;
   panelExportMsg = ''; // the last saved package no longer matches
   if (refit) panelExportReport = null;
   const k = panelUnit();
   const before = JSON.stringify(panelInsts);
-  const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
-  const multi = panelSettings.members.length > 0;
-  let boxes = panelBoardMM();
-  if (multi) {
-    boxes = { primary: panelBoardMM() };
-    for (const d of panelDesigns) { const b = panelDesignBox(d.id); if (b) boxes[d.id] = b; }
+  let bd, pick, boxes, P = null, note = null, fail = null;
+  try {
+    bd = panelBoardData();
+    if (!panelBoxOk(bd.bb)) throw new Error('The board has no usable outline box to panelize.');
+    pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
+    boxes = panelBoardMM();
+    if (panelSettings.members.length) {
+      const map = panelDesignBoxes(), R = Panel.pruneMembers(panelSettings, map);
+      if (R.dropped.length) {
+        panelSettings = R.settings;
+        note = R.collapsed
+          ? `The saved panel named a board (${R.dropped.join(', ')}) that is no longer open in this tab, so the saved arrangement cannot be built. Showing this board's own grid instead.`
+          : `The saved panel named a board (${R.dropped.join(', ')}) that is no longer open in this tab: it was left out of the panel.`;
+      }
+      boxes = panelSettings.members.length ? map : panelBoardMM();
+    }
+    const run = () => {
+      const Q = panelRunLayout(boxes, bd, pick);
+      if (!panelLayoutUsable(Q)) throw new Error('The panel layout produced no boards.');
+      return Q;
+    };
+    try { P = run(); }
+    catch (e) {
+      // A mixed panel that cannot be laid out falls back to the board's own grid:
+      // never leave Panelize on with nothing to draw.
+      if (!panelSettings.members.length) throw e;
+      const R = Panel.pruneMembers(panelSettings, boxes, { forceGrid: true });
+      panelSettings = R.settings; boxes = panelBoardMM();
+      note = `The mixed-board panel could not be laid out (${(e && e.message) || e}). Showing this board's own grid instead.`;
+      P = run();
+    }
+  } catch (e) { fail = e; }
+  if (fail) {
+    console.error('Panel layout failed:', fail);
+    // Show the board again rather than a black canvas with Panelize stuck on.
+    setPanel(false);
+    alert('Could not build the panel layout: ' + ((fail && fail.message) || fail) + '. The board is shown as it was.');
+    return;
   }
-  panelP = Panel.layout(boxes, panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
+  panelP = P;
+  if (note) panelP.findings = [{ level: 'error', text: note }].concat(panelP.findings || []);
   panelSpot = null;
   // panel.js works in mm; the view works in the primary design's units. A
   // member design with other units scales its linear part into them.

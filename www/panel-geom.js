@@ -489,10 +489,49 @@
     return d;
   }
 
+
+  // A saved panel may name member boards that are not open in this tab any
+  // more (an extra design lives only in the tab's memory): drop those whose
+  // outline box is missing, and when only the primary board is left go back
+  // to its plain rows x cols grid instead of laying out an empty panel.
+  // boxes: map design id -> [x0, y0, x1, y1] mm; primary is the tab's board.
+  // opts.forceGrid: drop the mixed layout into the primary board's own grid
+  // (used when the mixed layout itself fails to build).
+  // Returns { settings, dropped, collapsed }.
+  function pruneMembers(s, boxes, opts = {}) {
+    const o = normalize(s);
+    if (!o.members.length) return { settings: o, dropped: [], collapsed: false };
+    const gridOf = m => {
+      const copies = Math.max(1, Math.min(100, +(m && m.copies) || Math.max(1, Math.min(2500, (o.cols || 1) * (o.rows || 1)))));
+      let cols, rows;
+      if (copies <= 50) { rows = Math.floor(Math.sqrt(copies)); while (rows > 1 && copies % rows) rows--; cols = copies / rows; }
+      else { cols = Math.min(50, copies); rows = Math.max(1, Math.ceil(copies / 50)); }
+      return normalize(Object.assign({}, o, { members: [], cols, rows, rot: (m && m.rot) || 0 }));
+    };
+    if (opts.forceGrid) {
+      const m = o.members.find(q => q.design === 'primary') || o.members[0] || null;
+      return { settings: gridOf(m), dropped: o.members.filter(q => q !== m).map(q => q.id), collapsed: true };
+    }
+    const b = boxes || {}, ok = v => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite) && v[2] > v[0] && v[3] > v[1];
+    // the primary board is the tab's own design; without its box no member can
+    // be placed against it, so treat every member as unresolvable
+    if (!ok(b.primary)) return { settings: normalize(Object.assign({}, o, { members: [] })), dropped: o.members.map(m => m.id), collapsed: true };
+    const dropped = [], kept = [];
+    for (const m of o.members) {
+      if (ok(m.design === 'primary' ? b.primary : b[m.design])) kept.push(m);
+      else dropped.push(m.id);
+    }
+    if (!dropped.length) return { settings: o, dropped, collapsed: false };
+    if (!kept.length || (kept.length === 1 && kept[0].design === 'primary')) {
+      return { settings: gridOf(kept[0] || null), dropped, collapsed: true };
+    }
+    return { settings: normalize(Object.assign({}, o, { members: kept })), dropped, collapsed: false };
+  }
+
   return {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copyDist,
     copySide, defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle,
-    hitKey, invert, loopDrilled, mapBB, normalize, num, outlineLoops, primDist, rotOf, sameCircle,
+    hitKey, invert, loopDrilled, mapBB, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
     transformOf
   };
 });

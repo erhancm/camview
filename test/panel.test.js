@@ -732,6 +732,44 @@ test('multi-board: normalize members, carry resets them', () => {
   assert.strictEqual(Panel.carry({ members: s.members, profile: 'generic' }).members.length, 0, 'carry drops the layout');
 });
 
+
+test('multi-board: unresolvable members are pruned and a lone primary returns to its grid', () => {
+  const s = Panel.normalize({ rows: 1, cols: 1, members: [
+    { id: 'm0', design: 'primary', copies: 6, rot: 90 },
+    { id: 'm1', design: 'd1', copies: 1 },
+    { id: 'm2', design: 'd2', copies: 2 },
+  ] });
+  const boxes = { primary: [0, 0, 50, 30], d2: [0, 0, 20, 10] };
+  // d1 is not open in this tab: it is dropped, d2 stays, the tab's board stays
+  let R = Panel.pruneMembers(s, boxes);
+  assert.deepStrictEqual(R.dropped, ['m1']);
+  assert.strictEqual(R.collapsed, false);
+  assert.deepStrictEqual(R.settings.members.map(m => [m.id, m.design]), [['m0', 'primary'], ['m2', 'd2']]);
+  // only the primary is left: collapse to a plain near-square grid of its copies
+  R = Panel.pruneMembers(s, { primary: [0, 0, 50, 30] });
+  assert.deepStrictEqual(R.dropped, ['m1', 'm2']);
+  assert.strictEqual(R.collapsed, true);
+  assert.strictEqual(R.settings.members.length, 0);
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows, R.settings.rot], [3, 2, 90]);
+  // nothing resolves (no primary box): a plain grid, never a member layout
+  R = Panel.pruneMembers(s, {});
+  assert.strictEqual(R.collapsed, true);
+  assert.strictEqual(R.settings.members.length, 0);
+  // an explicit fallback drops a still-valid mixed layout to the primary grid
+  R = Panel.pruneMembers(s, boxes, { forceGrid: true });
+  assert.strictEqual(R.collapsed, true);
+  assert.strictEqual(R.settings.members.length, 0);
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows, R.settings.rot], [3, 2, 90]);
+  // a layout with only a missing member design has no boards at all (the
+  // empty panel the app guards against)
+  const only = Panel.normalize({ members: [{ id: 'm0', design: 'd1' }] });
+  const E = Panel.layout({ primary: [0, 0, 50, 30] }, only, { fid: { sides: 'none' } });
+  assert.strictEqual(E.boards.length, 0, 'a member with no box leaves the panel empty');
+  // while the pruned settings put the primary board's copies on a plain grid
+  const G = Panel.layout([0, 0, 50, 30], Panel.pruneMembers(s, {}).settings, { fiducial: { sides: 'none' }, copper: [] });
+  assert.ok(G.boards.length > 0);
+});
+
 test('multi-board: auto-flow of mixed designs with copies and rotation', () => {
   const bb = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
   const P = Panel.layout(bb, {
