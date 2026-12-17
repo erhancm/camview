@@ -217,17 +217,21 @@
   }
 
   // Formats the bundled libarchive (3.7.2, see docs/third-party.md) decodes but
-  // that have published memory-safety fixes since: RAR. Refused here, before the
-  // worker and its wasm are loaded, so a hostile .rar never reaches the decoder.
+  // that have published memory-safety fixes since: RAR and ISO. Refused here,
+  // before the worker and its wasm are loaded, so a hostile archive never
+  // reaches the decoder.
   const REFUSED = {
     rar: 'RAR archives are not opened: the bundled RAR decoder is an older libarchive (3.7.2) with published memory-safety fixes. Unpack the .rar first, or re-pack it as .zip.',
+    iso: 'ISO disc images are not opened: the bundled ISO decoder is an older libarchive (3.7.2) with published memory-safety fixes. Unpack the .iso first, or re-pack its contents as .zip.',
   };
 
   // One level: the archive's own files.
   async function extract(u8, name, opts) {
     const k = kind(u8);
     const limit = opts.limit || MAX_TOTAL;
-    const refused = k ? REFUSED[k] : /\.rar$/i.test(String(name || '')) && REFUSED.rar;
+    const refused = k ? REFUSED[k]
+      : /\.iso$/i.test(String(name || '')) ? REFUSED.iso
+      : /\.rar$/i.test(String(name || '')) && REFUSED.rar;
     if (refused) throw new Error(refused);
     if (NATIVE.has(k)) {
       try {

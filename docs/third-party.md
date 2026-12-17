@@ -53,10 +53,10 @@ notes, Debian security tracker, Ubuntu USN-8292-1).
   leak bytes of the archive the user themselves opened — not read other files or run
   code on the host. It is still a real bug class for hostile customer archives, so the
   follow-up is queued: rebuild the wasm against libarchive 3.8.x (needs emscripten; the
-  npm package is not maintained to that level). Until then **RAR is refused at the open
-  step** (item 074, `REFUSED` in `www/archive.js`) before the worker or its wasm loads;
-  the same guard catches a RAR nested inside a zip. ZIP, 7z, tar, xz, bzip2 and encrypted
-  zip still go through the bundled reader.
+  npm package is not maintained to that level). Until then **RAR and ISO are refused at
+  the open step** (items 074 and 099, `REFUSED` in `www/archive.js`) before the worker or
+  its wasm loads; the same guard catches a RAR or ISO nested inside a zip. ZIP, 7z, tar,
+  xz, bzip2 and encrypted zip still go through the bundled reader.
 
 ## CSP and headers
 
