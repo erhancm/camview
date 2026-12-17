@@ -53,9 +53,10 @@
     function resetFmt() { fmt = null; }
     const coord = (s, axis) => {
       if (s === undefined || s === null || s === '') return null;
-      const sign = s[0] === '-' ? -1 : 1;
-      const raw = s.replace(/^[+-]/, '');
-      if (raw.includes('.')) return sign * parseFloat(raw) * scale();
+      const c0 = s.charCodeAt(0);
+      const sign = c0 === 45 ? -1 : 1;
+      const raw = c0 === 45 || c0 === 43 ? s.slice(1) : s;
+      if (raw.indexOf('.') >= 0) return sign * parseFloat(raw) * scale();
       if (!fmt) return sign * parseInt(raw, 10) * scale(); // last-resort; caller warns below
       let d = raw;
       const total = (fmt[axis + 'i'] || 0) + (fmt[axis + 'd'] || 0);
@@ -386,9 +387,11 @@
       }
       if (/^M0?[02]/.test(body)) break;
 
-      let rest = body.replace(/\s+/g, '');
+      let rest = /\s/.test(body) ? body.replace(/\s+/g, '') : body;
       const gs = [];
-      rest = rest.replace(/G(\d+)/g, (_, g) => { gs.push(+g); return ''; });
+      if (rest.indexOf('G') >= 0) {
+        rest = rest.replace(/G(\d+)/g, (_, g) => { gs.push(+g); return ''; });
+      }
       let dcode = null;
       const dm = /D(\d+)$/.exec(rest);
       if (dm) { dcode = +dm[1]; rest = rest.slice(0, -dm[0].length); }
