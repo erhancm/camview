@@ -124,6 +124,13 @@
 
   function emitOdb(op, r, ox, oy, edges) {
     const ty = TYPE_INDEX.odb;
+    // A standard round pad is a disc: one capsule instance instead of a
+    // 24+ sided ring triangulated with earcut (large jobs have ~200k of them).
+    if (op.rec === 'P' && /^r[\d.]+$/.test(op.sym || '') && op.rings && op.rings.length === 1) {
+      const x = op.x - ox, y = op.y - oy;
+      r.c.push(x, y, x, y, op.size / 2, 0, NO_MIN, ty);
+      return;
+    }
     if (op.rings) {
       for (const isl of islands(op.rings, op.holes)) fill(r.t, isl.outer, isl.holes, ox, oy, ty);
       if (edges) for (const ring of op.rings) stroke(r.c, ring, true, 0, EDGE, false, ox, oy, ty);
@@ -131,6 +138,46 @@
     else stroke(r.c, op.pts, false, (op.w || 0) / 2, 0, op.cap === 'square', ox, oy, ty);
   }
   const isFill = it => !!it.rings || (it.t === 'poly' && !!it.fill);
+
+  // A plane surface can be one outline plus tens of thousands of clearance
+  // holes (a 22-layer board's ground planes hold ~19k each). Earcut on that
+  // polygon is quadratic-ish and takes minutes. For one-island surfaces with
+  // many holes, fill the outline and erase the holes instead: round holes
+  // (most of them) become one capsule disc each, the rest tiny polygons.
+  function roundHole(r) {
+    if (!r || r.length < 6) return null;
+    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    for (let k = 0; k < r.length; k += 2) {
+      if (r[k] < minx) minx = r[k]; if (r[k] > maxx) maxx = r[k];
+      if (r[k + 1] < miny) miny = r[k + 1]; if (r[k + 1] > maxy) maxy = r[k + 1];
+    }
+    const w = maxx - minx, h = maxy - miny;
+    if (!(w > 0) || !(h > 0) || Math.abs(w - h) > Math.max(w, h) * 0.06) return null;
+    const R = (w + h) / 4, cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
+    for (let k = 0; k < r.length; k += 2) if (Math.abs(Math.hypot(r[k] - cx, r[k + 1] - cy) - R) > R * 0.07) return null;
+    return { cx, cy, R };
+  }
+  function splitSurfaceOps(ops) {
+    let out = null;
+    for (let n = 0; n < ops.length; n++) {
+      const op = ops[n];
+      const splittable = op.rec === 'S' && op.rings && op.holes && op.holes.length === op.rings.length
+        && op.rings.length > 24 && op.holes[0] === false && op.holes.filter(h => !h).length === 1;
+      if (!splittable) { if (out) out.push(op); continue; }
+      if (!out) out = ops.slice(0, n);
+      const outer = op.rings[0], rest = [];
+      for (let i = 1; i < op.rings.length; i++) rest.push(op.rings[i]);
+      out.push(Object.assign({}, op, { rings: [outer], holes: [false] }));
+      const hneg = !op.neg, hard = [];
+      for (const r of rest) {
+        const d = roundHole(r);
+        if (d) out.push({ neg: hneg, pts: [d.cx, d.cy, d.cx, d.cy], w: d.R * 2, cap: 'round', rec: 'L' });
+        else hard.push(r);
+      }
+      if (hard.length) out.push({ neg: hneg, rec: op.rec, rings: hard, holes: hard.map(() => false) });
+    }
+    return out || ops;
+  }
 
   // src: {
   //   layers:  { [layerNum]: item[] }      items in paint order
@@ -189,7 +236,7 @@
       out.layers[num] = { lpc, runs, merged, extras };
     }
     if (src.odb) for (const num of Object.keys(src.odb)) {
-      const ops = src.odb[num].ops;
+      const ops = splitSurfaceOps(src.odb[num].ops);
       out.odb[num] = { hasNeg: ops.some(op => op.neg), runs: order(ops, (op, r) => emitOdb(op, r, ox, oy, !!src.edges)) };
     }
     out.caps = new Float32Array(caps);

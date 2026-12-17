@@ -5,7 +5,59 @@
 // files: Map of lower-case path inside the archive -> text. Coordinates are converted to the model units (mm per unit = unitMM).
 function odbJobRoot(files) {
   for (const p of files.keys()) { const m = p.match(/^(.*?)matrix\/matrix$/); if (m) return m[1]; }
-  throw new Error('No matrix/matrix found: not an ODB++ job.');
+  for (const p of files.keys()) { const m = p.match(/^(.*?)steps\/[^/]+\//); if (m) return m[1]; }
+  throw new Error('No ODB++ matrix or steps found: not an ODB++ job.');
+}
+// Features files omit UNITS in some exports (Cadence/Genesis jobs): take the
+// job unit from misc/info or a step header, the ODB++ default being inches.
+function odbJobUnits(files, root) {
+  const grab = t => { const m = /^\s*UNITS\s*=\s*(MM|INCH)\b/im.exec(t || ''); return m ? (/^MM$/i.test(m[1]) ? 1 : 25.4) : 0; };
+  const info = grab(files.get(root + 'misc/info'));
+  if (info) return info;
+  for (const p of files.keys()) if (p.startsWith(root + 'steps/') && /\/stephdr$/.test(p)) { const u = grab(files.get(p)); if (u) return u; }
+  return 25.4;
+}
+// Layer TYPE of an ODB++ layer from its name, used only when matrix/matrix is absent.
+function odbLayerType(name) {
+  const n = String(name).toLowerCase();
+  if (/^mb[-_]/.test(n)) return 'DOCUMENT';        // fabrication notes, drill charts
+  if (/drill|(^|[^a-z])drl([^a-z]|$)/.test(n)) return 'DRILL';
+  if (/^(smt|smb|f\.mask|b\.mask)$|solder_?mask|(^|_)mask(_|$)|mask_(top|bot)/.test(n)) return 'SOLDER_MASK';
+  if (/^(spt|spb|f\.paste|b\.paste)$|solder_?paste|paste/.test(n)) return 'SOLDER_PASTE';
+  if (/^(sst|ssb|f\.silkscreen|b\.silkscreen)$|silk/.test(n)) return 'SILK_SCREEN';
+  if (/assy|assembly|^panel_/.test(n)) return 'ASSEMBLY';
+  if (/^comp_|component/.test(n)) return 'COMPONENT';
+  if (/rout|outline|edge\.cuts|(^|_)board(_|$)/.test(n)) return 'ROUT';
+  if (/^(top|bottom|t|b)$|^(sig|signal|gnd|ground|pwr|power|mix|mixed|inner|in|l|layer)[_-]?\d+$/.test(n)) return 'SIGNAL';
+  return 'DOCUMENT';
+}
+// Some exports ship every layer and EDA file but an empty/missing matrix. Infer
+// the layer stack from steps/<step>/layers/*/features: numbered copper layers
+// (sig3, gnd2, pwr11) sort by their number, top first and bottom last; other
+// layers are placed above/below the copper by their name so their side is right.
+function inferOdbMatrix(files, root) {
+  const stepNames = [...new Set([...files.keys()].filter(p => p.startsWith(root + 'steps/')).map(p => p.slice(root.length + 6).split('/')[0]))].filter(Boolean);
+  if (!stepNames.length) throw new Error('No steps/... files found: not an ODB++ job.');
+  const layersOf = s => [...new Set([...files.keys()].filter(p => p.startsWith(root + 'steps/' + s + '/layers/') && p.endsWith('/features'))
+    .map(p => p.slice((root + 'steps/' + s + '/layers/').length).split('/')[0]))];
+  const step = stepNames.find(s => files.has(root + 'steps/' + s + '/profile')) || stepNames.find(s => files.has(root + 'steps/' + s + '/eda/data'))
+    || stepNames.slice().sort((a, b) => layersOf(b).length - layersOf(a).length)[0];
+  const names = layersOf(step);
+  const cu = [], other = [];
+  for (const n of names) { const type = odbLayerType(n); const l = { NAME: n.toUpperCase(), TYPE: type, CONTEXT: 'BOARD', POLARITY: 'POSITIVE' }; (type === 'SIGNAL' ? cu : other).push(l); }
+  const num = n => { const m = /(\d+)$/.exec(n.NAME); return m ? +m[1] : null; };
+  cu.sort((a, b) => {
+    const rank = l => l.NAME.toLowerCase() === 'top' ? -1 : l.NAME.toLowerCase() === 'bottom' ? Infinity : (num(l) !== null ? num(l) : 1e6);
+    return rank(a) - rank(b) || a.NAME.localeCompare(b.NAME);
+  });
+  for (const l of cu) if (/^(gnd|ground|pwr|power)/.test(l.NAME.toLowerCase())) l.TYPE = 'POWER_GROUND';
+  const side = (l, re) => re.test(l.NAME.toLowerCase());
+  const topOther = other.filter(l => side(l, /top$|^smt$|^spt$|^sst$|^f\./)), botOther = other.filter(l => !side(l, /top$|^smt$|^spt$|^sst$|^f\./) && side(l, /bot(?:tom)?$|^smb$|^spb$|^ssb$|^b\./));
+  const rest = other.filter(l => !topOther.includes(l) && !botOther.includes(l));
+  let row = 1;
+  const layers = [];
+  for (const l of [...topOther, ...cu, ...rest, ...botOther]) layers.push(Object.assign(l, { ROW: String(row++) }));
+  return { layers, steps: [{ NAME: step }], inferred: true };
 }
 function parseOdbMatrix(text) {
   const layers = [], steps = [];
@@ -36,6 +88,7 @@ function odbStep(files, root, matrix, panel = true) {
     const top = panels.find(s => !kids.has(s));
     if (top) return top;
   }
+  if (matrix.inferred) return matrix.steps[0].NAME;
   const step = stepNames.find(s => matrix.steps.some(m => (m.NAME || '').toLowerCase() === s) && files.has(root + 'steps/' + s + '/profile')) || stepNames[0];
   if (!step) throw new Error('ODB++ job has no steps.');
   return step;
@@ -128,7 +181,7 @@ function odbMaterializeLayer(model, num) {
       if (src.files.get(src.root + 'steps/' + inst.step + '/' + rel + '.z') !== undefined) warnings.push(def.NAME + ': compressed features.z files are not supported; export ODB++ without compression.');
       return [];
     }
-    return parseOdbFeatures(text, symbolFeatures, cache, w => warnings.push(w));
+    return parseOdbFeatures(text, symbolFeatures, cache, w => warnings.push(w), { units: src.units });
   };
   let byL = model.byLayer && model.byLayer[num];
   if (model.byLayer && !byL) byL = model.byLayer[num] = [];
@@ -170,18 +223,21 @@ function odbMaterializeAll(model) {
 function buildOdb(files, model, opts = {}) {
   const root = odbJobRoot(files);
   const get = p => files.get(root + p);
-  const matrix = parseOdbMatrix(get('matrix/matrix'));
+  const warnings = new Set(), cache = opts.symbolCache || {}, parsed = opts.parsed || new Map();
+  let matrix;
+  if (get('matrix/matrix') !== undefined) matrix = parseOdbMatrix(get('matrix/matrix'));
+  else { matrix = inferOdbMatrix(files, root); warnings.add('No matrix/matrix in this ODB++ job: the layer list was inferred from the step files.'); }
   const step = opts.step || odbStep(files, root, matrix, false);
   const insts = opts.insts || [{ step, m: null, tag: '', leaf: true }];
   const copper = odbCopperLayers(matrix);
-  const warnings = new Set(), cache = opts.symbolCache || {}, parsed = opts.parsed || new Map();
+  const units = odbJobUnits(files, root);
   const symbolFeatures = name => get('symbols/' + name + '/features');
   const parse = (s, rel) => {
     const key = s + '/' + rel;
     if (!parsed.has(key)) {
       const text = get('steps/' + key);
       if (text === undefined && get('steps/' + key + '.z') !== undefined) warnings.add(rel.split('/')[1] + ': compressed features.z files are not supported; export ODB++ without compression.');
-      parsed.set(key, text === undefined ? null : parseOdbFeatures(text, symbolFeatures, cache, w => warnings.add(w)));
+      parsed.set(key, text === undefined ? null : parseOdbFeatures(text, symbolFeatures, cache, w => warnings.add(w), { units }));
     }
     return parsed.get(key);
   };
@@ -279,13 +335,15 @@ function odbPlacement(c, pkg) {
 // files: Map like readArchiveText. Builds a model like buildModel (in mm) with the exported copper attached as model.odb.
 function buildOdbDesign(files) {
   const root = odbJobRoot(files), get = p => files.get(root + p);
-  const matrix = parseOdbMatrix(get('matrix/matrix'));
+  const warnings = new Set(), warn = w => warnings.add(w);
+  let matrix;
+  if (get('matrix/matrix') !== undefined) matrix = parseOdbMatrix(get('matrix/matrix'));
+  else { matrix = inferOdbMatrix(files, root); warn('No matrix/matrix in this ODB++ job: the layer list was inferred from the step files.'); }
   const step = odbStep(files, root, matrix);
   const insts = odbInstances(files, root, step);
   const copper = odbCopperLayers(matrix);
   if (!copper.length) throw new Error('No copper layers in the ODB++ job.');
-  const max = copper.length, warnings = new Set(), cache = {};
-  const warn = w => warnings.add(w);
+  const max = copper.length, cache = {}, units = odbJobUnits(files, root);
   const symbolFeatures = name => get('symbols/' + name + '/features');
   const parsed = new Map();
   const parse = (s, rel) => {
@@ -293,7 +351,7 @@ function buildOdbDesign(files) {
     if (!parsed.has(key)) {
       const text = get('steps/' + key);
       if (text === undefined && get('steps/' + key + '.z') !== undefined) warn(rel.split('/')[1] + ': compressed features.z files are not supported; export ODB++ without compression.');
-      parsed.set(key, text ? parseOdbFeatures(text, symbolFeatures, cache, warn) : []);
+      parsed.set(key, text ? parseOdbFeatures(text, symbolFeatures, cache, warn, { units }) : []);
     }
     return parsed.get(key);
   };
@@ -431,7 +489,7 @@ function buildOdbDesign(files) {
     }
     for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
   }
-  if (lazy.size) M._odbLazy = { files, root, insts, layers: lazy };
+  if (lazy.size) M._odbLazy = { files, root, insts, layers: lazy, units };
   for (const inst of insts) for (const op0 of parse(inst.step, 'profile')) if (op0.rings) for (const r of odbOpMove(op0, inst.m).rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });
 
   // ---- part outlines, reference designators and bookkeeping

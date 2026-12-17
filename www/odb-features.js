@@ -66,7 +66,10 @@
     const maxPts = limits.maxPts > 0 ? limits.maxPts : MAX_PTS;
     const depth = limits.depth || 0;
     const lines = text.split(/\r?\n/);
-    let mm = 1, fi = -1, pts = 0;
+    // A file's own UNITS line wins; jobs whose features files leave units out
+    // pass their per-file unit factor in limits.units (inch by ODB++ default).
+    const units = limits.units > 0 ? limits.units : 1;
+    let mm = units, fi = -1, pts = 0;
     const charge = n => { if (n > maxPts - pts) throw tooMany('points', maxPts); pts += n; };
     const put = op => { if (ops.length >= maxOps) throw tooMany('objects', maxOps); ops.push(op); };
     const syms = [], ops = [], attrNames = [];
@@ -84,7 +87,7 @@
         const t = symbolFeatures(s.name);
         if (t !== undefined) {
           if (depth >= MAX_SYMBOL_DEPTH) throw new Error('ODB++ pad symbols are nested more than ' + MAX_SYMBOL_DEPTH + ' deep.');
-          shape = { ops: parseOdbFeatures(t, symbolFeatures, cache, warn, { maxOps, maxPts, depth: depth + 1 }), cap: 'round', d: 0 };
+          shape = { ops: parseOdbFeatures(t, symbolFeatures, cache, warn, { maxOps, maxPts, depth: depth + 1, units }), cap: 'round', d: 0 };
         } else warn('Unknown ODB++ symbol: ' + s.name);
       }
       return (cache[key] = shape);
