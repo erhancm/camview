@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "date": "2026-12-17T21:31:00.000Z",
+    "node": "v24.22.1",
+    "chromium": "/usr/bin/chromium",
+    "flags": ["--no-sandbox", "--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"],
+    "runs": 1,
+    "note": "Representative Chromium baseline captured with bench-browser.mjs. Large/3D samples skipped after the 2D paint bottleneck below; Node table (baseline-node.json) covers the full ladder."
+  },
+  "samples": [
+    {"id":"stars-1K","group":"stars","status":"ok","runs":1,"items":1000,"load":265,"paint":61,"gridBuild":0.1,"hitMs":1.4,"queries":81,"hits":54,"zoom":0.2,"threeD":12774,"traceMs":230.8,"heapMB":9.4},
+    {"id":"stars-10K","group":"stars","status":"ok","runs":1,"items":10000,"load":1410,"paint":232,"gridBuild":0,"hitMs":2.8,"queries":81,"hits":36,"zoom":0.1,"threeD":17468,"traceMs":149.6,"heapMB":18.1},
+    {"id":"stars-100K","group":"stars","status":"ok","runs":1,"items":100000,"load":10983,"paint":2814,"gridBuild":0.1,"hitMs":25.6,"queries":81,"hits":54,"zoom":0.4,"threeD":46766,"traceMs":171.8,"heapMB":102.1},
+    {"id":"stars-1M","group":"stars","status":"ok","runs":1,"items":1000000,"load":69196,"paint":11557,"gridBuild":0,"hitMs":12.1,"queries":81,"hits":64,"zoom":0.1,"traceMs":49.5,"heapMB":903.5,"threeDErr":"skipped: 1000000 items > 200000"},
+    {"id":"region-72K","group":"region","status":"ok","runs":1,"items":1,"load":397,"paint":157287,"gridBuild":0.1,"hitMs":272.9,"queries":81,"hits":64,"traceMs":80.9,"heapMB":5.9,"threeDErr":"skipped: polygon 144082 pts > 20000"},
+    {"id":"odb-rigidflex","group":"odb","status":"ok","runs":1,"items":10789,"load":1807,"paint":3453,"gridBuild":0.1,"hitMs":164.8,"queries":81,"hits":49,"zoom":0.4,"threeD":7256,"traceMs":148.1,"heapMB":154.7}
+  ]
+}
