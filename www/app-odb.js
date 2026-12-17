@@ -77,6 +77,14 @@ function odbOpBB(op) {
   if (op.rings) for (const r of op.rings) add(r, 0); else add(op.pts, op.w / 2);
   return b;
 }
+// Accumulate a bounding box into an existing one in place (null starts a copy).
+function odbGrowBB(b, x) {
+  if (!x) return b;
+  if (!b) return x.slice();
+  if (x[0] < b[0]) b[0] = x[0]; if (x[1] < b[1]) b[1] = x[1];
+  if (x[2] > b[2]) b[2] = x[2]; if (x[3] > b[3]) b[3] = x[3];
+  return b;
+}
 // The step to show. With panel (the default), a panel step (one that repeats other steps and that no
 // step repeats) wins; otherwise the first step that has a profile.
 const odbStepHdr = (files, root, s) => PanelExport.odbStepHeader(files.get(root + 'steps/' + s + '/stephdr'));
@@ -318,7 +326,7 @@ function buildOdb(files, model, opts = {}) {
     return parsed.get(key);
   };
   const k = 1 / unitMM(model.units);
-  const toModel = ops => { for (const op of ops) { if (k !== 1) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } } op.bb = odbOpBB(op); } return ops; };
+  const toModel = ops => { for (const op of ops) { if (k !== 1) { if (op.rings) op.rings = op.rings.map(r => r.map(v => v * k)); else { op.pts = op.pts.map(v => v * k); op.w *= k; } } if (k !== 1 || !op.bb) op.bb = odbOpBB(op); } return ops; };
   const max = model.maxLayer, out = { step, layers: {}, warnings: [], bb: null };
   if (copper.length !== max) warnings.add(`ODB++ has ${copper.length} copper layers, the layout has ${max}.`);
   copper.forEach((l, i) => {
@@ -339,7 +347,10 @@ function buildOdb(files, model, opts = {}) {
       for (const op of list) ops.push(op);
     }
     if (!any) return;
-    out.layers[L] = { name: l.NAME, ops: toModel(ops), bb: unionBB(ops.map(op => op.bb)) };
+    const modelOps = toModel(ops);
+    let bb = null;
+    for (const op of modelOps) bb = odbGrowBB(bb, op.bb);
+    out.layers[L] = { name: l.NAME, ops: modelOps, bb };
   });
   out.bb = unionBB(Object.values(out.layers).map(l => l.bb));
   out.warnings = [...warnings];
@@ -355,8 +366,29 @@ function parseOdbEda(text) {
   const out = { layers: [], nets: [], pkgs: [], fids: new Map() };
   let snt = null, pkg = null, pin = null, ring = null;
   const outline = pts => { if (pkg && !pin) pkg.outline.push(pts); };
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.split(';')[0].trim();
+  for (let pos = 0; pos < text.length;) {
+    let nl = text.indexOf('\n', pos);
+    if (nl < 0) nl = text.length;
+    const end = nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+    const raw = text.slice(pos, end);
+    pos = nl + 1;
+    // Most lines of a large eda/data are FIDs: avoid split/trim allocations for them.
+    if (snt && raw.startsWith('FID ') && raw.indexOf(';') < 0) {
+      let i = 4, e = raw.length;
+      while (i < e && raw.charCodeAt(i) > 32) i++;
+      while (i < e && raw.charCodeAt(i) <= 32) i++;
+      let j = i; while (j < e && raw.charCodeAt(j) > 32) j++;
+      const L = out.layers[+raw.slice(i, j)];
+      if (L) {
+        i = j; while (i < e && raw.charCodeAt(i) <= 32) i++;
+        j = i; while (j < e && raw.charCodeAt(j) > 32) j++;
+        const map = out.fids.get(L) || (out.fids.set(L, new Map()), out.fids.get(L));
+        map.set(+raw.slice(i, j), snt);
+      }
+      continue;
+    }
+    const semi = raw.indexOf(';');
+    const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
     if (!line || line[0] === '#') continue;
     const f = line.split(/\s+/);
     switch (f[0]) {
@@ -436,6 +468,11 @@ function buildOdbDesign(files) {
   };
   // every copy's features of a layer, in the shown step's coordinates, each with its copy (inst)
   const featuresOf = l => {
+    if (insts.length === 1 && !insts[0].m) {
+      const inst = insts[0], arr = parse(inst.step, 'layers/' + l.NAME.toLowerCase() + '/features');
+      for (const op of arr) op.inst = inst;
+      return arr;
+    }
     const out = [];
     for (const inst of insts) for (const op of parse(inst.step, 'layers/' + l.NAME.toLowerCase() + '/features')) { const o = odbOpMove(op, inst.m); o.inst = inst; out.push(o); }
     return out;
@@ -517,14 +554,24 @@ function buildOdbDesign(files) {
       });
     }
   }
-  const linkOf = (l, op) => { const e = edaOf(op.inst.step), m = e && e.fids.get(l.NAME.toLowerCase()); return m && m.get(op.fi); };
-  const pinOf = (s, inst) => { const c = s && s.kind === 'TOP' && (comps.get(inst)[s.side] || [])[s.comp]; return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : []; };
+  const lnameCache = new Map();
+  const linkOf = (l, op) => {
+    let nm = lnameCache.get(l);
+    if (nm === undefined) lnameCache.set(l, nm = l.NAME.toLowerCase());
+    const e = edaOf(op.inst.step), m = e && e.fids.get(nm);
+    return m && m.get(op.fi);
+  };
+  const NO_PIN = [];
+  const pinOf = (s, inst) => {
+    const c = s && s.kind === 'TOP' && (comps.get(inst)[s.side] || [])[s.comp];
+    return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : NO_PIN;
+  };
 
   // ---- drill holes (before copper so via pads get their drill)
   const viaDrill = new Map(), key = (x, y) => x.toFixed(3) + ',' + y.toFixed(3);
   for (const l of drills) for (const op of featuresOf(l)) {
     if (op.neg) continue;
-    const s = linkOf(l, op), [part, pin] = pinOf(s, op.inst);
+    const s = linkOf(l, op), pp = s ? pinOf(s, op.inst) : NO_PIN, part = pp[0], pin = pp[1];
     const size = op.rec === 'P' ? op.size : op.w;
     const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
     for (const it of opItems(op, 'DRILL')) {
@@ -550,7 +597,8 @@ function buildOdbDesign(files) {
     let idx = 0;
     for (const op of moved) {
       if (op.neg) continue;
-      const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s, op.inst), net = s ? netName(op.inst, s.net) : undefined;
+      const s = linkOf(l, op), kind = s && s.kind, pp = s ? pinOf(s, op.inst) : NO_PIN;
+      const part = pp[0], pin = pp[1], net = s ? netName(op.inst, s.net) : undefined;
       const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
         : op.rec === 'P' ? (op.attrs['.pad_usage'] === '1' ? 'via' : 'pad')
         : op.rec === 'S' ? (kind === 'PLN' ? 'pour' : 'copper') : kind === 'PLN' ? 'copper' : 'trace';
@@ -567,9 +615,9 @@ function buildOdbDesign(files) {
         meta.drill[idx] = pin ? pin.drill : 0;
       } else if (cls === 'via') meta.drill[idx] = viaDrill.get(key(op.x, op.y)) || 0;
       op.bb = odbCuItemBox(op);
-      if (part) part._cuBB = unionBB([part._cuBB, op.bb]);
-      if (net) { const n = netOf(net); n.bb = unionBB([n.bb, op.bb]); }
-      M._cuAllBB = unionBB([M._cuAllBB, op.bb]);
+      if (part) part._cuBB = odbGrowBB(part._cuBB, op.bb);
+      if (net) { const n = netOf(net); n.bb = odbGrowBB(n.bb, op.bb); }
+      M._cuAllBB = odbGrowBB(M._cuAllBB, op.bb);
       meta.count += odbOpItemCount(op);
       idx++;
     }
