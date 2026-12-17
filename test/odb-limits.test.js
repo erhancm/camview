@@ -104,3 +104,46 @@ test('non-numeric stephdr numbers are reported, not placed at NaN', () => {
   badDatum.set('job/steps/board/stephdr', 'UNITS=MM\nX_DATUM=NaN\n');
   assert.throws(() => insts(ctx, badDatum), /ODB\+\+ step BOARD has an invalid X_DATUM in stephdr: "NaN"/);
 });
+
+const designFiles = () => {
+  const f = new Map();
+  f.set('job/matrix/matrix', 'LAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=TOP\nPOLARITY=POSITIVE\n}\nLAYER {\nROW=2\nCONTEXT=MISC\nTYPE=DOCUMENT\nNAME=ASSY_DOC\nPOLARITY=POSITIVE\n}\nSTEP {\nCOL=1\nNAME=CAD\n}\n');
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/steps/cad/stephdr', 'UNITS=MM\n');
+  f.set('job/steps/cad/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 20 0\nOS 20 10\nOS 0 10\nOS 0 0\nOE\nSE\n');
+  f.set('job/steps/cad/layers/top/features', 'UNITS=MM\n$0 r500\nP 5 5 0 P 0 0\n');
+  f.set('job/steps/cad/layers/assy_doc/features', 'UNITS=MM\n$0 r100\nL 1 1 9 1 0 0\nL 1 2 9 2 0 0\n');
+  return f;
+};
+
+test('DOCUMENT layers stay unparsed until shown, then materialize their items', () => {
+  const ctx = appOdb();
+  const model = vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: designFiles() }));
+  const doc = Object.values(model.layers).find(l => l.lazy);
+  assert.ok(doc, 'the DOCUMENT layer is marked lazy');
+  assert.equal(doc.type, 'DOCUMENT');
+  assert.equal(model.items.length, 2, 'only the copper pad and board outline are built');
+  assert.equal(model.layers[doc.num].count, undefined);
+  assert.equal(model.layers[doc.num].tc, undefined);
+  doc.vis = false;
+  assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), false);
+  assert.equal(model.items.length, 2);
+  doc.vis = true;
+  assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.items.length, 4);
+  assert.equal(model.layers[doc.num].count, 2);
+  assert.equal(model.layers[doc.num].lazy, undefined);
+  const lines = model.items.filter(it => it.L === doc.num);
+  assert.equal(JSON.stringify(lines.map(it => it.pts)), '[[1,1,9,1],[1,2,9,2]]');
+  assert.equal(JSON.stringify(lines.map(it => it.cls)), '["line","line"]');
+  assert.equal(model._odbRev, 1);
+});
+
+test('odbMaterializeAll builds every lazy layer for exports and panel work', () => {
+  const ctx = appOdb();
+  const model = vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: designFiles() }));
+  assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.items.length, 4);
+  assert.equal(Object.values(model.layers).filter(l => l.lazy).length, 0);
+  assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), false);
+});

@@ -393,6 +393,7 @@ function drawOdbLayer(ol, color, scale, insts, minW) {
 // before it is composited, so the full-canvas layer buffers are used once per
 // layer, not once per copy.
 function drawModel(model, opacity, insts = [null]) {
+  if (typeof odbMaterializeVisible === 'function') odbMaterializeVisible(model);
   const scale = modelScale(model);
   const targetCtx = opacity < 1 ? octx : mainCtx;
   ctx = targetCtx;

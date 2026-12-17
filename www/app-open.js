@@ -75,6 +75,14 @@ function applyStyleConfig(model, keep) {
 function prepareDesignModel(model, target, opts = {}) {
   if (!model.items.length || !model.bb || !model.bb.every(Number.isFinite)) throw new Error('No valid drawable layout geometry found.');
   model.comparison = target === 'comparison';
+  for (const l of Object.values(model.layers)) applyDefaultStyle(l, model);
+  const saved = loadSavedColors(target);
+  // A background tab must not change the shared display preferences (type
+  // visibility, background) that belong to the design on screen.
+  if (saved) applyColorConfig(saved, model, opts.globalStyle !== false && target === 'primary');
+  if (opts.keepStyling && opts.previous) applyStyleConfig(model, modelStyleConfig(opts.previous));
+  // Lazy ODB++ DOCUMENT layers: only the ones a saved style shows need items now.
+  if (typeof odbMaterializeVisible === 'function') odbMaterializeVisible(model);
   model.byLayer = {};
   for (const it of model.items) (model.byLayer[it.L] || (model.byLayer[it.L] = [])).push(it);
   const under = it => it.cls === 'pourout' || it.cls === 'pour' ? 0 : 1; // pours below traces/pads of the same layer
@@ -83,12 +91,10 @@ function prepareDesignModel(model, target, opts = {}) {
     it.ot = objType(it);
     const l = model.layers[it.L]; l.tc = l.tc || {}; l.tc[it.ot] = (l.tc[it.ot] || 0) + 1;
   }
-  for (const l of Object.values(model.layers)) applyDefaultStyle(l, model);
-  const saved = loadSavedColors(target);
-  // A background tab must not change the shared display preferences (type
-  // visibility, background) that belong to the design on screen.
-  if (saved) applyColorConfig(saved, model, opts.globalStyle !== false && target === 'primary');
-  if (opts.keepStyling && opts.previous) applyStyleConfig(model, modelStyleConfig(opts.previous));
+  // Keep hidden lazy layers in the layer panel (as an empty list) until shown.
+  for (const l of Object.values(model.layers)) {
+    if (l.lazy) { l.tc = l.tc || {}; if (!model.byLayer[l.num]) model.byLayer[l.num] = []; }
+  }
   return model;
 }
 function installModel(model, name, target, t0 = performance.now(), opts = {}) {
