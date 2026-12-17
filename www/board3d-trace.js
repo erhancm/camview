@@ -433,9 +433,18 @@
   // gets a pair of vertices a hair either side of the change, so the wall steps
   // there instead of sloping from one end to the other. Read every `stepPx`;
   // with `off`, `off` pixels either side of the edge (where the wall's top and
-  // foot read them) rather than on it.
+  // foot read them) rather than on it. A non-finite edge is not sampled, and a
+  // shared step keeps every sampled point across the outline within MAX_PTS:
+  // a huge edge cannot keep the loop running for hours.
   function splitAtLayers(p, closed, state, skip, stepPx = 0.5, off = 0) {
-    const n = p.length / 2, ne = closed ? n : n - 1, out = [];
+    const n = p.length / 2, ne = closed ? n : n - 1, out = [], MAX_PTS = 1 << 16;
+    if (!(stepPx > 0) || !Number.isFinite(stepPx)) stepPx = 0.5;
+    let total = 0;
+    for (let e = 0; e < ne; e++) {
+      const a = 2 * e, b = 2 * ((e + 1) % n), l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]);
+      if (Number.isFinite(l)) total = Math.min(Number.MAX_VALUE, total + l);
+    }
+    const step = Math.max(stepPx, total / MAX_PTS);
     // one reader for every edge: the edges are thousands, a closure each is not
     let ax = 0, ay = 0, bx = 0, by = 0, nx = 0, ny = 0;
     const at = off
@@ -445,7 +454,9 @@
       ax = p[2 * e]; ay = p[2 * e + 1];
       const b = (e + 1) % n; bx = p[2 * b]; by = p[2 * b + 1];
       out.push(ax, ay);
-      const L = Math.hypot(bx - ax, by - ay), m = Math.ceil(L / stepPx);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (!Number.isFinite(L)) continue;
+      const m = Math.min(MAX_PTS, Math.ceil(L / step));
       if (m < 1) continue;
       nx = L ? -(by - ay) / L * off : 0; ny = L ? (bx - ax) / L * off : 0;
       let t0 = 0, s0 = at(0);
@@ -453,7 +464,8 @@
         const t1 = k / m, s1 = at(t1);
         if (s1 !== s0) {
           let lo = t0, hi = t1;
-          for (let it = 0; it < 10 && (hi - lo) * L > 1e-3; it++) {
+          // a coarse step can leave a wide bracket: refine until it is a hair, not for 10 rounds only
+          for (let it = 0; it < 44 && (hi - lo) * L > 1e-3; it++) {
             const mid = (lo + hi) / 2;
             if (at(mid) === s0) lo = mid; else hi = mid;
           }

@@ -122,3 +122,27 @@ test('more pieces than the first buffer holds: the chain still closes on every i
   assert.ok(c.every(k => k.closed && k.pts.length === 8), 'four corners each');
   assert.ok(c.every(k => Math.abs(Math.abs(area(k.pts)) - 0.5) < 1e-6), 'a diamond of half a pixel each');
 });
+
+test('splitAtLayers: a huge or non-finite edge is sampled within a fixed budget', () => {
+  const st = (x) => x > 500 ? 2 : 0; // the other layer changes once along the edge
+  // 1e12 px edge: the loop is bounded, so it returns at once and still splits at x = 500
+  let t = Date.now();
+  let p = T.splitAtLayers([0, 5, 1e12, 5], false, st, 0);
+  assert.ok(Date.now() - t < 1000, 'huge edge returns at once');
+  assert.equal(p.length, 8, 'two vertices added at the change');
+  assert.ok(p[0] === 0 && p[2] <= 500 && p[4] >= 500 && p[4] - p[2] < 0.2, `split at ${p[2]}, ${p[4]}`);
+  assert.equal(p[p.length - 2], 1e12, 'far vertex kept');
+  // a closed huge square stays bounded too
+  t = Date.now();
+  p = T.splitAtLayers([0, 0, 1e12, 0, 1e12, 1e12, 0, 1e12], true, st, 0);
+  assert.ok(Date.now() - t < 2000, 'huge closed outline returns at once');
+  assert.ok(p.length <= 2 * (65536 + 16), 'outline sampled within the budget');
+  // non-finite coordinates: never sampled, no hang, vertices kept as they were
+  assert.deepEqual(T.splitAtLayers([0, 5, Infinity, 5], false, st, 0), [0, 5, Infinity, 5]);
+  assert.deepEqual(T.splitAtLayers([0, 5, NaN, 5], false, st, 0), [0, 5, NaN, 5]);
+  // a zero or non-finite step falls back to the default half pixel
+  const st2 = (x) => x > 4 ? 2 : 0;
+  assert.deepEqual(T.splitAtLayers([0, 5, 8, 5], false, st2, 0, 0), T.splitAtLayers([0, 5, 8, 5], false, st2, 0), 'zero step falls back to 0.5');
+  assert.deepEqual(T.splitAtLayers([0, 5, 8, 5], false, st2, 0, -1), T.splitAtLayers([0, 5, 8, 5], false, st2, 0), 'negative step falls back to 0.5');
+  assert.deepEqual(T.splitAtLayers([0, 5, 8, 5], false, st2, 0, 0), T.splitAtLayers([0, 5, 8, 5], false, st2, 0, 0.5), 'non-finite step falls back to 0.5');
+});
