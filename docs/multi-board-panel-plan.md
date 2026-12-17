@@ -57,11 +57,16 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
   Absent `members` = today's single-member grid (normalize/carry keep old files readable).
 - A design enters the store either **From file…** (ordinary Gerber/ODB++/PADS import) or
   **From open tab…** (Erhan, 2026-12-17): pick any other open design tab and copy its
-  `primary`/active variant's `source` + `model` reference into the store — no re-upload and
+  `primary`/active design's `source` + `model` reference into the store — no re-upload and
   no tab switch. The source tab is untouched and stays independent (later edits there do
   not change the panel member); the copied `source` is persisted with the tab so the member
   survives closing the source tab or a session restore. A tab that is still restoring is
   listed but not pickable until ready.
+- **Comparison variants are never panelization candidates** (Erhan, 2026-12-17): comparing
+  designs is a separate function from panelisation. A design imported to compare against the
+  head design (`variants.comparison`) must not appear in "From open tab…" or be pickable as
+  a member; only the tab's primary/active design is. To panelize a comparison design, the
+  user opens it in its own tab and imports it from there.
 - A member has its own copies/rotation and optional block placement (`at`, default auto-flow).
   Panel outline derives from all placed board boxes + rails.
 - Output boards keep `{member,row,col,rot,m,bb}`; `boards` stays the iteration surface for
@@ -103,4 +108,5 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
 - Can a member be an ODB++ job with its own step-and-repeat (one design block)? Which export
   format wins for mixed sources (Gerber vs ODB++)?
 - Panel fiducials/tooling global once (current) or selectable per member?
-- "From open tab…": only each tab's primary/active design, or its comparison variant too?
+- (Resolved) "From open tab…" offers only the tab's primary/active design; comparison
+  variants are a separate feature and never panelization candidates.
