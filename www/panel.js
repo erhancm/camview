@@ -17,11 +17,12 @@
     root.PanelTabs || req('./panel-tabs.js'),
     root.PanelRoute || req('./panel-route.js'),
     root.PanelMarks || req('./panel-marks.js'),
-    root.PanelBalance || req('./panel-balance.js')
+    root.PanelBalance || req('./panel-balance.js'),
+    root.PanelMembers || req('./panel-members.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Panel = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks, PanelBalance) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks, PanelBalance, PanelMembers) {
   'use strict';
   const {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copySide,
@@ -51,8 +52,9 @@
   // Multi-board layout (settings.members): each member holds its own design,
   // copies (near-square grid), rotation and optional block position. Auto
   // members flow left to right, bottom-aligned; the panel outline wraps all
-  // placed boxes plus the rails and gaps. Single-board geometry/DRC/marks
-  // consumers wait for the later items, so those fields stay empty here.
+  // placed boxes plus the rails and gaps. Panel marks (fiducials, tooling
+  // holes, texts) and the geometry checks cover every placed copy; copper
+  // clearance, milling tabs and exports for mixed members come later.
   function layoutMembers(bb, s, board, rules, e, opts) {
     const gapX = e.gapX, gapY = e.gapY, place = [], errors = [];
     let cursor = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -106,7 +108,16 @@
       balance: { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] },
       findings: errors,
     };
+    P.vcut = vcutParams(P);
+    P.vscores = PanelMembers.memberScores(P);
+    P.marks = marks(P, (board && board.fiducial) || null);
     P.findings = check(P).concat(errors);
+    P.findings.push(...marksDrc(P));
+    P.findings.push(...PanelMembers.memberDrc(P));
+    if (s.method === 'vcut' && P.vcut) {
+      const seen = new Set(P.findings.map(f => f.text));
+      for (const f of vcutDrc(P, null)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
+    }
     return P;
   }
 
@@ -502,5 +513,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc };
+  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc, memberNeighbours: PanelMembers.memberNeighbours, memberScores: PanelMembers.memberScores, memberDrc: PanelMembers.memberDrc };
 });
