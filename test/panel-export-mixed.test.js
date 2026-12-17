@@ -1,0 +1,85 @@
+'use strict';
+// Multi-board panel export (www/panel-export-mixed.js): mixed designs are
+// combined into one panel-coordinate board and written through the usual
+// Gerber / ODB++ panel writers with one identity copy.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Panel = require('../www/panel.js');
+const G = require('../www/gerber.js');
+const PC = require('../www/panel-convert.js');
+const PE = require('../www/panel-export.js');
+const PMx = require('../www/panel-export-mixed.js');
+
+const A = [
+  { name: 'a-F_Cu.gbr', text: '%TF.FileFunction,Copper,L1,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X5000000Y5000000D03*X25000000Y15000000D03*X15000000Y-30000000D03*M02*' },
+  { name: 'a-B_Cu.gbr', text: '%TF.FileFunction,Copper,L2,Bot*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X5000000Y5000000D03*M02*' },
+  { name: 'a-F_Mask.gbr', text: '%TF.FileFunction,Soldermask,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,1.1*%D10*X5000000Y5000000D03*M02*' },
+  { name: 'a-Edge_Cuts.gbr', text: '%TF.FileFunction,Profile,NP*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D02*X30000000Y0D01*X30000000Y20000000D01*X0Y20000000D01*X0Y0D01*M02*' },
+  { name: 'a-PTH.drl', text: 'M48\nMETRIC,TZ\nT1C0.800\n%\nG90\nT1\nX5.0Y5.0\nM30\n' },
+];
+const B = [
+  { name: 'b-F_Cu.gbr', text: '%TF.FileFunction,Copper,L1,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.8*%D10*X4000000Y4000000D03*X16000000Y11000000D03*M02*' },
+  { name: 'b-Edge_Cuts.gbr', text: '%TF.FileFunction,Profile,NP*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D02*X20000000Y0D01*X20000000Y15000000D01*X0Y15000000D01*X0Y0D01*M02*' },
+  { name: 'b-PTH.drl', text: 'M48\nMETRIC,TZ\nT1C0.600\n%\nG90\nT1\nX4.0Y4.0\nM30\n' },
+];
+const entries = list => list.map(({ name, text }) => ({ name, text }));
+const layout = (extra = {}) => Panel.layout({ a: [0, 0, 30, 20], b: [0, 0, 20, 15] }, Object.assign({
+  profile: 'generic', method: 'vcut', frame: 'frame', gapX: 2, gapY: 2, rail: { t: 3, b: 3, l: 3, r: 3 }, fid: { sides: 'none' },
+  members: [{ id: 'm0', design: 'a', copies: 2, rot: 0 }, { id: 'm1', design: 'b', copies: 1, rot: 90 }],
+}, extra));
+const designs = {
+  a: { source: { kind: 'gerber', entries: entries(A) }, model: { units: 'mm' } },
+  b: { source: { kind: 'gerber', entries: entries(B) }, model: { units: 'mm' } },
+};
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} vs ${b}`);
+
+test('mixed panel: merged board places each design copy and drops per-design off-board objects', () => {
+  const P = layout();
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const top = M.board.layers.find(L => L.kind === 'copper' && L.side === 'top');
+  // a: (5,5),(25,15) at 0 and +32; b rotated 90 at x 64..79: (x,y) -> (79-y, x)
+  const pts = top.objs.filter(o => o.t === 'pad').map(o => [o.x, o.y]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  assert.deepEqual(pts, [[8, 8], [28, 18], [40, 8], [60, 18], [71, 19], [78, 7]]);
+  const drl = M.board.drills.find(d => d.plated);
+  assert.deepEqual(drl.holes.map(h => [h.x, h.y]).sort((p, q) => p[0] - q[0]), [[8, 8], [40, 8], [78, 7]]);
+  assert.ok(M.board.profile && M.board.profile.length === 3, 'one profile per copy');
+  assert.ok(M.notes.some(n => /outside their own board box/.test(n)), 'off-board note');
+});
+
+test('mixed Gerber export: panel package holds all designs, V-scores, panel edge and one copy', () => {
+  const P = layout();
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const ge = PC.toGerber(M.board, { name: 'mix' });
+  const P1 = PMx.flatPanel(P);
+  const x = PE.exportGerber(ge, P1, { name: 'mix', source: 'mix', mixed: true, notes: M.notes });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  const top = G.parseGerber(by['mix-F_Cu.gbr'], 'top').items.filter(it => it.t === 'circ');
+  assert.deepEqual(top.map(it => [it.cx, it.cy].join()).sort(), ['28,18', '40,8', '60,18', '71,19', '78,7', '8,8']);
+  const drl = by['mix-PTH.drl']; 
+  for (const s of ['X8.000Y8.000', 'X40.000Y8.000', 'X78.000Y7.000']) assert.ok(drl.includes(s), s);
+  assert.match(by['mix-Vcut.gbr'], /%TF.FileFunction,Vcut\*%/);
+  // panel edge is drawn around the whole panel on the outline and on copper
+  assert.match(by['mix-Edge_Cuts.gbr'], new RegExp('X' + Math.round(P.w * 1e6) + 'Y'));
+  assert.match(by['README.txt'], /mixed/);
+  assert.ok(P1.boards.length === 1 && P1.srcBB[2] === P.w);
+});
+
+test('mixed ODB++ export: one child step in panel coordinates, panel step repeats it once', () => {
+  const P = layout();
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const J = PC.toOdb(M.board, { name: 'mix' });
+  const P1 = PMx.flatPanel(P);
+  const x = PE.exportOdb(J.files, P1, { name: 'mix', source: 'mix', step: J.step, mixed: true, notes: M.notes });
+  const sdh = x.files.find(f => /steps\/panel\/stephdr$/.test(f.name));
+  const stephdr = typeof sdh.data === 'string' ? sdh.data : new TextDecoder('latin1').decode(sdh.data);
+  assert.equal((stephdr.match(/STEP-REPEAT/g) || []).length, 1);
+  assert.match(stephdr, /NAME=PCB/);
+  assert.match(stephdr, /ANGLE=0/);
+  const featF = x.files.find(f => /steps\/pcb\/layers\/top\/features$/.test(f.name));
+  const feat = typeof featF.data === 'string' ? featF.data : new TextDecoder('latin1').decode(featF.data);
+  for (const s of ['P 8 8 ', 'P 40 8 ', 'P 71 19 ']) assert.ok(feat.includes(s), s);
+  const notes = x.report.notes.join('\n');
+  assert.doesNotMatch(notes, /cut at the/);
+  const rdf = x.files.find(f => /user\/README\.txt$/.test(f.name));
+  assert.match(typeof rdf.data === 'string' ? rdf.data : new TextDecoder('latin1').decode(rdf.data), /mixed/);
+});

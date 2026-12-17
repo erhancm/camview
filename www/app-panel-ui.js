@@ -9,8 +9,9 @@ const SRC_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
 function panelExportState() {
   const src = variants.primary.source;
   if (!src || !SRC_NAME[src.kind]) return { ok: false, why: 'Export needs a board opened from Gerber files, an ODB++ job or a PADS layout.' };
-  if (panelSettings && panelSettings.members.length) return { ok: false, why: 'Mixed-board export follows with the panel export step.' };
   const out = exportSettings().format; // chosen in the export window (app-export.js), kept per board
+  // mixed boards: each design is converted and moved into one panel-coordinate board (panel-export-mixed.js)
+  if (panelSettings && panelSettings.members.length) return { ok: true, kind: src.kind, out, route: 'C', mixed: true };
   const route = src.kind === out ? (out === 'gerber' ? 'A' : 'B') : 'C';
   if (src.kind === 'odb' && variants.primary.model && variants.primary.model.copies) return { ok: false, kind: src.kind, out, route, why: 'This ODB++ job is already a panel (step ' + variants.primary.model.step + ' repeats other steps); it cannot be panelized again.' };
   return { ok: true, kind: src.kind, out, route };
