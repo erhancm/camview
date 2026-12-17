@@ -365,3 +365,31 @@ test('archive entry names with NUL or control chars are sanitised', async () => 
   assert.ok(m.has('a/b.gbr') || m.has('b.gbr'), [...m.keys()].join(','));
   assert.ok(m.has('cd.gbr'), [...m.keys()].join(','));
 });
+
+// A Unix compress (.Z) stream: block mode, 16-bit max, made from the text below.
+const Z_FIXTURE = 'H52QQ4I0sZKmzB0QT4gIWbEChAstIOiUmUMHRMCBBQ8mXNjwYcSJFS8SNIhQIUOHECVStChwpEaTHVOCZImR5MaTHlWGbJmxJEeUH1eK7HkzZtCdNV/+zDlzqE2YQHXSdOkTp0yhPJ8uvYqUatGoTbMqtXp0KlGoTLEmrWpUqtOxbcOu/Zq269mtZd+yBavWK1quZrWSdSt2b93AcPnaFRy3793Bcv3iJTz3b97CdAHrzXy58uTIjxsvTnx4s2XKkiE7ZqwYsWHNmE+DZl069ufVpGF7Vj36defUol1zRh26tenbvYfPzv27eO3dwY/zFi4bt2/itHUDN257uvTo3cFD5z7++XbzzrWnb56dPXPs75dfl6/cev3k1fEjp77/O/nz6rUH33z25cefd+H9t96A9x0oHoDuEagfguUFGF+B/SWInoD0GejfhhdO+OCCHWZYYYQNfmihhA4qyCGGFELIoIcarphijSjSeOKMJspYYowkwjjiiyK6GGKLILII'.replace(/ /g, '');
+const Z_TEXT = 'CAMView ODB++ .Z test '.repeat(120);
+test('Unix compress (.Z) ODB++ entries are decoded and named without .z', () => {
+  const z = new Uint8Array(Buffer.from(Z_FIXTURE, 'base64'));
+  assert.equal(Buffer.from(A.uncompressZ(z)).toString('latin1'), Z_TEXT);
+  const m = A.asText(new Map([
+    ['job/steps/pcb/layers/top/features.z', z],
+    ['job/matrix/matrix', enc('MATRIX')],
+    ['job/steps/pcb/layers/bot/features', enc('PLAIN')],
+  ]));
+  assert.equal(m.get('job/steps/pcb/layers/top/features'), Z_TEXT);
+  assert.ok(!m.has('job/steps/pcb/layers/top/features.z'));
+  assert.equal(m.get('job/steps/pcb/layers/bot/features'), 'PLAIN');
+  assert.equal(m.get('job/matrix/matrix'), 'MATRIX');
+});
+test('a .Z entry cannot unpack past the archive budget', () => {
+  const z = new Uint8Array(Buffer.from(Z_FIXTURE, 'base64'));
+  assert.throws(() => A.uncompressZ(z, 1000), /more than/);
+  assert.throws(() => A.asText(new Map([['a/features.z', z]]), 1000), /more than/);
+});
+test('an uncompressed ODB++ features file wins over its .Z copy', () => {
+  const z = new Uint8Array(Buffer.from(Z_FIXTURE, 'base64'));
+  const m = A.asText(new Map([['a/features', enc('PLAIN')], ['a/features.z', z]]));
+  assert.equal(m.get('a/features'), 'PLAIN');
+  assert.ok(!m.has('a/features.z'));
+});

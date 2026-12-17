@@ -158,7 +158,13 @@ async function readImportFolder(dir) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
     if (odbRoots.some(r => p.startsWith(r) && /^(matrix|steps|symbols|misc|fonts|wheels|input|user|ext)\//.test(p.slice(r.length)))) {
       const file = await new Promise((ok, ko) => e.file(ok, ko));
-      if (file.size <= 64 << 20) files.set(p, latin.decode(await file.arrayBuffer()));
+      if (file.size <= 64 << 20) {
+        const data = new Uint8Array(await file.arrayBuffer());
+        if (/\.z$/.test(p) && data.length >= 3 && data[0] === 0x1f && data[1] === 0x9d) {
+          const key = p.slice(0, -2);
+          if (!files.has(key)) files.set(key, latin.decode(Archive.uncompressZ(data)));
+        } else files.set(p, latin.decode(data));
+      }
       continue;
     }
     const known = wanted.test(p) || odbPath.test(p);
