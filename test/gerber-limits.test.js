@@ -118,3 +118,32 @@ test('the design builder hands its object budget to the Excellon parser', () => 
   assert.throws(() => G.buildDesign([{ name: 'board-PTH.drl', text: txt }], { maxItems: 5 }),
     /This drill file would draw more than 5 objects/);
 });
+
+// ---- PanelExport.readGerber step-and-repeat budget ----
+const PE = require('../www/panel-export.js');
+
+test('panel export reader refuses a huge step-and-repeat grid without copying it', () => {
+  const txt = HEAD + '%ADD10C,1*%\nD10*\nX0Y0D03*\n%SRX100000Y100000I1J0*%\nM02*';
+  const t0 = Date.now();
+  assert.throws(() => PE.readGerber(txt),
+    /repeats a step-and-repeat block 100000 × 100000 times.*more than 1,000,000 objects/);
+  assert.ok(Date.now() - t0 < 2000, 'the refusal is immediate');
+});
+
+test('panel export reader refuses an empty huge step-and-repeat grid before iterating cells', () => {
+  const txt = HEAD + '%SRX100000Y100000I1J0*%\n%SR*%\nM02*';
+  const t0 = Date.now();
+  assert.throws(() => PE.readGerber(txt), /step-and-repeat/);
+  assert.ok(Date.now() - t0 < 2000, 'the refusal is immediate');
+});
+
+test('panel export reader counts expanded copies against the item budget', () => {
+  const txt = HEAD + '%ADD10C,1*%\n%SRX10Y10I1J0*%\nD10*\nX0Y0D03*\n%SR*%\nM02*';
+  assert.throws(() => PE.readGerber(txt, { maxItems: 50 }), /more than 50 objects/);
+  assert.equal(PE.readGerber(txt, { maxItems: 100 }).ops.length, 100);
+});
+
+test('panel export reader bounds direct objects with the same budget', () => {
+  const txt = HEAD + '%ADD10C,1*%\nD10*\n' + 'X1000000Y0D03*\n'.repeat(20) + 'M02*';
+  assert.throws(() => PE.readGerber(txt, { maxItems: 5 }), /more than 5 objects/);
+});
