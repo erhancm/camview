@@ -64,6 +64,19 @@
     }
     spanLo = lo; spanHi = hi;
   }
+  // Scratch edge lists for filled polygons (scanItem runs millions of times
+  // on a large board, so even a small array per fill is too much garbage).
+  let fillY0 = new Float64Array(64), fillY1 = new Float64Array(64);
+  let fillX = new Float64Array(64), fillSl = new Float64Array(64);
+  let fillOrd = new Int32Array(64), fillAct = new Int32Array(64), fillXs = new Float64Array(64);
+  function growFill(n) {
+    let m = fillY0.length;
+    while (m < n) m *= 2;
+    const y0 = new Float64Array(m), y1 = new Float64Array(m), x = new Float64Array(m), sl = new Float64Array(m);
+    y0.set(fillY0); y1.set(fillY1); x.set(fillX); sl.set(fillSl);
+    fillY0 = y0; fillY1 = y1; fillX = x; fillSl = sl;
+    fillOrd = new Int32Array(m); fillAct = new Int32Array(m); fillXs = new Float64Array(m);
+  }
   // Calls put(row, lo, hi) for every piece of the object on rows r0..r1
   // (row j lies at y0 + (j + 0.5) * px). grow widens the shape by that much.
   function scanItem(it, y0, px, r0, r1, put, grow = 0) {
@@ -86,29 +99,63 @@
       // even-odd fill, as the renderers draw it, holes included
       const a = rowA(it.bb[1]), b = rowZ(it.bb[3]);
       if (a <= b) {
-        const edges = [], y1 = rowOf(b);
-        for (const ring of [p].concat(it.holes || [])) for (let i = 0, m = ring.length; i + 1 < m; i += 2) {
-          const j = (i + 2) % m, ya = ring[i + 1], yb = ring[j + 1];
-          // an edge wholly above the last row or below the first one crosses none
-          if (ya !== yb && Math.min(ya, yb) <= y1 && Math.max(ya, yb) > rowOf(a)) edges.push(ya < yb ? [ya, yb, ring[i], (ring[j] - ring[i]) / (yb - ya)] : [yb, ya, ring[j], (ring[i] - ring[j]) / (ya - yb)]);
-        }
-        edges.sort((e, f) => e[0] - f[0]);
-        let next = 0, na = 0;
-        const active = [], xs = [];
-        for (let j = a; j <= b; j++) {
-          const y = rowOf(j);
-          while (next < edges.length && edges[next][0] <= y) active[na++] = edges[next++];
-          let m = 0;
-          for (let k = 0; k < na; k++) if (active[k][1] > y) active[m++] = active[k];
-          na = m; xs.length = na;
-          // insertion sort: few crossings a row, and nearly in last row's order
-          for (let k = 0; k < na; k++) {
-            const e = active[k], x = e[2] + (y - e[0]) * e[3];
-            let i = k;
-            while (i > 0 && xs[i - 1] > x) { xs[i] = xs[i - 1]; i--; }
-            xs[i] = x;
+        const y1 = rowOf(b), ylo = rowOf(a), holes = it.holes;
+        let ne = 0;
+        for (let ri = -1; ri < (holes ? holes.length : 0); ri++) {
+          const ring = ri < 0 ? p : holes[ri], m = ring.length;
+          for (let i = 0; i + 1 < m; i += 2) {
+            const j = (i + 2) % m, ya = ring[i + 1], yb = ring[j + 1];
+            // an edge wholly above the last row or below the first one crosses none
+            if (ya === yb) continue;
+            const ylo2 = ya < yb ? ya : yb, yhi2 = ya < yb ? yb : ya;
+            if (ylo2 > y1 || yhi2 <= ylo) continue;
+            if (ne >= fillY0.length) growFill(ne + 1);
+            if (ya < yb) { fillY0[ne] = ya; fillY1[ne] = yb; fillX[ne] = ring[i]; fillSl[ne] = (ring[j] - ring[i]) / (yb - ya); }
+            else { fillY0[ne] = yb; fillY1[ne] = ya; fillX[ne] = ring[j]; fillSl[ne] = (ring[i] - ring[j]) / (ya - yb); }
+            ne++;
           }
-          for (let k = 0; k + 1 < na; k += 2) put(j, xs[k] - grow, xs[k + 1] + grow);
+        }
+        if (ne) {
+          if (ne * (b - a + 1) <= 64) {
+            // Few crossings: test every edge on each row; no per-edge sort.
+            for (let j = a; j <= b; j++) {
+              const y = rowOf(j);
+              let nx = 0;
+              for (let k = 0; k < ne; k++) {
+                if (fillY0[k] > y || fillY1[k] <= y) continue;
+                const x = fillX[k] + (y - fillY0[k]) * fillSl[k];
+                let i = nx++;
+                while (i > 0 && fillXs[i - 1] > x) { fillXs[i] = fillXs[i - 1]; i--; }
+                fillXs[i] = x;
+              }
+              for (let k = 0; k + 1 < nx; k += 2) put(j, fillXs[k] - grow, fillXs[k + 1] + grow);
+            }
+          } else {
+            // Many rows: sort the edges once by start y and sweep them.
+            for (let k = 0; k < ne; k++) fillOrd[k] = k;
+            for (let k = 1; k < ne; k++) {
+              const o = fillOrd[k], y0e = fillY0[o];
+              let i = k;
+              while (i > 0 && fillY0[fillOrd[i - 1]] > y0e) { fillOrd[i] = fillOrd[i - 1]; i--; }
+              fillOrd[i] = o;
+            }
+            let next = 0, na = 0;
+            for (let j = a; j <= b; j++) {
+              const y = rowOf(j);
+              while (next < ne && fillY0[fillOrd[next]] <= y) fillAct[na++] = fillOrd[next++];
+              let m = 0;
+              for (let k = 0; k < na; k++) if (fillY1[fillAct[k]] > y) fillAct[m++] = fillAct[k];
+              na = m;
+              let nx = 0;
+              for (let k = 0; k < na; k++) {
+                const e = fillAct[k], x = fillX[e] + (y - fillY0[e]) * fillSl[e];
+                let i = nx++;
+                while (i > 0 && fillXs[i - 1] > x) { fillXs[i] = fillXs[i - 1]; i--; }
+                fillXs[i] = x;
+              }
+              for (let k = 0; k + 1 < nx; k += 2) put(j, fillXs[k] - grow, fillXs[k + 1] + grow);
+            }
+          }
         }
       }
       if (r <= 0) return;
@@ -231,7 +278,14 @@
     const byL = {};
     for (const it of model.items) if (isCu.has(String(it.L)) && it.t !== 'text' && it.bb) (byL[it.L] || (byL[it.L] = [])).push(it);
     const holes = model.items.filter(it => it.L === 'DRILL' && it.plated !== false && it.bb);
-    const cuBB = unionBB(Object.values(byL).flat().filter(it => !it.neg).map(it => it.bb));
+    let cuBB = null;
+    for (const L in byL) for (const it of byL[L]) {
+      if (it.neg) continue;
+      const q = it.bb;
+      if (!q || q.length !== 4 || !Number.isFinite(q[0]) || !Number.isFinite(q[1]) || !Number.isFinite(q[2]) || !Number.isFinite(q[3])) continue;
+      if (!cuBB) cuBB = [q[0], q[1], q[2], q[3]];
+      else { if (q[0] < cuBB[0]) cuBB[0] = q[0]; if (q[1] < cuBB[1]) cuBB[1] = q[1]; if (q[2] > cuBB[2]) cuBB[2] = q[2]; if (q[3] > cuBB[3]) cuBB[3] = q[3]; }
+    }
     if (!cuBB) return null;
     // one scanline per 20 µm (well under any fab clearance), coarser only on very tall images
     const px = opts.px || Math.max(0.02, (cuBB[3] - cuBB[1]) / 20000);
@@ -391,7 +445,8 @@
     holes.forEach((h, i) => { for (const L of copper) for (const r of runsUnder(h, L, px, false)) union(total + i, r); });
     // 4. each object takes the island it lies in. A pour that clear objects cut
     // into several islands (a split plane) gets them all, each with a mask.
-    const owner = new Map(), split = [];
+    const ownerItems = [], ownerRoots = [], split = [];
+    const addOwner = (it, root) => { ownerItems.push(it); ownerRoots.push(root); };
     for (const L of copper) for (const it of byL[L] || []) {
       if (it.neg) continue;
       const own = pourOwn.get(it);
@@ -403,25 +458,40 @@
           for (let s = 0; s < S.length; s += 2) for (let k = runAt(R, S[s]); k < R.length && R[k] < S[s + 1]; k += 2) if (R[k + 1] > S[s]) roots.add(find(b[j] + (k >> 1)));
         }
         if (roots.size > 1) split.push([it, L, roots]);
-        else if (roots.size) owner.set(it, [...roots][0]);
+        else if (roots.size) addOwner(it, [...roots][0]);
         continue;
       }
       // a zero-width draw covers no copper of its own: take what it lies on
       let r = runsUnder(it, L, 0, true);
       if (!r.length && !(it.w > 0) && !it.fill) r = runsUnder(it, L, px, true);
-      if (r.length) owner.set(it, find(r[0]));
+      if (r.length) addOwner(it, find(r[0]));
     }
-    holes.forEach((h, i) => { const root = find(total + i); if (root < total) owner.set(h, root); });
+    holes.forEach((h, i) => { const root = find(total + i); if (root < total) addOwner(h, root); });
     const islands = split.map(([it, L, roots]) => [it, islandMasks(it, L, roots)]);
     // 5. name them, the largest first
     const count = new Map();
-    for (const root of owner.values()) count.set(root, (count.get(root) || 0) + 1);
+    for (let i = 0; i < ownerRoots.length; i++) { const root = ownerRoots[i]; count.set(root, (count.get(root) || 0) + 1); }
     for (const [, masks] of islands) for (const root of masks.keys()) count.set(root, (count.get(root) || 0) + 1);
     const names = new Map();
-    [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a - b).forEach((root, k) => names.set(root, 'Net ' + (k + 1)));
+    if (count.size === 1) names.set(count.keys().next().value, 'Net 1');
+    else {
+      const pairs = [];
+      for (const [root, c] of count) pairs.push([root, c]);
+      pairs.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+      for (let k = 0; k < pairs.length; k++) names.set(pairs[k][0], 'Net ' + (k + 1));
+    }
     const nets = model.nets;
-    const addNet = (name, bb) => { const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true }); n.bb = unionBB([n.bb, bb]); };
-    for (const [it, root] of owner) { it.net = names.get(root); addNet(it.net, it.bb); }
+    const addNet = (name, bb) => {
+      const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
+      if (!bb || bb.length !== 4 || !Number.isFinite(bb[0]) || !Number.isFinite(bb[1]) || !Number.isFinite(bb[2]) || !Number.isFinite(bb[3])) return;
+      const b = n.bb;
+      if (!b) n.bb = [bb[0], bb[1], bb[2], bb[3]];
+      else { if (bb[0] < b[0]) b[0] = bb[0]; if (bb[1] < b[1]) b[1] = bb[1]; if (bb[2] > b[2]) b[2] = bb[2]; if (bb[3] > b[3]) b[3] = bb[3]; }
+    };
+    for (let i = 0; i < ownerItems.length; i++) {
+      const it = ownerItems[i], name = names.get(ownerRoots[i]);
+      it.net = name; addNet(name, it.bb);
+    }
     for (const [it, masks] of islands) {
       it.islands = [...masks].map(([root, rects]) => {
         const bb = [Infinity, Infinity, -Infinity, -Infinity];
