@@ -100,3 +100,78 @@ test('auto-arrange result lays out cleanly in Panel.layout with logical V-scores
   }
   assert.ok(P.boards.length === 1 + 3 + 2);
 });
+
+test('auto-arrange penalises a long skinny panel and keeps a compact shape', () => {
+  const members = [
+    { id: 'a', rot: 0, bb: [0, 0, 80, 20], copies: 1 },
+    { id: 'b', rot: 0, bb: [0, 0, 100, 10], copies: 1 },
+    { id: 'c', rot: 0, bb: [0, 0, 100, 10], copies: 1 },
+  ];
+  const opt = { gapX: 3, gapY: 2, padL: 5, padB: 5, padR: 5, padT: 5, frame: 'tb' };
+  const plan = PanelAuto.arrange({ members, gapX: 3, gapY: 2, padX: 10, padY: 10, method: 'vcut', options: [opt] });
+  assert.ok(plan);
+  assert.ok(plan.metrics.panelAspect < 2.5, `aspect ${plan.metrics.panelAspect}`);
+  assert.ok(plan.metrics.w >= plan.metrics.h, 'kept a broad compact panel instead of a 33 x 192 strip');
+  assert.ok(plan.aspectPenalty < 0.15);
+});
+
+test('auto-arrange metrics count shared cross-member V-score lines', () => {
+  const ctx = { gapX: 0, gapY: 0, padX: 0, padY: 0, method: 'vcut' };
+  const aligned = PanelAuto.metrics([
+    { id: 'a', x: 0, y: 0, w: 20, h: 20 },
+    { id: 'b', x: 20, y: 0, w: 20, h: 20 },
+  ], ctx);
+  assert.strictEqual(aligned.sharedLines, 1);
+  assert.strictEqual(aligned.unsharedLines, 0);
+  const staggered = PanelAuto.metrics([
+    { id: 'a', x: 0, y: 0, w: 20, h: 20 },
+    { id: 'b', x: 25, y: 0, w: 20, h: 20 },
+  ], ctx);
+  assert.strictEqual(staggered.sharedLines, 0);
+  assert.strictEqual(staggered.unsharedLines, 2);
+});
+
+test('auto-arrange evaluates gap and rail options explicitly', () => {
+  const members = [
+    { id: 'a', rot: 0, bb: [0, 0, 40, 40], copies: 1 },
+    { id: 'b', rot: 0, bb: [0, 0, 40, 40], copies: 1 },
+  ];
+  const opts = [
+    { gapX: 2, gapY: 2, padL: 5, padB: 5, padR: 5, padT: 5, frame: 'tb' },
+    { gapX: 0, gapY: 0, padL: 5, padB: 5, padR: 5, padT: 5, frame: 'tb', note: 'boards touch (shared V-score)' },
+  ];
+  const plan = PanelAuto.arrange({ members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut', options: opts });
+  assert.ok(plan);
+  assert.strictEqual(plan.option.gapX, 0);
+  assert.strictEqual(plan.option.gapY, 0);
+  assert.ok(plan.reason.includes('shared V-score'), plan.reason);
+});
+
+test('auto-arrange clears edge overhang before accepting a quarter-turn', () => {
+  const members = [
+    { id: 'm0', rot: 0, bb: [0, 0, 60, 20], copies: 1, overhang: { l: 0, b: 0, r: 4, t: 0 } },
+    { id: 'm1', rot: 0, bb: [0, 0, 40, 20], copies: 1 },
+    { id: 'm2', rot: 0, bb: [0, 0, 40, 20], copies: 1 },
+  ];
+  const opt = { gapX: 2, gapY: 2, padL: 10, padB: 10, padR: 10, padT: 10, frame: 'tb' };
+  const plan = PanelAuto.arrange({ members, gapX: 2, gapY: 2, padX: 20, padY: 20, method: 'vcut', options: [opt] });
+  assert.ok(plan);
+  assert.strictEqual(plan.overhang.collisions, 0);
+  assert.strictEqual(plan.overhang.offPanel, 0);
+  // independently check the returned placements: no copy's reach lands on a neighbour
+  const by = new Map(plan.placements.map(p => [p.id, p]));
+  for (const p of plan.placements) {
+    const o = members.find(m => m.id === p.id).overhang;
+    if (!o) continue;
+    const r = ((p.rot % 360) + 360) % 360;
+    const reach = r === 90 ? { l: o.t, b: o.l, r: o.b, t: o.r }
+      : r === 180 ? { l: o.r, b: o.t, r: o.l, t: o.b }
+      : r === 270 ? { l: o.b, b: o.r, r: o.t, t: o.l } : o;
+    const q = [p.x - reach.l, p.y - reach.b, p.x + p.w + reach.r, p.y + p.h + reach.t];
+    for (const other of by.values()) {
+      if (other === p) continue;
+      assert.ok(!(q[2] > other.x + 0.05 && q[0] < other.x + other.w - 0.05 && q[3] > other.y + 0.05 && q[1] < other.y + other.h - 0.05),
+        `overhang of ${p.id} hits ${other.id}`);
+    }
+  }
+});

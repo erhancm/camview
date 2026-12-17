@@ -89,6 +89,57 @@
     return out;
   }
 
+  // Real copies of every placed member block, with the board they belong to.
+  function expandCopies(placed, gapX, gapY) {
+    const copies = [];
+    for (const p of placed) {
+      if (p.cols && p.fw) {
+        const n = p.count || p.cols * p.rows;
+        for (let r = 0; r < p.rows; r++) for (let c = 0; c < p.cols; c++) {
+          if (r * p.cols + c >= n) continue;
+          copies.push({ id: p.id, rot: p.rot, x: p.x + c * (p.fw + gapX), y: p.y + r * (p.fh + gapY), w: p.fw, h: p.fh });
+        }
+      } else copies.push({ id: p.id, rot: p.rot, x: p.x, y: p.y, w: p.w, h: p.h });
+    }
+    return copies;
+  }
+
+  // Board-frame overhang reach rotated with its copy (counter-clockwise).
+  function mapOverhang(o, rot) {
+    const r = ((Math.round((+rot || 0) / 90) * 90) % 360 + 360) % 360;
+    const v = k => Math.max(0, +o[k] || 0);
+    const l = v('l'), b = v('b'), rr = v('r'), t = v('t');
+    if (r === 90) return { l: t, b: l, r: b, t: rr };
+    if (r === 180) return { l: rr, b: t, r: l, t: b };
+    if (r === 270) return { l: b, b: rr, r: t, t: l };
+    return { l, b, r: rr, t };
+  }
+
+  // Count edge-overhang collisions with a neighbouring copy and runs off the
+  // panel, using the same 1 mm threshold and shapes as panel.js overhangDrc.
+  // padL/padB/padR/padT are rails + rail gaps in content coordinates.
+  function overhangIssues(placed, ctx, overhangs, cw, ch) {
+    const copies = expandCopies(placed, ctx.gapX, ctx.gapY);
+    let collisions = 0, offPanel = 0;
+    const tol = 0.05;
+    for (const c of copies) {
+      const o = overhangs && overhangs[c.id];
+      if (!o) continue;
+      const m = mapOverhang(o, c.rot);
+      if (Math.max(m.l, m.b, m.r, m.t) < 1) continue;
+      const q = [
+        c.x - (m.l >= 1 ? m.l : 0), c.y - (m.b >= 1 ? m.b : 0),
+        c.x + c.w + (m.r >= 1 ? m.r : 0), c.y + c.h + (m.t >= 1 ? m.t : 0),
+      ];
+      for (const d of copies) {
+        if (d === c) continue;
+        if (q[2] > d.x + tol && q[0] < d.x + d.w - tol && q[3] > d.y + tol && q[1] < d.y + d.h - tol) { collisions++; break; }
+      }
+      if (q[0] < -ctx.padL - tol || q[1] < -ctx.padB - tol || q[2] > cw + ctx.padR + tol || q[3] > ch + ctx.padT + tol) offPanel++;
+    }
+    return { collisions, offPanel, total: collisions + offPanel };
+  }
+
   // Metrics of one arrangement. padX/padY are the rails plus rail gaps around
   // the content; they are part of the real panel size.
   function metrics(placed, ctx) {
@@ -113,21 +164,17 @@
     // Copies are the real boxes a score must not cut through; a member with
     // copy-grid metadata is expanded to its placed copies, otherwise its
     // block is treated as one copy.
-    const copies = [];
-    for (const p of placed) {
-      if (p.cols && p.fw) {
-        const n = p.count || p.cols * p.rows;
-        for (let r = 0; r < p.rows; r++) for (let c = 0; c < p.cols; c++) {
-          if (r * p.cols + c >= n) continue;
-          copies.push({ x: p.x + c * (p.fw + gapX), y: p.y + r * (p.fh + gapY), w: p.fw, h: p.fh });
-        }
-      } else copies.push({ x: p.x, y: p.y, w: p.w, h: p.h });
-    }
+    const copies = expandCopies(placed, gapX, gapY);
     const xMap = new Map(), yMap = new Map();
-    const addEdge = (map, v) => { const k = v.toFixed(6); if (!map.has(k)) map.set(k, v); };
+    const addEdge = (map, v, id) => {
+      const k = v.toFixed(6);
+      let e = map.get(k);
+      if (!e) { e = { v, ids: new Set() }; map.set(k, e); }
+      if (id != null) e.ids.add(id);
+    };
     for (const p of copies) {
-      for (const x of [p.x, p.x + p.w]) if (x > EPS && x < cw - EPS) addEdge(xMap, x);
-      for (const y of [p.y, p.y + p.h]) if (y > EPS && y < ch - EPS) addEdge(yMap, y);
+      for (const x of [p.x, p.x + p.w]) if (x > EPS && x < cw - EPS) addEdge(xMap, x, p.id);
+      for (const y of [p.y, p.y + p.h]) if (y > EPS && y < ch - EPS) addEdge(yMap, y, p.id);
     }
     const xEdges = [...xMap.values()], yEdges = [...yMap.values()];
     const validLine = (c, axis) => {
@@ -141,8 +188,14 @@
       }
       return low && high;
     };
-    const xLines = xEdges.filter(c => validLine(c, 'x')).length + (padX > EPS ? 2 : 0);
-    const yLines = yEdges.filter(c => validLine(c, 'y')).length + (padY > EPS ? 2 : 0);
+    const validX = xEdges.filter(c => validLine(c.v, 'x'));
+    const validY = yEdges.filter(c => validLine(c.v, 'y'));
+    // A shared score line lines up edges of two or more different member
+    // types: one cut separates all of them instead of a line per stagger.
+    const sharedLines = validX.filter(e => e.ids.size >= 2).length + validY.filter(e => e.ids.size >= 2).length;
+    const unsharedLines = validX.length + validY.length - sharedLines;
+    const xLines = validX.length + (padX > EPS ? 2 : 0);
+    const yLines = validY.length + (padY > EPS ? 2 : 0);
     const scoreLines = method === 'vcut' ? { x: xLines, y: yLines } : { x: 0, y: 0 };
     const cutLen = method === 'vcut'
       ? xLines * panelH + yLines * panelW + 2 * (panelW + panelH)
@@ -153,6 +206,7 @@
     const bx = cw > 0 ? Math.abs(cx - cw / 2) / (cw / 2) : 0;
     const by = ch > 0 ? Math.abs(cy - ch / 2) / (ch / 2) : 0;
     const warp = (bx + by) / 2;
+    const panelAspect = panelW > 0 && panelH > 0 ? Math.max(panelW, panelH) / Math.min(panelW, panelH) : 1;
     return {
       w: panelW, h: panelH, contentW: cw, contentH: ch,
       area: panelW * panelH,
@@ -160,6 +214,8 @@
       blank: Math.max(0, cw * ch - blockArea) + (panelW * panelH - cw * ch),
       cutLen: +cutLen.toFixed(4), scoreLines, warp: +warp.toFixed(6),
       aspect: ch > 0 ? cw / ch : 0,
+      panelAspect: +panelAspect.toFixed(6),
+      sharedLines, unsharedLines,
     };
   }
 
@@ -170,34 +226,81 @@
     return out;
   }
 
-  // Plan an arrangement. Input:
-  // { members: [{ id, w, h, rot?, variants?: [{ rot, w, h }] }],
-  //   gapX, gapY, padX, padY, method }
-  // Returns { placements: [{ id, x, y, rot, w, h }], metrics, base, compared, reason }.
-  function arrange(input) {
-    const members = (input.members || []).filter(m => m && m.w > 0 && m.h > 0);
-    const ctx = {
-      gapX: Math.max(0, +input.gapX || 0), gapY: Math.max(0, +input.gapY || 0),
-      padX: Math.max(0, +input.padX || 0), padY: Math.max(0, +input.padY || 0),
-      method: input.method === 'milling' ? 'milling' : 'vcut',
-    };
-    if (!members.length) return null;
-    const n = members.length;
-    const variants = members.map(orientVariants);
-    const copy = items => items.map(it => Object.assign({}, it));
-
-    // Baseline: the previous automatic flow (left to right, bottom aligned,
-    // in member order, current orientation).
-    const flow = [];
-    let cursor = 0;
-    for (let i = 0; i < n; i++) {
-      const v = variants[i][0];
-      flow.push(Object.assign({ id: members[i].id }, v, { x: cursor, y: 0 }));
-      cursor += v.w + ctx.gapX;
+  // Orientation variants of one member. When the member carries its board box
+  // and copy count, block sizes are recomputed for the option's gaps; older
+  // callers can keep passing precomputed variants.
+  function blockVariants(m, gapX, gapY, allowRot) {
+    if (Array.isArray(m.bb) && m.bb.length === 4 && +m.copies > 0) {
+      const base = ((+m.rot || 0) % 360 + 360) % 360, out = [];
+      const rots = allowRot === false ? [base] : [base, (base + 90) % 360];
+      for (const rot of rots) {
+        const q = memberBlock(m.bb, +m.copies, rot, gapX, gapY);
+        const v = { rot, w: q.w, h: q.h, cols: q.cols, rows: q.rows, fw: q.fw, fh: q.fh, count: q.count };
+        if (!out.some(x => x.rot === v.rot && Math.abs(x.w - v.w) < EPS && Math.abs(x.h - v.h) < EPS)) out.push(v);
+      }
+      return out;
     }
-    const base = metrics(flow, ctx);
+    return orientVariants(m);
+  }
 
-    // Candidate orderings: input, area/side/height sizes, both directions.
+  // Panel aspect penalty: long skinny panels twist, bow and jam the conveyor.
+  // Up to 2:1 is free; beyond that the penalty grows, sharply past 3:1.
+  function aspectPenalty(aspect) {
+    return Math.max(0, aspect - 2) * 0.12 + Math.max(0, aspect - 3) * 0.45;
+  }
+
+  // Plan an arrangement. Input:
+  // { members: [{ id, w, h, rot?, variants?: [{ rot, w, h }], bb?, copies?,
+  //              overhang?: { l, b, r, t } }],
+  //   gapX, gapY, padX, padY, method,
+  //   options?: [{ gapX, gapY, padL, padB, padR, padT, frame, note }] }
+  // options are alternate gap/rail setups (computed by the caller from the
+  // profile); each is packed and scored so the cheapest valid setup wins.
+  // Returns { placements: [{ id, x, y, rot, w, h }], metrics, base, compared,
+  //   reason, option, gaps, overhang }.
+  function arrange(input) {
+    const members = (input.members || []).filter(m => m && (
+      (m.w > 0 && m.h > 0) ||
+      (Array.isArray(m.bb) && m.bb.length === 4 && m.bb[2] > m.bb[0] && m.bb[3] > m.bb[1] && +m.copies > 0)
+    ));
+    const gapDefault = { gapX: Math.max(0, +input.gapX || 0), gapY: Math.max(0, +input.gapY || 0), padX: Math.max(0, +input.padX || 0), padY: Math.max(0, +input.padY || 0) };
+    const method = input.method === 'milling' ? 'milling' : 'vcut';
+    if (!members.length) return null;
+    const ctxOf = o => {
+      const gapX = Math.max(0, +(o.gapX != null ? o.gapX : gapDefault.gapX) || 0);
+      const gapY = Math.max(0, +(o.gapY != null ? o.gapY : gapDefault.gapY) || 0);
+      let padL, padR, padB, padT, padX, padY;
+      if (o.padL != null || o.padR != null || o.padB != null || o.padT != null) {
+        padL = Math.max(0, +o.padL || 0); padR = Math.max(0, +o.padR || 0);
+        padB = Math.max(0, +o.padB || 0); padT = Math.max(0, +o.padT || 0);
+        padX = padL + padR; padY = padB + padT;
+      } else {
+        padX = Math.max(0, +(o.padX != null ? o.padX : gapDefault.padX) || 0);
+        padY = Math.max(0, +(o.padY != null ? o.padY : gapDefault.padY) || 0);
+        padL = padR = padX / 2; padB = padT = padY / 2;
+      }
+      return { gapX, gapY, padX, padY, padL, padR, padB, padT, method };
+    };
+    const rawOpts = Array.isArray(input.options) && input.options.length ? input.options : [gapDefault];
+    const opts = [], optSeen = new Set();
+    for (const o of rawOpts) {
+      const ctx = ctxOf(o || {}), frame = o && o.frame != null ? o.frame : input.frame;
+      const key = [ctx.gapX.toFixed(4), ctx.gapY.toFixed(4), ctx.padL.toFixed(4), ctx.padB.toFixed(4), ctx.padR.toFixed(4), ctx.padT.toFixed(4), frame || ''].join('|');
+      if (optSeen.has(key)) continue;
+      optSeen.add(key);
+      opts.push({ src: o || {}, ctx, frame, key, note: o && o.note ? String(o.note) : '' });
+    }
+    const overhangs = {};
+    for (const m of members) if (m.overhang) overhangs[m.id] = m.overhang;
+
+    const allowRot = input.allowRot !== false;
+    const variantCache = new Map();
+    const getVariants = ctx => {
+      const k = ctx.gapX.toFixed(4) + ',' + ctx.gapY.toFixed(4) + ',' + (allowRot ? 'r' : 'n');
+      if (!variantCache.has(k)) variantCache.set(k, members.map(m => blockVariants(m, ctx.gapX, ctx.gapY, allowRot)));
+      return variantCache.get(k);
+    };
+    const n = members.length;
     const keys = [
       (a, b) => a.idx - b.idx,
       (a, b) => (b.w * b.h) - (a.w * a.h) || a.idx - b.idx,
@@ -207,56 +310,74 @@
       (a, b) => b.h - a.h || a.idx - b.idx,
       (a, b) => a.h - b.h || a.idx - b.idx,
     ];
-    const combos = [];
-    if (n <= 5) {
-      const total = 1 << n;
-      for (let mask = 0; mask < total; mask++) {
-        const pick = [];
-        for (let i = 0; i < n; i++) pick.push(variants[i][Math.min(mask & (1 << i) ? 1 : 0, variants[i].length - 1)]);
-        // ignore masks that only differ on members with a single variant
-        const sig = pick.map(v => v.rot + ':' + v.w.toFixed(3) + ':' + v.h.toFixed(3)).join('|');
-        if (combos.some(c => c.sig === sig)) continue;
-        combos.push({ sig, pick });
+
+    const optionData = opts.map((opt, oi) => {
+      const variants = getVariants(opt.ctx), gapX = opt.ctx.gapX;
+      const flow = [];
+      let cursor = 0;
+      for (let i = 0; i < n; i++) {
+        const v = variants[i][0];
+        flow.push(Object.assign({ id: members[i].id }, v, { x: cursor, y: 0 }));
+        cursor += v.w + gapX;
       }
-    } else {
-      const cur = variants.map(v => v[0]);
-      combos.push({ sig: 'current', pick: cur });
-      const fit = variants.map(v => v.reduce((a, b) => (b.w * b.h < a.w * a.h ? b : a)));
-      combos.push({ sig: 'area', pick: fit });
-      const short = variants.map(v => v.reduce((a, b) => (b.h < a.h - EPS ? b : a)));
-      combos.push({ sig: 'short', pick: short });
-    }
+      const baseM = metrics(flow, opt.ctx);
+      const baseIss = overhangIssues(flow, opt.ctx, overhangs, baseM.contentW, baseM.contentH);
+      return { opt, oi, variants, flow, baseM, baseIss };
+    });
+    const base = optionData[0].baseM;
 
     const candidates = [];
-    for (const combo of combos) {
-      const baseItems = members.map((m, i) => Object.assign({ id: m.id, idx: i }, combo.pick[i]));
-      for (const key of keys) {
-        const order = baseItems.slice().sort(key);
-        const totalA = order.reduce((a, it) => a + it.w * it.h, 0);
-        const totalW = order.reduce((a, it) => a + it.w + ctx.gapX, -ctx.gapX);
-        const maxW = Math.max(...order.map(it => it.w));
-        const widths = uniq([
-          maxW, totalW, maxW + ctx.gapX,
-          ...[0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3].map(r => Math.sqrt(totalA * r)),
-        ].filter(w => w > 0));
-        for (const W of widths) {
-          const placed = skylinePack(order, W, ctx.gapX, ctx.gapY);
-          if (!placed) continue;
-          // Normalize to the content origin (the packer starts at 0 anyway).
-          const m = metrics(placed, ctx);
-          const rotCount = placed.reduce((a, p, i) => a + (p.rot !== variants[members.findIndex(q => q.id === p.id)][0].rot ? 1 : 0), 0);
-          candidates.push({ placed, metrics: m, rotCount, orderSig: order.map(o => o.idx).join(',') });
+    for (const od of optionData) {
+      const { opt, oi, variants, baseIss } = od, ctx = opt.ctx;
+      const combos = [];
+      if (n <= 5) {
+        const total = 1 << n;
+        for (let mask = 0; mask < total; mask++) {
+          const pick = [];
+          for (let i = 0; i < n; i++) pick.push(variants[i][Math.min(mask & (1 << i) ? 1 : 0, variants[i].length - 1)]);
+          const sig = pick.map(v => v.rot + ':' + v.w.toFixed(3) + ':' + v.h.toFixed(3)).join('|');
+          if (combos.some(c => c.sig === sig)) continue;
+          combos.push({ sig, pick });
+        }
+      } else {
+        combos.push({ sig: 'current', pick: variants.map(v => v[0]) });
+        combos.push({ sig: 'area', pick: variants.map(v => v.reduce((a, b) => (b.w * b.h < a.w * a.h ? b : a))) });
+        combos.push({ sig: 'short', pick: variants.map(v => v.reduce((a, b) => (b.h < a.h - EPS ? b : a))) });
+      }
+      const firstRot = {};
+      for (let i = 0; i < n; i++) firstRot[members[i].id] = variants[i][0].rot;
+      for (const combo of combos) {
+        const baseItems = members.map((m, i) => Object.assign({ id: m.id, idx: i }, combo.pick[i]));
+        for (const key of keys) {
+          const order = baseItems.slice().sort(key);
+          const totalA = order.reduce((a, it) => a + it.w * it.h, 0);
+          const totalW = order.reduce((a, it) => a + it.w + ctx.gapX, -ctx.gapX);
+          const maxW = Math.max(...order.map(it => it.w));
+          const widths = uniq([
+            maxW, totalW, maxW + ctx.gapX,
+            ...[0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3].map(r => Math.sqrt(totalA * r)),
+          ].filter(w => w > 0));
+          for (const W of widths) {
+            const placed = skylinePack(order, W, ctx.gapX, ctx.gapY);
+            if (!placed) continue;
+            const m = metrics(placed, ctx);
+            const iss = overhangIssues(placed, ctx, overhangs, m.contentW, m.contentH);
+            const rotCount = placed.reduce((a, p) => a + (p.rot !== firstRot[p.id] ? 1 : 0), 0);
+            candidates.push({ placed, metrics: m, rotCount, orderSig: order.map(o => o.idx).join(','), opt, optIndex: oi, baseIss, issues: iss });
+          }
         }
       }
     }
-    // Deduplicate identical layouts (same placements and orientations).
+    if (!candidates.length) return null;
+
+    // Deduplicate identical layouts (same option, placements and orientations).
     const seen = new Set(), uniqC = [];
     for (const c of candidates) {
-      const sig = c.placed.slice().sort((a, b) => a.id.localeCompare(b.id)).map(p => `${p.id}@${p.x.toFixed(3)},${p.y.toFixed(3)}:${p.rot}:${p.w.toFixed(3)}x${p.h.toFixed(3)}`).join('|');
+      const sig = c.opt.key + '|' + c.placed.slice().sort((a, b) => a.id.localeCompare(b.id)).map(p => `${p.id}@${p.x.toFixed(3)},${p.y.toFixed(3)}:${p.rot}:${p.w.toFixed(3)}x${p.h.toFixed(3)}`).join('|');
       if (seen.has(sig)) continue;
       seen.add(sig); uniqC.push(Object.assign({ sig }, c));
     }
-    if (!uniqC.length) return null;
+
     // Honour the fab profile's panel size range when a candidate can: a
     // too-narrow or too-tall packing is useless if a compliant one exists.
     const pmin = Array.isArray(input.panelMin) && input.panelMin.length === 2 ? input.panelMin.map(Number) : null;
@@ -268,35 +389,49 @@
       return true;
     };
     const valid = uniqC.filter(inRange);
-    const pool = valid.length ? valid : uniqC;
+    const ranged = valid.length ? valid : uniqC;
 
-    // Normalize area, cut length and balance across candidates and combine:
-    // 60% material (panel area), 25% cutting, 15% geometric balance.
+    // Edge overhang (a connector or silk past the board edge) must not get
+    // worse than the current flow arrangement: before accepting a quarter-turn
+    // check that the reach fits its gap/rail and does not land on a neighbour.
+    const safe = ranged.filter(c => c.issues.total <= c.baseIss.total);
+    const pool = safe.length ? safe : ranged;
+
+    // Normalize material, cutting, balance and shared-score alignment across
+    // candidates; aspect is an additive penalty (see aspectPenalty).
     const mins = {}, maxs = {};
-    for (const k of ['area', 'cutLen', 'warp']) {
+    for (const k of ['area', 'cutLen', 'warp', 'unsharedLines']) {
       mins[k] = Math.min(...pool.map(c => c.metrics[k]));
       maxs[k] = Math.max(...pool.map(c => c.metrics[k]));
     }
     const norm = (v, k) => (maxs[k] - mins[k] < EPS ? 0 : (v - mins[k]) / (maxs[k] - mins[k]));
-    const W = { area: 0.60, cutLen: 0.25, warp: 0.15 };
+    const W = { area: 0.54, cutLen: 0.22, warp: 0.12, unsharedLines: 0.05 };
     for (const c of pool) {
-      c.score = W.area * norm(c.metrics.area, 'area') + W.cutLen * norm(c.metrics.cutLen, 'cutLen') + W.warp * norm(c.metrics.warp, 'warp');
+      c.aspectPenalty = aspectPenalty(c.metrics.panelAspect);
+      c.score = W.area * norm(c.metrics.area, 'area') + W.cutLen * norm(c.metrics.cutLen, 'cutLen')
+        + W.warp * norm(c.metrics.warp, 'warp') + W.unsharedLines * norm(c.metrics.unsharedLines, 'unsharedLines')
+        + c.aspectPenalty;
     }
     pool.sort((a, b) => a.score - b.score
       || a.metrics.area - b.metrics.area
       || a.metrics.cutLen - b.metrics.cutLen
+      || a.metrics.panelAspect - b.metrics.panelAspect
       || a.rotCount - b.rotCount
       || a.sig.localeCompare(b.sig));
-    const best = pool[0];
+    const best = pool[0], bopt = best.opt, bctx = bopt.ctx;
     const areaPct = base.area > 0 ? Math.round((1 - best.metrics.area / base.area) * 1000) / 10 : 0;
     const parts = [];
     parts.push(`${best.metrics.w.toFixed(2)} × ${best.metrics.h.toFixed(2)} mm panel`);
     if (areaPct > 0.05) parts.push(`${areaPct}% less panel area than one row`);
     else if (areaPct < -0.05) parts.push(`${Math.abs(areaPct)}% more area but less cutting/better balance`);
-    if (ctx.method === 'vcut') parts.push(`${best.metrics.scoreLines.x + best.metrics.scoreLines.y} score line${best.metrics.scoreLines.x + best.metrics.scoreLines.y === 1 ? '' : 's'}`);
+    if (method === 'vcut') parts.push(`${best.metrics.scoreLines.x + best.metrics.scoreLines.y} score line${best.metrics.scoreLines.x + best.metrics.scoreLines.y === 1 ? '' : 's'}`);
+    if (best.metrics.sharedLines > 0) parts.push(`${best.metrics.sharedLines} shared score line${best.metrics.sharedLines === 1 ? '' : 's'}`);
     if (best.rotCount) parts.push(`${best.rotCount} board type${best.rotCount === 1 ? '' : 's'} turned a quarter`);
+    if (bopt.key !== optionData[0].opt.key && bopt.note) parts.push(bopt.note);
+    const aspect = best.metrics.panelAspect;
     const warpPct = Math.round(best.metrics.warp * 100);
     if (warpPct <= 2) parts.push('centred mass');
+    if (aspect > 3) parts.push(`long ${aspect.toFixed(1)}:1 shape`);
     return {
       placements: best.placed.map(p => ({ id: p.id, x: +p.x.toFixed(6), y: +p.y.toFixed(6), rot: p.rot, w: +p.w.toFixed(6), h: +p.h.toFixed(6) })),
       metrics: best.metrics,
@@ -304,6 +439,13 @@
       compared: pool.length,
       rotated: best.rotCount,
       score: +best.score.toFixed(6),
+      aspectPenalty: +best.aspectPenalty.toFixed(6),
+      overhang: best.issues,
+      option: Object.assign({}, bopt.src, {
+        gapX: bctx.gapX, gapY: bctx.gapY,
+        padL: bctx.padL, padB: bctx.padB, padR: bctx.padR, padT: bctx.padT,
+        padX: bctx.padX, padY: bctx.padY, frame: bopt.frame,
+      }),
       reason: parts.join(' · '),
     };
   }
