@@ -140,7 +140,7 @@
       if (it.t === 'circ') { if (it.r > 0) loops.push(circleRing(it.cx, it.cy, it.r)); continue; }
       if (it.t !== 'poly' || !it.pts || it.pts.length < 4) continue;
       const p = it.pts, n = p.length;
-      const shut = Math.hypot(p[0] - p[n - 2], p[1] - p[n - 1]) <= tol;
+      const _sx = p[0] - p[n - 2], _sy = p[1] - p[n - 1]; const shut = _sx * _sx + _sy * _sy <= tol * tol;
       if ((it.closed || it.fill || shut) && n >= 6) {
         loops.push(p.slice());
         if (it.holes) for (const h of it.holes) if (h && h.length >= 6) loops.push(h.slice());
@@ -221,15 +221,17 @@
   // the edge walls. Drop unplated slot strokes whose ends both lie within the
   // cutter radius of an outline or cutout edge; round hits always stay.
   function dropEdgeRoutes(holes, rings, tol) {
-    const segDist = (px, py, ax, ay, bx, by) => {
+    const segDist2 = (px, py, ax, ay, bx, by) => {
       const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
       const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-      return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      const ddx = px - ax - dx * t, ddy = py - ay - dy * t;
+      return ddx * ddx + ddy * ddy;
     };
     const nearEdge = (x, y, lim) => {
+      const lim2 = lim * lim;
       for (const r of rings) for (let i = 0; i < r.length; i += 2) {
         const j = (i + 2) % r.length;
-        if (segDist(x, y, r[i], r[i + 1], r[j], r[j + 1]) <= lim) return true;
+        if (segDist2(x, y, r[i], r[i + 1], r[j], r[j + 1]) <= lim2) return true;
       }
       return false;
     };

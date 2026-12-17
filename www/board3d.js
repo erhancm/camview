@@ -633,7 +633,8 @@ function capTest(caps) {
   const capDist = (c, x, y) => {
     const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
     const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
-    return Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) - c.r;
+    const ddx = x - c.x1 - t * dx, ddy = y - c.y1 - t * dy;
+    return ddx * ddx + ddy * ddy - c.r * c.r;
   };
   return (x, y, self = -1) => (grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) || []).some(i => i !== self && capDist(caps[i], x, y) < 0);
 }
