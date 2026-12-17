@@ -207,6 +207,31 @@ test('a file that is not an archive is refused', async () => {
   await assert.rejects(A.read(enc(GBR), 'top.gtl'), /Not an archive/);
 });
 
+test('the zip directory footer is only sought in the spec-sized tail', async () => {
+  // A buffer wearing a zip signature with a valid-looking empty end record
+  // buried before the 65,557-byte tail must not pass as an empty zip.
+  const fake = new Uint8Array(200000);
+  fake.set([0x50, 0x4b, 0x03, 0x04], 0);
+  fake.set([0x50, 0x4b, 0x05, 0x06], 10);
+  await assert.rejects(A.read(fake, 'big.zip'), /no end of central directory/);
+  let handed = 0;
+  await assert.rejects(A.read(fake, 'big.zip', { external: async () => { handed++; throw new Error('external reader'); } }), /external reader/);
+  assert.equal(handed, 1);
+  // A comment of the maximum legal length (65,535) keeps the record inside the
+  // window; one byte more moves it outside and is refused, as the spec allows.
+  const base = await zip([['a.gbr', GBR]]);
+  const commented = n => {
+    const z = new Uint8Array(base.length + n);
+    z.set(base);
+    const dv = new DataView(z.buffer);
+    dv.setUint16(base.length - 2, n, true);
+    return z;
+  };
+  const ok = await A.read(commented(65535), 'set.zip', { external: () => assert.fail('no external reader needed') });
+  assert.equal(ok.get('a.gbr').length, GBR.length);
+  await assert.rejects(A.read(commented(65536), 'set.zip'), /no end of central directory/);
+});
+
 test('zstd is refused with a reason, not read as empty', async () => {
   await assert.rejects(A.read(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0, 0), 'set.tar.zst', { external: async () => new Map() }), /Zstandard/);
 });
