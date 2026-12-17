@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
+const fs = require('node:fs');
 const S = require('../www/board3d-step.js');
 
 // a ring sampled like the Gerber parser samples arcs (5 degree steps, points on the circle)
@@ -232,6 +233,37 @@ test('layers: copper clipped to the mask openings keeps only exposed copper', ()
   assert.ok(Math.abs(area(polys) - Math.PI) < 0.02, 'exposed copper ' + area(polys));
   assert.strictEqual(area(SL.merge(copper, board, [])), 0, 'a closed coat hides all copper');
   assert.ok(area(SL.merge(copper, board)) > 10, 'unclipped copper keeps the trace');
+});
+
+test('layers: a huge aperture from a malformed Gerber is refused instead of hanging the export', () => {
+  const G = require('../www/gerber.js');
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures/malformed-huge-aperture.gtl'), 'utf8');
+  const p = G.parseGerber(text, 'malformed-huge-aperture.gtl');
+  assert.strictEqual(p.items.length, 1);
+  assert.ok(p.items[0].r > 1e11, 'the parser keeps the finite giant pad: ' + p.items[0].r);
+  // the primitive board3d-raster.js vectorLayer() would build for that pad
+  const prims = p.items.map(it => ({ c: [it.cx, it.cy, it.r] }));
+  const board = { regions: [{ outer: [-50, -50, 50, -50, 50, 50, -50, 50], holes: [] }], caps: [] };
+  const t0 = Date.now();
+  assert.throws(() => SL.merge({ kind: 'copper', prims }, board), /finite geometry inside/);
+  assert.ok(Date.now() - t0 < 1000, 'refused immediately, not after sampling billions of chord points');
+});
+
+test('layers: a huge in-range circle is sampled with at most 4096 points', () => {
+  const board = { regions: [{ outer: [-2e6, -2e6, 2e6, -2e6, 2e6, 2e6, -2e6, 2e6], holes: [] }], caps: [] };
+  const t0 = Date.now();
+  const polys = SL.merge({ kind: 'copper', prims: [{ c: [0, 0, 1e6] }] }, board);
+  assert.ok(Date.now() - t0 < 2000, 'bounded sample time');
+  assert.strictEqual(polys.length, 1);
+  assert.ok(polys[0].outer.length / 2 <= 4096, 'points ' + polys[0].outer.length / 2);
+  const want = Math.PI * 1e12;
+  assert.ok(Math.abs(area(polys) - want) / want < 1e-4, 'area ' + area(polys));
+});
+
+test('layers: non-finite geometry throws a readable error instead of reaching Clipper', () => {
+  const board = { regions: [{ outer: [0, 0, 20, 0, 20, 10, 0, 10], holes: [] }], caps: [] };
+  for (const prims of [[{ s: [0, 0, NaN, 1], w: 0.1 }], [{ c: [0, 0, Infinity] }], [{ c: [0, 0, 1] }, { s: [0, 0, 1, Infinity], w: 0.2 }]])
+    assert.throws(() => SL.merge({ kind: 'copper', prims }, board), /finite geometry inside/);
 });
 
 test('copper features: pads, vias, traces and pours are told apart', () => {
