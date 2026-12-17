@@ -205,3 +205,21 @@ test('features without attributes share one empty attrs object', () => {
   const attr = OF.parseOdbFeatures('UNITS=MM\n$0 r1 M 0\n@0 Value\nP 1 2 0 P 0 0 0 ~~;0=value\n', () => undefined);
   assert.equal(attr[0].attrs.Value, 'value');
 });
+
+test('repeated feature attributes share one object; CRLF files drop the carriage return', () => {
+  const text = 'UNITS=MM\r\n$0 r1 M 0\r\n@0 Value\r\nP 1 2 0 P 0 0 0 ~~;0=abc\r\nP 3 4 0 P 0 0 0 ~~;0=abc\r\n';
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 2);
+  assert.equal(ops[0].attrs.Value, 'abc');
+  assert.equal(ops[0].attrs, ops[1].attrs);
+  assert.ok(Object.isFrozen(ops[0].attrs));
+});
+
+test('an eda FID before any SNT is ignored; FIDs after it link features', () => {
+  const ctx = appOdb();
+  const eda = vm.runInContext('parseOdbEda(__t)', Object.assign(ctx, { __t: 'LYR top bottom\nFID C 0 1\nSNT TOP T 0 0\nFID C 0 2\nFID C 0 3\n' }));
+  const m = eda.fids.get('top');
+  assert.ok(m.has(2) && m.has(3));
+  assert.ok(!m.has(1));
+  assert.equal(m.get(2).kind, 'TOP');
+});

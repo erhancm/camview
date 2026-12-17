@@ -68,21 +68,32 @@
     const maxOps = limits.maxOps > 0 ? limits.maxOps : MAX_OPS;
     const maxPts = limits.maxPts > 0 ? limits.maxPts : MAX_PTS;
     const depth = limits.depth || 0;
-    const lines = text.split(/\r?\n/);
     // A file's own UNITS line wins; jobs whose features files leave units out
     // pass their per-file unit factor in limits.units (inch by ODB++ default).
     const units = limits.units > 0 ? limits.units : 1;
     let mm = units, fi = -1, pts = 0;
+    const um = text.match(/^[ \t]*(?:U[ \t]+|UNITS[ \t]*=[ \t]*)(MM|INCH)/im);
+    if (um) mm = /MM/i.test(um[1]) ? 1 : 25.4;
     const charge = n => { if (n > maxPts - pts) throw tooMany('points', maxPts); pts += n; };
     const put = op => { if (ops.length >= maxOps) throw tooMany('objects', maxOps); ops.push(op); };
     const syms = [], ops = [], attrNames = [];
-    const attrsOf = s => { if (!s) return EMPTY_ATTRS; const o = {}; for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; } return o; };
-    for (const raw of lines) { const u = raw.match(/^\s*(?:U\s+|UNITS\s*=\s*)(MM|INCH)/i); if (u) { mm = /MM/i.test(u[1]) ? 1 : 25.4; break; } }
+    // Many features repeat the same attribute string; share one object per string.
+    const attrCache = new Map();
+    const attrsOf = s => {
+      if (!s) return EMPTY_ATTRS;
+      const hit = attrCache.get(s);
+      if (hit) return hit;
+      const o = {};
+      for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; }
+      Object.freeze(o);
+      attrCache.set(s, o);
+      return o;
+    };
     const symUnit = mm === 1 ? 0.001 : 0.0254;
     const symbol = idx => {
       const s = syms[idx];
       if (!s) return null;
-      const key = s.name + '|' + s.k;
+      const key = s.key;
       if (key in cache) return cache[key];
       cache[key] = null; // guards recursive user symbols
       let shape = odbStdSymbol(s.name, s.k);
@@ -97,7 +108,12 @@
     };
     let surf = null, ring = null;
     const P = s => +s * mm;
-    for (const raw of lines) {
+    for (let pos = 0; pos < text.length;) {
+      let nl = text.indexOf('\n', pos);
+      if (nl < 0) nl = text.length;
+      const end = nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+      const raw = text.slice(pos, end);
+      pos = nl + 1;
       const semi = raw.indexOf(';');
       const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
       if (!line || line[0] === '#') continue;
@@ -152,7 +168,7 @@
         case 'OE': ring = null; break;
         case 'SE': if (surf && surf.rings.length) put(surf); surf = null; ring = null; break;
         default:
-          if (f[0][0] === '$') { const n = +f[0].slice(1); syms[n] = { name: f[1].toLowerCase(), k: f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit }; }
+          if (f[0][0] === '$') { const n = +f[0].slice(1), name = f[1].toLowerCase(), k = f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit; syms[n] = { name, k, key: name + '|' + k }; }
           else if (f[0][0] === '@') attrNames[+f[0].slice(1)] = f[1];
       }
     }
