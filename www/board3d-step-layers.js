@@ -18,10 +18,21 @@
 
   const S = 1e4; // integer units per mm
   const ARC_TOL = 1.5e-3; // mm: how far a curve's chords may stand inside it
-  const pt = (x, y) => ({ X: Math.round(x * S), Y: Math.round(y * S) });
+  // A malformed Gerber/ODB++ file can carry huge numbers: a circle of radius
+  // 5e11 mm makes the chord count below infinite, and Clipper's scaled
+  // coordinates overflow past ~4.5e11 mm. Keep the geometry finite and well
+  // inside both limits, with a readable error instead of a hung export.
+  const MAX_MM = 1e8;
+  const MAX_CIRCLE_PTS = 4096; // exact ARC_TOL up to ~5 m radius; no board is bigger
+  const outOfRange = () => new Error('The STEP export needs finite geometry inside ±100,000,000 mm; the design has a point outside that range.');
+  const pt = (x, y) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > MAX_MM || Math.abs(y) > MAX_MM) throw outOfRange();
+    return { X: Math.round(x * S), Y: Math.round(y * S) };
+  };
   const path = q => { const p = []; for (let i = 0; i + 1 < q.length; i += 2) p.push(pt(q[i], q[i + 1])); return p; };
   const circle = (x, y, r) => {
-    const n = Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - ARC_TOL / Math.max(r, ARC_TOL)))));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(r) || r < 0 || Math.abs(x) + r > MAX_MM || Math.abs(y) + r > MAX_MM) throw outOfRange();
+    const n = Math.min(MAX_CIRCLE_PTS, Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - ARC_TOL / Math.max(r, ARC_TOL))))));
     const p = [];
     for (let i = 0; i < n; i++) p.push(pt(x + r * Math.cos(2 * Math.PI * i / n), y + r * Math.sin(2 * Math.PI * i / n)));
     return p;
@@ -43,6 +54,7 @@
     const closed = [], strokes = new Map();
     const stroke = (pts, w, closedLine, cap) => {
       if (!(w > 0) || pts.length < 2) return;
+      if (!Number.isFinite(w) || w > MAX_MM) throw outOfRange();
       const key = (closedLine ? 'c' : cap || 'round') + ':' + Math.round(w * S);
       let g = strokes.get(key);
       if (!g) strokes.set(key, g = { w, closedLine, cap, paths: [] });
