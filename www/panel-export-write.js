@@ -29,28 +29,60 @@
   function assemblyXY(P, parts) {
     const rows = [], nat = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
     const list = parts.slice().sort((a, b) => nat(a.ref, b.ref));
-    P.boards.forEach((b, i) => {
-      for (const p of list) {
+    const tagged = list.some(p => p.design), boards = P.assemblyBoards || P.boards;
+    boards.forEach((b, i) => {
+      // a mixed panel carries the parts of each design; each board takes its own design's parts
+      const use = tagged ? list.filter(p => p.design === b.design) : list;
+      for (const p of use) {
         const m = b.m;
         rows.push({ ref: p.ref + '_' + (i + 1), value: p.value || '', pkg: p.pkg || '', x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5],
-          rot: (((p.rot || 0) + b.rot) % 360 + 360) % 360, side: p.side === 'bottom' ? 'bottom' : 'top', board: i + 1, src: p.ref });
+          rot: (((p.rot || 0) + b.rot) % 360 + 360) % 360, side: p.side === 'bottom' ? 'bottom' : 'top', board: i + 1, src: p.ref, design: b.design || '' });
       }
     });
+    const placements = rows.length;
     const K = P.marks, ids = [...new Set(K.fids.map(f => f.id))];
     for (const f of K.fids) rows.push({ ref: 'FID_P' + (ids.indexOf(f.id) + 1), value: 'Fiducial', pkg: 'Fiducial_' + num(K.params.fid.d) + 'mm', x: f.x, y: f.y, rot: 0, side: f.side, board: '', src: 'panel' });
     const q = v => CsvCell.quoted(v), f6 = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
     const csv = ['Ref,Val,Package,PosX,PosY,Rot,Side,Board,SourceRef',
       ...rows.map(r => [q(r.ref), q(r.value), q(r.pkg), f6(r.x), f6(r.y), f6(r.rot), r.side, r.board, q(r.src)].join(','))].join('\n') + '\n';
-    return { csv, rows, parts: list.length, copies: P.boards.length, fids: K.fids.length };
+    return { csv, rows, parts: list.length, copies: boards.length, fids: K.fids.length, placements, mixed: tagged };
   }
   // Adds the assembly XY file and its README lines to an export.
   function addAssembly(files, report, rd, P, opts, path, label) {
     if (!opts.parts || !opts.parts.length) return;
     const A = assemblyXY(P, opts.parts);
     files.push({ name: path, data: A.csv });
-    report.written.push([label, 'assembly XY: ' + A.parts + ' part' + (A.parts === 1 ? '' : 's') + ' × ' + A.copies + ' cop' + (A.copies === 1 ? 'y' : 'ies') + (A.fids ? ' + ' + A.fids + ' panel fiducial' + (A.fids === 1 ? '' : 's') : '')]);
+    const what = A.mixed
+      ? A.placements + ' placement' + (A.placements === 1 ? '' : 's') + ' on ' + A.copies + ' board' + (A.copies === 1 ? '' : 's')
+      : A.parts + ' part' + (A.parts === 1 ? '' : 's') + ' × ' + A.copies + ' cop' + (A.copies === 1 ? 'y' : 'ies');
+    report.written.push([label, 'assembly XY: ' + what + (A.fids ? ' + ' + A.fids + ' panel fiducial' + (A.fids === 1 ? '' : 's') : '')]);
     report.assembly = { parts: A.parts, copies: A.copies, fids: A.fids, file: label };
-    rd.push('', 'Assembly XY (pick and place) is in ' + label + ': one row per part per copy (R12_3 is R12 on board 3), positions in panel mm from the panel\'s lower-left corner, rotation in degrees counter-clockwise seen from the top (as in KiCad\'s position file), side top or bottom; panel fiducials as FID_P1 …' + (opts.partsNote ? ' ' + opts.partsNote : ''));
+    if (A.mixed) report.assembly.placements = A.placements;
+    rd.push('', 'Assembly XY (pick and place) is in ' + label + ': one row per part per copy (R12_3 is R12 on board 3), positions in panel mm from the panel\'s lower-left corner, rotation in degrees counter-clockwise seen from the top (as in KiCad\'s position file), side top or bottom; panel fiducials as FID_P1 …' + (A.mixed ? ' Each board carries only the parts of its own design (the boards and their designs are listed above).' : '') + (opts.partsNote ? ' ' + opts.partsNote : ''));
+  }
+
+  // One README sentence for a mixed panel: which designs are on it and
+  // which board numbers in the panel belong to each (board 1 .. N in order).
+  function mixedBoardsNote(P, names) {
+    const bs = P.assemblyBoards || [], order = [], groups = new Map();
+    if (!bs.length || !bs.some(b => b.design)) return '';
+    bs.forEach((b, i) => {
+      const id = b.design || '';
+      if (!groups.has(id)) { groups.set(id, []); order.push(id); }
+      groups.get(id).push(i + 1);
+    });
+    const range = a => {
+      const out = [];
+      for (let i = 0; i < a.length;) {
+        let j = i;
+        while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+        out.push(i === j ? String(a[i]) : a[i] + '-' + a[j]);
+        i = j + 1;
+      }
+      return out.join(', ');
+    };
+    return 'Mixed panel: ' + order.length + ' design' + (order.length === 1 ? '' : 's') + '; boards are numbered in panel order: ' +
+      order.map(id => ((names && names[id]) || id) + ' (board' + (groups.get(id).length === 1 ? ' ' : 's ') + range(groups.get(id)) + ')').join(', ') + '.';
   }
 
   // ---------- writer ----------
@@ -606,7 +638,7 @@
   }
 
   return {
-    addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
+    addAssembly, assemblyXY, mixedBoardsNote, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
     bbInside, capsule, hull, primLines, rectPoly, routSlots, routSummary, slotBoundary, slotLines, slotOutlines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
   };
 });

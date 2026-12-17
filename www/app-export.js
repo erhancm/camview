@@ -646,7 +646,7 @@ function renderExportDialog() {
     : partWarn.map(w => w + ' ').join('') + (clashes.length ? clashes.map(o => '“' + expTyped(d, o.id) + '”').join(', ') + (clashes.length === 1 ? ' is' : ' are') + ' taken by another layer: written as ' + clashes.map(o => o.file).join(', ') + '. ' : '') +
       (unknown ? unknown + ' layer' + (unknown === 1 ? '' : 's') + ' (marked ?) ' + (unknown === 1 ? 'has' : 'have') + ' no known role and ' + (unknown === 1 ? 'is' : 'are') + ' not exported: drag ' + (unknown === 1 ? 'it' : 'them') + ' onto an output to include ' + (unknown === 1 ? 'it' : 'them') + '. ' : '') +
       (d.converted ? 'Converted from ' + SRC_NAME[variants.primary.source.kind] + ': lines, arcs and pad shapes are kept; anything approximated is listed in the read-me. ' : '') +
-      (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + (panelParts().length && !(panelSettings && panelSettings.members.length) ? ', assembly XY' : '') + ').'
+      (scope === 'panel' ? 'The panel package also holds what the panel adds (' + (gerber ? 'V-score / mill files, job file, ' : '') + 'fabrication drawing PDF, read-me, settings' + ((panelSettings && panelSettings.members.length ? panelMixedParts() : panelParts()).length ? ', assembly XY' : '') + ').'
         : gerber ? (d.converted ? '' : 'A file from one layer in its own role is written as it is; a job file in the set is rewritten to match.') : 'The ODB++ job with the layers as mapped.'));
   drawExportPreview();
   expFocusRow(keepFocus); // rows are rebuilt: put the focus back where it was
@@ -730,15 +730,16 @@ async function runExport() {
     if (scope === 'panel') {
       const mixed = !!panelSettings.members.length;
       const P = mixed ? PanelExportMixed.flatPanel(panelP) : panelP;
-      const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = mixed ? [] : panelParts();
+      const guid = crypto.randomUUID ? crypto.randomUUID() : undefined, parts = mixed ? panelMixedParts() : panelParts();
       const src = variants.primary.source;
       const warn = expPartWarnings(expOutputs(d).filter(o => o.ins.length));
       const preface = mixed ? 'Mixed panel: every design converted and moved into the panel by CAMView; what is approximated is in the notes.'
         : 'Converted from ' + SRC_NAME[src.kind] + ' by CAMView (true lines, arcs and pad shapes; what is approximated is in the notes).';
       const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface } : { notes: R.notes.concat(warn), skipped: left };
       let x;
-      if (gerber) x = PanelExport.exportGerber(R.entries, P, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own, mixed }, pre));
-      else x = PanelExport.exportOdb(R.files, P, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel, mixed }, pre));
+      const dn = mixed ? { designNames: panelMixedDesignNames() } : {};
+      if (gerber) x = PanelExport.exportGerber(R.entries, P, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own, mixed }, dn, pre));
+      else x = PanelExport.exportOdb(R.files, P, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel, mixed }, dn, pre));
       files = x.files; report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
     } else if (gerber) {

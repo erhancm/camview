@@ -32,6 +32,8 @@
     return Object.assign({}, P, {
       boards: [{ m: [1, 0, 0, 1, 0, 0], rot: 0, row: 0, col: 0, bb: box.slice(), cell: box.slice(), member: 0, design: 'mixed' }],
       srcBB: box, cut: null,
+      // the original copy list stays for the assembly XY (parts per design, copy numbers in panel order)
+      assemblyBoards: P.boards,
     });
   }
 

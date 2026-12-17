@@ -33,7 +33,7 @@
     tagAttr, turned
   } = PanelExportRead;
   const {
-    addAssembly, assemblyXY, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
+    addAssembly, assemblyXY, mixedBoardsNote, drawingSvg, edgeLoops, gerberFile, millBits, millContourOf, millFn, millSummary,
     primLines, rectPoly, routSlots, routSummary, slotLines, VCUT_W, vcutLines, writeExcellon, writeGerber, writeMill, writeVcut
   } = PanelExportWrite;
   const { crc32, gzip, tar, tgz, zip } = PanelExportPack;
@@ -414,6 +414,7 @@
     if (dk.length) rd.push('', 'Objects outside the board left out of every copy:', ...dk.map(([n, c]) => '  ' + n + ': ' + c));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
+    if (opts.mixed) { const mb = mixedBoardsNote(P, opts.designNames); if (mb) rd.push('', mb); }
     if (opts.parts && opts.parts.length) { const xy = fileName(base + '-panel-xy.csv'); addAssembly(files, report, rd, P, opts, dir + xy, xy); }
     files.push({ name: dir + 'README.txt', data: rd.join('\n') + '\n' });
     files.push({ name: dir + pdfName, data: PanelPdf.fabDrawing(P, { name: base, source: opts.source || base, format: 'Gerber', outline: boardLoops, layers: copper.length,
