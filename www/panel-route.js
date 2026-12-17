@@ -18,6 +18,17 @@
   const { apply, copyDist, hitKey, invert, mapBB, normalize, num, primDist } = PanelGeom;
   const { EPS, fmt } = PanelVcut;
   const { boardGeom } = PanelTabs;
+  // Per-copy board geometry: mixed members each have their own outline/drills.
+  const geomAt = (P, board, i) => {
+    if (board && Array.isArray(board.loops)) return board;
+    const b = P.boards[i];
+    if (P.memberBoards) return boardGeom(P, P.memberBoards[b.member]);
+    if (P.members && board && b && b.member != null) {
+      const d = board[P.members[b.member].design];
+      if (d) return boardGeom(P, d);
+    }
+    return boardGeom(P, board);
+  };
 
   // Router bit in effect: the settings, else the profile's routing width.
   // overrun: how far an automatic slot runs on past the end of its board edge.
@@ -126,19 +137,29 @@
   // with its sampled edge: { id, copy, index, pts, closed, right, samples, bb }.
   // The section list does not depend on the bit: each section can be routed
   // with a tool of its own.
-  function sectionRuns(P, G, live, drills, minRad, maxRad = minRad) {
+  function sectionRuns(P, board, live, drills, minRad, maxRad = minRad) {
     // cut-outs: a round one a drill makes (the source drill file's or one this
     // panel adds) is not routed; one no selected bit fits in is left to the fab
     const skipped = { drilled: 0, newDrilled: 0, small: 0, drilledBB: [], smallBB: [] };
-    const L = routLoops(G).filter(lp => {
-      if (!lp.hole) return true;
-      const w = lp.bb[2] - lp.bb[0], h = lp.bb[3] - lp.bb[1], cx = (lp.bb[0] + lp.bb[2]) / 2, cy = (lp.bb[1] + lp.bb[3]) / 2;
-      const round = Math.abs(w - h) < 0.05;
-      if (round && (P.circles || []).some(c => Math.hypot(c.x - cx, c.y - cy) < 0.1 && Math.abs(c.d - w) < 0.15)) { skipped.newDrilled++; skipped.drilledBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
-      if (round && (drills || []).some(d => Math.hypot(d.x - cx, d.y - cy) < 0.1 && Math.abs(d.d - w) < 0.15)) { skipped.drilled++; skipped.drilledBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
-      if (Math.min(w, h) < 2 * minRad + 0.01) { skipped.small++; skipped.smallBB.push(mapBB(P.boards[0].m, lp.bb)); return false; }
-      return true;
-    }), tol = 0.02;
+    const keyOf = i => (P.boards[i] && P.boards[i].member != null ? P.boards[i].member : 0);
+    const byKey = new Map();
+    P.boards.forEach((b, i) => {
+      const key = keyOf(i);
+      if (byKey.has(key)) return;
+      const gd = geomAt(P, board, i) || {};
+      const dr = gd.drills || drills || [];
+      const L = routLoops(gd).filter(lp => {
+        if (!lp.hole) return true;
+        const w = lp.bb[2] - lp.bb[0], h = lp.bb[3] - lp.bb[1], cx = (lp.bb[0] + lp.bb[2]) / 2, cy = (lp.bb[1] + lp.bb[3]) / 2;
+        const round = Math.abs(w - h) < 0.05;
+        if (round && (P.circles || []).some(c => Math.hypot(c.x - cx, c.y - cy) < 0.1 && Math.abs(c.d - w) < 0.15)) { skipped.newDrilled++; skipped.drilledBB.push(mapBB(b.m, lp.bb)); return false; }
+        if (round && dr.some(d => Math.hypot(d.x - cx, d.y - cy) < 0.1 && Math.abs(d.d - w) < 0.15)) { skipped.drilled++; skipped.drilledBB.push(mapBB(b.m, lp.bb)); return false; }
+        if (Math.min(w, h) < 2 * minRad + 0.01) { skipped.small++; skipped.smallBB.push(mapBB(b.m, lp.bb)); return false; }
+        return true;
+      });
+      byKey.set(key, { L, ci: i });
+    });
+    const tol = 0.02;
     const onCut = (ax, ay, bx, by) => {
       if (Math.abs(ax - bx) < tol) { const x = (ax + bx) / 2; return Math.abs(x) < tol || Math.abs(x - P.w) < tol || live.some(v => v.axis === 'x' && Math.abs(v.at - x) < tol); }
       if (Math.abs(ay - by) < tol) { const y = (ay + by) / 2; return Math.abs(y) < tol || Math.abs(y - P.h) < tol || live.some(v => v.axis === 'y' && Math.abs(v.at - y) < tol); }
@@ -146,7 +167,7 @@
     };
     const all = [];
     P.boards.forEach((B, ci) => {
-      const runs = [];
+      const runs = [], L = (byKey.get(keyOf(ci)) || { L: [] }).L;
       for (const lp of L) {
         const src = lp.pts, n = src.length / 2, pts = new Array(src.length);
         for (let i = 0; i < n; i++) { const [x, y] = apply(B.m, src[2 * i], src[2 * i + 1]); pts[2 * i] = x; pts[2 * i + 1] = y; }
@@ -224,10 +245,11 @@
   }
   // Route one section with a cutter of radius rad: the cutter-centre paths
   // where the bit fits, as point lists (closed for a cut-out loop).
-  function routeSection(P, G, sec, rad) {
+  function routeSection(P, board, sec, rad) {
     const STEP = 0.2, B = P.boards[sec.copy], bb = B.bb, reach = 2 * rad + 0.5;
     const near = P.boards.map((C, j) => j).filter(j => { const c = P.boards[j].bb; return c[2] >= bb[0] - reach && c[0] <= bb[2] + reach && c[3] >= bb[1] - reach && c[1] <= bb[3] + reach; });
     const invs = P._routInv || Object.defineProperty(P, '_routInv', { value: P.boards.map(b => invert(b.m)), enumerable: false, configurable: true })._routInv;
+    const Gs = P.boards.map((_, j) => geomAt(P, board, j));
     // a live V-score between the boards gives the bit the score's own width:
     // a slot that runs into a notch or a corner sitting on the score line still
     // clears it, and the scoring saw takes the last sliver away
@@ -236,7 +258,7 @@
       if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
       if (x < -rad || y < -rad || x > P.w + rad || y > P.h + rad) return false;
       for (const j of near) {
-        const d = copyDist(G, invs[j], x, y, rad + 0.05);
+        const d = copyDist(Gs[j], invs[j], x, y, rad + 0.05);
         if (j === sec.copy) { if (d < rad - 0.002) return false; continue; }
         if (d >= rad + 0.01) continue;
         // the bit would bite into another copy: only by the score's width and
@@ -325,17 +347,17 @@
   }
   // The automatic slots of every copy: each section routed with its own bit
   // (sectBits by section id, else the default). { sections, slots, edge, skipped }
-  function autoRoutes(P, G, live, defaultRad, drills, sectBits) {
+  function autoRoutes(P, board, live, defaultRad, drills, sectBits) {
     const given = Object.values(sectBits || {}).map(Number).filter(n => Number.isFinite(n) && n > 0.1);
     const minRad = Math.min(defaultRad, ...given.map(b => b / 2));
     const maxRad = Math.max(defaultRad, ...given.map(b => b / 2));
-    const { sections: base, skipped, edgeSkipped } = sectionRuns(P, G, live, drills, minRad, maxRad);
+    const { sections: base, skipped, edgeSkipped } = sectionRuns(P, board, live, drills, minRad, maxRad);
     const slots = [], edge = [], sections = [], counters = new Map();
     for (const sec of base) {
       const bit = Number((sectBits || {})[sec.id]) || defaultRad * 2;
-      const rad = bit / 2, paths = routeSection(P, G, sec, rad), B = P.boards[sec.copy];
+      const rad = bit / 2, paths = routeSection(P, board, sec, rad), B = P.boards[sec.copy];
       let k = counters.get(sec.copy) || 0;
-      for (const pc of paths) slots.push({ id: 's' + B.row + '_' + B.col + '_' + (k++), copy: sec.copy, auto: true, bit, section: sec.id, pts: pc });
+      for (const pc of paths) slots.push({ id: (P.members ? 's' + (B.member || 0) + '_' : 's') + B.row + '_' + B.col + '_' + (k++), copy: sec.copy, auto: true, bit, section: sec.id, pts: pc });
       counters.set(sec.copy, k);
       edge.push({ copy: sec.copy, run: sec.id, bit, samples: sec.samples });
       sections.push({ id: sec.id, copy: sec.copy, index: sec.index, bb: sec.bb, len: polyLen(sec.pts), bit, slots: paths.length, closed: sec.closed });
@@ -388,13 +410,15 @@
   // layout, so editing marks does not recompute them) with their edits, and
   // the operator's. { params, slots: [{ id, auto, off, pts }], gaps, findings }
   function vcutRoutes(P, board) {
-    const s = P.settings, RP = routParams(P), rad = RP.bit / 2, G = boardGeom(P, board);
+    const s = P.settings, RP = routParams(P), rad = RP.bit / 2;
+    const G0 = P.boards.length ? boardGeom(P, P.memberBoards ? P.memberBoards[P.boards[0].member] : board) : boardGeom(P, board);
     const live = P.vscores.filter(v => !v.off), sectBits = s.rout.sectBits || {};
-    const key = JSON.stringify([rad, RP.overrun, P.w, P.h, P.boards.map(b => b.m), live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d]), (P.edgeHits || []).map(h => [h.x, h.y, h.d])]);
-    let A = G._routCache && G._routCache.key === key ? G._routCache.A : null;
+    const key = JSON.stringify([rad, RP.overrun, P.w, P.h, P.boards.map(b => b.m), P.members ? P.members.map(m => m.design) : null, live.map(v => v.axis + v.at), sectBits, (P.circles || []).map(c => [c.x, c.y, c.d]), (P.edgeHits || []).map(h => [h.x, h.y, h.d])]);
+    let A = G0._routCache && G0._routCache.key === key ? G0._routCache.A : null;
     if (!A) {
-      A = autoRoutes(P, G, live, rad, board && board.drills, sectBits);
-      Object.defineProperty(G, '_routCache', { value: { key, A }, enumerable: false, configurable: true, writable: true });
+      const d0 = board && board.primary ? board.primary.drills : board && board.drills;
+      A = autoRoutes(P, board, live, rad, d0, sectBits);
+      Object.defineProperty(G0, '_routCache', { value: { key, A }, enumerable: false, configurable: true, writable: true });
     }
     const ends = s.routEnds || {};
     const slots = A.slots.map(q => {
@@ -412,7 +436,7 @@
       return Object.assign({}, sec, { gaps: gs.length, gapLen: +gs.reduce((a, g) => a + g.len, 0).toFixed(3) });
     });
     const R = { params: RP, slots, sections, gaps, skipped: A.skipped, edgeSkipped: A.edgeSkipped || new Set(), minBit: A.minBit || RP.bit, usedBits: usedBits.length ? usedBits : [RP.bit], findings: [] };
-    R.findings = routDrc(P, R, G);
+    R.findings = routDrc(P, R, board);
     return R;
   }
   // The stretches of board edge that no slot on the panel reaches (an edge
@@ -451,7 +475,7 @@
   }
   // Router checks: the bit against the profile, stretches it cannot reach,
   // hand slots that cut a board, slots through panel marks.
-  function routDrc(P, R, G) {
+  function routDrc(P, R, board) {
     const out = [], RP = R.params, rad = RP.bit / 2, name = PP.byId(P.settings.profile).name;
     const on = R.slots.filter(q => !q.off);
     const used = R.usedBits && R.usedBits.length ? R.usedBits : [RP.bit];
@@ -474,6 +498,7 @@
     const offN = R.slots.filter(q => q.auto && q.off).length;
     if (offN && gaps.length) out.push({ level: 'warn', text: `${offN} automatic router slot${offN === 1 ? '' : 's'} removed by hand; ${fmt(gaps.reduce((a, g) => a + g.len, 0))} mm of board edge is still unreached.` });
     const invs = P.boards.map(b => invert(b.m));
+    const Gs = P.boards.map((_, j) => geomAt(P, board, j));
     const where = q => `(${fmt(q.pts[0])}, ${fmt(q.pts[1])})–(${fmt(q.pts[q.pts.length - 2])}, ${fmt(q.pts[q.pts.length - 1])})`;
     const sbb = q => { const r = (Number(q.bit) || RP.bit) / 2; let b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < q.pts.length; i += 2) b = [Math.min(b[0], q.pts[i]), Math.min(b[1], q.pts[i + 1]), Math.max(b[2], q.pts[i]), Math.max(b[3], q.pts[i + 1])]; return pad(b, r); };
     // distance from a point to a slot's centre line
@@ -492,7 +517,7 @@
         for (let s = 0; s <= m; s++) {
           const x = ax + (q.pts[i] - ax) * s / m, y = ay + (q.pts[i + 1] - ay) * s / m;
           if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-          P.boards.forEach((b, j) => { if (!hit.has(j) && x >= b.bb[0] - r - 1 && x <= b.bb[2] + r + 1 && y >= b.bb[1] - r - 1 && y <= b.bb[3] + r + 1 && copyDist(G, invs[j], x, y, r) < r - 0.01) hit.add(j); });
+          P.boards.forEach((b, j) => { if (!hit.has(j) && x >= b.bb[0] - r - 1 && x <= b.bb[2] + r + 1 && y >= b.bb[1] - r - 1 && y <= b.bb[3] + r + 1 && copyDist(Gs[j], invs[j], x, y, r) < r - 0.01) hit.add(j); });
         }
       }
       for (const j of hit) out.push({ level: 'error', text: `The slot ${where(q)} cuts into copy ${j + 1} (column ${P.boards[j].col + 1}, row ${P.boards[j].row + 1}).`, bb: sbb(q) });

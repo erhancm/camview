@@ -211,8 +211,7 @@ function panelOnEdge(pts, w, k, edge) {
   }
   return true;
 }
-function panelBoardData() {
-  const M = variants.primary.model, k = panelUnit();
+function panelBoardDataForModel(M, k) {
   if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
   const copper = [], outline = [], marking = [];
   const isCu = L => M.layers[L] && M.layers[L].copper;
@@ -306,6 +305,10 @@ function panelBoardData() {
   D.offBoard = 0;
   for (const it of M.items) if (it.bb && it.L !== 'BOARD' && fab(it.L) && (it.bb[2] * k < ob[0] - t || it.bb[0] * k > ob[2] + t || it.bb[3] * k < ob[1] - t || it.bb[1] * k > ob[3] + t)) D.offBoard++;
   return (M._panelBoard = D);
+}
+function panelBoardData() {
+  const M = variants.primary.model, k = panelUnit();
+  return panelBoardDataForModel(M, k);
 }
 // Diameter of an item that is a filled disc (a round flash, a round ODB++ pad,
 // a dot stroke, a circle polygon), else 0. Design units.
@@ -490,8 +493,29 @@ function panelLayoutUsable(P) {
   return !!(P && Array.isArray(P.boards) && P.boards.length && Number.isFinite(P.w) && P.w > 0 && Number.isFinite(P.h) && P.h > 0 &&
     P.boards.every(b => b && Array.isArray(b.m) && b.m.length >= 6 && b.m.every(Number.isFinite) && Array.isArray(b.bb) && b.bb.every(Number.isFinite)));
 }
+function panelBoardForDesign(id, pick, bd) {
+  let D = bd;
+  if (id && id !== 'primary') {
+    const M = panelDesignModel(id);
+    if (!M) return null;
+    try { D = panelBoardDataForModel(M, panelUnit()); } catch (e) { return null; }
+  }
+  if (!D) return null;
+  return Object.assign({}, D, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set((D.fids || []).map(f => f.side))] } });
+}
+function panelLayoutBoard(bd, pick) {
+  if (panelSettings.members.length) {
+    const map = {};
+    for (const m of panelSettings.members) {
+      const D = panelBoardForDesign(m.design, pick, bd);
+      if (D) map[m.design] = D;
+    }
+    return map;
+  }
+  return Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } });
+}
 function panelRunLayout(boxes, bd, pick) {
-  return Panel.layout(boxes, panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
+  return Panel.layout(boxes, panelSettings, panelLayoutBoard(bd, pick));
 }
 function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;

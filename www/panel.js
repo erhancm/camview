@@ -53,13 +53,16 @@
   // copies (near-square grid), rotation and optional block position. Auto
   // members flow left to right, bottom-aligned; the panel outline wraps all
   // placed boxes plus the rails and gaps. Panel marks (fiducials, tooling
-  // holes, texts) and the geometry checks cover every placed copy; copper
-  // clearance, milling tabs and exports for mixed members come later.
+  // holes, texts) and the geometry checks cover every placed copy through a
+  // per-design geometry map; milling tabs and V-cut router slots follow the
+  // placed boxes. Mixed-member exports come later.
   function layoutMembers(bb, s, board, rules, e, opts) {
     const gapX = e.gapX, gapY = e.gapY, place = [], errors = [];
     let cursor = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const memberBoards = [];
     s.members.forEach((m, i) => {
       const b = pickGeom(bb, i, m.design);
+      const bd = pickGeom(board, i, m.design);
       if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[2] <= b[0] || b[3] <= b[1]) {
         errors.push({ level: 'error', text: `Member ${m.id} (${m.design}): no board outline available, skipped.` });
         return;
@@ -70,7 +73,7 @@
       const w = cols * fw + (cols - 1) * gapX, h = rows * fh + (rows - 1) * gapY;
       const x = m.at ? m.at.x : cursor, y = m.at ? m.at.y : 0;
       cursor = Math.max(cursor, x + w + gapX);
-      place.push({ m, b: b.slice(), bw, bh, fw, fh, cols, rows, w, h, x, y });
+      place.push({ m, bd, b: b.slice(), bw, bh, fw, fh, cols, rows, w, h, x, y });
       minX = Math.min(minX, x); maxX = Math.max(maxX, x + w);
       minY = Math.min(minY, y); maxY = Math.max(maxY, y + h);
     });
@@ -82,6 +85,7 @@
     const boards = [], members = [];
     for (const pl of place) {
       const mi = members.length, bx = pl.x + sx + ox, by = pl.y + sy + oy, first = boards.length;
+      memberBoards.push(pl.bd || null);
       for (let r = 0; r < pl.rows; r++) for (let c = 0; c < pl.cols; c++) {
         if (r * pl.cols + c >= pl.m.copies) continue;
         const x = bx + c * (pl.fw + gapX), y = by + r * (pl.fh + gapY);
@@ -108,15 +112,24 @@
       balance: { on: false, zones: [], features: [], counts: { top: 0, bottom: 0, inner: 0 }, area: { top: 0, bottom: 0, inner: 0 }, findings: [] },
       findings: errors,
     };
+    if (memberBoards.some(Boolean)) P.memberBoards = memberBoards;
     P.vcut = vcutParams(P);
     P.vscores = PanelMembers.memberScores(P);
-    P.marks = marks(P, (board && board.fiducial) || null);
+    const fbd = pickGeom(board, 0, s.members[0].design);
+    P.marks = marks(P, (fbd && fbd.fiducial) || null);
+    if (!(opts && opts.lite)) {
+      if (s.method === 'milling') P.mill = millTabs(P, board);
+      else if (s.method === 'vcut') P.routes = vcutRoutes(P, board);
+    }
     P.findings = check(P).concat(errors);
     P.findings.push(...marksDrc(P));
     P.findings.push(...PanelMembers.memberDrc(P));
+    P.findings.push(...overhangDrc(P, board));
+    if (P.mill) P.findings.push(...P.mill.findings);
+    if (P.routes) P.findings.push(...P.routes.findings);
     if (s.method === 'vcut' && P.vcut) {
       const seen = new Set(P.findings.map(f => f.text));
-      for (const f of vcutDrc(P, null)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
+      for (const f of vcutDrc(P, board)) if (!seen.has(f.text)) { seen.add(f.text); P.findings.push(f); }
     }
     return P;
   }
@@ -382,31 +395,45 @@
   // prints onto that copy; past the panel edge, the part hangs off the panel.
   // board.overhang: { l, b, r, t } mm past the outline's box, board frame.
   function overhangDrc(P, board) {
-    const out = [], o = board && board.overhang, sb = P.srcBB;
-    if (!o || !sb) return out;
+    const out = [];
     const MIN = 1; // silk drawn on or just over the edge pokes out a little; a part hanging over it is more
-    const side = { l: Math.max(0, o.l), b: Math.max(0, o.b), r: Math.max(0, o.r), t: Math.max(0, o.t) };
-    if (!Object.values(side).some(v => v >= MIN)) return out;
-    const fmt = n => (Math.round(n * 100) / 100).toString();
-    const ext = [sb[0] - (side.l >= MIN ? side.l : 0), sb[1] - (side.b >= MIN ? side.b : 0), sb[2] + (side.r >= MIN ? side.r : 0), sb[3] + (side.t >= MIN ? side.t : 0)];
-    const reach = Object.entries(side).filter(([, v]) => v >= MIN).map(([k, v]) => `${{ l: 'left', b: 'bottom', r: 'right', t: 'top' }[k]} ${fmt(v)} mm`).join(', ');
-    const into = [], off = [];
     const TOL = 0.05;
+    const groups = new Map();
     P.boards.forEach((b, i) => {
-      const e = mapBB(b.m, ext);
-      P.boards.forEach((c, j) => {
-        if (i === j) return;
-        const q = c.bb;
-        if (e[2] > q[0] + TOL && e[0] < q[2] - TOL && e[3] > q[1] + TOL && e[1] < q[3] - TOL) into.push([i, j, [Math.max(e[0], q[0]), Math.max(e[1], q[1]), Math.min(e[2], q[2]), Math.min(e[3], q[3])]]);
-      });
-      if (e[0] < -TOL || e[1] < -TOL || e[2] > P.w + TOL || e[3] > P.h + TOL) off.push([i, e]);
+      let gd = board, key = 'one';
+      if (P.memberBoards) { gd = P.memberBoards[b.member]; key = b.member; }
+      else if (P.members && board && b.member != null) { const d = board[P.members[b.member].design]; if (d) gd = d; key = b.member; }
+      if (!gd) return;
+      if (!groups.has(key)) groups.set(key, { gd, list: [] });
+      groups.get(key).list.push([b, i]);
     });
-    const list = a => a.slice(0, 4).join('; ') + (a.length > 4 ? `; …and ${a.length - 4} more` : '');
-    if (into.length) {
-      out.push({ level: 'warn', text: `Silkscreen or part outlines reach past the board edge (${reach}), and on this panel into the copy beside them (${list(into.map(([i, j]) => `copy ${i + 1} into copy ${j + 1}`))}): a part hanging over the edge, such as a connector, would collide there at assembly, and the silkscreen prints onto that copy. Leave that much room on that side (a gap, or a rail), or turn the copies so it faces outward.`, bb: into[0][2] });
-    }
-    if (off.length) {
-      out.push({ level: 'info', text: `Silkscreen or part outlines reach past the board edge (${reach}) and off the panel at copies ${off.slice(0, 6).map(([i]) => i + 1).join(', ')}${off.length > 6 ? ', …' : ''}: a part hanging over the panel edge can catch in the assembly line's conveyor. A rail on that side gives it room.`, bb: off[0][1] });
+    for (const { gd, list } of groups.values()) {
+      const o = gd.overhang;
+      if (!o) continue;
+      const sb = Array.isArray(gd.bb) && gd.bb.length === 4 ? gd.bb : (P.members && list.length ? P.members[P.boards[list[0][1]].member].bb : P.srcBB);
+      if (!sb) continue;
+      const side = { l: Math.max(0, o.l), b: Math.max(0, o.b), r: Math.max(0, o.r), t: Math.max(0, o.t) };
+      if (!Object.values(side).some(v => v >= MIN)) continue;
+      const fmt = n => (Math.round(n * 100) / 100).toString();
+      const ext = [sb[0] - (side.l >= MIN ? side.l : 0), sb[1] - (side.b >= MIN ? side.b : 0), sb[2] + (side.r >= MIN ? side.r : 0), sb[3] + (side.t >= MIN ? side.t : 0)];
+      const reach = Object.entries(side).filter(([, v]) => v >= MIN).map(([k, v]) => `${{ l: 'left', b: 'bottom', r: 'right', t: 'top' }[k]} ${fmt(v)} mm`).join(', ');
+      const into = [], off = [];
+      for (const [b, i] of list) {
+        const e = mapBB(b.m, ext);
+        P.boards.forEach((c, j) => {
+          if (i === j) return;
+          const q = c.bb;
+          if (e[2] > q[0] + TOL && e[0] < q[2] - TOL && e[3] > q[1] + TOL && e[1] < q[3] - TOL) into.push([i, j, [Math.max(e[0], q[0]), Math.max(e[1], q[1]), Math.min(e[2], q[2]), Math.min(e[3], q[3])]]);
+        });
+        if (e[0] < -TOL || e[1] < -TOL || e[2] > P.w + TOL || e[3] > P.h + TOL) off.push([i, e]);
+      }
+      const listStr = a => a.slice(0, 4).join('; ') + (a.length > 4 ? `; …and ${a.length - 4} more` : '');
+      if (into.length) {
+        out.push({ level: 'warn', text: `Silkscreen or part outlines reach past the board edge (${reach}), and on this panel into the copy beside them (${listStr(into.map(([i, j]) => `copy ${i + 1} into copy ${j + 1}`))}): a part hanging over the edge, such as a connector, would collide there at assembly, and the silkscreen prints onto that copy. Leave that much room on that side (a gap, or a rail), or turn the copies so it faces outward.`, bb: into[0][2] });
+      }
+      if (off.length) {
+        out.push({ level: 'info', text: `Silkscreen or part outlines reach past the board edge (${reach}) and off the panel at copies ${off.slice(0, 6).map(([i]) => i + 1).join(', ')}${off.length > 6 ? ', …' : ''}: a part hanging over the panel edge can catch in the assembly line's conveyor. A rail on that side gives it room.`, bb: off[0][1] });
+      }
     }
     return out;
   }
@@ -418,16 +445,17 @@
   // unmilled edge; ties go to the larger bit, so tool changes stay few.
   function autoRoute(bb, settings, board) {
     const s0 = normalize(settings), P = layout(bb, s0, board, { lite: true });
-    const G = boardGeom(P, board), live = P.vscores.filter(v => !v.off);
+    const live = P.vscores.filter(v => !v.off);
     const def = s0.rout.bit ?? P.rules.millGap;
     const tools = [...new Set([def, ...(s0.rout.tools || [])])].map(Number).filter(v => Number.isFinite(v) && v >= 0.1).sort((a, b) => b - a);
     if (!tools.length) return { settings: s0, report: null };
-    const { sections } = sectionRuns(P, G, live, board && board.drills, Math.min(...tools) / 2, Math.max(...tools) / 2);
+    const d0 = board && board.primary ? board.primary.drills : board && board.drills;
+    const { sections } = sectionRuns(P, board, live, d0, Math.min(...tools) / 2, Math.max(...tools) / 2);
     const sectBits = {}, report = { tools, sections: 0, byBit: {}, totalGap: 0, rows: [] };
     for (const sec of sections) {
       let best = null;
       for (const bit of tools) {
-        const paths = routeSection(P, G, sec, bit / 2), gap = sectionGapLen(sec, paths, bit / 2, live, scoreGive(P));
+        const paths = routeSection(P, board, sec, bit / 2), gap = sectionGapLen(sec, paths, bit / 2, live, scoreGive(P));
         const ok = gap <= 1 + 1e-9;
         const key = [ok ? 0 : 1, gap, -bit];
         if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && (key[1] < best.key[1] - 1e-9 || (Math.abs(key[1] - best.key[1]) <= 1e-9 && key[2] < best.key[2])))) best = { bit, gap, key };

@@ -150,3 +150,58 @@ test('multi-board V-cut DRC: a hand-moved score through any copy is an error', (
   assert.strictEqual(f[0].level, 'error');
   assert.ok(P.findings.some(f => /runs through copy 1/.test(f.text)));
 });
+
+test('multi-board geometry map: per-member V-cut copper, straight edge and overhang', () => {
+  const AB2 = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const rectA = [[0, 0, 40, 0, 40, 30, 0, 30, 0, 0]];
+  const notchB = [[0, 0, 25, 0, 25, 20, 0, 20, 0, 15, 3, 15, 3, 5, 0, 5, 0, 0]];
+  const mkB = (copper, overhang) => ({ bb: [0, 0, 25, 20], copper, outline: notchB, overhang });
+  const bdA = { bb: [0, 0, 40, 30], copper: [], outline: rectA, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const base = { profile: 'jlcpcb', method: 'vcut', frame: 'lr', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 1 }, { id: 'm1', design: 'b', copies: 1 }] };
+  // copper only on member B, 0.5 mm from its left-edge score (x = 47)
+  let P = Panel.layout(AB2, base, { a: bdA, b: mkB([[0.5, 5, 1.5, 15]], { l: 0, b: 0, r: 0, t: 0 }) }, { lite: true });
+  const cu = texts(P, /Copper 0\.5 mm from the score at x = 47 mm, in copy 2/);
+  assert.strictEqual(cu.length, 1);
+  // member B has a notch in its left edge: the score there is flagged from B's outline
+  assert.ok(texts(P, /left edge along the score at x = 47 mm is not one straight line/).length === 1);
+  // overhang on member B reaches into B's next copy and off the panel; member A adds none
+  const O = Panel.layout(AB2, Object.assign({}, base, { frame: 'none',
+    members: [{ id: 'm0', design: 'a', copies: 1 }, { id: 'm1', design: 'b', copies: 2 }] }),
+    { a: bdA, b: mkB([], { l: 0, b: 0, r: 6, t: 0 }) });
+  assert.ok(texts(O, /right 6 mm.*copy 2 into copy 3/).length === 1);
+  assert.ok(texts(O, /right 6 mm.*off the panel at copies 3/).length === 1);
+  assert.ok(!texts(O, /copy 1 into/).length, 'member A has no overhang');
+});
+
+test('multi-board milling: tabs follow geometric member neighbours and contour closes', () => {
+  const AB2 = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const rectA = [[0, 0, 40, 0, 40, 30, 0, 30, 0, 0]];
+  const rectB = [[0, 0, 25, 0, 25, 20, 0, 20, 0, 0]];
+  const bdA = { bb: [0, 0, 40, 30], copper: [], outline: rectA, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const bdB = { bb: [0, 0, 25, 20], copper: [], outline: rectB, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const P = Panel.layout(AB2, { profile: 'jlcpcb', method: 'milling', frame: 'tb', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 2 }, { id: 'm1', design: 'b', copies: 2, rot: 90 }] }, { a: bdA, b: bdB });
+  assert.ok(P.mill && P.mill.tabs.length > 0);
+  assert.equal(P.mill.contour.open.length, 0, 'routed contour closes across mixed members');
+  assert.equal(new Set(P.mill.tabs.map(t => t.id)).size, P.mill.tabs.length, 'tab ids are unique per member copy');
+  assert.ok(P.mill.tabs.some(t => t.a >= 0 && t.b >= 0 && P.boards[t.a].member !== P.boards[t.b].member), 'a tab joins two different members');
+  assert.equal(P.findings.filter(f => /held by no tab/.test(f.text)).length, 0);
+});
+
+test('multi-board V-cut: router slots and auto-route run on each member outline', () => {
+  const AB2 = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const rectA = [[0, 0, 40, 0, 40, 30, 0, 30, 0, 0]];
+  const notchB = [[0, 0, 25, 0, 25, 20, 0, 20, 0, 15, 3, 15, 3, 5, 0, 5, 0, 0]];
+  const bdA = { bb: [0, 0, 40, 30], copper: [], outline: rectA, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const bdB = { bb: [0, 0, 25, 20], copper: [], outline: notchB, overhang: { l: 0, b: 0, r: 0, t: 0 } };
+  const s = { profile: 'jlcpcb', method: 'vcut', frame: 'lr', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 1 }, { id: 'm1', design: 'b', copies: 2 }] };
+  const P = Panel.layout(AB2, s, { a: bdA, b: bdB });
+  assert.ok(P.routes && P.routes.slots.length > 0);
+  const copied = new Set(P.routes.slots.map(q => P.boards[q.copy].member));
+  assert.deepStrictEqual([...copied].sort(), [1], 'slots cut member B notches');
+  assert.equal(new Set(P.routes.slots.map(q => q.id)).size, P.routes.slots.length, 'slot ids unique');
+  const r = Panel.autoRoute(AB2, s, { a: bdA, b: bdB });
+  assert.ok(r.report && r.report.sections > 0 && Number.isFinite(r.report.totalGap));
+});

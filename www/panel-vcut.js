@@ -151,22 +151,37 @@
     // copper clearance, per score: the closest copper of any copy. Only copper
     // on the board counts: drawings or coupons outside its outline are not
     // panelized copper (and an item crossing the edge is 0 mm from it).
-    const sb = P.srcBB, onBoard = q => q[2] >= sb[0] - EPS && q[0] <= sb[2] + EPS && q[3] >= sb[1] - EPS && q[1] <= sb[3] + EPS;
-    const copper = board.copper.filter(onBoard);
-    if (copper.length < board.copper.length) out.push({ level: 'info', text: `${board.copper.length - copper.length} copper object${board.copper.length - copper.length === 1 ? '' : 's'} lie outside the board outline and are left out of the V-cut checks.` });
+    // Mixed members each keep their own copper list and board box.
+    const keyOf = b => (P.memberBoards && b.member != null) ? b.member : (P.members && b.member != null ? P.members[b.member].design : 'one');
+    const geomOf = b => {
+      if (P.memberBoards && b.member != null) return P.memberBoards[b.member] || board;
+      if (P.members && b.member != null && P.members[b.member]) return board[P.members[b.member].design] || board;
+      return board;
+    };
+    const geos = new Map();
+    for (const b of P.boards) {
+      const key = keyOf(b);
+      if (geos.has(key)) continue;
+      const gd = geomOf(b) || board;
+      const sb = Array.isArray(gd.bb) && gd.bb.length === 4 ? gd.bb : P.srcBB;
+      const onBoard = q => q[2] >= sb[0] - EPS && q[0] <= sb[2] + EPS && q[3] >= sb[1] - EPS && q[1] <= sb[3] + EPS;
+      const all = gd.copper || [];
+      const copper = all.filter(onBoard);
+      if (copper.length < all.length) out.push({ level: 'info', text: `${all.length - copper.length} copper object${all.length - copper.length === 1 ? '' : 's'} lie outside the board outline and are left out of the V-cut checks.` });
+      geos.set(key, { copper, cache: new Map() }); // board-frame line -> { d, box }
+    }
     const lim = r.vcutCopper, rec = r.vcutCopperRec;
     const reach = Math.max(lim, rec || 0);
-    const cache = new Map(); // board-frame line -> { d, box }
-    const nearest = (bax, c) => {
+    const nearest = (entry, bax, c) => {
       const key = bax + ':' + c.toFixed(6);
-      if (cache.has(key)) return cache.get(key);
+      if (entry.cache.has(key)) return entry.cache.get(key);
       let best = { d: Infinity, box: null };
-      for (const q of copper) {
+      for (const q of entry.copper) {
         const lo = bax === 'x' ? q[0] : q[1], hi = bax === 'x' ? q[2] : q[3];
         const d = Math.max(0, lo - c, c - hi);
         if (d < best.d) best = { d, box: q };
       }
-      cache.set(key, best);
+      entry.cache.set(key, best);
       return best;
     };
     for (const v of live) {
@@ -178,7 +193,7 @@
         const inv = invert(b.m), p = v.axis === 'x' ? [v.at, 0] : [0, v.at], q = v.axis === 'x' ? [v.at, 1] : [1, v.at];
         const [ax, ay] = apply(inv, p[0], p[1]), [bx2] = apply(inv, q[0], q[1]);
         const bax = Math.abs(bx2 - ax) < 1e-9 ? 'x' : 'y', c = bax === 'x' ? ax : ay;
-        const n = nearest(bax, c);
+        const n = nearest(geos.get(keyOf(b)), bax, c);
         if (n.box && (!worst || n.d < worst.d - 1e-9)) {
           // mark only the strip of that copper next to the score, not all of a plane
           const q = n.box.slice(), band = n.d + 1;
@@ -196,10 +211,20 @@
     // router slots computed, the stretches off the scores are routed and the
     // router checks name what it cannot reach
     if (P.routes) return out;
-    const O = board.outline && board.outline.length ? outlineSides(board.outline) : null;
-    if (!O) { out.push({ level: 'info', text: 'The design has no board outline: whether its edges are straight along the scores is not checked.' }); return out; }
+    const outs = new Map();
+    for (const b of P.boards) {
+      const key = keyOf(b);
+      if (outs.has(key)) continue;
+      const gd = geomOf(b);
+      const O = gd && gd.outline && gd.outline.length ? outlineSides(gd.outline) : null;
+      if (!O) out.push({ level: 'info', text: 'The design has no board outline: whether its edges are straight along the scores is not checked.' });
+      outs.set(key, O);
+    }
+    if ([...outs.values()].every(O => !O)) return out;
     const bad = new Map(); // board side -> { score, copy }
     for (const v of live) P.boards.forEach((b, i) => {
+      const O = outs.get(keyOf(b));
+      if (!O) return;
       const inv = invert(b.m);
       for (const [k, sd] of Object.entries(O.sides)) {
         // this board side in the panel: an axis-parallel line
@@ -208,11 +233,12 @@
         if ((v.axis === 'x') !== vertical) continue;
         if (Math.abs((vertical ? p[0] : p[1]) - v.at) > 0.05) continue;
         if (sd.covered >= sd.len - 0.05 && sd.runs.length === 1) continue;
-        if (!bad.has(k)) bad.set(k, { v, i, sd, inv });
+        const bk = keyOf(b) + ':' + k;
+        if (!bad.has(bk)) bad.set(bk, { v, i, sd, inv, side: k });
       }
     });
     const sideName = { l: 'left', r: 'right', b: 'bottom', t: 'top' };
-    for (const [k, { v, i, sd }] of bad) {
+    for (const { v, i, sd, side: k } of bad.values()) {
       const runs = sd.runs, b = P.boards[i];
       const sbb = mapBB(b.m, sd.ax === 'x' ? [sd.c - 0.5, sd.lo, sd.c + 0.5, sd.hi] : [sd.lo, sd.c - 0.5, sd.hi, sd.c + 0.5]);
       if (runs.length === 1) {

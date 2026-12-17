@@ -126,7 +126,7 @@ function syncPanelUI() {
   $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} ${s.members.length ? `(${P.members.length} board type${P.members.length === 1 ? '' : 's'})` : `(${s.cols} × ${s.rows})`}<br>` +
     `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
   if (s.members.length) {
-    $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks, marks and export follow in the next steps.</span>';
+    $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks and marks run over every copy; exports follow in the next step.</span>';
   } else if (s.method === 'vcut') {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
@@ -576,7 +576,8 @@ function renderPanelDialog() {
     setPanelSetting({ rout: Object.assign({}, panelSettings.rout, { tools }) });
   });
   on('dpRAuto', 'click', () => {
-    const res = Panel.autoRoute(panelBoardMM(), panelSettings, panelBoardData());
+    const bdA = panelBoardData(), pickA = bdA.fids[panelSettings.fid.pick] || bdA.fids[0];
+    const res = Panel.autoRoute(panelBoardMM(), panelSettings, panelLayoutBoard(bdA, pickA));
     if (!res.report) return;
     panelSettings = res.settings; panelAutoReport = res.report;
     relayoutPanel(false); renderPanelDialog();
