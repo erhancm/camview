@@ -112,7 +112,8 @@ test('site CSP is deny-by-default and never allows eval on the page', () => {
   const csp = cspOf(server);
   assert.ok(csp, 'server-level CSP missing');
   for (const d of ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "object-src 'none'",
-    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'", "worker-src 'self'"]) {
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'", "worker-src 'self'",
+    "frame-src 'self'"]) {
     assert.ok(csp.includes(d), `server CSP missing: ${d}`);
   }
   assert.ok(!/'unsafe-eval'|'unsafe-inline'[^;]*script-src/.test(csp.replace("style-src 'self' 'unsafe-inline'", '')),
@@ -132,11 +133,27 @@ test("'unsafe-eval' exists only in the STEP export worker's own location", () =>
   assert.ok(/limit_except GET HEAD \{[\s\S]*deny all/.test(step.body), 'step-worker must stay GET/HEAD only');
 });
 
-test('every location that sets headers repeats nosniff (add_header replaces, not adds)', () => {
+test('server-level headers lock down sniffing, referrers, features and cross-origin use', () => {
+  for (const h of [
+    'add_header X-Content-Type-Options "nosniff" always;',
+    'add_header Referrer-Policy "no-referrer" always;',
+    'add_header Cross-Origin-Opener-Policy "same-origin" always;',
+    'add_header Cross-Origin-Resource-Policy "same-origin" always;',
+  ]) assert.ok(server.includes(h), `server headers missing: ${h}`);
+  const pp = (server.match(/add_header Permissions-Policy "([^"]+)" always;/) || [])[1] || '';
+  for (const d of ['camera=()', 'microphone=()', 'geolocation=()', 'payment=()', 'usb=()',
+    'serial=()', 'bluetooth=()', 'midi=()', 'display-capture=()', 'clipboard-read=()',
+    'clipboard-write=()', 'screen-wake-lock=()']) {
+    assert.ok(pp.includes(d), `server Permissions-Policy does not deny ${d}`);
+  }
+});
+
+test('every location that sets headers repeats nosniff, Referrer-Policy and CORP (add_header replaces, not adds)', () => {
   for (const b of blocks) {
     if (!/add_header Content-Security-Policy/.test(b.body)) continue;
-    assert.ok(/add_header X-Content-Type-Options "nosniff"/.test(b.body), `${b.head} drops nosniff`);
-    assert.ok(/add_header Referrer-Policy "no-referrer"/.test(b.body), `${b.head} drops Referrer-Policy`);
+    assert.ok(/add_header X-Content-Type-Options "nosniff" always;/.test(b.body), `${b.head} drops nosniff`);
+    assert.ok(/add_header Referrer-Policy "no-referrer" always;/.test(b.body), `${b.head} drops Referrer-Policy`);
+    assert.ok(/add_header Cross-Origin-Resource-Policy "same-origin" always;/.test(b.body), `${b.head} drops CORP`);
   }
 });
 
@@ -146,7 +163,11 @@ test('noburf keeps its own narrower policy and the COEP pair SharedArrayBuffer n
   const csp = cspOf(nob.body);
   assert.ok(csp.includes("default-src 'self'") && csp.includes("worker-src 'self' blob:"),
     'noburf CSP must stay scoped with blob workers');
+  assert.ok(csp.includes("frame-ancestors 'self'"), 'noburf must stay framable only by CAMView itself (3D solver bridge iframe)');
   assert.ok(!/frame-ancestors \*/.test(csp), 'noburf must not be framable from anywhere');
+  const serverPP = (server.match(/add_header Permissions-Policy "([^"]+)" always;/) || [])[1];
+  const nobPP = (nob.body.match(/add_header Permissions-Policy "([^"]+)" always;/) || [])[1];
+  assert.equal(nobPP, serverPP, 'locations repeating Permissions-Policy must match the site-wide value');
   assert.ok(/Cross-Origin-Embedder-Policy "credentialless"/.test(nob.body), 'COEP needed for SharedArrayBuffer');
   assert.ok(/Cross-Origin-Opener-Policy "same-origin"/.test(nob.body));
 });
