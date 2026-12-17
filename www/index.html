@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261217a">
+<link rel="stylesheet" href="assets/styles.css?v=20261217b">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261213t1">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261215ss4">
 </head>
@@ -356,6 +356,7 @@
       <p id="view3dKeys" class="sr-only">Arrow keys swing the view around the board in 15° steps; Shift with an arrow turns it about the line of sight. X and Y look at the board straight from its +X and +Y ends, Shift+X and Shift+Y from the −X and −Y ends. T, B, A and H jump to the top, bottom, angled and home views.</p>
       <p id="view3dLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <div id="labels" aria-hidden="true"></div>
+      <div id="secPick" hidden aria-hidden="true"><div id="secBox"></div></div>
       <div id="gizmo3d">
         <button id="g_home" title="Home: the angled overview, top side up (H)" aria-label="Home view"><svg viewBox="0 0 16 16"><path d="M8 2 1.5 7.5H3.5V14h3.2v-4h2.6v4h3.2V7.5h2z"/></svg></button>
         <button id="g_roll" title="Turn the view 90° clockwise about the line of sight (Shift: anticlockwise)" aria-label="Turn the view 90 degrees"><svg viewBox="0 0 16 16"><path d="M4 14V7.5A3.5 3.5 0 0 1 7.5 4H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10 1.2 13.4 4 10 6.8z"/></svg></button>
@@ -421,6 +422,12 @@
       </details>
     </div>
     <div id="panel3d">
+      <details open id="dSection">
+        <summary>Section (STEP export)</summary>
+        <p class="note" id="secNote"></p>
+        <div class="secBtns"><button type="button" id="btnSectionDraw" class="mini" aria-pressed="false">Select area…</button><button type="button" id="btnSectionClear" class="mini" disabled>Clear</button></div>
+        <label class="secPrev"><input type="checkbox" id="chkSectionPreview" disabled> Show only the section in 3D</label>
+      </details>
       <details open>
         <summary>View</summary>
         <p class="note">The layer list on the left chooses what is on the board; click the board to select as in 2D (exploded: click copper on any layer to highlight its net), double-click to zoom to the selection.</p>
@@ -828,7 +835,7 @@
 <script src="sim-viz-fields.js?v=20261214st2"></script>
 <script src="sim-viz-radiation.js?v=20261214st2"></script>
 <script src="board3d-trace.js?v=20261217d"></script>
-<script src="board3d-step.js?v=20261217b"></script>
+<script src="board3d-step.js?v=20261217c"></script>
 <script src="archive.js?v=20261210c"></script>
 <script src="panel-profiles.js?v=20261208m"></script>
 <script src="panel-mill.js?v=20261208m"></script>
@@ -887,7 +894,7 @@
 <script src="list-head.js?v=20261216lh1"></script>
 <script src="app-ui.js?v=20261216il1"></script>
 <script src="app-session.js?v=20261210c"></script>
-<script src="app-3d.js?v=20261217b"></script>
+<script src="app-3d.js?v=20261217c"></script>
 <script src="panel-findings.js?v=20261216pf1"></script>
 <script src="app-panel.js?v=20261216pn2"></script>
 <script src="app-panel-ui.js?v=20261213d0"></script>

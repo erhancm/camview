@@ -303,7 +303,12 @@
     const layers = (o.layers || []).filter(l => l.t > 0);
     // what the layers are clipped to and cut by: the outline, and the holes at their finished size
     const mergeBoard = layers.length ? { regions: o.regions, caps: (o.holes || []).concat(o.routes || []).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r })) } : null;
-    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {}, parts: o.parts === 'layers' ? 'layers' : 'one', split: !!o.split };
+    let clip = null;
+    if (o.clip && ['x0', 'y0', 'x1', 'y1'].every(k => Number.isFinite(o.clip[k]))) {
+      const c = { x0: Math.min(o.clip.x0, o.clip.x1), x1: Math.max(o.clip.x0, o.clip.x1), y0: Math.min(o.clip.y0, o.clip.y1), y1: Math.max(o.clip.y0, o.clip.y1) };
+      if (c.x1 > c.x0 && c.y1 > c.y0) clip = c;
+    }
+    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, clip, colors: o.colors || {}, parts: o.parts === 'layers' ? 'layers' : 'one', split: !!o.split };
   }
 
   // ------------------------------------------------------------ OpenCascade
@@ -468,7 +473,7 @@
       const s = prism(f, bz1 - bz0, bz0), bb = box(f), mine = grooves.filter((g, k) => meets(bb, grooveBoxes[k]));
       return mine.length ? cutAll([s], mine, 'V-scores') : s;
     });
-    const body = solids.length === 1 ? solids[0] : compound(solids);
+    let body = solids.length === 1 ? solids[0] : compound(solids);
 
     let plating = null;
     if (plan.barrels.length) {
@@ -509,6 +514,33 @@
         if (t - said > 150) { said = t; progress(0.55 + 0.1 * done / nPoly, `${l.name}: ${done.toLocaleString('en')} of ${nPoly.toLocaleString('en')} shapes made solid…`); }
       }
       if (parts.length) layerShapes.push({ name: l.name, color: l.color, shape: parts.length === 1 ? parts[0] : compound(parts), count: parts.length });
+    }
+
+    // A section: cut every solid to the rectangle, in the design's own
+    // coordinates (an intersection with an extruded box through the stack).
+    let hasSolid = () => true;
+    if (plan.clip) {
+      progress(0.62, 'Clipping to the selected area…');
+      const { x0, y0, x1, y1 } = plan.clip, zlo = -(T * 2 + 10), zhi = T * 3 + 10;
+      const box = new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(x0, y0, zlo), new oc.gp_Pnt(x1, y1, zhi)).Shape();
+      const cut = s => {
+        try {
+          const c = new oc.BRepAlgoAPI_Common();
+          c.SetArguments(list([s])); c.SetTools(list([box])); c.SetUseOBB(true);
+          c.Build(pr());
+          if (!c.IsDone()) throw new Error('boolean failed');
+          c.SimplifyResult(true, true, 1e-3);
+          return c.Shape();
+        } catch (e) { throw new Error('clipping to the selected area failed: ' + e.message); }
+      };
+      hasSolid = s => {
+        for (const ex = new oc.TopExp_Explorer(s, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE); ex.More(); ex.Next()) return true;
+        return false;
+      };
+      body = cut(body);
+      if (plating) plating = cut(plating);
+      for (const L of layerShapes) L.shape = cut(L.shape);
+      for (let i = layerShapes.length - 1; i >= 0; i--) if (!hasSolid(layerShapes[i].shape)) layerShapes.splice(i, 1);
     }
 
     if (inspect) inspect({ body, plating, layers: layerShapes, skipped });
@@ -556,18 +588,22 @@
       oc.FS.unlink(file);
       return bytes;
     };
-    const items = [{ shape: body, name: plan.name, color: plan.colors.board }];
-    if (plating) items.push({ shape: plating, name: plan.name + ' plating', color: plan.colors.plating || '#d98b5f' });
-    for (const L of layerShapes) items.push({ shape: L.shape, name: plan.name + ' ' + L.name, color: L.color });
+    const boardItems = [];
+    if (hasSolid(body)) boardItems.push({ shape: body, name: plan.name, color: plan.colors.board });
+    if (plating && hasSolid(plating)) boardItems.push({ shape: plating, name: plan.name + ' plating', color: plan.colors.plating || '#d98b5f' });
+    const layerItems = layerShapes.map(L => ({ shape: L.shape, name: plan.name + ' ' + L.name, color: L.color }));
+    const items = boardItems.concat(layerItems);
     const safeFile = s => String(s).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || 'board';
     if (plan.split) {
       // a file for the board (its body and plating), then one for each layer
-      progress(0.66, `Writing ${items.length} STEP files…`);
-      const nBoard = plating ? 2 : 1, files = [{ name: safeFile(plan.name) + '.step', bytes: writeCaf(items.slice(0, nBoard), 'one', plan.name) }];
-      for (const it of items.slice(nBoard)) files.push({ name: safeFile(it.name) + '.step', bytes: writeCaf([it], 'layers', it.name) });
+      if (!boardItems.length) throw new Error('the selected area leaves no part of the board');
+      progress(0.66, `Writing ${(plan.clip ? boardItems.length + layerItems.length : items.length)} STEP files…`);
+      const files = [{ name: safeFile(plan.name) + '.step', bytes: writeCaf(boardItems, 'one', plan.name) }];
+      for (const it of layerItems) files.push({ name: safeFile(it.name) + '.step', bytes: writeCaf([it], 'layers', it.name) });
       progress(1, 'Done');
       return files;
     }
+    if (!items.length) throw new Error('the selected area leaves no part of the board');
     progress(0.66, 'Writing the STEP file' + (layerShapes.length ? ` (${layerShapes.reduce((n, L) => n + L.count, 0).toLocaleString('en')} layer solids)` : '') + '…');
     const bytes = writeCaf(items, plan.parts === 'layers' ? 'layers' : 'one', plan.name);
     progress(1, 'Done');
