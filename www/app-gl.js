@@ -43,8 +43,16 @@ function glGeo(model) {
   const b = model.bb, t0 = performance.now();
   const outline = it => it.w * scale > 0.02 * pus;
   const on = o => !ob || !o.bb || !(o.bb[2] < ob[0] || o.bb[0] > ob[2] || o.bb[3] < ob[1] || o.bb[1] > ob[3]);
-  const layers = ob ? Object.fromEntries(Object.entries(model.byLayer).map(([n, l]) => [n, l.filter(on)])) : model.byLayer;
   const odbL = model.odb ? (ob ? Object.fromEntries(Object.entries(model.odb.layers).map(([n, ol]) => [n, Object.assign({}, ol, { ops: ol.ops.filter(on) })])) : model.odb.layers) : null;
+  // An ODB++ design's copper is drawn from model.odb (replace mode), so its
+  // copper items must not be tessellated as well: on a large job that doubled
+  // the buffers and spent most of the build on geometry never shown.
+  const layers = {};
+  for (const [n, l] of Object.entries(model.byLayer)) {
+    let list = ob ? l.filter(on) : l;
+    if (model.odbDesign && odbL && odbL[n]) list = list.filter(it => !ODB_REPLACES.has(it.ot));
+    layers[n] = list;
+  }
   const t = GLR.tessellate({ layers, odb: odbL, origin: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], outline, extra: glIsExtra, edges });
   const ext = [Infinity, Infinity, -Infinity, -Infinity], grow = bb => { if (bb[0] < ext[0]) ext[0] = bb[0]; if (bb[1] < ext[1]) ext[1] = bb[1]; if (bb[2] > ext[2]) ext[2] = bb[2]; if (bb[3] > ext[3]) ext[3] = bb[3]; };
   for (const it of model.items) if (it.bb) grow(it.bb);

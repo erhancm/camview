@@ -158,7 +158,10 @@ async function readImportFolder(dir) {
   // and let the content say whether it is Gerber or Excellon.
   const notCam = /\.(pdf|png|jpe?g|gif|bmp|tiff?|svg|webp|zip|7z|rar|tgz|gz|tar|docx?|xlsx?|pptx?|odt|ods|csv|html?|xml|json|exe|dll|bin|step|stp|wrl|iges?|dxf|dwg|pcbdoc|schdoc|kicad_\w+|brd|sch|lib|log|bak)$/i;
   // an ODB++ job is kept whole (stephdr, tools, symbols, misc…), byte for byte, so a panel export can copy it
-  const odbRoots = entries.map(e => e.fullPath.replace(/^\//, '').toLowerCase()).filter(p => /(^|\/)matrix\/matrix$/.test(p)).map(p => p.slice(0, -'matrix/matrix'.length));
+  const odbRoots = [...new Set(entries.map(e => e.fullPath.replace(/^\//, '').toLowerCase()).flatMap(p => {
+    const m = p.match(/^(.*?)matrix\/matrix$/) || p.match(/^(.*?)steps\/[^/]+\//);
+    return m ? [m[1]] : [];
+  }))];
   const latin = new TextDecoder('latin1');
   for (const e of entries) {
     const p = e.fullPath.replace(/^\//, '').toLowerCase();
@@ -184,7 +187,9 @@ async function readImportFolder(dir) {
   return files;
 }
 const isArchiveName = name => Archive.isArchiveName(name);
-const hasOdbMatrix = files => [...files.keys()].some(p => p.endsWith('matrix/matrix'));
+// ODB++ jobs normally have matrix/matrix; some exports only carry the step
+// files (layers/features, eda/data), which the reader can infer a matrix from.
+const hasOdbMatrix = files => [...files.keys()].some(p => p.endsWith('matrix/matrix') || /(^|\/)steps\/[^/]+\/(layers\/[^/]+\/features|eda\/data|profile)$/.test(p));
 const isGerberPackage = files => [...files].some(([name, text]) => typeof text === 'string' && (Gerber.isGerber(text) || Gerber.isExcellon(text) || Gerber.isJob(name, text)));
 const gerberEntries = files => [...files].map(([name, text]) => ({ name, text }));
 // Keep an "N files" label in sync when files are added to an open selection.

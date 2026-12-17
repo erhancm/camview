@@ -113,6 +113,18 @@ test('ODB++ layers: surfaces use hole flags, lines keep square end caps, negativ
   assert.deepEqual(caps(t, r).map(c => [c[6], c[7]]), [[GLR.CAP_SQ_A, T.odb], [GLR.CAP_SQ_B, T.odb]]);
 });
 
+test('ODB++ standard round pads are one disc capsule, not an earcut ring', () => {
+  const ring = []; for (let i = 0; i < 48; i++) { const a = i / 48 * 2 * Math.PI; ring.push(5 + 0.127 * Math.cos(a), 6 + 0.127 * Math.sin(a)); }
+  const t = tess({}, { odb: { 1: { ops: [
+    { rec: 'P', sym: 'r10', size: 0.254, x: 5, y: 6, rings: [ring], neg: false },
+    { rec: 'P', sym: 'custom', size: 1, x: 0, y: 0, rings: [ring.map(v => v / 10)], neg: false },
+  ] } } });
+  const r = t.odb[1].runs[0];
+  assert.equal(r.cn, 1, 'one capsule for the round pad');
+  assert.deepEqual(caps(t, r), [[5, 6, 5, 6, Math.fround(0.127), 0, GLR.NO_MIN, T.odb]]);
+  assert.ok(t.odb[1].runs[1] && t.odb[1].runs[1].tn > 0, 'the custom-symbol pad is still triangulated from its ring');
+});
+
 test('colour tables follow TYPES order; missing colours stay transparent (hidden)', () => {
   const a = GLR.colorTable(t => (t === 'trace' ? [1, 0, 0, 1] : null));
   assert.equal(a.length, GLR.TYPES.length * 4);

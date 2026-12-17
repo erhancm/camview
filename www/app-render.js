@@ -118,7 +118,7 @@ function defaultLayerStyle(l, model = D) {
   else if (l.num === max) color = '#4a7cff';
   else if (l.copper) color = ['#e0a030', '#40c060', '#c060e0', '#30c0c0'][(l.num - 2) % 4];
   else if (t === 'SILK_SCREEN') color = l.side === 'bottom' ? '#d8b0ff' : '#f0f0f0';
-  else if (t === 'ASSEMBLY') { color = l.side === 'bottom' ? '#7f8fbf' : '#b0b0a0'; }
+  else if (t === 'ASSEMBLY') { color = l.side === 'bottom' ? '#7f8fbf' : '#b0b0a0'; vis = false; }
   else if (t === 'SOLDER_MASK') { color = l.side === 'bottom' ? '#209080' : '#20b0a0'; vis = false; }
   else if (t === 'PASTE_MASK') { color = '#a0a040'; vis = false; }
   else if (t === 'COMPONENT') { color = l.side === 'bottom' ? '#c0a0e0' : '#a0b0e0'; vis = false; }
