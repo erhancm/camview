@@ -1040,10 +1040,20 @@ function drawPanelBalance(k, minW) {
   const B = panelP.balance, PL = panelLayerConfig();
   if (!B || !B.on || !B.features.length || !PL.balance.vis) return;
   const bottomView = view.side === 'bottom', col = PL.balance.color;
-  ctx.lineJoin = 'round';
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (const f of B.features) {
     const onView = f.side === 'inner' ? false : (f.side === 'bottom') === bottomView;
-    ctx.fillStyle = onView ? col : hexA(col, f.side === 'inner' ? 0.18 : 0.32);
+    const c = onView ? col : hexA(col, f.side === 'inner' ? 0.18 : 0.32);
+    if (f.w != null) {
+      // a rib pattern's stroke: the copper line is as wide as the feature size
+      const p = f.pts;
+      ctx.strokeStyle = c; ctx.lineWidth = Math.max(f.w / k, minW);
+      ctx.beginPath(); ctx.moveTo(p[0] / k, p[1] / k);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] / k, p[i + 1] / k);
+      ctx.stroke();
+      continue;
+    }
+    ctx.fillStyle = c;
     ctx.beginPath();
     if (f.shape === 'dot') ctx.arc(f.x / k, f.y / k, f.size / 2 / k, 0, 2 * Math.PI);
     else {

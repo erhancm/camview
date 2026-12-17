@@ -1550,3 +1550,47 @@ makes the notch.
   clearances, the five patterns, rectangles, two zones apart, sides, the
   milled outline) and a Gerber export check (flashes per side, mask openings
   0.1 mm wider, per-file switch, G36 squares). 303 Node tests pass (12 skipped: WebGL/corpus).
+
+### Copper balance by fill % + slicer patterns (2026-12-17): done
+
+- **Fill target** (`fill` per zone, 0–90%): 0 keeps the old manual pitch; above 0
+  the pitch is solved so the pattern covers that share of the zone's free area,
+  then the placed result is re-checked and the pitch corrected once (up to two
+  more tries) to land closer. `density(pattern,size,pitchX,pitchY)` gives the
+  infinite-pattern area share: exact for the lattice shapes (area ÷ pitch²)
+  and for lines (w/p), grid/rings (1−(1−w/p)²) and zig zag (length per cell);
+  gyroid waves and honeycomb use close formulas (the achieved % is measured).
+  The solver first splits the zone's free area (`free(x,y,0)`, where copper may
+  sit) from the centre area (`free(x,y,R)`), and asks for `target / ratio`, so
+  the edges' share is compensated. The achieved % = placed copper (one side) ÷
+  the zone's free area, stored in `P.balance.zones[i]` as `fill`, `avail`,
+  `target`, and the solved `pitchX/pitchY/size`; an unreachable target warns
+  with the most the feature can reach. The Balance tab shows a Copper fill
+  field and, when set, the solved pitch instead of the pitch inputs, plus the
+  achieved % in the zone note.
+- **Slicer patterns** (rib strokes, width = size): `line` (Lines, horizontal
+  ribs spaced by pitchY), `grid` (both directions), `zig` (chevreons: half
+  period pitchX/2, height pitchY), `wave` (gyroid-like sine ribs, amplitude
+  0.32 pitchY, wavelength 2 pitchX), `honey` (flat-top hexagon walls, cell
+  area ≈ pitch²), `ring` (nested rectangles inset from the zone box by pitchY),
+  and `tri` (filled alternate-row triangles). The rib geometry lives in
+  `www/panel-balance-ribs.js` (`ribPaths` lays the lattice over the box,
+  `sampleRuns` resamples a polyline (step ≤ min(0.25, pitch/8), sample budget
+  220k) and keeps the stretches where the fit test holds; runs shorter than
+  `max(step, 0.2)` mm are dropped). Rib features are `{ pts, w, r, … }`; their
+  area is stroke length × width (grid crossings subtracted once). The same
+  clearance rules apply through the shared `free(x,y,R)` fit test.
+- **Same-zone fix**: `nearPlace` now ignores the asking zone's own placed
+  features, so a tight pitch no longer gets half its rows filtered out (a dot
+  1 mm on a 1.2 mm pitch with 0.5 mm clearance placed 214 per side before,
+  now 425). Other zones still keep clear.
+- **Export & views**: Gerber writes ribs as drawn lines of the feature width
+  (a custom aperture), ODB++ as `L` records at that diameter; mask openings are
+  0.1 mm wider. `panel-export.js` notes the solved pitch and the target when
+  set; `app-panel.js` and `app-export.js` draw ribs as strokes, `panel-flat.js`
+  adds them to the 3D copper as stroked polylines.
+- **Tests**: `test/panel-balance.test.js` adds normalisation, triangles, fill
+  solve (25/50/75, reachability warning, clearance), the same-zone pitch, all
+  six rib patterns (geometry, clearances, stroke area) and rib fill targets;
+  `test/panel-export.test.js` adds flashes/regions/rib lines on Gerber and mask
+  and ODB++ `r400` line records. 896 tests pass.

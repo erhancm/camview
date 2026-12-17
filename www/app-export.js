@@ -283,7 +283,11 @@ function expPanelPart(g, part, row, k, minW) {
       if (side === 'inner' && f.side !== 'inner') continue;
       const grow = part === 'bmask' ? 0.1 : 0;
       if (part === 'bmask' && !f.mask) continue;
-      if (f.shape === 'dot') disc(f.x, f.y, f.size + grow);
+      if (f.w != null) {
+        // a rib pattern: the line stroke itself
+        g.lineWidth = Math.max((f.w + grow) / k, minW); g.lineCap = 'round'; g.lineJoin = 'round';
+        g.beginPath(); poly(f.pts); g.stroke(); g.beginPath();
+      } else if (f.shape === 'dot') disc(f.x, f.y, f.size + grow);
       else {
         const q = (f.size + grow) / f.size, p = f.pts.map((v, i) => (i % 2 ? f.y + (v - f.y) * q : f.x + (v - f.x) * q));
         poly(p); g.closePath();

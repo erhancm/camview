@@ -645,3 +645,51 @@ test('the ODB++ reader module loads on its own and panel-export re-exports its r
   const html = fs.readFileSync(path.join(__dirname, '../www/index.html'), 'utf8');
   assert.ok(html.indexOf('panel-export-odb-read.js') < html.indexOf('panel-export-odb.js'), 'the reader loads before the writer');
 });
+
+test('copper balance export: flashes, filled shapes and rib lines on copper and mask', () => {
+  // two zones on opposite sides: dots as flashes on top, squares as regions on bottom
+  const A = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, balance: { on: true, zones: [
+    { where: 'rails', pattern: 'dot', size: 0.8, pitchX: 2, pitchY: 2, sides: 'top' },
+    { where: 'panel', pattern: 'square', size: 0.6, pitchX: 3, pitchY: 3, sides: 'bottom' },
+  ] } });
+  assert.ok(A.balance.counts.top > 20 && A.balance.counts.bottom > 20);
+  const x = PE.exportGerber(entries, A, { name: 'b', source: 'b' });
+  const byName = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  const top = G.parseGerber(byName['b-F_Cu.gbr'], 't').items;
+  const bot = G.parseGerber(byName['b-B_Cu.gbr'], 't').items;
+  assert.equal(top.filter(it => it.fn === 'ComponentPad').length, A.balance.counts.top, 'one flash per dot');
+  const squares = bot.filter(it => it.closed && it.pts && it.pts.length === 10);
+  assert.equal(squares.length, A.balance.counts.bottom, 'one filled 4-corner region per square');
+  assert.ok(x.report.notes.some(n => /Copper balance: \d+ thieving features/.test(n)));
+  // rib patterns: drawn lines at the feature width, the mask 0.1 mm wider
+  const B = Panel.layout([0, 0, 30, 20], { profile: 'jlcpcb', method: 'vcut', rows: 2, cols: 2, balance: { on: true, zones: [
+    { where: 'rails', pattern: 'grid', size: 0.4, fill: 40, sides: 'top', mask: true },
+    { where: 'rails', pattern: 'line', size: 0.8, pitchX: 2, pitchY: 2, sides: 'bottom' },
+  ] } });
+  assert.ok(B.balance.features.some(f => f.w === 0.4) && B.balance.features.some(f => f.w === 0.8));
+  const y = PE.exportGerber(entries, B, { name: 'b', source: 'b' });
+  const names = Object.fromEntries(y.files.map(f => [f.name.split('/').pop(), f.data]));
+  const rib = G.parseGerber(names['b-F_Cu.gbr'], 't').items.filter(it => Math.abs((it.w || 0) - 0.4) < 0.005 && it.pts && !it.closed);
+  assert.ok(rib.length > 10 && rib.every(it => it.pts.length >= 4), 'grid lines at 0.4 mm');
+  const lineB = G.parseGerber(names['b-B_Cu.gbr'], 't').items.filter(it => Math.abs((it.w || 0) - 0.8) < 0.005 && it.pts && !it.closed);
+  assert.ok(lineB.length > 3, 'bottom lines at 0.8 mm');
+  const mask = G.parseGerber(names['b-F_Mask.gbr'], 'm').items.filter(it => Math.abs((it.w || 0) - 0.5) < 0.005 && it.pts && !it.closed);
+  assert.equal(mask.length, rib.length, 'mask openings 0.1 mm wider over the grid');
+});
+
+test('ODB++ export: copper balance ribs are L lines at the feature width', () => {
+  const src = odbJob();
+  const P = Panel.layout([0, 0, 40, 30], { profile: 'generic', method: 'vcut', rows: 2, cols: 2, frame: 'tb', rail: { t: 8, b: 8 },
+    balance: { on: true, zones: [{ where: 'rails', pattern: 'grid', size: 0.4, fill: 40, sides: 'top', mask: true }] } });
+  assert.ok(P.balance.counts.top > 5);
+  const x = PE.exportOdb(src, P, { name: 'demo', source: 'demo' });
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : new TextDecoder('latin1').decode(e.data)]));
+  const feat = n => f.get('demo-panel/steps/panel/layers/' + n + '/features');
+  // the 0.4 mm line width is a round symbol; every balance segment is an L record using it
+  assert.match(feat('top'), /^\$\d+ r400$/m, 'a 0.4 mm round symbol');
+  const ribLines = feat('top').split('\n').filter(l => /^L /.test(l) && / P 0$/.test(l));
+  assert.ok(ribLines.length > 5, 'grid lines on the panel top layer');
+  assert.match(feat('smt'), /^\$\d+ r500$/m, 'the mask openings are 0.5 mm round');
+  assert.ok(feat('smt').split('\n').filter(l => /^L /.test(l)).length > 5, 'mask lines');
+  assert.ok(x.report.notes.some(n => /Copper balance: \d+ thieving features/.test(n)));
+});

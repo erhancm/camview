@@ -122,20 +122,25 @@
     const BAL = P.balance && P.balance.on && P.balance.features.length ? P.balance : null;
     const balOn = side => BAL ? BAL.features.filter(f => f.side === side) : [];
     // the same shapes with their solder-mask opening (0.05 mm to each side)
-    const balMask = list => list.map(f => f.shape === 'dot'
-      ? Object.assign({}, f, { size: f.size + 0.1 })
-      : Object.assign({}, f, { pts: growPts(f.pts, f.x, f.y, (f.size + 0.1) / f.size) }));
+    const balMask = list => list.map(f => f.w != null ? Object.assign({}, f, { w: f.w + 0.1 })
+      : f.shape === 'dot'
+        ? Object.assign({}, f, { size: f.size + 0.1 })
+        : Object.assign({}, f, { pts: growPts(f.pts, f.x, f.y, (f.size + 0.1) / f.size) }));
     const growPts = (p, x, y, q) => p.map((v, i) => (i % 2 ? y + (v - y) * q : x + (v - x) * q));
     const balExtra = (list, grow) => {
       const out = [];
       const dots = new Map();
-      for (const f of list) if (f.shape === 'dot') { const d = Math.round((f.size + grow) * 1000) / 1000; (dots.get(d) || dots.set(d, []).get(d)).push([f.x, f.y]); }
+      for (const f of list) if (f.w == null && f.shape === 'dot') { const d = Math.round((f.size + grow) * 1000) / 1000; (dots.get(d) || dots.set(d, []).get(d)).push([f.x, f.y]); }
       for (const [d, pts] of dots) out.push({ flash: { d, pts, fn: 'ComponentPad' } });
-      const polys = list.filter(f => f.shape !== 'dot').map(f => grow ? growPts(f.pts, f.x, f.y, (f.size + grow) / f.size) : f.pts);
+      const polys = list.filter(f => f.w == null && f.shape !== 'dot').map(f => grow ? growPts(f.pts, f.x, f.y, (f.size + grow) / f.size) : f.pts);
       if (polys.length) out.push({ regions: polys });
+      // rib patterns: drawn lines as wide as the feature size
+      const ribs = new Map();
+      for (const f of list) if (f.w != null) { const d = Math.round((f.w + grow) * 1000) / 1000; (ribs.get(d) || ribs.set(d, []).get(d)).push(f.pts); }
+      for (const [d, lines] of ribs) out.push({ lines: { w: d, polys: lines, fn: 'ComponentPad' } });
       return out;
     };
-    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}: ${BAL.features.length ? BAL.features[0].shape : ''}s ${(P.settings.balance.zones || []).map(z => z.size + ' mm on a ' + z.pitchX + ' × ' + z.pitchY + ' mm pitch').join(', ')}; kept clear of every board edge, score line, slot, tab, fiducial and hole.`);
+    if (BAL) report.notes.push(`Copper balance: ${BAL.features.length} thieving feature${BAL.features.length === 1 ? '' : 's'} added on the copper (${BAL.counts.top} top, ${BAL.counts.bottom} bottom${BAL.counts.inner ? `, ${BAL.counts.inner} inner` : ''})${(P.settings.balance.zones || []).some(z => z.mask) ? ', with solder-mask openings' : ', covered by the solder mask'}: ${BAL.features.length ? BAL.features[0].shape : ''}s ${(BAL.zones || []).filter(z => z.count).map(z => `${z.size} mm on a ${z.pitchX} × ${z.pitchY} mm pitch` + (z.target ? ` (${z.target}% target, ${z.fill}% achieved)` : '')).join(', ')}; kept clear of every board edge, score line, slot, tab, fiducial and hole.`);
     // the fiducials of a side; inner copper: every fiducial position once
     const fidsOn = side => uniqPts(K.fids.filter(f => side === 'inner' || f.side === side).map(f => [f.x, f.y]));
     const plated = M.tool.plated, tools = K.tools.map(t => ({ x: t.x, y: t.y, d: M.tool.d }));

@@ -120,3 +120,118 @@ test('a milled panel keeps the thieving clear of its true outline', () => {
   const inL = (x, y) => (x >= 0 && x <= 50 && y >= 0 && y <= 20) || (x >= 0 && x <= 20 && y >= 0 && y <= 30);
   for (const f of P.balance.features) { const [x, y] = inBoard(f); assert.ok(!inL(x, y), 'nothing on the L-shaped board'); }
 });
+
+test('new patterns and the fill target normalise; old saved settings keep working', () => {
+  for (const p of ['tri', 'line', 'grid', 'zig', 'wave', 'honey', 'ring']) assert.ok(PB.PATTERNS[p], p);
+  const q = PB.normalize({ on: true, zones: [{ pattern: 'grid', fill: 42 }] });
+  assert.equal(q.zones[0].pattern, 'grid'); assert.equal(q.zones[0].fill, 42);
+  assert.equal(PB.normalize({ on: true, zones: [{ pattern: 'dot', size: 1, pitchX: 3 }] }).zones[0].fill, 0, 'a saved zone without fill keeps its own pitch');
+  assert.equal(PB.normalize({ on: true, zones: [{ fill: 500 }] }).zones[0].fill, 90);
+  assert.equal(PB.normalize({ on: true, zones: [{ fill: 'x' }] }).zones[0].fill, 0);
+});
+
+test('triangles: outline, area, radius and alternating rows', () => {
+  const p = PB.outline('tri', 0, 0, 2, 0);
+  assert.equal(p.length, 6);
+  assert.ok(Math.abs(PB.areaOf('tri', 2) - Math.sqrt(3)) < 1e-9);
+  const r = PB.radiusOf('tri', 2);
+  for (let i = 0; i < 6; i += 2) assert.ok(Math.hypot(p[i], p[i + 1]) <= r + 1e-9, 'within its radius');
+  const up = PB.outline('tri', 0, 0, 2, 0), dn = PB.outline('tri', 0, 0, 2, 0, true);
+  assert.ok(up[1] > 0 && dn[1] < 0, 'flip points it down');
+  const P = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'tri', size: 1.4, pitchX: 3, pitchY: 3 })] });
+  const dir = new Set();
+  for (const f of P.balance.features) if (f.side === 'top') dir.add(f.pts[1] > f.y ? 'up' : 'down');
+  assert.deepEqual([...dir].sort(), ['down', 'up'], 'rows alternate pointing up and down');
+});
+
+test('fill %: the pitch is solved and the achieved % is reported', () => {
+  const zs = [25, 50, 75].map(fill => {
+    const P = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'square', size: 0.8, fill })] });
+    const z = P.balance.zones[0];
+    assert.equal(z.target, fill);
+    assert.ok(z.avail > 0 && z.fill > 0);
+    assert.ok(Math.abs(z.fill - fill) <= 8, `target ${fill} got ${z.fill}`);
+    assert.ok(Math.abs(PB.density('square', 0.8, z.pitchX, z.pitchY) - fill / 100) < 0.2, 'the pitch follows the density');
+    return z;
+  });
+  assert.ok(zs[0].pitchX > zs[1].pitchX && zs[1].pitchX > zs[2].pitchX, 'a higher target packs the features closer');
+  assert.ok(zs[2].fill > zs[1].fill && zs[1].fill > zs[0].fill, 'more copper placed');
+  // the achieved % is the copper of one side over the zone's free area
+  const P = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'square', size: 0.8, fill: 50 })] });
+  const z = P.balance.zones[0], top = P.balance.features.filter(f => f.side === 'top');
+  assert.ok(Math.abs(top.length * PB.areaOf('square', 0.8) - z.area / 2) < 0.5);
+  assert.ok(Math.abs(z.fill - (z.area / 2) / z.avail * 100) < 0.2);
+  // unreachable targets top out and say so: a dot's bounding circle caps its fill
+  const Q = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'dot', size: 0.8, fill: 85 })] });
+  assert.ok(Q.balance.findings.some(f => f.level === 'warn' && /asks for 85% fill/.test(f.text)));
+  assert.ok(Q.balance.zones[0].fill < 85);
+});
+
+test('fill % keeps the clearance rules on a rail zone', () => {
+  const P = layout({ on: true, zones: [zone({ where: 'rails', pattern: 'dot', size: 0.8, fill: 50 })] });
+  const z = P.balance.zones[0];
+  assert.ok(z.count > 100 && z.fill > 30 && z.fill <= 60, `fill ${z.fill}`);
+  const R = 0.4, clear = 0.5;
+  for (const f of P.balance.features) {
+    assert.ok(P.rails.some(q => f.x >= q[0] + 1 && f.x <= q[2] - 1 && f.y >= q[1] + 1 && f.y <= q[3] - 1), 'inside a rail with its margin');
+    for (const b of P.boards) assert.ok(Math.hypot(Math.max(b.bb[0] - f.x, 0, f.x - b.bb[2]), Math.max(b.bb[1] - f.y, 0, f.y - b.bb[3])) >= R + clear - 1e-9, 'clear of every board');
+    for (const v of P.vscores) { const d = v.axis === 'x' ? Math.abs(f.x - v.at) : Math.abs(f.y - v.at); assert.ok(d >= R + Math.max(clear, P.rules.vcutCopper) - 1e-9, 'clear of a score line'); }
+  }
+});
+
+test('a tight pitch is not blocked by the zone\'s own features', () => {
+  const mk = c => layout({ on: true, zones: [zone({ where: 'panel', pattern: 'dot', size: 1, pitchX: 1.2, pitchY: 1.2, clearance: c })] });
+  const P = mk(0.5), Q = mk(0.1);
+  assert.ok(P.balance.counts.top > 0.9 * Q.balance.counts.top, 'the same lattice; only the boundary clearance differs');
+  const top = P.balance.features.filter(f => f.side === 'top');
+  assert.ok(new Set(top.map(f => f.x)).size > 60 && new Set(top.map(f => f.y)).size > 5, 'rows and columns are both filled');
+});
+
+const polyLen = f => { let s = 0; for (let i = 2; i < f.pts.length; i += 2) s += Math.hypot(f.pts[i] - f.pts[i - 2], f.pts[i + 1] - f.pts[i - 1]); return s; };
+
+test('rib patterns: lines, grid, zig zag, gyroid waves, honeycomb, concentric', () => {
+  for (const pat of ['line', 'grid', 'zig', 'wave', 'honey', 'ring']) {
+    const P = layout({ on: true, zones: [zone({ where: 'panel', pattern: pat, size: 0.6, pitchX: 2.2, pitchY: 2.2, clearance: 0.4 })] });
+    const B = P.balance, top = B.features.filter(f => f.side === 'top');
+    assert.ok(top.length > 3, pat + ' places strokes');
+    assert.equal(B.counts.top, B.counts.bottom, pat + ': both sides');
+    for (const f of top) {
+      assert.equal(f.w, 0.6); assert.equal(f.shape, pat);
+      assert.ok(f.pts.length >= 4 && f.pts.length % 2 === 0, pat + ': a polyline');
+      for (let i = 0; i < f.pts.length; i += 2) {
+        const x = f.pts[i], y = f.pts[i + 1];
+        assert.ok(x >= 1 && y >= 1 && x <= P.w - 1 && y <= P.h - 1, pat + ': inside the panel margin');
+        for (const b of P.boards) assert.ok(Math.hypot(Math.max(b.bb[0] - x, 0, x - b.bb[2]), Math.max(b.bb[1] - y, 0, y - b.bb[3])) >= 0.3 + 0.4 - 1e-6, pat + ': clear of every board');
+      }
+    }
+    // the area is the stroke length times its width (grid crossings counted once)
+    const a = top.reduce((s, f) => s + polyLen(f) * f.w, 0);
+    if (pat === 'grid') {
+      assert.ok(top.some(f => Math.abs(f.pts[f.pts.length - 2] - f.pts[0]) >= Math.abs(f.pts[f.pts.length - 1] - f.pts[1])), 'horizontal lines');
+      assert.ok(top.some(f => Math.abs(f.pts[f.pts.length - 2] - f.pts[0]) < Math.abs(f.pts[f.pts.length - 1] - f.pts[1])), 'vertical lines');
+      assert.ok(B.zones[0].area / 2 < a && B.zones[0].area / 2 > a * 0.7, 'the crossings are taken out');
+    } else {
+      assert.ok(Math.abs(a - B.zones[0].area / 2) < Math.max(1, 0.01 * a), pat + ': reported area is the stroke area');
+    }
+    if (pat === 'line' || pat === 'ring') assert.ok(top.every(f => f.pts.length >= 4));
+    if (pat === 'wave') assert.ok(top.some(f => f.pts.length > 8), 'a wavy rib is a sampled curve');
+    if (pat === 'honey') assert.ok(top.length > 50, 'many short hexagon walls');
+  }
+});
+
+test('fill % on a rib pattern: the spacing follows the target', () => {
+  for (const pat of ['line', 'grid', 'zig', 'wave', 'honey', 'ring']) {
+    const P = layout({ on: true, zones: [zone({ where: 'panel', pattern: pat, size: 0.6, fill: 50 })] });
+    const z = P.balance.zones[0];
+    assert.equal(z.target, 50);
+    assert.ok(z.pitchX >= 0.6 && z.pitchY >= 0.6, pat + ': pitch at least the size');
+    assert.ok(z.fill > 25 && z.fill <= 80, pat + ' achieved ' + z.fill + '%');
+  }
+  const L = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'line', size: 0.6, fill: 50 })] }).balance.zones[0];
+  assert.ok(L.pitchX > 0.9 && L.pitchX < 1.9, 'line pitch ' + L.pitchX);
+  assert.ok(Math.abs(L.fill - 50) <= 12, 'line fill ' + L.fill);
+  // a rib pattern must not be narrower than its spacing
+  const bad = layout({ on: true, zones: [zone({ where: 'panel', pattern: 'line', size: 2, pitchX: 1.5, pitchY: 1.5 })] });
+  assert.ok(bad.balance.findings.some(f => f.level === 'error' && /would touch/.test(f.text)));
+  assert.equal(bad.balance.features.length, 0);
+});
