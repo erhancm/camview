@@ -42,8 +42,10 @@ self.onmessage = async e => {
     const [, occt] = await loaded;
     const oc = await occt.default();
     const t0 = performance.now();
-    const bytes = self.Board3DStep.buildStep(oc, plan, (p, msg) => say(pre + (1 - pre) * p, msg));
-    self.postMessage({ bytes, ms: performance.now() - t0, solids: layers.map(l => ({ name: l.name, n: l.polys.length })) }, [bytes.buffer]);
+    const out = self.Board3DStep.buildStep(oc, plan, (p, msg) => say(pre + (1 - pre) * p, msg));
+    const solids = layers.map(l => ({ name: l.name, n: l.polys.length }));
+    if (plan.split) self.postMessage({ files: out, ms: performance.now() - t0, solids }, out.map(f => f.bytes.buffer));
+    else self.postMessage({ bytes: out, ms: performance.now() - t0, solids }, [out.buffer]);
   } catch (err) {
     self.postMessage({ error: String(err && err.message || err) });
   }

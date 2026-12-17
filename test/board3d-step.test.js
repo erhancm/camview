@@ -278,3 +278,67 @@ test('copper features: pads, vias, traces and pours are told apart', () => {
   assert.strictEqual(B.copperOpKind({ rec: 'S' }), 'pour');
   assert.strictEqual(B.copperOpKind({ rec: 'L' }), 'trace');
 });
+
+test('stepPlan: a net filter keeps only the plated barrels in those nets', () => {
+  const holes = [
+    { x1: 5, y1: 5, x2: 5, y2: 5, r: 0.4, plated: true },
+    { x1: 15, y1: 5, x2: 15, y2: 5, r: 0.4, plated: true },
+    { x1: 25, y1: 5, x2: 25, y2: 5, r: 0.4, plated: false },
+  ];
+  const base = { thickness: 1.6, plating: 0.025, regions: [{ outer: [0, 0, 40, 0, 40, 20, 0, 20], holes: [] }], holes };
+  const all = S.stepPlan(base);
+  assert.strictEqual(all.barrels.length, 2);
+  const only = S.stepPlan(Object.assign({}, base, { netFilter: new Set(['GND']), holeNets: ['GND', 'VCC', null] }));
+  assert.strictEqual(only.barrels.length, 1);
+  assert.strictEqual(only.barrels[0].x1, 5);
+  const none = S.stepPlan(Object.assign({}, base, { netFilter: new Set(['NOPE']), holeNets: ['GND', 'VCC', null] }));
+  assert.strictEqual(none.barrels.length, 0);
+  // the board body keeps every drill hole: only the barrels follow the nets
+  assert.strictEqual(all.bodies[0].holes.length, 3);
+  assert.strictEqual(none.bodies[0].holes.length, 3);
+});
+
+test('buildStep: split output writes the board and each layer as its own STEP file', { timeout: 120000 }, async () => {
+  const oc = await occt();
+  const T = 1.6, cu = 0.035, pl = 0.025;
+  const regions = [{ outer: [0, 0, 30, 0, 30, 20, 0, 20], holes: [] }];
+  const holes = [{ x1: 10, y1: 10, x2: 10, y2: 10, r: 0.4, plated: true }];
+  const layers = [
+    { name: 'top copper', kind: 'copper', z0: T - cu, t: cu, color: '#f0c46e', prims: [{ s: [4, 4, 26, 4], w: 0.2 }] },
+    { name: 'top silkscreen', kind: 'silk', z0: T + 0.02, t: 0.012, color: '#ffffff', prims: [{ s: [2, 2, 28, 2], w: 0.15 }] },
+  ];
+  const plan = S.stepPlan({ name: 'my board', thickness: T, plating: pl, bodyZ: [0, T - cu], regions, holes, layers, split: true, colors: { board: '#0d5a26', plating: '#f0c46e' } });
+  for (const l of plan.layers) l.polys = SL.merge(l, plan.mergeBoard);
+  const files = S.buildStep(oc, plan, () => {});
+  assert.ok(Array.isArray(files), 'split returns one entry per file');
+  assert.deepStrictEqual(files.map(f => f.name), ['my_board.step', 'my_board_top_copper.step', 'my_board_top_silkscreen.step']);
+  // each file is a STEP AP214 part that reads back as a valid solid of the right volume
+  const vBoard = (600 - Math.PI * (0.4 + pl) ** 2) * (T - cu) + Math.PI * ((0.4 + pl) ** 2 - 0.4 ** 2) * T;
+  const vCu = (22 * 0.2 + Math.PI * 0.1 ** 2) * cu;
+  const vSilk = (26 * 0.15 + Math.PI * 0.075 ** 2) * 0.012;
+  const want = { 'my_board.step': vBoard, 'my_board_top_copper.step': vCu, 'my_board_top_silkscreen.step': vSilk };
+  for (const f of files) {
+    const text = Buffer.from(f.bytes).toString('latin1');
+    assert.match(text, /^ISO-10303-21;/);
+    assert.match(text, /AUTOMOTIVE_DESIGN/);
+    oc.FS.writeFile('/back.step', f.bytes);
+    const rd = new oc.STEPControl_Reader();
+    assert.strictEqual(rd.ReadFile('/back.step'), oc.IFSelect_ReturnStatus.IFSelect_RetDone, f.name);
+    rd.TransferRoots(new oc.Message_ProgressRange());
+    const shape = rd.OneShape();
+    assert.ok(new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), f.name + ' is a valid solid');
+    const got = volume(shape);
+    assert.ok(Math.abs(got - want[f.name]) / want[f.name] < 1e-3, `${f.name}: ${got} vs ${want[f.name]}`);
+  }
+  // the layer file is a part of its own, named as the layer; the board file holds body + plating
+  const cuText = Buffer.from(files[1].bytes).toString('latin1'), brdText = Buffer.from(files[0].bytes).toString('latin1');
+  assert.match(cuText, /'my board top copper'/);
+  assert.strictEqual((cuText.match(/MANIFOLD_SOLID_BREP/g) || []).length, 1);
+  assert.strictEqual((brdText.match(/MANIFOLD_SOLID_BREP/g) || []).length, 2);
+  assert.strictEqual((brdText.match(/STYLED_ITEM\('color'/g) || []).length, 2); // board body and plating keep their colours
+  // and the single-file path is unchanged by the option
+  delete plan.split;
+  const single = S.buildStep(oc, plan, () => {});
+  assert.ok(single instanceof Uint8Array);
+  assert.strictEqual((Buffer.from(single).toString('latin1').match(/MANIFOLD_SOLID_BREP/g) || []).length, 4);
+});

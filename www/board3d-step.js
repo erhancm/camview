@@ -256,6 +256,11 @@
   //            silkscreen (board3d-step-layers.js merges them into `polys`)
   //   parts:   'one' (default): one part in the CAD tree, its solids coloured
   //            (board, plating, copper, mask, silk); 'layers': a part per layer
+  //   split:   true: buildStep returns one STEP file per layer as
+  //            [{ name, bytes }] instead of one file's bytes
+  //   netFilter / holeNets: a Set of net names and each hole's net; with a
+  //            netFilter only the plated holes of those nets get a barrel (the
+  //            outline and every drill hole stay whole)
   function stepPlan(o) {
     const T = o.thickness, pl = o.plating > 0 ? o.plating : 0;
     const tol = o.arcTol || 0.005; // 5 µm: CAD coordinates are rounded to ~2.5 µm
@@ -291,11 +296,14 @@
       const tan = Math.tan(Math.max(1, Math.min(170, o.vcut.angle || 30)) / 2 * Math.PI / 180);
       if (depth > 1e-4) for (const g of o.grooves) grooves.push({ axis: g.axis, at: g.at, from: g.from, to: g.to, depth, tan });
     }
-    const barrels = pl ? (o.holes || []).filter(h => h.plated).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r, t: pl })) : [];
+    const barrels = pl ? (o.holes || []).reduce((a, h, i) => {
+      if (h.plated && (!o.netFilter || o.netFilter.has((o.holeNets || [])[i]))) a.push({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r, t: pl });
+      return a;
+    }, []) : [];
     const layers = (o.layers || []).filter(l => l.t > 0);
     // what the layers are clipped to and cut by: the outline, and the holes at their finished size
     const mergeBoard = layers.length ? { regions: o.regions, caps: (o.holes || []).concat(o.routes || []).map(h => ({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, r: h.r })) } : null;
-    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {}, parts: o.parts === 'layers' ? 'layers' : 'one' };
+    return { name: o.name || 'PCB', thickness: T, bodyZ: o.bodyZ || [0, T], bodies, cuts, paths, grooves, barrels, layers, mergeBoard, colors: o.colors || {}, parts: o.parts === 'layers' ? 'layers' : 'one', split: !!o.split };
   }
 
   // ------------------------------------------------------------ OpenCascade
@@ -504,46 +512,64 @@
     }
 
     if (inspect) inspect({ body, plating, layers: layerShapes, skipped });
-    progress(0.66, 'Writing the STEP file' + (layerShapes.length ? ` (${layerShapes.reduce((n, L) => n + L.count, 0).toLocaleString('en')} layer solids)` : '') + '…');
     const str = s => new oc.TCollection_ExtendedString(s, true);
     const rgb = hex => { const v = parseInt(String(hex || '#0d5a26').replace('#', ''), 16); return new oc.Quantity_ColorRGBA(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, 1); };
-    const doc = new oc.TDocStd_Document(str('XmlOcaf'));
-    oc.XCAFDoc_ShapeTool.SetAutoNaming(false);
-    const shapes = oc.XCAFDoc_DocumentTool.ShapeTool(doc.Main()), colors = oc.XCAFDoc_DocumentTool.ColorTool(doc.Main());
-    const put = (shape, name, color) => {
-      const l = shapes.NewShape();
-      shapes.SetShape(l, shape);
-      oc.TDataStd_Name.Set(l, str(name));
-      colors.SetColor(l, rgb(color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+    // one STEP file from a list of { shape, name, color }: a part per item
+    // (mode 'layers'), or the items as the coloured sub-shapes of one compound
+    const writeCaf = (items, mode, partName) => {
+      const doc = new oc.TDocStd_Document(str('XmlOcaf'));
+      oc.XCAFDoc_ShapeTool.SetAutoNaming(false);
+      const shapes = oc.XCAFDoc_DocumentTool.ShapeTool(doc.Main()), colors = oc.XCAFDoc_DocumentTool.ColorTool(doc.Main());
+      const put = (shape, name, color) => {
+        const l = shapes.NewShape();
+        shapes.SetShape(l, shape);
+        oc.TDataStd_Name.Set(l, str(name));
+        colors.SetColor(l, rgb(color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+      };
+      if (mode === 'layers' || items.length === 1) for (const it of items) put(it.shape, it.name, it.color);
+      else {
+        // one part: every piece is a sub-shape of a single compound, coloured on its own
+        const all = compound(items.map(it => it.shape));
+        const top = shapes.NewShape();
+        shapes.SetShape(top, all);
+        oc.TDataStd_Name.Set(top, str(partName));
+        for (const it of items) {
+          const l = shapes.AddSubShape(top, it.shape);
+          oc.TDataStd_Name.Set(l, str(it.name));
+          colors.SetColor(l, rgb(it.color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+        }
+      }
+      shapes.UpdateAssemblies();
+      // STEP's static unit and schema are only registered once a writer exists;
+      // without this first writer the schema choice is ignored, and the next
+      // writer in a split export would write AP242 instead of AP214
+      new oc.STEPCAFControl_Writer(new oc.XSControl_WorkSession(), false);
+      oc.Interface_Static.SetCVal('write.step.unit', 'MM');
+      oc.Interface_Static.SetIVal('write.step.schema', 4); // AP214 (IS)
+      const writer = new oc.STEPCAFControl_Writer(new oc.XSControl_WorkSession(), false);
+      // no 2D copies of every edge on its faces (PCURVE): CAD rebuilds them, and they are half the file
+      oc.Interface_Static.SetIVal('write.surfacecurve.mode', 0);
+      writer.SetColorMode(true); writer.SetNameMode(true);
+      const file = '/board.step';
+      if (!writer.Perform(doc, file, pr())) throw new Error('writing the STEP file failed');
+      const bytes = oc.FS.readFile(file);
+      oc.FS.unlink(file);
+      return bytes;
     };
     const items = [{ shape: body, name: plan.name, color: plan.colors.board }];
     if (plating) items.push({ shape: plating, name: plan.name + ' plating', color: plan.colors.plating || '#d98b5f' });
     for (const L of layerShapes) items.push({ shape: L.shape, name: plan.name + ' ' + L.name, color: L.color });
-    if (plan.parts === 'layers' || items.length === 1) for (const it of items) put(it.shape, it.name, it.color);
-    else {
-      // one part: every piece is a sub-shape of a single compound, coloured on its own
-      const all = compound(items.map(it => it.shape));
-      const top = shapes.NewShape();
-      shapes.SetShape(top, all);
-      oc.TDataStd_Name.Set(top, str(plan.name));
-      for (const it of items) {
-        const l = shapes.AddSubShape(top, it.shape);
-        oc.TDataStd_Name.Set(l, str(it.name));
-        colors.SetColor(l, rgb(it.color), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
-      }
+    const safeFile = s => String(s).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || 'board';
+    if (plan.split) {
+      // a file for the board (its body and plating), then one for each layer
+      progress(0.66, `Writing ${items.length} STEP files…`);
+      const nBoard = plating ? 2 : 1, files = [{ name: safeFile(plan.name) + '.step', bytes: writeCaf(items.slice(0, nBoard), 'one', plan.name) }];
+      for (const it of items.slice(nBoard)) files.push({ name: safeFile(it.name) + '.step', bytes: writeCaf([it], 'layers', it.name) });
+      progress(1, 'Done');
+      return files;
     }
-    shapes.UpdateAssemblies();
-    oc.Interface_Static.SetCVal('write.step.unit', 'MM');
-    oc.Interface_Static.SetIVal('write.step.schema', 5); // AP214
-    // the schema is read when the writer is made; write.surfacecurve.mode only exists after
-    const writer = new oc.STEPCAFControl_Writer(new oc.XSControl_WorkSession(), false);
-    // no 2D copies of every edge on its faces (PCURVE): CAD rebuilds them, and they are half the file
-    oc.Interface_Static.SetIVal('write.surfacecurve.mode', 0);
-    writer.SetColorMode(true); writer.SetNameMode(true);
-    const file = '/board.step';
-    if (!writer.Perform(doc, file, pr())) throw new Error('writing the STEP file failed');
-    const bytes = oc.FS.readFile(file);
-    oc.FS.unlink(file);
+    progress(0.66, 'Writing the STEP file' + (layerShapes.length ? ` (${layerShapes.reduce((n, L) => n + L.count, 0).toLocaleString('en')} layer solids)` : '') + '…');
+    const bytes = writeCaf(items, plan.parts === 'layers' ? 'layers' : 'one', plan.name);
     progress(1, 'Done');
     return bytes;
   }
