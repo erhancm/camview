@@ -567,7 +567,7 @@
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step;
         const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
-        if (Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) <= c.r) cell[j * nx + i] = 0;
+        { const _dx = x - c.x1 - t * dx, _dy = y - c.y1 - t * dy; if (_dx * _dx + _dy * _dy <= c.r * c.r) cell[j * nx + i] = 0; }
       }
     }
     // flood from every cell inside a board: what is reached is the panel.
@@ -690,7 +690,7 @@
         if (idx === self) continue;
         const c = cuts[idx], dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
         const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (y - c.y1) * dy) / l2)) : 0;
-        if (Math.hypot(x - c.x1 - t * dx, y - c.y1 - t * dy) < c.r) return true;
+        { const _dx = x - c.x1 - t * dx, _dy = y - c.y1 - t * dy; if (_dx * _dx + _dy * _dy < c.r * c.r) return true; }
       }
       return false;
     };
