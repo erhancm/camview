@@ -138,7 +138,8 @@ function panelDesignKey() {
   let b = null;
   try { b = panelBoardData().bb; } catch (e) { /* no usable outline: keep a key, the layout reports it */ }
   if (!panelBoxOk(b)) b = Array.isArray(M.bb) && M.bb.length === 4 && M.bb.every(Number.isFinite) ? M.bb.map(n => n * unitMM(M.units)) : [0, 0, 0, 0];
-  return 'b:' + (b[2] - b[0]).toFixed(2) + 'x' + (b[3] - b[1]).toFixed(2) + ':' + M.items.length + ':' + Object.keys(M.layers).length;
+  const ni = M._keyItems != null ? M._keyItems : M.items.length;
+  return 'b:' + (b[2] - b[0]).toFixed(2) + 'x' + (b[3] - b[1]).toFixed(2) + ':' + ni + ':' + Object.keys(M.layers).length;
 }
 let panelSettingsKey = null;
 function loadPanelSettings() {
@@ -212,7 +213,7 @@ function panelOnEdge(pts, w, k, edge) {
   return true;
 }
 function panelBoardDataForModel(M, k) {
-  if (M._panelBoard && M._panelBoard.k === k) return M._panelBoard;
+  if (M._panelBoard && M._panelBoard.k === k && M._panelBoard.rev === (M._odbRev || 0)) return M._panelBoard;
   const copper = [], outline = [], marking = [];
   const isCu = L => M.layers[L] && M.layers[L].copper;
   // silkscreen and assembly drawings: what reaches past the board edge (a
@@ -304,6 +305,7 @@ function panelBoardDataForModel(M, k) {
   const ob = D.bb, t = 1e-3, fab = L => L === 'DRILL' || (M.layers[L] && !M.layers[L].pseudo && !/DOCUMENT|ASSEMBLY|COMPONENT/i.test(M.layers[L].type || ''));
   D.offBoard = 0;
   for (const it of M.items) if (it.bb && it.L !== 'BOARD' && fab(it.L) && (it.bb[2] * k < ob[0] - t || it.bb[0] * k > ob[2] + t || it.bb[3] * k < ob[1] - t || it.bb[1] * k > ob[3] + t)) D.offBoard++;
+  D.rev = M._odbRev || 0;
   return (M._panelBoard = D);
 }
 function panelBoardData() {
@@ -525,6 +527,8 @@ function relayoutPanel(refit) {
   const before = JSON.stringify(panelInsts);
   let bd, pick, boxes, P = null, note = null, fail = null;
   try {
+    // fiducials, overhang and cut checks need hidden mask, paste and component layers too
+    if (typeof odbMaterializeAll === 'function') odbMaterializeAll(variants.primary.model);
     bd = panelBoardData();
     if (!panelBoxOk(bd.bb)) throw new Error('The board has no usable outline box to panelize.');
     pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];

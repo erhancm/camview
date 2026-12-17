@@ -49,6 +49,8 @@ function exportData() {
   const V = variants.primary, M = V.model, src = V.source, format = exportSettings().format, scope = expScope();
   if (!M || !src || !SRC_NAME[src.kind]) return null;
   if (expCache && expCache.M === M && expCache.format === format && expCache.scope === scope) return expCache;
+  // every layer row needs its objects to be mapped, including default-hidden ones
+  if (typeof odbMaterializeAll === 'function') odbMaterializeAll(M);
   const name = panelSourceName() || 'board', d = { M, format, scope, name, notes: [], skipped: [] };
   if (format === src.kind) {
     if (format === 'gerber') d.entries = src.entries; else { d.files = src.files; d.step = M.step; }
