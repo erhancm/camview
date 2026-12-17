@@ -7,6 +7,11 @@
 const PANEL_KEY = 'camview.panel.v1';
 let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
 state.selInst = 0;
+// Multi-board panel design store for the active tab: extra designs added from
+// a file or another open tab. The primary design is referred to as 'primary';
+// entries keep their source for session restore and the model by reference.
+let panelDesigns = [];
+let panelInstsByModel = new Map();
 function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
 // The panel's own view layers, shown above the design's layers while Panelize
 // is on: the V-scores and the milling (router slots on a V-cut panel, the
@@ -67,10 +72,11 @@ function panelLayerRows(P) {
     const on = P.mill.tabs.filter(t => !t.off && !t.missing).length;
     rows.push(['mill', `${on} tab${on === 1 ? '' : 's'} · ${P.mill.bites.length} bites`, 'The routed contour, the tabs and the mouse bites (in 3D they are the panel\'s shape)']);
   }
-  const nh = (P.holes || []).length, nt = P.marks.tools.length;
+  const marks = P.marks || { fids: [], tools: [], params: null };
+  const nh = (P.holes || []).length, nt = marks.tools.length;
   if (nh || nt) rows.push(['drill', [nh ? `${nh} drilled` : '', nt ? `${nt} tooling` : ''].filter(Boolean).join(' · '),
     'The panel\'s own drill hits: round cut-outs and edge half-holes drilled instead of routed, and the tooling holes. On export they go into the drill file of their plating (non-plated or plated) with the board\'s holes. Canvas view; in 3D the holes stay cut']);
-  const nf = new Set(P.marks.fids.map(f => f.x + ':' + f.y)).size, nfs = P.marks.fids.length;
+  const nf = new Set(marks.fids.map(f => f.x + ':' + f.y)).size, nfs = marks.fids.length;
   if (nfs) rows.push(['fid', nf === nfs ? `${nf}` : `${nf} × 2 sides`,
     'The panel\'s fiducials: copper disc and soldermask opening. On export they go onto the outer copper and soldermask of their side with the board\'s layers. Canvas view; in 3D they stay on the copper']);
   const nb = panelBoardData().fids.length * P.boards.length;
@@ -431,6 +437,34 @@ function panelFindFiducials(M, k) {
 // The board as the panel sees it: its outline's bounding box, in mm.
 const panelBoardMM = () => panelBoardData().bb;
 function panelWorldBB() { const k = panelUnit(); return [0, 0, panelP.w / k, panelP.h / k]; }
+function panelDesignById(id) {
+  if (!id || id === 'primary') return { id: 'primary', title: variants.primary.files.layout || (variants.primary.source && variants.primary.source.name) || 'This board', kind: variants.primary.source && variants.primary.source.kind, model: variants.primary.model, source: variants.primary.source, files: variants.primary.files };
+  return panelDesigns.find(d => d.id === id) || null;
+}
+function panelDesignModel(id) { const d = panelDesignById(id); return d && d.model; }
+function panelDesignTitle(id) { const d = panelDesignById(id); return d ? (d.title || 'Board') : id; }
+function panelDesignBox(id) {
+  if (!id || id === 'primary') return panelBoardData().bb;
+  const M = panelDesignModel(id);
+  if (!M || !Array.isArray(M.bb)) return null;
+  const k = unitMM(M.units);
+  return M.bb.map(n => n * k);
+}
+function panelCloneSource(src) {
+  if (!src || typeof src !== 'object') return null;
+  if (src.kind === 'gerber') return { kind: 'gerber', name: src.name, entries: (src.entries || []).map(e => ({ name: e.name, text: e.text })) };
+  if (src.kind === 'odb') return { kind: 'odb', name: src.name, files: new Map(src.files instanceof Map ? src.files : Object.entries(src.files || {})) };
+  if (src.kind === 'pads') return { kind: 'pads', name: src.name, text: src.text, odb: src.odb ? { name: src.odb.name, files: new Map(src.odb.files instanceof Map ? src.odb.files : Object.entries(src.odb.files || {})) } : undefined };
+  return JSON.parse(JSON.stringify(src));
+}
+function panelNewDesignId() {
+  const used = new Set(panelDesigns.map(d => d.id));
+  for (let i = 1; ; i++) if (!used.has('d' + i)) return 'd' + i;
+}
+function panelNextMemberId(s) {
+  const used = new Set(s.members.map(m => m.id));
+  for (let i = 1; ; i++) if (!used.has('m' + i)) return 'm' + i;
+}
 function relayoutPanel(refit) {
   if (!panelOn || !variants.primary.model) return;
   panelExportMsg = ''; // the last saved package no longer matches
@@ -438,10 +472,29 @@ function relayoutPanel(refit) {
   const k = panelUnit();
   const before = JSON.stringify(panelInsts);
   const bd = panelBoardData(), pick = bd.fids[panelSettings.fid.pick] || bd.fids[0];
-  panelP = Panel.layout(panelBoardMM(), panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
+  const multi = panelSettings.members.length > 0;
+  let boxes = panelBoardMM();
+  if (multi) {
+    boxes = { primary: panelBoardMM() };
+    for (const d of panelDesigns) { const b = panelDesignBox(d.id); if (b) boxes[d.id] = b; }
+  }
+  panelP = Panel.layout(boxes, panelSettings, Object.assign({}, bd, { fiducial: { template: pick ? { d: pick.d, mask: pick.mask, clear: pick.clear } : null, sides: [...new Set(bd.fids.map(f => f.side))] } }));
   panelSpot = null;
-  // panel.js works in mm; the view works in design units
-  panelInsts = panelP.boards.map(b => [b.m[0], b.m[1], b.m[2], b.m[3], b.m[4] / k, b.m[5] / k]);
+  // panel.js works in mm; the view works in the primary design's units. A
+  // member design with other units scales its linear part into them.
+  panelInsts = panelP.boards.map(b => {
+    const M = panelDesignModel(b.design);
+    const sc = M ? unitMM(M.units) / k : 1;
+    return [b.m[0] * sc, b.m[1] * sc, b.m[2] * sc, b.m[3] * sc, b.m[4] / k, b.m[5] / k];
+  });
+  panelInstsByModel = new Map();
+  panelP.boards.forEach((b, i) => {
+    const M = panelDesignModel(b.design);
+    if (!M || !panelInsts[i]) return;
+    let a = panelInstsByModel.get(M);
+    if (!a) panelInstsByModel.set(M, a = []);
+    a.push(panelInsts[i]);
+  });
   // the copies moved: a selection would point at the wrong copy
   if (before !== JSON.stringify(panelInsts) && (state.selItem || state.selPart || state.hiNets.size)) clearSel();
   // measurements are in panel coordinates and their picks name copies: they go with the old layout
@@ -453,6 +506,56 @@ function relayoutPanel(refit) {
   // rebuilds with this layout instead of re-displaying the old scene
   if (view3d) view3d.panelChanged();
   if (refit) fit(); else requestDraw();
+}
+// Add an extra design to the panel store (already built) and a member for it.
+function panelAddDesign(design, opts = {}) {
+  if (!design || !design.model) return null;
+  design.id = design.id || panelNewDesignId();
+  if (!panelDesigns.some(d => d.id === design.id)) panelDesigns.push(design);
+  if (opts.select !== false) {
+    let s = panelSettings || loadPanelSettings();
+    if (!s.members.length) {
+      const copies = Math.max(1, Math.min(100, (s.cols || 1) * (s.rows || 1)));
+      s = Object.assign({}, s, { members: [{ id: 'm0', design: 'primary', copies, rot: 0 }] });
+    }
+    const mem = { id: panelNextMemberId(s), design: design.id, copies: opts.copies || 1, rot: opts.rot || 0 };
+    s.members = s.members.concat([mem]);
+    panelSettings = Panel.normalize(s);
+  }
+  saveSession();
+  relayoutPanel(true);
+  return design;
+}
+function panelUpdateMember(id, patch) {
+  if (!panelSettings) return;
+  const members = panelSettings.members.map(m => m.id === id ? Object.assign({}, m, patch) : m);
+  panelSettings = Panel.normalize(Object.assign({}, panelSettings, { members }));
+  relayoutPanel(false);
+}
+function panelRemoveMember(id) {
+  if (!panelSettings || !panelSettings.members.length) return;
+  const cur = panelSettings.members.find(m => m.id === id);
+  if (!cur || cur.design === 'primary') return;
+  const members = panelSettings.members.filter(m => m.id !== id);
+  const used = new Set(members.map(m => m.design));
+  panelDesigns = panelDesigns.filter(d => used.has(d.id));
+  let patch = { members };
+  if (members.length === 1 && members[0].design === 'primary') {
+    const m = members[0], copies = Math.max(1, Math.min(100, +m.copies || 1));
+    patch = { members: [], cols: Math.min(50, copies), rows: Math.max(1, Math.ceil(copies / 50)), rot: m.rot || 0 };
+  }
+  panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch));
+  saveSession();
+  relayoutPanel(true);
+}
+function panelMemberAt(wx, wy) {
+  if (!panelOn || !panelP || !panelSettings.members.length) return null;
+  const k = panelUnit(), x = wx * k, y = wy * k;
+  for (let i = 0; i < panelP.members.length; i++) {
+    const m = panelP.members[i];
+    if (x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h) return Object.assign({ mi: i, atX: m.atX, atY: m.atY }, m);
+  }
+  return null;
 }
 function setPanelSetting(patch) {
   // hand-edited slot ends belong to one layout: a change that moves the
@@ -466,14 +569,51 @@ function setPanelSetting(patch) {
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch, patch.rail ? { rail: Object.assign({}, panelSettings.rail, patch.rail) } : {}));
   relayoutPanel(false);
 }
-// The copy under a point of the view (design units), and the point inside that copy.
+// The panel copy under a view point (design units), the point inside that
+// copy's own design frame and the design it belongs to.
 function panelLocate(wx, wy) {
-  const b = variants.primary.model.bb, pad = 2 / view.s;
+  if (!panelP) return null;
+  const k = panelUnit();
   for (let i = 0; i < panelInsts.length; i++) {
+    const b = panelP.boards[i], M = panelDesignModel(b && b.design);
+    if (!M || !M.bb || !panelInsts[i]) continue;
     const [x, y] = Panel.apply(Panel.invert(panelInsts[i]), wx, wy);
-    if (x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad) return { i, x, y };
+    const km = unitMM(M.units), pad = 2 * k / (view.s * (km || 1)), bb = M.bb;
+    if (x >= bb[0] - pad && x <= bb[2] + pad && y >= bb[1] - pad && y <= bb[3] + pad) {
+      return { i, x, y, design: (b && b.design) || 'primary', model: M };
+    }
   }
   return null;
+}
+function panelHit(at, px = 3) {
+  if (!at || !at.model) return null;
+  const kD = panelUnit(), kM = unitMM(at.model.units), tol = px * kD / (view.s * (kM || 1));
+  return hitTestModel(at.model, at.x, at.y, tol);
+}
+// ---- dragging a member block on the canvas: moves its at placement ----
+let panelMemberDrag = null;
+function panelMemberDown(wx, wy, sx, sy) {
+  if (!panelSettings || !panelSettings.members.length) return false;
+  const m = panelMemberAt(wx, wy);
+  if (!m) return false;
+  panelMemberDrag = { id: m.id, x: sx, y: sy, wx, wy, atX: m.atX, atY: m.atY, moved: false };
+  return true;
+}
+function panelMemberMove(wx, wy, sx, sy) {
+  const d = panelMemberDrag;
+  if (!d) return;
+  if (!d.moved && Math.hypot(sx - d.x, sy - d.y) > 3) d.moved = true;
+  if (!d.moved) return;
+  const k = panelUnit(), q = v => Math.round(v * 20) / 20;
+  const at = { x: q(d.atX + (wx - d.wx) * k), y: q(d.atY + (wy - d.wy) * k) };
+  panelSettings = Panel.normalize(Object.assign({}, panelSettings, { members: panelSettings.members.map(m => m.id === d.id ? Object.assign({}, m, { at }) : m) }));
+  relayoutPanel(false);
+}
+function panelMemberUp() {
+  const d = panelMemberDrag;
+  panelMemberDrag = null;
+  if (d && d.moved) { requestDraw(); return true; }
+  return false;
 }
 // Rails and the panel edge, over the copies (Canvas2D, design units).
 // guide: draw the panel guide (default: the Panel guide button's state);
@@ -726,7 +866,9 @@ function panelSourceName() {
 // Fiducials (copper, mask opening, clear area), tooling holes, rail texts, and
 // the board's own fiducials ringed in every copy.
 function drawPanelMarks(k, minW, guide = true) {
-  const K = panelP.marks, M = K.params, bottomView = view.side === 'bottom';
+  const K = panelP.marks;
+  if (!K) return;
+  const M = K.params, bottomView = view.side === 'bottom';
   const disc = (x, y, r) => { ctx.beginPath(); ctx.arc(x / k, y / k, r / k, 0, 2 * Math.PI); };
   // fiducial highlight (a layer, off by default): every board fiducial in every
   // copy ringed, the template one solid, and every panel fiducial
@@ -827,7 +969,7 @@ function drawPanelBalance(k, minW) {
 // ---- dragging fiducials and tooling holes; right-click removes one ----
 let markDrag = null, markHover = null;
 function panelMarkAt(wx, wy) {
-  if (!panelOn || !panelP) return null;
+  if (!panelOn || !panelP || !panelP.marks) return null;
   const k = panelUnit(), x = wx * k, y = wy * k, M = panelP.marks.params;
   let best = null, bd = Infinity;
   const PL = panelLayerConfig();

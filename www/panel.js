@@ -87,7 +87,8 @@
         boards.push({ member: mi, id: pl.m.id, design: pl.m.design, row: r, col: c, rot: pl.m.rot, m, bb: mapBB(m, pl.b), cell: [x, y, x + pl.fw, y + pl.fh] });
       }
       members.push({ id: pl.m.id, design: pl.m.design, bb: pl.b, board: { w: pl.bw, h: pl.bh }, copies: pl.m.copies, rot: pl.m.rot,
-        cols: pl.cols, rows: pl.rows, w: pl.w, h: pl.h, x: bx, y: by, cell: { w: pl.fw, h: pl.fh }, first, count: boards.length - first });
+        cols: pl.cols, rows: pl.rows, w: pl.w, h: pl.h, x: bx, y: by, atX: pl.x, atY: pl.y,
+        cell: { w: pl.fw, h: pl.fh }, first, count: boards.length - first });
     }
     const rails = [];
     if (e.rail.b) rails.push([0, 0, w, e.rail.b]);

@@ -36,7 +36,10 @@ function saveSession() {
     return {
       id: t.id, title: tabTitle(t),
       primary: tabDesignSource(t, 'primary') || (kept && kept.primary) || null,
-      comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || (kept && kept.comparison) || null
+      comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || (kept && kept.comparison) || null,
+      panelDesigns: t.restoreState === 'ready'
+        ? (t.panelDesigns || []).filter(d => d && d.source && d.model).map(d => ({ id: d.id, title: d.title, kind: d.kind || d.source.kind, files: d.files || {}, source: d.source }))
+        : ((kept && kept.panelDesigns) || [])
     };
   });
   // Saved tabs that failed to reopen stay in the payload: a failed parse must not purge data.
@@ -360,6 +363,24 @@ async function buildSavedVariant(saved, target, rep) {
   };
 }
 // Bring one saved design into the live workspace (the tab that was on screen).
+async function buildPanelDesigns(list, rep) {
+  const out = [];
+  for (const pd of Array.isArray(list) ? list : []) {
+    if (!pd || !pd.source) continue;
+    try {
+      const built = await buildSavedVariant({ source: pd.source }, 'primary', rep);
+      if (built && built.model) out.push({
+        id: typeof pd.id === 'string' && pd.id ? pd.id : 'd' + (out.length + 1),
+        title: pd.title || built.files.layout || pd.source.name || 'Board',
+        kind: pd.kind || pd.source.kind,
+        source: pd.source,
+        files: Object.assign({}, built.files || {}, pd.files || {}),
+        model: built.model,
+      });
+    } catch (e) { console.warn('Could not restore a saved panel board:', e); }
+  }
+  return out;
+}
 async function restoreRecordLive(rec, vp) {
   const data = rec._saved;
   const hasDesign = !!(data && data.primary);
@@ -375,6 +396,10 @@ async function restoreRecordLive(rec, vp) {
       }
     }
   } catch (e) { console.error('Could not restore a kept design:', e); }
+  if (hasDesign && variants.primary.model) {
+    try { const pds = await buildPanelDesigns(data.panelDesigns, rep); rec.panelDesigns = pds; panelDesigns = pds; }
+    catch (e) { console.warn('Could not restore the saved panel boards:', e); }
+  }
   if (hasDesign && !variants.primary.model) {
     // keep the payload (data must never be dropped because of a parse failure)
     failedTabPayloads.push({ id: rec.id, title: rec.title || 'Saved design', primary: data.primary, comparison: data.comparison || null });
@@ -430,6 +455,7 @@ function startRecordRestore(rec) {
       if (!tabSet.get(rec.id)) { bootCancel(rec); return false; }
       watchNets(rec, rec.primary);
       if (rec.comparison.model) watchNets(rec, rec.comparison);
+      rec.panelDesigns = await buildPanelDesigns(data && data.panelDesigns, rep);
       primeRecordView(rec);
       mergeRecordView(rec, vp);
       rec.restoreState = 'ready';

@@ -33,7 +33,7 @@ function makeTabRecord(id) {
     id: id || TabsCore.newId(), title: 'New design',
     primary: emptyVariant(), comparison: emptyVariant(), activeVariant: 'primary',
     viewCfg: null, st: null, measKept: [], search: '',
-    mode3d: false, panelOn: false,
+    mode3d: false, panelOn: false, panelDesigns: [],
     // 'pending' / 'loading' while a kept tab is being restored in the background;
     // _saved holds its payload (and _savedView its kept zoom/side) until then.
     restoreState: 'ready', _saved: null, _savedView: null, _restorePromise: null, _bootCounted: false
@@ -99,12 +99,15 @@ function captureTab(tab = tabSet.active) {
   tab.measKept = meas.kept;
   tab.search = $('search').value;
   tab.mode3d = mode3d; tab.panelOn = panelOn;
+  tab.panelDesigns = panelDesigns;
   tab.title = tabTitle(tab);
 }
 // Make a tab record the live workspace. The models are kept by reference; only
 // the plain state around them is copied.
 function swapWorkspace(tab) {
   variants.primary = tab.primary; variants.comparison = tab.comparison;
+  panelDesigns = tab.panelDesigns || [];
+  panelInstsByModel = new Map();
   activeVariant = variants[tab.activeVariant] && variants[tab.activeVariant].model ? tab.activeVariant : 'primary';
   D = variants[activeVariant].model; SCH = variants[activeVariant].sch;
   const st = tab.st || {};

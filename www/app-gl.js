@@ -473,14 +473,10 @@ function unlitIslands(list) {
   return out;
 }
 const RANK = { via: 0, pad: 1, drill: 1, trace: 2, copper: 3, outline: 4, line: 5, board: 6, pour: 7, pourout: 8, void: 8 };
-// x, y are in active-layout units; the tested design may use other units.
-// px is the pick radius in screen pixels: a finger needs a wider target than a
-// mouse pointer.
-function hitTest(x, y, id = activeVariant, px = 3) {
-  if (!variantShown(id)) return null;
-  const M = variants[id].model, sc = modelScale(M);
-  x /= sc; y /= sc;
-  const tol = px / (view.s * sc);
+// Hit test one model at a point in its own design units, with a pick radius
+// given in those units (see hitTest and panelHit).
+function hitTestModel(M, x, y, tol) {
+  if (!M) return null;
   let best = null, bestKey = null;
   for (const [it, li] of nearItems(M, x, y, tol, layerOrder(M))) {
     if (!itemColor(it, M) || !hitItem(it, x, y, tol)) continue;
@@ -500,6 +496,14 @@ function hitTest(x, y, id = activeVariant, px = 3) {
     if (bp) return { part: bp };
   }
   return best ? { item: best, net: itemNet(best, x, y) } : null;
+}
+// x, y are in active-layout units; the tested design may use other units.
+// px is the pick radius in screen pixels: a finger needs a wider target than a
+// mouse pointer.
+function hitTest(x, y, id = activeVariant, px = 3) {
+  if (!variantShown(id)) return null;
+  const M = variants[id].model, sc = modelScale(M);
+  return hitTestModel(M, x / sc, y / sc, px / (view.s * sc));
 }
 
 // ---------- measurement geometry ----------
