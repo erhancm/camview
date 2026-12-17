@@ -74,6 +74,22 @@
   }
 
   const polyLen = pts => { let l = 0; for (let i = 2; i < pts.length; i += 2) l += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]); return l; };
+  // Sampling budget: a polyline of huge coordinates must not turn a fixed
+  // millimetre step into billions of samples. Sum the finite edge lengths,
+  // pick one shared step for the whole set, and never emit more than
+  // MAX_SAMPLES per edge; a non-finite edge is skipped by the caller.
+  const MAX_SAMPLES = 1 << 16;
+  function edgeTotal(pts, closed) {
+    const n = pts.length / 2, segs = closed ? n : n - 1;
+    let total = 0;
+    for (let k = 0; k < segs; k++) {
+      const a = 2 * k, b = 2 * ((k + 1) % n), l = Math.hypot(pts[b] - pts[a], pts[b + 1] - pts[a + 1]);
+      if (Number.isFinite(l)) total = Math.min(Number.MAX_VALUE, total + l);
+    }
+    return total;
+  }
+  const sampleStep = (total, base) => Math.max(base, total / MAX_SAMPLES);
+  const edgeSamples = (l, step) => Math.min(MAX_SAMPLES, Math.max(1, Math.ceil(l / step)));
   // Is (x, y) within d of the polyline pts (point-to-segment, so a two-point hand slot counts along its length)?
   function nearPath(pts, x, y, d) {
     if (pts.length < 4) return pts.length >= 2 && Math.hypot(pts[0] - x, pts[1] - y) <= d;
@@ -128,7 +144,7 @@
       if (Math.abs(ay - by) < tol) { const y = (ay + by) / 2; return Math.abs(y) < tol || Math.abs(y - P.h) < tol || live.some(v => v.axis === 'y' && Math.abs(v.at - y) < tol); }
       return false;
     };
-    const sections = [];
+    const all = [];
     P.boards.forEach((B, ci) => {
       const runs = [];
       for (const lp of L) {
@@ -149,19 +165,31 @@
         }
         if (cur) runs.push(cur);
       }
+      all.push({ ci, runs });
+    });
+    // one shared step for every section's edge samples (0.25 mm fine step)
+    let total = 0;
+    for (const { runs } of all) for (const run of runs) total = Math.min(Number.MAX_VALUE, total + edgeTotal(run.pts, run.closed));
+    const step = sampleStep(total, 0.25);
+    const sections = [];
+    for (const { ci, runs } of all) {
       let si = 0;
       for (const run of runs) {
         const ep = run.closed ? run.pts.concat(run.pts.slice(0, 2)) : run.pts, samples = [];
         for (let i = 0; i + 1 < ep.length / 2; i++) {
           const ax = ep[2 * i], ay = ep[2 * i + 1], bx = ep[2 * i + 2], by = ep[2 * i + 3], sl = Math.hypot(bx - ax, by - ay);
-          const m = Math.max(1, Math.ceil(sl / 0.25));
-          for (let q = 0; q < m; q++) samples.push([ax + (bx - ax) * (q + 0.5) / m, ay + (by - ay) * (q + 0.5) / m, sl / m]);
+          if (!Number.isFinite(sl)) continue;
+          const m = edgeSamples(sl, step);
+          for (let q = 0; q < m; q++) {
+            const x = ax + (bx - ax) * (q + 0.5) / m, y = ay + (by - ay) * (q + 0.5) / m;
+            if (Number.isFinite(x) && Number.isFinite(y)) samples.push([x, y, sl / m]);
+          }
         }
         let bb = [Infinity, Infinity, -Infinity, -Infinity];
         for (let i = 0; i < run.pts.length; i += 2) bb = [Math.min(bb[0], run.pts[i]), Math.min(bb[1], run.pts[i + 1]), Math.max(bb[2], run.pts[i]), Math.max(bb[3], run.pts[i + 1])];
         sections.push({ id: 'r' + ci + '_' + si, copy: ci, index: si++, pts: run.pts, closed: run.closed, right: run.right, samples, bb });
       }
-    });
+    }
     // A section that still has to be routed makes its connected automatic
     // holes pointless as drills: skip them (the router is there anyway). A
     // hole whose whole edge section is inside it is drilled, and that section
@@ -170,7 +198,7 @@
     if (P.edgeHits && P.edgeHits.length) {
       const all = sections.slice(), fullOf = new Map();
       for (const sec of all) {
-        const full = P.edgeHits.find(h => h.copy === sec.copy && sec.samples.every(([x, y]) => Math.hypot(x - h.x, y - h.y) <= h.d / 2 + 0.25));
+        const full = P.edgeHits.find(h => h.copy === sec.copy && sec.samples.length > 0 && sec.samples.every(([x, y]) => Math.hypot(x - h.x, y - h.y) <= h.d / 2 + 0.25));
         fullOf.set(sec, full || null);
         if (full) continue;
         for (const h of P.edgeHits) {
@@ -205,6 +233,7 @@
     // clears it, and the scoring saw takes the last sliver away
     const live = (P.vscores || []).filter(v => !v.off), give = scoreGive(P);
     const ok = (x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
       if (x < -rad || y < -rad || x > P.w + rad || y > P.h + rad) return false;
       for (const j of near) {
         const d = copyDist(G, invs[j], x, y, rad + 0.05);
@@ -218,13 +247,20 @@
       return true;
     };
     const path = offsetPath(sec.pts, sec.closed, sec.right, rad);
-    const dense = [];
+    const dense = [], dstep = sampleStep(edgeTotal(path, false), STEP);
     for (let i = 0; i + 1 < path.length / 2; i++) {
-      const ax = path[2 * i], ay = path[2 * i + 1], bx = path[2 * i + 2], by = path[2 * i + 3];
-      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / STEP));
-      for (let q = 0; q < m; q++) dense.push([ax + (bx - ax) * q / m, ay + (by - ay) * q / m]);
+      const ax = path[2 * i], ay = path[2 * i + 1], bx = path[2 * i + 2], by = path[2 * i + 3], l = Math.hypot(bx - ax, by - ay);
+      if (!Number.isFinite(l)) continue;
+      const m = edgeSamples(l, dstep);
+      for (let q = 0; q < m; q++) {
+        const x = ax + (bx - ax) * q / m, y = ay + (by - ay) * q / m;
+        if (Number.isFinite(x) && Number.isFinite(y)) dense.push([x, y]);
+      }
     }
-    if (path.length) dense.push([path[path.length - 2], path[path.length - 1]]);
+    if (path.length) {
+      const ex = path[path.length - 2], ey = path[path.length - 1];
+      if (Number.isFinite(ex) && Number.isFinite(ey)) dense.push([ex, ey]);
+    }
     const good = dense.map(p => ok(p[0], p[1]));
     const edge = (a, b) => {
       let lo = a, hi = b;
@@ -443,12 +479,19 @@
     // distance from a point to a slot's centre line
     const dist = (q, x, y) => { let d = Infinity; for (let i = 2; i < q.pts.length; i += 2) d = Math.min(d, primDist({ k: 'ln', x0: q.pts[i - 2], y0: q.pts[i - 1], x: q.pts[i], y: q.pts[i + 1] }, x, y)); return q.pts.length === 2 ? Math.hypot(q.pts[0] - x, q.pts[1] - y) : d; };
     // a hand slot, or an automatic one whose ends were dragged by hand, may cut a board
-    for (const q of on.filter(q => !q.auto || q.edited)) {
+    const hand = on.filter(q => !q.auto || q.edited);
+    let handLen = 0;
+    for (const q of hand) handLen = Math.min(Number.MAX_VALUE, handLen + edgeTotal(q.pts, false));
+    const hstep = sampleStep(handLen, 0.2);
+    for (const q of hand) {
       const hit = new Set(), r = (Number(q.bit) || RP.bit) / 2;
       for (let i = 2; i < q.pts.length; i += 2) {
-        const ax = q.pts[i - 2], ay = q.pts[i - 1], len = Math.hypot(q.pts[i] - ax, q.pts[i + 1] - ay), m = Math.max(1, Math.ceil(len / 0.2));
+        const ax = q.pts[i - 2], ay = q.pts[i - 1], len = Math.hypot(q.pts[i] - ax, q.pts[i + 1] - ay);
+        if (!Number.isFinite(len)) continue;
+        const m = edgeSamples(len, hstep);
         for (let s = 0; s <= m; s++) {
           const x = ax + (q.pts[i] - ax) * s / m, y = ay + (q.pts[i + 1] - ay) * s / m;
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
           P.boards.forEach((b, j) => { if (!hit.has(j) && x >= b.bb[0] - r - 1 && x <= b.bb[2] + r + 1 && y >= b.bb[1] - r - 1 && y <= b.bb[3] + r + 1 && copyDist(G, invs[j], x, y, r) < r - 0.01) hit.add(j); });
         }
       }
