@@ -160,9 +160,14 @@
   async function unzip(u8, limit = MAX_TOTAL) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), files = new Map();
     const latin = new TextDecoder('latin1'), utf8 = new TextDecoder();
+    // The end-of-central-directory record ends the file and carries a comment
+    // of at most 65,535 bytes, so the spec puts it within the last 65,557 bytes.
+    // A backwards scan over the whole buffer would let a hostile file that
+    // merely starts with a zip signature keep the reader busy over megabytes.
     let e = u8.length - 22;
-    while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
-    if (e < 0) throw new Unsupported('no end of central directory');
+    const first = Math.max(0, u8.length - 65557);
+    while (e >= first && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < first) throw new Unsupported('no end of central directory');
     const count = dv.getUint16(e + 10, true);
     let o = dv.getUint32(e + 16, true);
     if (count === 0xffff || o === 0xffffffff) throw new Unsupported('zip64');
