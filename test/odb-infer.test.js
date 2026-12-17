@@ -102,3 +102,22 @@ test('a folder with neither matrix nor steps is still rejected as not ODB++', ()
   const f = new Map([['gerber/top.gtl', 'G04 test*']]);
   assert.throws(() => build(appOdb(), f), /not an ODB\+\+ job/);
 });
+
+test('repeated copper features build one moved op set shared by items and model.odb', () => {
+  const ctx = appOdb();
+  const f = new Map();
+  f.set('job/matrix/matrix', 'LAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=TOP\nPOLARITY=POSITIVE\n}\nSTEP {\nCOL=1\nNAME=panel\n}\n');
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/steps/panel/stephdr', 'UNITS=MM\nX_DATUM=0\nY_DATUM=0\nSTEP-REPEAT {\nNAME=board\nX=0\nY=0\nDX=10\nDY=0\nNX=2\nNY=1\nANGLE=0\n}\n');
+  f.set('job/steps/board/stephdr', 'UNITS=MM\n');
+  f.set('job/steps/board/layers/top/features', 'UNITS=MM\nS P 0\nOB 1 1 I\nOS 4 1\nOS 4 4\nOS 1 4\nOS 1 1\nOE\nSE\n');
+  const model = build(ctx, f);
+  const ops = model.odb.layers[1].ops;
+  assert.equal(ops.length, 2, 'one moved op per copy');
+  assert.notEqual(ops[0].rings[0], ops[1].rings[0], 'each copy has its own transformed geometry');
+  assert.ok(Math.abs(ops[1].rings[0][0] - ops[0].rings[0][0] - 10) < 1e-6, 'second copy is moved by DX');
+  const itemGeom = new Set(model.items.filter(it => it.L === 1).map(it => it.pts));
+  for (const op of ops) assert.ok(itemGeom.has(op.rings[0]), 'the copper item shares the odb op geometry array');
+  const itemCount = model.items.filter(it => it.L === 1).length;
+  assert.equal(itemCount, 2, 'no duplicate items');
+});

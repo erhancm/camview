@@ -142,7 +142,7 @@ function odbInstances(files, root, step) {
 }
 // A parsed feature moved into the shown step (a copy; the parse is shared by every copy)
 function odbOpMove(op, m) {
-  if (!m) return Object.assign({}, op);
+  if (!m) return op;
   const o = Object.assign({}, op);
   if (op.rings) o.rings = op.rings.map(r => mPts(m, r));
   if (op.pts) o.pts = mPts(m, op.pts);
@@ -247,9 +247,12 @@ function buildOdb(files, model, opts = {}) {
   if (copper.length !== max) warnings.add(`ODB++ has ${copper.length} copper layers, the layout has ${max}.`);
   copper.forEach((l, i) => {
     const L = i === copper.length - 1 ? max : Math.min(i + 1, max);
+    const pre = opts.layerOps && opts.layerOps.get(l.NAME);
     const ops = [];
-    let any = false;
-    for (const inst of insts) {
+    let any = !!pre;
+    if (pre) {
+      for (const op of pre) ops.push(op);
+    } else for (const inst of insts) {
       const own = parse(inst.step, 'layers/' + l.NAME.toLowerCase() + '/features');
       if (own) any = true;
       let list = (own || []).map(op => odbOpMove(op, inst.m));
@@ -457,10 +460,13 @@ function buildOdbDesign(files) {
   }
 
   // ---- copper: classified by the eda/data links (pin pad, via, trace, plane), else by feature type
+  const cuOps = new Map();
   copper.forEach((l, i) => {
     const L = i + 1;
     if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
-    for (const op of featuresOf(l)) {
+    const moved = featuresOf(l);
+    cuOps.set(l.NAME, moved);
+    for (const op of moved) {
       if (op.neg) continue;
       const s = linkOf(l, op), kind = s && s.kind, [part, pin] = pinOf(s, op.inst), net = s ? netName(op.inst, s.net) : undefined;
       const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
@@ -506,7 +512,7 @@ function buildOdbDesign(files) {
   const board = M.items.filter(it => it.L === 'BOARD');
   M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
   M.allBB = unionBB(M.items.map(it => it.bb));
-  M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache });
+  M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache, layerOps: cuOps });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   // a stable identity for panel/export settings: lazy layers must not change it when shown
   M._keyItems = M.items.length;

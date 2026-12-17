@@ -8,6 +8,9 @@
   else root.OdbFeatures = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+  // Most features carry no attributes: share one empty object instead of
+  // allocating one per parsed feature (hundreds of thousands on large jobs).
+  const EMPTY_ATTRS = Object.freeze({});
   // A small features file can still ask for gigabytes: one pad symbol repeated
   // by many pads, or one very long outline, comes from the file text and each
   // repeat copies its coordinate numbers. Real jobs (the KiCad ODB++ fixtures)
@@ -73,7 +76,7 @@
     const charge = n => { if (n > maxPts - pts) throw tooMany('points', maxPts); pts += n; };
     const put = op => { if (ops.length >= maxOps) throw tooMany('objects', maxOps); ops.push(op); };
     const syms = [], ops = [], attrNames = [];
-    const attrsOf = s => { const o = {}; if (s) for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; } return o; };
+    const attrsOf = s => { if (!s) return EMPTY_ATTRS; const o = {}; for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; } return o; };
     for (const raw of lines) { const u = raw.match(/^\s*(?:U\s+|UNITS\s*=\s*)(MM|INCH)/i); if (u) { mm = /MM/i.test(u[1]) ? 1 : 25.4; break; } }
     const symUnit = mm === 1 ? 0.001 : 0.0254;
     const symbol = idx => {
