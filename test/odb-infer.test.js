@@ -16,7 +16,12 @@ function appOdb() {
   vm.runInContext(fs.readFileSync(path.join(W, 'app-odb.js'), 'utf8'), ctx, { filename: 'app-odb.js' });
   return ctx;
 }
-const build = (ctx, files) => vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: files }));
+const buildRaw = (ctx, files) => vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: files }));
+const build = (ctx, files) => {
+  const model = buildRaw(ctx, files);
+  vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model }));
+  return model;
+};
 
 // No matrix, no misc/info, no stephdr: every features file leaves units out.
 function noMatrixJob(info) {
@@ -120,4 +125,39 @@ test('repeated copper features build one moved op set shared by items and model.
   for (const op of ops) assert.ok(itemGeom.has(op.rings[0]), 'the copper item shares the odb op geometry array');
   const itemCount = model.items.filter(it => it.L === 1).length;
   assert.equal(itemCount, 2, 'no duplicate items');
+});
+
+test('copper items are deferred until materialized, with hit items built on demand', () => {
+  const ctx = appOdb();
+  ctx.objType = it => ({ pad: 'pad', trace: 'trace', via: 'via', text: 'text', copper: 'copper', pour: 'copper', pourout: 'copper', void: 'copper' }[it.cls] || (it.cls === 'label' && it.ref ? 'refdes' : 'line'));
+  const f = new Map();
+  f.set('job/matrix/matrix', 'LAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=TOP\nPOLARITY=POSITIVE\n}\nSTEP {\nCOL=1\nNAME=CAD\n}\n');
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/steps/cad/stephdr', 'UNITS=MM\n');
+  f.set('job/steps/cad/profile', 'U MM\nS P 0\nOB 0 0 I\nOS 10 0\nOS 10 10\nOS 0 10\nOS 0 0\nOE\nSE\n');
+  f.set('job/steps/cad/layers/top/features', 'UNITS=MM\n$0 r1000\nP 5 5 0 P 0 0\nL 1 1 3 1 0 0\n');
+  const model = buildRaw(ctx, f);
+  assert.equal(model.items.length, 1, 'only the board outline item is built');
+  assert.ok(model._odbCu && model._odbCu[1], 'copper metadata is kept per layer');
+  assert.equal(model._odbCu[1].count, 2);
+  assert.equal(model.layers[1].count, 2);
+  assert.equal(model._keyItems, 3, 'settings key still counts the copper items');
+  model.byLayer = {};
+  for (const it of model.items) (model.byLayer[it.L] || (model.byLayer[it.L] = [])).push(it);
+  vm.runInContext('odbPrepareCopper(__m)', Object.assign(ctx, { __m: model }));
+  assert.ok(Array.isArray(model.byLayer[1]) && model.byLayer[1].length === 0, 'the copper layer stays in the layer list');
+  assert.equal(model.layers[1].tc.pad, 1); assert.equal(model.layers[1].tc.trace, 1);
+  const hit = vm.runInContext('odbCuHitItems(__m._odbCu[1], 0, 1)', Object.assign(ctx, { __m: model }));
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].cls, 'pad'); assert.equal(hit[0].L, 1);
+  assert.equal(hit[0].cx, 5); assert.equal(hit[0].r, 0.5); assert.equal(hit[0].ot, 'pad');
+  const hitLine = vm.runInContext('odbCuHitItems(__m._odbCu[1], 1, 1)', Object.assign(ctx, { __m: model }));
+  assert.equal(hitLine[0].cls, 'trace'); assert.equal(hitLine[0].w, 1);
+  assert.equal(vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.items.length, 3);
+  assert.equal(model._odbCu, null);
+  const pad = model.items.find(it => it.cls === 'pad');
+  assert.ok(pad && pad.ot === 'pad' && pad.cx === 5);
+  assert.equal(model.byLayer[1].length, 2);
+  assert.equal(vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model })), false);
 });

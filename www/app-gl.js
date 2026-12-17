@@ -157,6 +157,7 @@ function glView(scale, I, ox = 0, oy = 0) {
 // cssS: CSS px per primary unit that minimum widths refer to (differs from
 // view.s only while drawing the overview cache).
 function glDrawModel(model, opacity, cache = false, cssS = view.s) {
+  if (model === D && state.hiNets.size && model._odbCu && typeof odbMaterializeCopper === 'function') odbMaterializeCopper(model);
   const scale = modelScale(model), g = glGeo(model), T = g.t;
   const d = view.dpr, s = view.s * scale;
   const minW = 1 / (cssS * scale);
@@ -404,7 +405,17 @@ function hitGrid(M) {
   if (typeof odbMaterializeVisible === 'function') odbMaterializeVisible(M);
   if (M._grid) return M._grid;
   const keys = Object.keys(M.byLayer), all = [], lay = [];
+  if (M._odbCu) for (const k of Object.keys(M._odbCu)) if (!keys.includes(k)) keys.push(k);
   keys.forEach((k, ki) => { for (const it of M.byLayer[k]) if (it.t !== 'text' && it.bb) { all.push(it); lay.push(ki); } });
+  // Deferred copper items: the ODB++ builder keeps their metadata in compact
+  // arrays; grid them from the ops and build an item only for a candidate hit.
+  const opStart = all.length, cuByLay = [], cuStart = [];
+  if (M._odbCu) for (let ki = 0; ki < keys.length; ki++) {
+    const meta = M._odbCu[keys[ki]];
+    if (!meta || !meta.count) continue;
+    cuByLay[ki] = meta; cuStart[ki] = all.length - opStart;
+    for (let j = 0; j < meta.ops.length; j++) { const op = meta.ops[j]; if (meta.cls[j] && op.bb) { all.push(op); lay.push(ki); } }
+  }
   const b = M.bb, w = Math.max(b[2] - b[0], 1e-9), h = Math.max(b[3] - b[1], 1e-9);
   const cs = Math.sqrt(w * h / Math.min(Math.max(all.length / 2, 16), 1 << 20));
   const nx = Math.max(1, Math.ceil(w / cs)), ny = Math.max(1, Math.ceil(h / cs));
@@ -428,7 +439,7 @@ function hitGrid(M) {
     for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) ids[fill[gy * nx + gx]++] = i;
   });
   const ki = new Map(keys.map((k, i) => [k, i]));
-  return (M._grid = { keys, ki, all, lay, nx, ny, cx, cy, start, ids, big, seen: new Uint32Array(all.length), stamp: 0 });
+  return (M._grid = { keys, ki, all, lay, nx, ny, cx, cy, start, ids, big, seen: new Uint32Array(all.length), stamp: 0, opStart, cuByLay, cuStart });
 }
 // The non-text items whose bounding box is within t of (x, y), on visible layers, as
 // [item, index in order] in the order a full scan of order/byLayer would visit them.
@@ -451,7 +462,16 @@ function nearItems(M, x, y, t, order) {
   }
   for (const i of G.big) take(i);
   out.sort((a, b) => pos[G.lay[a]] - pos[G.lay[b]] || a - b);
-  return out.map(i => [G.all[i], pos[G.lay[i]]]);
+  const res = [];
+  for (const i of out) {
+    const li = pos[G.lay[i]];
+    if (i < G.opStart) res.push([G.all[i], li]);
+    else {
+      const key = G.lay[i], meta = G.cuByLay[key];
+      if (meta && typeof odbCuHitItems === 'function') for (const it of odbCuHitItems(meta, i - G.opStart - G.cuStart[key], +G.keys[key])) res.push([it, li]);
+    }
+  }
+  return res;
 }
 
 // A pour that clear objects cut into islands of different nets (a split

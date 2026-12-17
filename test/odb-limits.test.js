@@ -122,15 +122,15 @@ test('DOCUMENT layers stay unparsed until shown, then materialize their items', 
   const doc = Object.values(model.layers).find(l => l.lazy);
   assert.ok(doc, 'the DOCUMENT layer is marked lazy');
   assert.equal(doc.type, 'DOCUMENT');
-  assert.equal(model.items.length, 2, 'only the copper pad and board outline are built');
+  assert.equal(model.items.length, 1, 'only the board outline is built; copper items stay deferred');
   assert.equal(model.layers[doc.num].count, undefined);
   assert.equal(model.layers[doc.num].tc, undefined);
   doc.vis = false;
   assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), false);
-  assert.equal(model.items.length, 2);
+  assert.equal(model.items.length, 1);
   doc.vis = true;
   assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), true);
-  assert.equal(model.items.length, 4);
+  assert.equal(model.items.length, 3);
   assert.equal(model.layers[doc.num].count, 2);
   assert.equal(model.layers[doc.num].lazy, undefined);
   const lines = model.items.filter(it => it.L === doc.num);
@@ -170,7 +170,7 @@ test('default-hidden mask, paste and component layers stay unparsed until shown'
   const hidden = Object.values(model.layers).filter(l => ['SM_TOP', 'SM_BOT', 'SP_TOP', 'COMP_+_TOP'].includes(l.name.toUpperCase()));
   assert.equal(hidden.length, 4, 'two mask, one paste and the top component layer');
   assert.ok(hidden.every(l => l.lazy), 'all four default-hidden layers are lazy');
-  assert.equal(model.items.length, 2, 'only the copper pad and board outline are built');
+  assert.equal(model.items.length, 1, 'only the board outline is built; copper items stay deferred');
   assert.equal(model._keyItems, 2, 'the panel/export settings key count is fixed at build time');
   assert.equal(model.items.filter(it => it.L !== 'BOARD' && it.L !== 1).length, 0);
   // what prepareDesignModel does after the build: group by layer, keeping empty rows for lazy layers
@@ -182,7 +182,7 @@ test('default-hidden mask, paste and component layers stay unparsed until shown'
   assert.equal(vm.runInContext('odbMaterializeVisible(__m)', Object.assign(ctx, { __m: model })), true);
   assert.equal(model.layers[hidden[0].num].lazy, undefined);
   assert.equal(model.layers[hidden[0].num].count, 2);
-  assert.equal(model.items.length, 4);
+  assert.equal(model.items.length, 3);
   assert.equal(Object.values(model.layers).filter(l => l.lazy).length, 3, 'the other hidden layers stay unparsed');
   assert.equal(vm.runInContext('odbMaterializeAll(__m)', Object.assign(ctx, { __m: model })), true);
   assert.equal(model.items.length, 10);

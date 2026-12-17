@@ -120,6 +120,7 @@
       const qx = ax + t * dx, qy = ay + t * dy;
       return { x: qx, y: qy, d: Math.hypot(px - qx, py - qy) };
     };
+    if (typeof odbMaterializeCopper === 'function' && D._odbCu) odbMaterializeCopper(D);
     for (const it of D.items || []) {
       if (!it || it.t !== 'poly' || it.neg || !it.pts || it.pts.length < 4) continue;
       const L = D.layers && D.layers[it.L];

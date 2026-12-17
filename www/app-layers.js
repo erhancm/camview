@@ -89,7 +89,7 @@ function buildLayerPanel() {
       const cell = document.createElement('span'); cell.className = 'layerCell ' + id;
       const cb = document.createElement('input'); cb.type = 'checkbox';
       cb.checked = !!(layer && layer.vis); cb.disabled = !layer;
-      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${layer.lazy ? 'items load when shown' : model.byLayer[l.num].length + ' items'}` : `${label}: layer ${l.num} not present`;
+      cb.title = layer ? `${label}: ${layer.name} (${layer.num}) - ${layer.lazy ? 'items load when shown' : (layer.count != null ? layer.count : model.byLayer[l.num].length) + ' items'}` : `${label}: layer ${l.num} not present`;
       cb.setAttribute('aria-label', cb.title);
       cb.onchange = () => { layer.vis = cb.checked; syncLayerChecks(); };
       if (id === 'primary') cell.appendChild(cb);
@@ -113,7 +113,8 @@ function buildLayerPanel() {
     };
     addControls('primary');
     const label = document.createElement('span'); label.className = 'layerLabel';
-    const count = primary.layers[l.num] && primary.layers[l.num].lazy ? '…' : (primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-');
+    const pl = primary.layers[l.num];
+    const count = pl && pl.lazy ? '…' : (pl && pl.count != null ? pl.count : (primary.byLayer[l.num] ? primary.byLayer[l.num].length : '-'));
     label.innerHTML = `<button type="button" class="ln" aria-pressed="false">${esc(l.pseudo || l.synthetic ? l.name : l.num + ' ' + l.name)}</button><span class="lc" title="Primary item count">${count}</span>`;
     const activeLayer = D.byLayer[l.num] && D.layers[l.num];
     const name = label.querySelector('.ln');
@@ -197,7 +198,7 @@ function syncLayerChecks() {
     const btn = row.querySelector('.ln[aria-pressed]');
     if (btn) btn.setAttribute('aria-pressed', String(top));
     const lc = row.querySelector('.lc'), pm = variants.primary.model;
-    if (lc && pm && pm.byLayer[row.dataset.layer] && !(pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].lazy)) lc.textContent = pm.byLayer[row.dataset.layer].length;
+    if (lc && pm && pm.byLayer[row.dataset.layer] && !(pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].lazy)) lc.textContent = pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].count != null ? pm.layers[row.dataset.layer].count : pm.byLayer[row.dataset.layer].length;
   }
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
   if (!$('dlgColors').hidden) buildColorGrid();

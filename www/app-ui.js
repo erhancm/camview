@@ -83,6 +83,7 @@ function showItem(it, net = it.net) {
 
 function showNet(name) {
   const n = D.nets[name]; if (!n) return;
+  if (typeof odbMaterializeCopper === 'function') odbMaterializeCopper(D);
   let tl = 0, vias = 0;
   for (const it of D.items) if (it.net === name) { if (it.cls === 'trace') { const p = it.pts; for (let k = 0; k + 3 < p.length; k += 2) tl += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]); } if (it.cls === 'via' && it.L === 1) vias++; }
   const pins = [...n.pins].sort(natCmp);
