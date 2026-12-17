@@ -304,3 +304,12 @@ test('an external listing is read one entry at a time and counted for real', asy
   assert.deepEqual([...m.get('odb/matrix')], [1, 2, 3]);
   assert.equal(reads, 1);
 });
+
+test('archive entry paths cannot escape the archive root (zip-slip)', async () => {
+  const z = await zip([['../evil.gbr', GBR], ['a/../b.gbr', GBR], ['x/./y.gbr', GBR]]);
+  const m = text(await A.read(z, 'slip.zip', { external: () => assert.fail('no external reader needed') }));
+  for (const k of m.keys()) assert.ok(!k.includes('..') && !k.startsWith('/'), k);
+  assert.ok(m.has('evil.gbr'));
+  assert.ok(m.has('b.gbr'));
+  assert.ok(m.has('x/y.gbr'));
+});
