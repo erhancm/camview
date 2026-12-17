@@ -83,3 +83,46 @@ test('mixed ODB++ export: one child step in panel coordinates, panel step repeat
   const rdf = x.files.find(f => /user\/README\.txt$/.test(f.name));
   assert.match(typeof rdf.data === 'string' ? rdf.data : new TextDecoder('latin1').decode(rdf.data), /mixed/);
 });
+
+test('mixed assembly XY: each board gets only its own design parts, README maps boards to designs', () => {
+  const P = layout();
+  const P1 = PMx.flatPanel(P);
+  const parts = [
+    { design: 'a', ref: 'R1', value: '1k', pkg: 'R_0603', x: 5, y: 5, rot: 0, side: 'top' },
+    { design: 'b', ref: 'R1', value: '2k', pkg: 'R_0805', x: 4, y: 4, rot: 90, side: 'bottom' },
+  ];
+  const A = PE.assemblyXY(P1, parts);
+  assert.equal(A.mixed, true);
+  assert.equal(A.copies, 3);
+  assert.equal(A.placements, 3);
+  const rows = A.rows.filter(r => r.board);
+  assert.deepEqual(rows.map(r => [r.ref, r.board, r.design, r.value, r.side]), [
+    ['R1_1', 1, 'a', '1k', 'top'],
+    ['R1_2', 2, 'a', '1k', 'top'],
+    ['R1_3', 3, 'b', '2k', 'bottom'],
+  ]);
+  // each row is the part transformed by its own board
+  for (const r of rows) {
+    const b = P.boards[r.board - 1], p = parts.find(q => q.design === b.design);
+    assert.ok(Math.abs(r.x - (b.m[0] * p.x + b.m[2] * p.y + b.m[4])) < 1e-9);
+    assert.ok(Math.abs(r.y - (b.m[1] * p.x + b.m[3] * p.y + b.m[5])) < 1e-9);
+    assert.equal(r.rot, (p.rot + b.rot) % 360);
+  }
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const ge = PC.toGerber(M.board, { name: 'mix' });
+  const x = PE.exportGerber(ge, P1, { name: 'mix', source: 'mix', mixed: true, notes: M.notes, parts, designNames: { a: 'Board A', b: 'Board B' } });
+  const by = Object.fromEntries(x.files.map(f => [f.name.split('/').pop(), f.data]));
+  const xy = by['mix-panel-xy.csv'];
+  assert.ok(xy, 'Gerber zip has the mixed assembly XY');
+  assert.equal(xy, A.csv);
+  assert.match(xy, /"R1_1","1k","R_0603"/);
+  assert.ok(!xy.includes('"R1_1","2k"'));
+  assert.match(by['README.txt'], /Mixed panel: 2 designs; boards are numbered in panel order: Board A \(boards 1-2\), Board B \(board 3\)\./);
+  assert.match(by['README.txt'], /Assembly XY \(pick and place\) is in mix-panel-xy\.csv: .* Each board carries only the parts of its own design/);
+  assert.ok(x.report.written.some(([n, r]) => n === 'mix-panel-xy.csv' && /3 placements on 3 boards/.test(r)));
+  assert.deepEqual(x.report.assembly, { parts: 2, copies: 3, fids: P.marks.fids.length, file: 'mix-panel-xy.csv', placements: 3 });
+  const J = PC.toOdb(M.board, { name: 'mix' });
+  const o = PE.exportOdb(J.files, P1, { name: 'mix', source: 'mix', step: J.step, mixed: true, notes: M.notes, parts, designNames: { a: 'Board A', b: 'Board B' } });
+  const oxy = o.files.find(f => /user\/mix-panel-xy\.csv$/.test(f.name));
+  assert.ok(oxy && oxy.data === A.csv, 'ODB++ job has the same mixed assembly XY');
+});

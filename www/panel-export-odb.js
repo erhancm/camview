@@ -20,7 +20,7 @@
   'use strict';
   const { MM, circleSummary, circleToolText, num } = PanelExportRead;
   const {
-    addAssembly, bbInside, drawingSvg, millBits, millContourOf, millSummary, routSlots, routSummary
+    addAssembly, bbInside, drawingSvg, mixedBoardsNote, millBits, millContourOf, millSummary, routSlots, routSummary
   } = PanelExportWrite;
   const {
     PAD_USAGE, DRILL_KIND, cutFeatures, odbBlock, odbDocRole, odbFeatures, odbLoops, odbMatrix,
@@ -311,6 +311,7 @@
     if (report.skipped.length) rd.push('', 'Not included:', ...report.skipped.map(([n, r]) => '  ' + n + '  –  ' + r));
     if (errs.length || warns.length) rd.push('', 'Open findings of the panel checks:', ...errs.map(f => '  error: ' + f.text), ...warns.map(f => '  warning: ' + f.text));
     if (report.notes.length) rd.push('', 'Notes:', ...report.notes.map(n => '  ' + n));
+    if (opts.mixed) { const mb = mixedBoardsNote(P, opts.designNames); if (mb) rd.push('', mb); }
     addAssembly(files, report, rd, P, opts, out + 'user/' + base + '-panel-xy.csv', 'user/' + base + '-panel-xy.csv');
     const pdfName = 'user/' + base + '-panel-fab.pdf';
     rd.push('', 'Fabrication drawing: ' + pdfName + ' (A3): the panel with each operation (V-scoring, routing or milling, drilling, fiducials) on its own sheet, with coordinate tables and the instructions for the manufacturer.');

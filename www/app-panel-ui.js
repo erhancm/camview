@@ -17,14 +17,35 @@ function panelExportState() {
   return { ok: true, kind: src.kind, out, route };
 }
 // Parts for the assembly XY, in board mm: those with a placement (PADS, ODB++, Gerber X3 component layers).
-function panelParts() {
-  const M = variants.primary.model;
+function panelPartsOf(M) {
   if (!M || !M.parts) return [];
   const k = unitMM(M.units);
   return Object.values(M.parts).filter(p => Number.isFinite(p.rot) && Number.isFinite(p.x) && Number.isFinite(p.y)).map(p => {
     const v = Object.entries(p.attrs || {}).find(([n]) => /^value$/i.test(n));
     return { ref: p.label || p.ref, value: (v && v[1]) || p.ptype || '', pkg: p.decal || '', x: p.x * k, y: p.y * k, rot: p.rot, side: p.mir ? 'bottom' : 'top' };
   });
+}
+function panelParts() { return panelPartsOf(variants.primary.model); }
+// Mixed panels: every member design's parts, tagged with the design id so each
+// board gets only the parts of its own design in the assembly XY.
+function panelMixedParts() {
+  const out = [], seen = new Set();
+  for (const m of (panelSettings && panelSettings.members) || []) {
+    if (seen.has(m.design)) continue;
+    seen.add(m.design);
+    const M = m.design === 'primary' ? variants.primary.model : panelDesignModel(m.design);
+    for (const p of panelPartsOf(M)) out.push(Object.assign({ design: m.design }, p));
+  }
+  return out;
+}
+function panelMixedDesignNames() {
+  const out = {};
+  for (const m of (panelSettings && panelSettings.members) || []) {
+    if (m.design in out) continue;
+    const d = panelDesignById(m.design);
+    if (d && d.title) out[m.design] = d.title;
+  }
+  return out;
 }
 const PANEL_KIND_NAME = { gerber: 'Gerber', odb: 'ODB++', pads: 'PADS' };
 function renderPanelBoards() {
@@ -127,7 +148,7 @@ function syncPanelUI() {
   $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} ${s.members.length ? `(${P.members.length} board type${P.members.length === 1 ? '' : 's'})` : `(${s.cols} × ${s.rows})`}<br>` +
     `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
   if (s.members.length) {
-    $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks and marks run over every copy; exports follow in the next step.</span>';
+    $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks and marks run over every copy; export from Export panel…</span>';
   } else if (s.method === 'vcut') {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
@@ -365,7 +386,7 @@ function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
   if (s.members.length) {
-    body.innerHTML = '<p class="note">This panel mixes boards. The fab rules, checks, marks and exports for mixed boards arrive with the next panel steps.</p>';
+    body.innerHTML = '<p class="note">This panel mixes boards. Edit the board types and their copies in the Boards list; use Export panel… for the output. The detailed panel settings below are for single-design panels.</p>';
     $('dpCheckBadge').innerHTML = '';
     for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
     return;
@@ -527,8 +548,10 @@ function renderPanelDialog() {
     h += '<p class="note">Left out: documentation, assembly and component layers, and objects that lie wholly outside the board outline. Nets, components and pins in X2 attributes get the copy\'s number (Board_2-GND), so the copies do not share a netlist.</p>';
     }
     {
-      const np = panelParts().length;
-      h += np ? `<p class="note">Assembly XY (pick and place, CSV${st.out === 'odb' ? ', in the user folder' : ''}): ${np} part${np === 1 ? '' : 's'} × ${P.boards.length} cop${P.boards.length === 1 ? 'y' : 'ies'}, named R12_3 for R12 on board 3, plus the panel fiducials; positions in panel mm, rotation counter-clockwise seen from the top as in KiCad's position file.</p>`
+      const mixedP = s.members.length > 0, np = (mixedP ? panelMixedParts() : panelParts()).length;
+      h += np ? (mixedP
+        ? `<p class="note">Assembly XY (pick and place, CSV${st.out === 'odb' ? ', in the user folder' : ''}): every design's parts on its own boards (${P.boards.length} boards in total), named R12_3 for R12 on board 3, plus the panel fiducials; positions in panel mm, rotation counter-clockwise seen from the top as in KiCad's position file.</p>`
+        : `<p class="note">Assembly XY (pick and place, CSV${st.out === 'odb' ? ', in the user folder' : ''}): ${np} part${np === 1 ? '' : 's'} × ${P.boards.length} cop${P.boards.length === 1 ? 'y' : 'ies'}, named R12_3 for R12 on board 3, plus the panel fiducials; positions in panel mm, rotation counter-clockwise seen from the top as in KiCad's position file.</p>`)
         : `<p class="note">No assembly XY: this design has no part placements${st.kind === 'gerber' ? ' (Gerber needs the X3 component layers, the pick-and-place .gbr files KiCad and others write)' : ''}.</p>`;
     }
     h += `<p><button id="dpExport"${st.ok ? '' : ' disabled'}>Export panel…</button> <span class="hint">choose layers and file names in the export window</span></p>`;
