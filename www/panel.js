@@ -18,11 +18,12 @@
     root.PanelRoute || req('./panel-route.js'),
     root.PanelMarks || req('./panel-marks.js'),
     root.PanelBalance || req('./panel-balance.js'),
-    root.PanelMembers || req('./panel-members.js')
+    root.PanelMembers || req('./panel-members.js'),
+    root.PanelAuto || req('./panel-auto.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Panel = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks, PanelBalance, PanelMembers) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (PP, PM, PanelGeom, PanelVcut, PanelTabs, PanelRoute, PanelMarks, PanelBalance, PanelMembers, PanelAuto) {
   'use strict';
   const {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copySide,
@@ -67,10 +68,8 @@
         errors.push({ level: 'error', text: `Member ${m.id} (${m.design}): no board outline available, skipped.` });
         return;
       }
-      const bw = b[2] - b[0], bh = b[3] - b[1], quarter = m.rot === 90 || m.rot === 270;
-      const fw = quarter ? bh : bw, fh = quarter ? bw : bh;
-      const cols = Math.ceil(Math.sqrt(m.copies)), rows = Math.ceil(m.copies / cols);
-      const w = cols * fw + (cols - 1) * gapX, h = rows * fh + (rows - 1) * gapY;
+      const blk = PanelAuto.memberBlock(b, m.copies, m.rot, gapX, gapY);
+      const { bw, bh, fw, fh, cols, rows, w, h } = blk;
       const x = m.at ? m.at.x : cursor, y = m.at ? m.at.y : 0;
       cursor = Math.max(cursor, x + w + gapX);
       place.push({ m, bd, b: b.slice(), bw, bh, fw, fh, cols, rows, w, h, x, y });

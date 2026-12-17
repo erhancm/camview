@@ -740,7 +740,7 @@ test('multi-board: normalize members, carry resets them', () => {
   assert.deepStrictEqual(s.members.map(m => m.design), ['d1', 'd2', 'd3', 'd4']);
   assert.deepStrictEqual(s.members.map(m => m.copies), [4, 1, 1, 100]);
   assert.deepStrictEqual(s.members.map(m => m.rot), [90, 0, 0, 0]);
-  assert.deepStrictEqual(s.members[0].at, { x: 1.235, y: -2 });
+  assert.deepStrictEqual(s.members[0].at, { x: 1.2345, y: -2 });
   assert.strictEqual(s.members[1].at, null);
   assert.strictEqual(Panel.carry({ members: s.members, profile: 'generic' }).members.length, 0, 'carry drops the layout');
 });

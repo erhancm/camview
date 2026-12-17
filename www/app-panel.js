@@ -11,6 +11,7 @@ state.selInst = 0;
 // a file or another open tab. The primary design is referred to as 'primary';
 // entries keep their source for session restore and the model by reference.
 let panelDesigns = [];
+let panelAutoLayoutNote = '';
 let panelInstsByModel = new Map();
 function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
 // The panel's own view layers, shown above the design's layers while Panelize
@@ -611,6 +612,7 @@ function relayoutPanel(refit) {
 }
 // Add an extra design to the panel store (already built) and a member for it.
 function panelAddDesign(design, opts = {}) {
+  panelAutoLayoutNote = '';
   if (!design || !design.model) return null;
   design.id = design.id || panelNewDesignId();
   if (!panelDesigns.some(d => d.id === design.id)) panelDesigns.push(design);
@@ -630,12 +632,14 @@ function panelAddDesign(design, opts = {}) {
 }
 function panelUpdateMember(id, patch) {
   if (!panelSettings) return;
+  panelAutoLayoutNote = '';
   const members = panelSettings.members.map(m => m.id === id ? Object.assign({}, m, patch) : m);
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, { members }));
   relayoutPanel(false);
 }
 function panelRemoveMember(id) {
   if (!panelSettings || !panelSettings.members.length) return;
+  panelAutoLayoutNote = '';
   const cur = panelSettings.members.find(m => m.id === id);
   if (!cur || cur.design === 'primary') return;
   const members = panelSettings.members.filter(m => m.id !== id);
@@ -660,6 +664,7 @@ function panelMemberAt(wx, wy) {
   return null;
 }
 function setPanelSetting(patch) {
+  panelAutoLayoutNote = '';
   // hand-edited slot ends belong to one layout: a change that moves the
   // boards or the bit would map them onto other slots, so they start fresh
   const layoutKeys = ['method', 'profile', 'rows', 'cols', 'rot', 'pattern', 'rowRot', 'colRot', 'cellRot', 'gapX', 'gapY', 'frame', 'rail', 'rout', 'vedit'];
@@ -706,6 +711,7 @@ function panelMemberMove(wx, wy, sx, sy) {
   if (!d) return;
   if (!d.moved && Math.hypot(sx - d.x, sy - d.y) > 3) d.moved = true;
   if (!d.moved) return;
+  panelAutoLayoutNote = '';
   const k = panelUnit(), q = v => Math.round(v * 20) / 20;
   const at = { x: q(d.atX + (wx - d.wx) * k), y: q(d.atY + (wy - d.wy) * k) };
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, { members: panelSettings.members.map(m => m.id === d.id ? Object.assign({}, m, { at }) : m) }));

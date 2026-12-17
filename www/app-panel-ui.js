@@ -52,6 +52,9 @@ function renderPanelBoards() {
   const box = $('pnBoards');
   if (!box || !panelP) return;
   const s = panelSettings, multi = s.members.length > 0;
+  const aa = $('pnAutoArrange'), am = $('pnAutoMsg');
+  if (aa) aa.disabled = s.members.length < 2;
+  if (am) am.textContent = panelAutoLayoutNote;
   for (const id of ['pnCols', 'pnRows', 'pnRot', 'pnFill']) {
     const el = $(id);
     if (!el) continue;
@@ -149,6 +152,7 @@ function syncPanelUI() {
     `Board ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm · gaps ${fmtMM(P.gaps.gapX)} / ${fmtMM(P.gaps.gapY)} mm · ${escHtml(prof.name)} limits ${P.rules.panelMin.join(' × ')} to ${P.rules.panelMax.join(' × ')} mm`;
   if (s.members.length) {
     $('pnSummary').innerHTML += '<br><span class="hint">Mixed boards: drag a board to place it; checks and marks run over every copy; export from Export panel…</span>';
+    if (panelAutoLayoutNote) $('pnSummary').innerHTML += `<br><b class="hint">${escHtml(panelAutoLayoutNote)}</b>`;
   } else if (s.method === 'vcut') {
     const n = P.vscores.filter(v => !v.off).length, off = P.vscores.length - n, moved = P.vscores.filter(v => !v.off && v.shift).length;
     $('pnSummary').innerHTML += `<br>${n} V-score${n === 1 ? '' : 's'}${off ? `, ${off} removed` : ''}${moved ? `, ${moved} moved` : ''} · groove ${fmtMM(P.vcut.angle)}°, web ${fmtMM(P.vcut.web)} mm of ${fmtMM(P.vcut.thickness)} mm` +
@@ -729,6 +733,67 @@ function renderPanelDialog() {
   if (focused && $(focused)) $(focused).focus();
 }
 
+// Pack the mixed member blocks: compare orders, quarter-turns and widths with
+// PanelAuto, apply the best layout as manual at/rot positions, then re-run the
+// normal layout and DRC (a layout that adds errors falls back to no turns).
+function panelAutoArrange() {
+  if (!panelOn || !panelP || !panelSettings || panelSettings.members.length < 2) return;
+  const boxes = panelDesignBoxes(), g = panelP.gaps;
+  const ox = g.rail.l + (g.rail.l ? g.railGap : 0), oy = g.rail.b + (g.rail.b ? g.railGap : 0);
+  const padX = ox + (g.rail.r ? g.railGap : 0) + g.rail.r;
+  const padY = oy + (g.rail.t ? g.railGap : 0) + g.rail.t;
+  let bd, pick;
+  try { bd = panelBoardData(); pick = bd.fids[panelSettings.fid.pick] || bd.fids[0]; } catch (e) { return; }
+  const memberPlans = allowRot => {
+    const out = [];
+    for (const m of panelSettings.members) {
+      const b = boxes[m.design];
+      if (!b) return null;
+      const blk = PanelAuto.memberBlock(b, m.copies, m.rot, g.gapX, g.gapY);
+      const v = (q, rot) => ({ rot, w: q.w, h: q.h, cols: q.cols, rows: q.rows, fw: q.fw, fh: q.fh, count: q.count });
+      const variants = [v(blk, m.rot)];
+      if (allowRot) {
+        const alt = (m.rot + 90) % 360;
+        const q = PanelAuto.memberBlock(b, m.copies, alt, g.gapX, g.gapY);
+        if (Math.abs(q.w - blk.w) > 1e-6 || Math.abs(q.h - blk.h) > 1e-6) variants.push(v(q, alt));
+      }
+      out.push({ id: m.id, rot: m.rot, w: blk.w, h: blk.h, variants });
+    }
+    return out;
+  };
+  const withPlan = plan => {
+    const by = new Map(plan.placements.map(p => [p.id, p]));
+    return Panel.normalize(Object.assign({}, panelSettings, {
+      members: panelSettings.members.map(m => {
+        const p = by.get(m.id);
+        return p ? Object.assign({}, m, { rot: p.rot, at: { x: p.x, y: p.y } }) : m;
+      }),
+      routEnds: {}, rout: Object.assign({}, panelSettings.rout, { sectBits: {} }),
+    }));
+  };
+  const errCount = Q => Q.findings.filter(f => f.level === 'error').length;
+  const baseErr = panelP.findings.filter(f => f.level === 'error').length;
+  let chosen = null, rejected = 0;
+  for (const allowRot of [true, false]) {
+    const members = memberPlans(allowRot);
+    if (!members) break;
+    const plan = PanelAuto.arrange({ members, gapX: g.gapX, gapY: g.gapY, padX, padY, method: panelSettings.method, panelMin: panelP.rules.panelMin, panelMax: panelP.rules.panelMax });
+    if (!plan) continue;
+    let cand, Q;
+    try { cand = withPlan(plan); Q = Panel.layout(boxes, cand, panelLayoutBoard(bd, pick)); } catch (e) { rejected++; continue; }
+    if (errCount(Q) <= baseErr) { chosen = { plan, cand }; break; }
+    rejected++;
+  }
+  if (!chosen) {
+    panelAutoLayoutNote = rejected ? 'Auto-arrange skipped: every compact layout added a design-rule error to the current state.' : 'Auto-arrange skipped: no board outline available.';
+    syncPanelUI();
+    return;
+  }
+  panelSettings = chosen.cand;
+  panelAutoLayoutNote = 'Auto-arranged: ' + chosen.plan.reason + '. Drag a board to adjust it.';
+  relayoutPanel(true);
+}
+
 // ---- Boards list and add-board controls (Panel tab) ----
 {
   const box = $('pnBoards');
@@ -750,6 +815,9 @@ function renderPanelDialog() {
       if (auto) panelUpdateMember(auto.dataset.memAuto, { at: null });
     });
   }
+  const aa = $('pnAutoArrange');
+  if (aa) aa.onclick = () => panelAutoArrange();
+
   const addFile = $('pnAddFile'), addTab = $('pnAddTab');
   if (addFile) {
     const input = document.createElement('input');

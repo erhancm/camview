@@ -100,7 +100,7 @@
       for (let k = o.members.length; o.members.some(q => q.id === id); k++) id = 'm' + k;
       let at = null;
       if (m.at && typeof m.at === 'object' && Number.isFinite(+m.at.x) && Number.isFinite(+m.at.y) && m.at.x !== null && m.at.y !== null && m.at.x !== '' && m.at.y !== '') {
-        const cl = v => Math.max(-10000, Math.min(10000, Math.round(+v * 1000) / 1000));
+        const cl = v => Math.max(-10000, Math.min(10000, Math.round(+v * 1e6) / 1e6));
         at = { x: cl(m.at.x), y: cl(m.at.y) };
       }
       o.members.push({ id, design, copies, rot, at });

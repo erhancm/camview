@@ -279,7 +279,9 @@
         <div style="display:flex;gap:3px;flex-wrap:wrap">
           <button id="pnAddFile" class="rb-btn sm" data-help="panelBoards" title="Add a board from a Gerber set, ODB++ job or PADS file to this panel"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">From file…</span></button>
           <button id="pnAddTab" class="rb-btn sm" data-help="panelBoards" title="Add a copy of a design open in another tab to this panel"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg><span class="lbl">From open tab…</span></button>
+          <button id="pnAutoArrange" class="rb-btn sm" data-help="panelBoards" title="Pack the boards: picks the order and quarter-turns that save panel area and cutting while balancing the panel. Positions are still draggable afterwards"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fillPanel"/></svg><span class="lbl">Auto-arrange</span></button>
         </div>
+        <div id="pnAutoMsg" class="sr-only" role="status" aria-live="polite"></div>
       </div></div><div class="rb-glabel">Boards</div></div>
       <div class="rb-group" role="group" aria-label="How the boards are separated"><div class="rb-items"><div class="rb-col">
         <button id="pnVcut" class="rb-btn sm" data-help="vcut" title="V-cut: straight V-grooves scored from both sides, boards butt against each other; rectangular boards only"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cut"/></svg><span class="lbl">V-cut</span></button>
@@ -854,7 +856,8 @@
 <script src="panel-marks.js?v=20261213a"></script>
 <script src="panel-balance-ribs.js?v=20261217i1"></script>
 <script src="panel-balance.js?v=20261217i1"></script>
-<script src="panel.js?v=20261217mb3"></script>
+<script src="panel-auto.js?v=20261218aa1"></script>
+<script src="panel.js?v=20261218aa1"></script>
 <script src="odb-features.js?v=20261211pc"></script>
 <script src="panel-export-read.js?v=20261210c"></script>
 <script src="panel-clip.js?v=20261211pc"></script>
