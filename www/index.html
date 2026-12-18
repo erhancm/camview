@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261217c">
+<link rel="stylesheet" href="assets/styles.css?v=20261218a">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261218a">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261215ss4">
 </head>
@@ -387,6 +387,7 @@
       <div class="bpBar" id="bpBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Restoring the saved designs"><div id="bpFill"></div></div>
       <div id="bpDetail" role="status" aria-live="polite"></div>
     </div>
+    <div id="sessionNotice" hidden role="alert"><span id="sessionNoticeText"></span><button type="button" id="sessionNoticeX" aria-label="Dismiss the session storage warning">×</button></div>
     <div id="drop">
       <div class="welcome">
         <h1>CAMView</h1>
@@ -911,8 +912,9 @@
 <script src="info-links.js?v=20261216il1"></script>
 <script src="list-head.js?v=20261216lh1"></script>
 <script src="app-ui.js?v=20261217mb1"></script>
+<script src="session-status.js?v=20261218a"></script>
 <script src="session-index.js?v=20261218si1"></script>
-<script src="app-session.js?v=20261218si1"></script>
+<script src="app-session.js?v=20261218si2"></script>
 <script src="app-3d.js?v=20261217mx1"></script>
 <script src="panel-findings.js?v=20261216pf1"></script>
 <script src="app-panel.js?v=20261217i1"></script>

@@ -56,6 +56,7 @@ test('referencedKeys collects the per-tab records an index points at', () => {
 function fakeIndexedDB() {
   const stores = new Map();
   const stats = { tx: 0, put: 0 };
+  let failTx = null;
   const later = (fn) => queueMicrotask(fn);
   const req = () => ({ result: undefined, onsuccess: null, onerror: null });
   const db = {
@@ -83,6 +84,11 @@ function fakeIndexedDB() {
           return r;
         },
       });
+      if (failTx) {
+        const err = failTx; failTx = null;
+        setTimeout(() => { tx.error = err; if (tx.onerror) tx.onerror({ target: tx }); }, 0);
+        return tx;
+      }
       setTimeout(() => { if (tx.oncomplete) tx.oncomplete({ target: tx }); }, 0);
       return tx;
     },
@@ -90,6 +96,7 @@ function fakeIndexedDB() {
   return {
     stores,
     stats,
+    failNextTx(err) { failTx = err; },
     open() {
       const r = req();
       later(() => {
@@ -104,16 +111,25 @@ function fakeIndexedDB() {
 
 function sessionContext(storeIdb) {
   const idb = storeIdb || fakeIndexedDB();
+  const noticeBox = { hidden: true };
+  const noticeText = {
+    textContent: '', title: '',
+    removeAttribute(k) { if (k === 'title') delete this.title; },
+  };
   const ctx = vm.createContext({
     indexedDB: idb, queueMicrotask, setTimeout, clearTimeout, console, Set, Map, Promise,
     TAB_VIEW_KEY: 'camview.tabsView.v1',
+    document: {
+      getElementById: id => id === 'sessionNotice' ? noticeBox : id === 'sessionNoticeText' ? noticeText : null,
+    },
     tabsReady: true, failedTabPayloads: [],
     tabSet: { activeId: 'a', active: null, items: [] },
     captureTab() {}, tabTitle: t => t.title,
   });
+  vm.runInContext(load('session-status.js'), ctx, { filename: 'session-status.js' });
   vm.runInContext(load('session-index.js'), ctx, { filename: 'session-index.js' });
   vm.runInContext(load('app-session.js'), ctx, { filename: 'app-session.js' });
-  return { ctx, idb };
+  return { ctx, idb, noticeBox, noticeText };
 }
 
 const gerberSource = (name, text) => ({ kind: 'gerber', name, entries: [{ name, text }] });
@@ -350,4 +366,68 @@ test('a reload remembers the saved index signature for the first save', async ()
   await vm.runInContext('sessionWrite', ctx);
   assert.equal(idb.stats.tx, 0, 'first save after reload does no IndexedDB work');
   assert.equal(store.get('tabs'), index0);
+});
+
+test('sessionStorageReason: a quota failure reads as full storage, anything else as unavailable', () => {
+  const { ctx } = sessionContext();
+  const reason = (err) => { ctx.err = err; return vm.runInContext('sessionStorageReason(err)', ctx); };
+  const quota = new Error('The quota has been exceeded.');
+  quota.name = 'QuotaExceededError';
+  assert.equal(reason(quota), 'storage is full');
+  assert.equal(reason(new Error('quota exceeded')), 'storage is full');
+  assert.equal(reason(new Error('disk went away')), 'storage is unavailable');
+  assert.equal(reason(null), 'storage is unavailable');
+});
+
+test('a refused session save shows the storage warning, and a later success clears it', async () => {
+  const { ctx, idb, noticeBox, noticeText } = sessionContext();
+  ctx.tabSet.items = [readyTab('a', 'G04 first*')];
+  const err = new Error('The quota has been exceeded.');
+  err.name = 'QuotaExceededError';
+  idb.failNextTx(err);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(noticeBox.hidden, false, 'warning is shown');
+  assert.match(noticeText.textContent, /not saved in this browser: storage is full/);
+  assert.match(noticeText.textContent, /reload will not restore them/);
+  assert.match(noticeText.title, /Export the board/);
+
+  // Changing the design retries the write; success takes the warning away.
+  ctx.tabSet.items = [readyTab('a', 'G04 second*')];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(noticeBox.hidden, true, 'warning cleared after a good save');
+  assert.equal(noticeText.textContent, '');
+  assert.equal(noticeText.title, undefined);
+  assert.equal(idb.stores.get('session').get('tab:a').primary.source.entries[0].text, 'G04 second*');
+});
+
+test('a failed session save is retried on the next change', async () => {
+  const { ctx, idb } = sessionContext();
+  ctx.tabSet.items = [readyTab('a', 'G04 first*')];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.ok(idb.stores.get('session').get('tab:a'));
+
+  const err = new Error('quota'); err.name = 'QuotaExceededError';
+  idb.failNextTx(err);
+  ctx.tabSet.items = [readyTab('a', 'G04 second*')];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+
+  ctx.tabSet.items = [readyTab('a', 'G04 second*')];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(idb.stores.get('session').get('tab:a').primary.source.entries[0].text, 'G04 second*');
+});
+
+test('a session that cannot be read names the read failure, not a save failure', () => {
+  const { ctx, noticeBox, noticeText } = sessionContext();
+  ctx.err = new Error('disk went away');
+  vm.runInContext("setSessionStorageNotice('read', err)", ctx);
+  assert.equal(noticeBox.hidden, false);
+  assert.match(noticeText.textContent, /could not be read from this browser/);
+  assert.match(noticeText.textContent, /storage is unavailable/);
+  vm.runInContext('setSessionStorageNotice(null)', ctx);
+  assert.equal(noticeBox.hidden, true);
 });

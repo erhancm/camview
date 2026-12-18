@@ -14,6 +14,9 @@ const sessionWritten = new Map();
 // Signature of the small tab index last in the browser, so an idle save does
 // not even rewrite (or open a transaction for) the unchanged index.
 let sessionIndexSig = null;
+// Set when the last write was refused (usually the browser's storage quota) so
+// the banner can warn that a reload would not restore the open designs.
+let sessionSaveFailed = false;
 // Per-tab records (SessionIndex.PREFIX) are swept against the index on every save,
 // so closed tabs and records left by a crashed run do not linger.
 function sweepTabRecords(st, keep) {
@@ -75,7 +78,16 @@ function saveSession() {
   const index = SessionIndex.indexRecord(tabSet.activeId, entries);
   sessionWrite = sessionWrite
     .then(() => writeSession(index, payloads, keys))
-    .catch(e => console.warn('Could not keep the session in this browser:', e));
+    .then(() => {
+      if (!sessionSaveFailed) return;
+      sessionSaveFailed = false;
+      if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
+    })
+    .catch(e => {
+      sessionSaveFailed = true;
+      if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice('save', e);
+      console.warn('Could not keep the session in this browser:', e);
+    });
 }
 function writeSession(index, payloads, keys) {
   // A tab whose payload signature matches the record already in the browser is
@@ -111,6 +123,8 @@ async function clearSession() {
     });
     sessionWritten.clear();
     sessionIndexSig = null;
+    sessionSaveFailed = false;
+    if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
   } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
 function saveSessionView() {
@@ -581,7 +595,10 @@ async function restoreSession() {
   bootOpening();
   let saved = null, legacy = null;
   try { saved = await sessionTx('readonly', st => st.get(SESSION_TABS_KEY)); }
-  catch (e) { console.warn('Could not read the kept session:', e); bootHide(); return; }
+  catch (e) {
+    if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice('read', e);
+    console.warn('Could not read the kept session:', e); bootHide(); return;
+  }
   noteSavedIndex(saved);
   if (!saved || !Array.isArray(saved.tabs) || !saved.tabs.length) {
     // sessions kept by earlier versions had one design: open it as a single tab
