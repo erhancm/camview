@@ -84,6 +84,7 @@ test('no variables is valid and empty, missing parser is reported', () => {
 test('studio renders the table, persists rows and feeds bounds into the sweep range', () => {
   const html = read('index.html');
   const studio = read('app-sim-studio.js');
+  const cards = read('sim-calc-cards.js');
   const css = read('assets/sim-studio.css');
   for (const id of ['stCalcVarsLabel', 'stCalcVarAdd', 'stCalcVarRows', 'stCalcVarsErr', 'stCalcVars']) {
     assert.ok(studio.includes('id="' + id + '"'), 'markup has ' + id);
@@ -91,22 +92,22 @@ test('studio renders the table, persists rows and feeds bounds into the sweep ra
   assert.match(studio, />Add variable<\/button>/);
   assert.match(studio, /<span>Name<\/span><span>Value<\/span><span>Min<\/span><span>Max<\/span>/);
   assert.match(studio, /calcVars: \[\]/);
-  assert.match(studio, /stSettings\.calcVars = RfCalcVarTable\.activeRows\(st\.rows\)/);
-  assert.match(studio, /function stCalcVarRowNode\(/);
-  assert.match(studio, /classList|className = 'st-var-row'/);
-  assert.match(studio, /st-var-name/); assert.match(studio, /st-var-value/); assert.match(studio, /st-var-min/); assert.match(studio, /st-var-max/);
+  assert.match(cards, /settings\(\)\.calcVars = table\.activeRows\(st\.rows\)/);
+  assert.match(cards, /function rowNode\(r\)/);
+  assert.match(cards, /className = 'st-var-row'/);
+  for (const cls of ['st-var-name', 'st-var-value', 'st-var-min', 'st-var-max']) assert.match(cards, new RegExp(cls));
   assert.match(studio, /\$\('stCalcVarAdd'\)\.addEventListener\('click', stCalcVarAdd\)/);
   assert.match(studio, /\$\('stCalcVarRows'\)\.addEventListener\('input'/);
   assert.match(studio, /\$\('stCalcVarRows'\)\.addEventListener\('click'/);
-  assert.match(studio, /st-var-del/);
+  assert.match(cards, /st-var-del/);
   assert.match(studio, /\$\('stCalcVarSweepName'\)\.addEventListener\('change', \(\) => stCalcVarSweepFill\(\)\)/);
-  assert.match(studio, /function stCalcVarSweepFill\(bounds\)/);
-  assert.match(studio, /minEl\.value = String\(b\.min\)/);
-  assert.match(studio, /maxEl\.value = String\(b\.max\)/);
-  assert.match(studio, /function stCalcVarRestoreFromHistory\(fields\)/);
-  assert.match(studio, /stCalcVarRestoreFromHistory\(e\.fields\)/);
+  assert.match(cards, /function sweepFill\(bounds\)/);
+  assert.match(cards, /minEl\.value = String\(b\.min\)/);
+  assert.match(cards, /maxEl\.value = String\(b\.max\)/);
+  assert.match(cards, /function restoreVars\(fields\)/);
+  assert.match(cards, /restoreVars\(e\.fields\)/);
   assert.match(studio, /stCalcVarWriteRows\(stSettings\.calcVars\)/);
-  assert.match(studio, /inp\.setAttribute\('aria-label', label\)/);
+  assert.match(cards, /inp\.setAttribute\('aria-label', label\)/);
   assert.match(css, /\.st-calc \.st-var-cols, #simStudio \.st-calc \.st-var-row \{ display: grid/);
   assert.match(css, /\.st-calc \.st-var-row input \{ width: 100%/);
   assert.ok(html.includes('<script src="rf-calc-vartable.js?v=20261218a"></script>'));

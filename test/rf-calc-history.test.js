@@ -78,6 +78,7 @@ test('summary is capped and KINDS covers every calculator button', () => {
 test('studio card markup, module order, CSS and wiring are present', () => {
   const html = read('index.html');
   const studio = read('app-sim-studio.js');
+  const cards = read('sim-calc-cards.js');
   const css = read('assets/sim-studio.css');
   const hist = html.indexOf('<script src="rf-calc-history.js');
   const steps = html.indexOf('<script src="rf-calc-steps.js');
@@ -93,7 +94,7 @@ test('studio card markup, module order, CSS and wiring are present', () => {
     assert.match(studio, new RegExp(`stCalcHistRecord\\('${k}'`), k + ' records to history');
     assert.match(studio, new RegExp(`^\\s*${k}: \\(\\) =>`, 'm'), k + ' has a recall action');
   }
-  assert.match(studio, /RfCalcHistory\.createHistory/);
+  assert.match(cards, /RfCalcHistory\.createHistory|mod\.createHistory/);
   assert.match(studio, /\$\('stCalcHistClear'\)\.addEventListener\('click', stCalcHistClear\)/);
   assert.match(studio, /\$\('stCalcHistList'\)\.addEventListener\('click'/);
   assert.match(studio, /\$\('stCalcVswr'\)\.addEventListener\('change', \(\) => stUpdateCalc\(true\)\)/);

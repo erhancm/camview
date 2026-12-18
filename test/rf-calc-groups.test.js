@@ -9,6 +9,7 @@ const G = require('../www/rf-calc-groups.js');
 
 const root = path.join(__dirname, '..', 'www');
 const studio = fs.readFileSync(path.join(root, 'app-sim-studio.js'), 'utf8');
+const cards = fs.readFileSync(path.join(root, 'sim-calc-cards.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'assets', 'sim-studio.css'), 'utf8');
 
@@ -68,16 +69,17 @@ test('shared variables and history card stay outside the calculator groups', () 
 
 test('studio toggles one visible group, persists the choice and recalls into its group', () => {
   assert.match(studio, /calcGroup: 'impedance'/, 'default group in ST_DEFAULTS');
-  assert.match(studio, /function stCalcShowGroup\(id, persist\)/);
-  assert.match(studio, /box\.hidden = box\.dataset\.calcGroup !== gid/);
-  assert.match(studio, /pick\.value = gid/);
+  assert.match(studio, /function stCalcShowGroup\(id, persist\) \{ return stCards\.groups\.show\(id, persist\); \}/);
+  assert.match(cards, /function showGroup\(id, persist\)/);
+  assert.match(cards, /box\.hidden = box\.dataset\.calcGroup !== gid/);
+  assert.match(cards, /pick\.value = gid/);
   assert.match(studio, /\$\('stCalcPick'\)\.addEventListener\('change', \(\) => stCalcShowGroup\(\$\('stCalcPick'\)\.value\)\)/);
   assert.match(studio, /stCalcShowGroup\(stSettings\.calcGroup \|\| 'impedance', false\)/, 'restored on open');
-  assert.match(studio, /if \(persist !== false && stSettings\.calcGroup !== gid\) \{ stSettings\.calcGroup = gid; stSave\(\); \}/);
-  const recall = studio.slice(studio.indexOf('function stCalcHistRecall'));
-  assert.match(recall, /RfCalcGroups\.groupForKind\(e\.kind\)/, 'recall maps the history kind to its group');
-  assert.match(recall, /stCalcShowGroup\(grp, true\)/, 'recall switches to the result group before replay');
-  assert.ok(recall.indexOf('stCalcShowGroup(grp, true)') < recall.indexOf('const run = ST_CALC_RECALL'), 'group switches before the replay');
+  assert.match(cards, /if \(persist !== false && settings\(\)\.calcGroup !== gid\) \{ settings\(\)\.calcGroup = gid; env\.save\(\); \}/);
+  const recall = cards.slice(cards.indexOf('function recall(index)'));
+  assert.match(recall, /gmod\.groupForKind\(e\.kind\)/, 'recall maps the history kind to its group');
+  assert.match(recall, /showGroup\(grp, true\)/, 'recall switches to the result group before replay');
+  assert.ok(recall.indexOf('showGroup(grp, true)') < recall.indexOf('env.runCalculator(e.kind)'), 'group switches before the replay');
 });
 
 test('CSS hides non-selected groups and the picker row is separated', () => {
@@ -90,4 +92,5 @@ test('index.html loads rf-calc-groups.js before the studio script', () => {
   assert.ok(html.includes('<script src="rf-calc-groups.js?v=20261218a"></script>'), 'script tag present');
   assert.ok(html.indexOf('rf-calc-groups.js') < html.indexOf('app-sim-studio.js'), 'loaded before app-sim-studio.js');
   assert.ok(html.indexOf('rf-calc-vars.js') < html.indexOf('rf-calc-groups.js'), 'loaded after the variables module');
+  assert.ok(html.indexOf('sim-calc-cards.js') > 0 && html.indexOf('sim-calc-cards.js') < html.indexOf('app-sim-studio.js'), 'card module loads before the studio');
 });

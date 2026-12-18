@@ -51,6 +51,7 @@ test('fields evaluate with shared variables, formulas and errors', () => {
 test('studio card has variables input, inline error, wiring and history capture', () => {
   const html = read('index.html');
   const studio = read('app-sim-studio.js');
+  const cards = read('sim-calc-cards.js');
   const css = read('assets/sim-studio.css');
   const varsScript = html.indexOf('<script src="rf-calc-vars.js');
   const panelScript = html.indexOf('<script src="panel-expr.js');
@@ -59,10 +60,10 @@ test('studio card has variables input, inline error, wiring and history capture'
   assert.match(studio, /<span id="stCalcVarsLabel">Variables<\/span>/);
   assert.match(studio, /id="stCalcVars"[^>]*aria-describedby="stCalcVarsErr"/);
   assert.match(studio, /id="stCalcVarsErr" role="status"/);
-  assert.match(studio, /RfCalcVarTable\.parse\(/);
-  assert.match(studio, /RfCalcVars/);
+  assert.match(cards, /table\.parse\(/);
+  assert.match(cards, /env\.getVarMod\(\)|varMod\(\)/);
   assert.match(studio, /\$\('stCalcVarRows'\)\.addEventListener\('input'/);
-  assert.match(studio, /fields\.stCalcVars = varsText/);
+  assert.match(cards, /fields\.stCalcVars = varsText/);
   assert.match(css, /#simStudio \.st-calc \.st-verr/);
   assert.match(css, /#simStudio \.st-calc input\[aria-invalid="true"\]/);
 });

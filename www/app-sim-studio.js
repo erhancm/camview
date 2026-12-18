@@ -28,6 +28,22 @@ function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
 let stCalcNotices = {};           // calculator notice per calculator group
+const stCards = SimCalcCards.create({
+  document: typeof document !== 'undefined' ? document : null,
+  getSettings: () => stSettings,
+  save: stSave,
+  getVarTable: () => (typeof RfCalcVarTable !== 'undefined' ? RfCalcVarTable : null),
+  getVarMod: () => (typeof RfCalcVars !== 'undefined' ? RfCalcVars : null),
+  getGroups: () => (typeof RfCalcGroups !== 'undefined' ? RfCalcGroups : null),
+  getHistoryMod: () => (typeof RfCalcHistory !== 'undefined' ? RfCalcHistory : null),
+  getNoticesMod: () => (typeof SimNotices !== 'undefined' ? SimNotices : null),
+  getLast: () => stLast,
+  calcNotices: stCalcNotices,
+  refreshResults: () => { if (stLast) { stRenderOverview(stLast); stRenderRail(stLast); } },
+  updateCalc: () => stUpdateCalc(),
+  hasCalculator: kind => !!ST_CALC_RECALL[kind],
+  runCalculator: kind => ST_CALC_RECALL[kind] ? ST_CALC_RECALL[kind]() : null,
+});
 let stCutout = null;              // { model, rect, summary }
 let stModel = null;               // detected / solved line type info
 let stGeom = null, stFieldSol = null;
@@ -1189,59 +1205,10 @@ function stRenderRail(r) {
     (r.coupling ? kv('Zdiff', stF(r.coupling.zDiff, 1) + ' Ω') : '') +
     kv('Model valid', Number.isFinite(fv) ? 'to ' + stF(fv, 2) + ' GHz' : '—');
 }
-function stNoticeList() {
-  const list = (stLast && typeof SimNotices !== 'undefined') ? SimNotices.noticesFromChecks(stLast.checks || []) : [];
-  const pick = stEl('stCalcPick');
-  const group = pick && pick.value ? pick.value : 'impedance';
-  if (stCalcNotices[group]) list.push(stCalcNotices[group]);
-  return list;
-}
-function stRenderNotices() {
-  const host = stEl('stNotices'), count = stEl('stNoticeCount'), empty = stEl('stNoticesEmpty');
-  if (!host) return;
-  const all = stNoticeList();
-  const active = (typeof SimNotices !== 'undefined') ? SimNotices.filterNotices(all, stSettings.notices) : all;
-  host.textContent = '';
-  for (const n of active) {
-    const li = document.createElement('li');
-    li.className = 'st-notice';
-    li.dataset.noticeId = n.id;
-    const body = document.createElement('div');
-    body.className = 'st-notice-text';
-    const b = document.createElement('b');
-    b.textContent = n.title;
-    body.appendChild(b);
-    if (n.text) body.appendChild(document.createTextNode(' — ' + n.text));
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'st-notice-x';
-    btn.textContent = '×';
-    btn.title = 'Dismiss this notice until its value changes';
-    btn.setAttribute('aria-label', 'Dismiss notice: ' + n.title);
-    btn.addEventListener('click', () => stDismissNotice(n.id));
-    li.appendChild(body);
-    li.appendChild(btn);
-    host.appendChild(li);
-  }
-  if (count) count.textContent = String(active.length);
-  if (empty) empty.hidden = active.length > 0;
-}
-function stDismissNotice(id) {
-  const n = stNoticeList().find(x => x.id === id);
-  if (!n || typeof SimNotices === 'undefined') return;
-  stSettings.notices = SimNotices.dismiss(stSettings.notices, n);
-  stSave();
-  if (stLast) { stRenderOverview(stLast); stRenderRail(stLast); }
-  stRenderNotices();
-  const next = stEl('stNotices') && stEl('stNotices').querySelector('.st-notice-x');
-  if (next) { try { next.focus({ preventScroll: true }); } catch (e) { /* older browsers */ } }
-  else if (stEl('stNoticesCard')) { try { stEl('stNoticesCard').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
-}
-function stSetCalcNotice(group, notice) {
-  if (notice) stCalcNotices[group] = notice;
-  else delete stCalcNotices[group];
-  stRenderNotices();
-}
+function stNoticeList() { return stCards.notices.list(); }
+function stRenderNotices() { stCards.notices.render(); }
+function stDismissNotice(id) { stCards.notices.dismiss(id); }
+function stSetCalcNotice(group, notice) { stCards.notices.setCalcNotice(group, notice); }
 function stChart(kind, cv, r) {
   if (!cv) return;
   const sw = r.sweep;
@@ -1566,167 +1533,19 @@ function stRenderStackMini() {
   }
 }
 
-// ---------- calculator ----------
-// Variable Studio table (RayRF parity): each row is Name / Value / optional
-// Min / Max. Rows serialise to "name=expr; ..." (kept in the hidden stCalcVars
-// input for history recall) and validate through RfCalcVars + RfCalcVarTable.
-function stCalcVarRowEls() {
-  return Array.from(document.querySelectorAll('#stCalcVarRows .st-var-row'));
-}
-function stCalcVarReadRows() {
-  return stCalcVarRowEls().map(row => ({
-    name: (row.querySelector('.st-var-name') || {}).value || '',
-    value: (row.querySelector('.st-var-value') || {}).value || '',
-    min: (row.querySelector('.st-var-min') || {}).value || '',
-    max: (row.querySelector('.st-var-max') || {}).value || '',
-  }));
-}
-function stCalcVarRowNode(r) {
-  const row = document.createElement('div');
-  row.className = 'st-var-row';
-  row.dataset.varRow = '1';
-  const defs = [
-    ['name', 'st-var-name', 'Variable name', 'name', r.name],
-    ['value', 'st-var-value', 'Value or formula', 'value/expr', r.value],
-    ['min', 'st-var-min', 'Minimum', 'min', r.min],
-    ['max', 'st-var-max', 'Maximum', 'max', r.max],
-  ];
-  for (const [field, cls, label, ph, val] of defs) {
-    const inp = document.createElement('input');
-    inp.type = 'text'; inp.className = cls;
-    inp.value = val == null ? '' : String(val);
-    inp.placeholder = ph; inp.autocomplete = 'off'; inp.spellcheck = false;
-    inp.setAttribute('aria-label', label); inp.dataset.varField = field;
-    if (field === 'min' || field === 'max') inp.inputMode = 'decimal';
-    row.appendChild(inp);
-  }
-  const del = document.createElement('button');
-  del.type = 'button'; del.className = 'st-var-del'; del.textContent = '×';
-  del.title = 'Remove this variable'; del.setAttribute('aria-label', 'Remove variable');
-  row.appendChild(del);
-  return row;
-}
-function stCalcVarWriteRows(rows) {
-  const host = stEl('stCalcVarRows'); if (!host) return;
-  const list = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.normalizeRows) ? RfCalcVarTable.normalizeRows(rows) : [];
-  host.textContent = '';
-  const shown = list.length ? list : [{ name: '', value: '', min: '', max: '' }];
-  for (const r of shown) host.appendChild(stCalcVarRowNode(r));
-}
-function stCalcVarText() {
-  const rows = stCalcVarReadRows();
-  return (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.textFromRows) ? RfCalcVarTable.textFromRows(rows) : '';
-}
-// Parse errors are shown inline under the table; a plain field still evaluates
-// while a row is mid-edit, only references to broken variables fail.
-function stCalcVarsState() {
-  const errBox = stEl('stCalcVarsErr');
-  const rows = stCalcVarReadRows();
-  const table = typeof RfCalcVarTable !== 'undefined' ? RfCalcVarTable : null;
-  const mod = typeof RfCalcVars !== 'undefined' ? RfCalcVars : null;
-  const res = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.parse) ? RfCalcVarTable.parse(rows, mod)
-    : { vars: {}, error: '', bounds: {}, fieldErrors: [] };
-  const hidden = stEl('stCalcVars');
-  if (hidden) {
-    hidden.value = table ? table.textFromRows(rows) : '';
-    hidden.setAttribute('aria-invalid', res.error ? 'true' : 'false');
-  }
-  if (errBox) errBox.textContent = res.error || '';
-  const els = stCalcVarRowEls();
-  for (const rowEl of els) {
-    for (const inp of rowEl.querySelectorAll('input')) {
-      inp.removeAttribute('aria-invalid'); inp.removeAttribute('title');
-    }
-  }
-  for (const fe of (res.fieldErrors || [])) {
-    const rowEl = els[fe.row]; if (!rowEl) continue;
-    const inp = rowEl.querySelector('.st-var-' + fe.field) || rowEl.querySelector('input');
-    if (inp) { inp.setAttribute('aria-invalid', 'true'); inp.title = fe.message; }
-  }
-  return { vars: res.vars, error: res.error, bounds: res.bounds || {}, rows };
-}
-function stCalcVarSync(editedInput) {
-  const st = stCalcVarsState();
-  if (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.activeRows) {
-    stSettings.calcVars = RfCalcVarTable.activeRows(st.rows);
-    stSave();
-  }
-  stCalcValidateFields(); stUpdateCalc();
-  if (editedInput && editedInput.closest) {
-    const rowEl = editedInput.closest('.st-var-row');
-    const nameInp = rowEl ? rowEl.querySelector('.st-var-name') : null;
-    const name = nameInp ? nameInp.value.trim() : '';
-    const sw = stEl('stCalcVarSweepName');
-    if (name && sw && sw.value.trim() === name) stCalcVarSweepFill(st.bounds);
-  }
-  return st;
-}
-function stCalcVarAdd() {
-  const host = stEl('stCalcVarRows'); if (!host) return;
-  const rows = Array.from(host.querySelectorAll('.st-var-row'));
-  for (const row of rows) {
-    const blank = Array.from(row.querySelectorAll('input')).every(i => !String(i.value || '').trim());
-    if (blank) { const inp = row.querySelector('.st-var-name'); if (inp) inp.focus(); return; }
-  }
-  if (rows.length >= (RfCalcVarTable ? RfCalcVarTable.MAX_ROWS : 32)) return;
-  const row = stCalcVarRowNode({ name: '', value: '', min: '', max: '' });
-  host.appendChild(row);
-  const inp = row.querySelector('.st-var-name'); if (inp) inp.focus();
-}
-function stCalcVarRemove(rowEl) {
-  const host = stEl('stCalcVarRows'); if (!host || !rowEl) return;
-  rowEl.remove();
-  if (!host.querySelector('.st-var-row')) host.appendChild(stCalcVarRowNode({ name: '', value: '', min: '', max: '' }));
-  stCalcVarSync();
-  const inp = host.querySelector('.st-var-name'); if (inp) inp.focus();
-}
-// Optional Min/Max bounds feed the sweep range when the sweep variable matches.
-function stCalcVarSweepFill(bounds) {
-  const nameEl = stEl('stCalcVarSweepName'), minEl = stEl('stCalcVarSweepMin'), maxEl = stEl('stCalcVarSweepMax');
-  if (!nameEl) return false;
-  const b = (bounds || stCalcVarsState().bounds || {})[nameEl.value.trim()];
-  if (!b) return false;
-  let hit = false;
-  if (b.min != null && minEl) { minEl.value = String(b.min); hit = true; }
-  if (b.max != null && maxEl) { maxEl.value = String(b.max); hit = true; }
-  return hit;
-}
-const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
-  'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
-  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN',
-  'stCalcSolveZ', 'stCalcFieldGap', 'stCalcFieldGw'];
-// One calculator group at a time (RayRF parity). Hidden groups keep their
-// inputs and results, so switching back restores the last answer; the shared
-// Variables box and the history card live outside the groups.
-function stCalcShowGroup(id, persist) {
-  const mod = typeof RfCalcGroups !== 'undefined' ? RfCalcGroups : null;
-  const gid = mod && mod.isGroup && mod.isGroup(id) ? id : 'impedance';
-  const pick = stEl('stCalcPick');
-  if (pick && pick.value !== gid) pick.value = gid;
-  for (const box of document.querySelectorAll('#simStudio .st-calc-group')) {
-    box.hidden = box.dataset.calcGroup !== gid;
-  }
-  if (persist !== false && stSettings.calcGroup !== gid) { stSettings.calcGroup = gid; stSave(); }
-  stRenderNotices();
-  return gid;
-}
-// Re-validate every field against the current variables so inline errors
-// follow variable edits without discarding the last result.
-function stCalcValidateFields() {
-  const vars = stCalcVarsState().vars;
-  for (const id of ST_CALC_FIELD_IDS) {
-    const el = stEl(id);
-    if (!el) continue;
-    const src = String(el.value == null ? '' : el.value).trim();
-    if (!src) continue;
-    try {
-      if (typeof RfCalcVars !== 'undefined' && RfCalcVars.evalField) RfCalcVars.evalField(src, vars);
-      el.removeAttribute('aria-invalid'); el.title = '';
-    } catch (e) {
-      el.setAttribute('aria-invalid', 'true'); el.title = e.message || String(e);
-    }
-  }
-}
+// ---------- calculator (card wiring lives in sim-calc-cards.js) ----------
+function stCalcVarRowEls() { return stCards.vars.rowEls(); }
+function stCalcVarReadRows() { return stCards.vars.readRows(); }
+function stCalcVarRowNode(r) { return stCards.vars.rowNode(r); }
+function stCalcVarWriteRows(rows) { stCards.vars.writeRows(rows); }
+function stCalcVarText() { return stCards.vars.text(); }
+function stCalcVarsState() { return stCards.vars.state(); }
+function stCalcVarSync(editedInput) { return stCards.vars.sync(editedInput); }
+function stCalcVarAdd() { stCards.vars.add(); }
+function stCalcVarRemove(rowEl) { stCards.vars.remove(rowEl); }
+function stCalcVarSweepFill(bounds) { return stCards.vars.sweepFill(bounds); }
+function stCalcShowGroup(id, persist) { return stCards.groups.show(id, persist); }
+function stCalcValidateFields() { stCards.vars.validateFields(); }
 // Evaluate a calculator field that may hold a number or a safe expression.
 function stCalcVal(id, fallback) {
   const el = stEl(id);
@@ -1785,62 +1604,7 @@ function stCalcShow(out, text, steps, figure) {
   d.appendChild(ol);
   out.appendChild(d);
 }
-// ---------- calculator history (session-only) ----------
-let stCalcHistory = null, stCalcReplaying = false;
-
-function stCalcHistStore() {
-  if (!stCalcHistory && typeof RfCalcHistory !== 'undefined' && RfCalcHistory.createHistory) {
-    stCalcHistory = RfCalcHistory.createHistory({ limit: 6 });
-  }
-  return stCalcHistory;
-}
-function stCalcHistFields(ids) {
-  const out = {};
-  for (const id of ids) {
-    const el = stEl(id);
-    if (el) out[id] = String(el.value == null ? '' : el.value).trim();
-  }
-  return out;
-}
-function stCalcHistRecord(kind, ids, summary) {
-  if (stCalcReplaying) return;
-  const store = stCalcHistStore();
-  if (!store) return;
-  const fields = stCalcHistFields(ids);
-  const varsText = stCalcVarText();
-  if (varsText) fields.stCalcVars = varsText;
-  store.add({ kind, fields, summary });
-  stRenderCalcHist();
-}
-function stRenderCalcHist() {
-  const listEl = stEl('stCalcHistList'), empty = stEl('stCalcHistEmpty'),
-    countEl = stEl('stCalcHistCount'), clearBtn = stEl('stCalcHistClear');
-  if (!listEl) return;
-  const store = stCalcHistStore();
-  const rows = store ? store.list() : [];
-  listEl.textContent = '';
-  for (let i = 0; i < rows.length; i++) {
-    const e = rows[i];
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'st-hist-item';
-    b.dataset.histIndex = String(i);
-    b.title = 'Recall these inputs and recalculate';
-    const kind = document.createElement('span');
-    kind.className = 'st-hist-kind';
-    kind.textContent = e.label + (e.fields.stCalcLayer ? ' · L' + e.fields.stCalcLayer : '');
-    const sum = document.createElement('span');
-    sum.className = 'st-hist-sum';
-    sum.textContent = e.summary;
-    b.appendChild(kind); b.appendChild(sum);
-    li.appendChild(b);
-    listEl.appendChild(li);
-  }
-  if (empty) empty.hidden = rows.length > 0;
-  if (countEl) countEl.textContent = String(rows.length);
-  if (clearBtn) clearBtn.disabled = rows.length === 0;
-}
+// ---------- calculator history (session-only; wiring in sim-calc-cards.js) ----------
 const ST_CALC_RECALL = {
   vswr: () => stUpdateCalc(true),
   width: () => stCalcWidth(),
@@ -1855,49 +1619,13 @@ const ST_CALC_RECALL = {
   solve: () => stCalcSolve(),
   field: () => stCalcField(),
 };
-function stCalcHistRecall(index) {
-  const store = stCalcHistStore();
-  const rows = store ? store.list() : [];
-  const e = rows[index];
-  if (!e) return;
-  if (typeof RfCalcGroups !== 'undefined' && RfCalcGroups.groupForKind) {
-    const grp = RfCalcGroups.groupForKind(e.kind);
-    if (grp) stCalcShowGroup(grp, true);
-  }
-  for (const id of Object.keys(e.fields)) {
-    const el = stEl(id);
-    if (!el) continue;
-    if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === e.fields[id])) continue;
-    el.value = e.fields[id];
-  }
-  stCalcVarRestoreFromHistory(e.fields);
-  const run = ST_CALC_RECALL[e.kind];
-  if (!run) return;
-  stCalcReplaying = true;
-  try { run(); } finally { stCalcReplaying = false; }
-  stRenderCalcHist();
-}
-// Recall restores the expression values from history while keeping any
-// Min/Max bounds already configured for the same variable name.
-function stCalcVarRestoreFromHistory(fields) {
-  if (!fields || fields.stCalcVars == null) return;
-  const keep = {};
-  for (const r of stCalcVarReadRows()) if (r.name) keep[r.name] = r;
-  const base = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.rowsFromText)
-    ? RfCalcVarTable.rowsFromText(fields.stCalcVars)
-    : [];
-  const rows = base.map(r => {
-    const old = keep[r.name] || { min: '', max: '' };
-    return { name: r.name, value: r.value, min: old.min || '', max: old.max || '' };
-  });
-  stCalcVarWriteRows(rows);
-  stCalcVarsState();
-}
-function stCalcHistClear() {
-  const store = stCalcHistStore();
-  if (store) store.clear();
-  stRenderCalcHist();
-}
+function stCalcHistStore() { return stCards.hist.store(); }
+function stCalcHistFields(ids) { return stCards.hist.fields(ids); }
+function stCalcHistRecord(kind, ids, summary) { stCards.hist.record(kind, ids, summary); }
+function stRenderCalcHist() { stCards.hist.render(); }
+function stCalcHistRecall(index) { stCards.hist.recall(index); }
+function stCalcVarRestoreFromHistory(fields) { stCards.hist.restoreVars(fields); }
+function stCalcHistClear() { stCards.hist.clear(); }
 function stUpdateCalc(record) {
   const inp = stEl('stCalcVswr'), out = stEl('stCalcVswrOut');
   if (inp && out) {
