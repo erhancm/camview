@@ -441,6 +441,9 @@ async function loadSavedPayload(rec) {
   if (!rec._savedLoad) rec._savedLoad = sessionTx('readonly', st => st.get(d.key)).then(full => {
     if (!full) throw new Error('The saved files for this tab are missing from this browser.');
     rec._saved = full;
+    // Remember the fingerprint of what the browser already holds, so the first
+    // save after a reload leaves this tab's record alone as well.
+    sessionWritten.set(rec.id, SessionIndex.signature(full));
     return full;
   });
   return rec._savedLoad;
