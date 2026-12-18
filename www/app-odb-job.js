@@ -72,11 +72,27 @@ function parseOdbMatrix(text) {
 }
 // ODB++ symbols and features files: odb-features.js
 const { odbStdSymbol, odbArc, parseOdbFeatures } = OdbFeatures;
+// Bounding box of one op. Called for every op of a large job: loops inline instead
+// of an `add` closure per call.
 function odbOpBB(op) {
-  const b = [Infinity, Infinity, -Infinity, -Infinity];
-  const add = (p, e) => { for (let i = 0; i < p.length; i += 2) { if (p[i] - e < b[0]) b[0] = p[i] - e; if (p[i + 1] - e < b[1]) b[1] = p[i + 1] - e; if (p[i] + e > b[2]) b[2] = p[i] + e; if (p[i + 1] + e > b[3]) b[3] = p[i + 1] + e; } };
-  if (op.rings) for (const r of op.rings) add(r, 0); else add(op.pts, op.w / 2);
-  return b;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  if (op.rings) {
+    const rings = op.rings;
+    for (let k = 0; k < rings.length; k++) {
+      const p = rings[k];
+      for (let i = 0; i < p.length; i += 2) {
+        const x = p[i], y = p[i + 1];
+        if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
+      }
+    }
+  } else {
+    const p = op.pts, e = op.w / 2;
+    for (let i = 0; i < p.length; i += 2) {
+      const x = p[i], y = p[i + 1];
+      if (x - e < x0) x0 = x - e; if (y - e < y0) y0 = y - e; if (x + e > x1) x1 = x + e; if (y + e > y1) y1 = y + e;
+    }
+  }
+  return [x0, y0, x1, y1];
 }
 // Accumulate a bounding box into an existing one in place (null starts a copy).
 function odbGrowBB(b, x) {

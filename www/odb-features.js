@@ -49,16 +49,43 @@
     }
     return null;
   }
-  // Tessellated arc from (xs,ys) to (xe,ye) around (xc,yc); returns points after the start point
+  // Tessellated arc from (xs,ys) to (xe,ye) around (xc,yc); returns points after the start point.
+  // One atan2 and one sin/cos per arc: the start direction comes straight from the
+  // centre offset and each further point is the previous direction rotated by the
+  // fixed step (arc-heavy copper layers have >500k of these segments).
   function odbArc(xs, ys, xe, ye, xc, yc, cw) {
-    const r = Math.hypot(xs - xc, ys - yc), a0 = Math.atan2(ys - yc, xs - xc);
-    let sweep = Math.atan2(ye - yc, xe - xc) - a0;
+    const dxs = xs - xc, dys = ys - yc, dxe = xe - xc, dye = ye - yc;
+    const r = Math.hypot(dxs, dys);
+    let sweep = Math.atan2(dxs * dye - dys * dxe, dxs * dxe + dys * dye);
     if (cw) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; } else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
     const seg = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 32)));
-    const p = [];
-    for (let i = 1; i < seg; i++) { const a = a0 + sweep * i / seg; p.push(xc + r * Math.cos(a), yc + r * Math.sin(a)); }
-    p.push(xe, ye);
+    const p = new Array(seg * 2);
+    if (r > 0) {
+      const step = sweep / seg, cd = Math.cos(step), sd = Math.sin(step);
+      let c = dxs / r, s = dys / r;
+      for (let i = 1; i < seg; i++) {
+        const nc = c * cd - s * sd;
+        s = s * cd + c * sd;
+        c = nc;
+        p[2 * i - 2] = xc + r * c;
+        p[2 * i - 1] = yc + r * s;
+      }
+    } else {
+      for (let i = 2; i < seg * 2; i += 2) { p[i - 2] = xc; p[i - 1] = yc; }
+    }
+    p[seg * 2 - 2] = xe;
+    p[seg * 2 - 1] = ye;
     return p;
+  }
+  // Mirrored, scaled and rotated symbol outline (a pad's rings or a stroke path).
+  function odbPadPts(pts, mir, k, c, s, x0, y0) {
+    const o = new Array(pts.length);
+    for (let j = 0; j < pts.length; j += 2) {
+      const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
+      o[j] = x0 + x * c + y * s;
+      o[j + 1] = y0 - x * s + y * c;
+    }
+    return o;
   }
   // Parses one features file into ops: { neg, rings } (filled, even-odd) or { neg, pts, w, cap } (stroked). Coordinates in mm.
   // Each op also carries its feature: fi (index used by eda/data FID records), rec (L/A/P/S), attrs; pads add x, y, sym, size;
@@ -107,7 +134,9 @@
       return (cache[key] = shape);
     };
     let surf = null, ring = null;
-    const P = s => +s * mm;
+    // Attributes are sliced out only for the lines that store them (L/A/P/S);
+    // most lines of a large file carry none.
+    const attrAt = (raw, semi) => semi < 0 ? EMPTY_ATTRS : attrsOf(raw.slice(semi + 1));
     for (let pos = 0; pos < text.length;) {
       let nl = text.indexOf('\n', pos);
       if (nl < 0) nl = text.length;
@@ -118,23 +147,22 @@
       const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
       if (!line || line[0] === '#') continue;
       const f = line.split(/\s+/);
-      const attrs = () => attrsOf(semi < 0 ? '' : raw.slice(semi + 1));
       switch (f[0]) {
         case '$': break;
         case 'L': {
           fi++;
           const sh = symbol(+f[5]);
-          if (sh) { charge(4); put({ neg: f[6] === 'N', pts: [P(f[1]), P(f[2]), P(f[3]), P(f[4])], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: attrs() }); }
+          if (sh) { charge(4); put({ neg: f[6] === 'N', pts: [+f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: attrAt(raw, semi) }); }
           break;
         }
         case 'A': {
           fi++;
           const sh = symbol(+f[7]);
-          const [xs, ys, xe, ye, xc, yc] = f.slice(1, 7).map(P);
+          const xs = +f[1] * mm, ys = +f[2] * mm, xe = +f[3] * mm, ye = +f[4] * mm, xc = +f[5] * mm, yc = +f[6] * mm;
           if (sh) {
             const arc = odbArc(xs, ys, xe, ye, xc, yc, f[10] === 'Y');
             charge(2 + arc.length);
-            put({ neg: f[8] === 'N', pts: [xs, ys, ...arc], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrs() });
+            put({ neg: f[8] === 'N', pts: [xs, ys, ...arc], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrAt(raw, semi) });
           }
           break;
         }
@@ -147,24 +175,29 @@
           const neg = f[i] === 'N', orient = +f[i + 2] || 0;
           const mir = orient >= 4 && orient <= 7 || orient === 9;
           const ang = (orient >= 8 ? +f[i + 3] || 0 : (orient % 4) * 90) * Math.PI / 180;
-          const c = Math.cos(ang), s = Math.sin(ang), x0 = P(f[1]), y0 = P(f[2]), k = resize !== 1 && resize > 0 ? resize : 1;
+          const c = Math.cos(ang), s = Math.sin(ang), x0 = +f[1] * mm, y0 = +f[2] * mm, k = resize !== 1 && resize > 0 ? resize : 1;
           // mirror in X first, then rotate clockwise
-          const tf = pts => { const o = new Array(pts.length); for (let j = 0; j < pts.length; j += 2) { const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k; o[j] = x0 + x * c + y * s; o[j + 1] = y0 - x * s + y * c; } return o; };
-          const pad = { fi, rec: 'P', attrs: attrs(), x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
+          const pad = { fi, rec: 'P', attrs: attrAt(raw, semi), x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
           if (sh.rings) {
             charge(sh.rings.reduce((n, r) => n + r.length, 0));
-            put(Object.assign({ neg, rings: sh.rings.map(tf) }, pad));
+            const rings = new Array(sh.rings.length);
+            for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(sh.rings[j], mir, k, c, s, x0, y0);
+            put(Object.assign({ neg, rings }, pad));
           } else for (const op of sh.ops) {
             charge(op.rings ? op.rings.reduce((n, r) => n + r.length, 0) : op.pts.length);
-            put(Object.assign(op.rings ? { neg: neg !== op.neg, rings: op.rings.map(tf) } : { neg: neg !== op.neg, pts: tf(op.pts), w: op.w * k, cap: op.cap }, pad));
+            if (op.rings) {
+              const rings = new Array(op.rings.length);
+              for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(op.rings[j], mir, k, c, s, x0, y0);
+              put(Object.assign({ neg: neg !== op.neg, rings }, pad));
+            } else put(Object.assign({ neg: neg !== op.neg, pts: odbPadPts(op.pts, mir, k, c, s, x0, y0), w: op.w * k, cap: op.cap }, pad));
           }
           break;
         }
         case 'T': case 'B': fi++; break;
-        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrs() }; break;
-        case 'OB': if (surf) { charge(2); ring = [P(f[1]), P(f[2])]; surf.rings.push(ring); surf.holes.push(f[3] === 'H'); } break;
-        case 'OS': if (ring) { charge(2); ring.push(P(f[1]), P(f[2])); } break;
-        case 'OC': if (ring) { const n = ring.length, arc = odbArc(ring[n - 2], ring[n - 1], P(f[1]), P(f[2]), P(f[3]), P(f[4]), f[5] === 'Y'); charge(arc.length); ring.push(...arc); } break;
+        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrAt(raw, semi) }; break;
+        case 'OB': if (surf) { charge(2); ring = [+f[1] * mm, +f[2] * mm]; surf.rings.push(ring); surf.holes.push(f[3] === 'H'); } break;
+        case 'OS': if (ring) { charge(2); ring.push(+f[1] * mm, +f[2] * mm); } break;
+        case 'OC': if (ring) { const n = ring.length, arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y'); charge(arc.length); ring.push(...arc); } break;
         case 'OE': ring = null; break;
         case 'SE': if (surf && surf.rings.length) put(surf); surf = null; ring = null; break;
         default:
