@@ -77,69 +77,64 @@ function odbPrepareCopper(model) {
   }
   return true;
 }
-// Register one materialized copper item: class-specific fields, bbox, object
-// type/count, layer lists and pad part/pin links. The op already carries its
-// bounding box (computed while classifying); single-item ops pass that box
-// instead of re-scanning every point.
-function odbCuAddItem(items, byL, meta, it, op, i, cid, net, objType, tc) {
-  if (cid === 1) {
-    const info = meta.pads.get(i);
-    it.shape = op.sym; it.size = op.size;
-    it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y;
-    it.drill = meta.drill[i];
-    if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
-  } else if (cid === 3) { it.via = op.sym; it.size = op.size; it.drill = meta.drill[i]; }
-  else if (cid === 4) it.name = net || '';
-  if (!it.bb) it.bb = bboxOf(it);
-  if (objType) { const ot = objType(it); it.ot = ot; if (tc) tc[ot] = (tc[ot] || 0) + 1; }
-  items.push(it);
-  if (byL) byL.push(it);
-  if (cid === 1) {
-    const info = meta.pads.get(i);
-    if (info) { info.part.items.push(it); info.pin.items.push(it); }
-  }
-}
 // Build the deferred copper items for consumers that iterate model.items or
 // pin/part items. The model returns to the same state as a full build.
+// Item registration is inlined per shape so a large job (hundreds of
+// thousands of pads/traces) avoids a helper call and repeated pad lookups;
+// the printed object type per class matches objType() for copper classes.
 function odbMaterializeCopper(model) {
   if (!model || !model._odbCu) return false;
-  const cu = model._odbCu, objType = typeof globalThis.objType === 'function' ? globalThis.objType : null;
+  const cu = model._odbCu, hasType = typeof globalThis.objType === 'function';
   model._odbCu = null;
   const byLayer = model.byLayer, items = model.items;
   let any = false;
   for (const [L, meta] of Object.entries(cu)) {
     const num = +L, layer = model.layers[num], ops = meta.ops, cls = meta.cls;
     const byL = byLayer ? (byLayer[num] || (byLayer[num] = [])) : null;
-    const tc = objType && !meta.tcDone ? (layer.tc || (layer.tc = {})) : null;
-    const netIdx = meta.net, nets = meta.nets;
+    const tc = hasType && !meta.tcDone ? (layer.tc || (layer.tc = {})) : null;
+    const netIdx = meta.net, nets = meta.nets, pads = meta.pads, drill = meta.drill;
     for (let i = 0; i < ops.length; i++) {
       const cid = cls[i];
       if (!cid) continue;
       const op = ops[i], net = netIdx[i] >= 0 ? nets[netIdx[i]] : undefined, c = ODB_CU_CLS[cid], ob = op.bb;
-      const rings = op.rings;
+      const ot = ODB_CU_OT[cid], info = cid === 1 ? pads.get(i) : null, rings = op.rings;
+      let it;
       if (!rings) {
-        const it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb: ob && ob.slice() };
-        odbCuAddItem(items, byL, meta, it, op, i, cid, net, objType, tc);
-        any = true;
+        it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb: ob && ob.slice() };
+      } else if (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
+        it = { t: 'circ', L: num, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true, cls: c, net, bb: ob && ob.slice() };
+      } else {
+        const opHoles = op.holes, single = rings.length === 1;
+        let last = null;
+        for (let k = 0; k < rings.length; k++) {
+          const ring = rings[k];
+          if (opHoles && opHoles[k] && last) { (last.holes || (last.holes = [])).push(ring); continue; }
+          it = { t: 'poly', L: num, pts: ring, closed: true, fill: true, w: 0, cls: c, net, bb: single && ob ? ob.slice() : null };
+          if (opHoles && opHoles[k]) it.holes = [];
+          if (cid === 1) {
+            it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = drill[i];
+            if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
+          } else if (cid === 3) { it.via = op.sym; it.size = op.size; it.drill = drill[i]; }
+          else if (cid === 4) it.name = net || '';
+          if (!it.bb) it.bb = bboxOf(it);
+          if (hasType) { it.ot = ot; if (tc) tc[ot] = (tc[ot] || 0) + 1; }
+          items.push(it); if (byL) byL.push(it);
+          if (info) { info.part.items.push(it); info.pin.items.push(it); }
+          last = it;
+          any = true;
+        }
         continue;
       }
-      if (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
-        const it = { t: 'circ', L: num, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true, cls: c, net, bb: ob && ob.slice() };
-        odbCuAddItem(items, byL, meta, it, op, i, cid, net, objType, tc);
-        any = true;
-        continue;
-      }
-      const opHoles = op.holes, single = rings.length === 1;
-      let last = null;
-      for (let k = 0; k < rings.length; k++) {
-        const ring = rings[k];
-        if (opHoles && opHoles[k] && last) { (last.holes || (last.holes = [])).push(ring); continue; }
-        const it = { t: 'poly', L: num, pts: ring, closed: true, fill: true, w: 0, cls: c, net, bb: single && ob ? ob.slice() : null };
-        if (opHoles && opHoles[k]) it.holes = [];
-        odbCuAddItem(items, byL, meta, it, op, i, cid, net, objType, tc);
-        last = it;
-        any = true;
-      }
+      if (cid === 1) {
+        it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = drill[i];
+        if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
+      } else if (cid === 3) { it.via = op.sym; it.size = op.size; it.drill = drill[i]; }
+      else if (cid === 4) it.name = net || '';
+      if (!it.bb) it.bb = bboxOf(it);
+      if (hasType) { it.ot = ot; if (tc) tc[ot] = (tc[ot] || 0) + 1; }
+      items.push(it); if (byL) byL.push(it);
+      if (info) { info.part.items.push(it); info.pin.items.push(it); }
+      any = true;
     }
   }
   model._odbRev = (model._odbRev || 0) + 1;
