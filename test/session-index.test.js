@@ -55,17 +55,19 @@ test('referencedKeys collects the per-tab records an index points at', () => {
 // delete, openCursor and transaction complete callbacks.
 function fakeIndexedDB() {
   const stores = new Map();
+  const stats = { tx: 0, put: 0 };
   const later = (fn) => queueMicrotask(fn);
   const req = () => ({ result: undefined, onsuccess: null, onerror: null });
   const db = {
     createObjectStore(name) { if (!stores.has(name)) stores.set(name, new Map()); return {}; },
     close() {},
     transaction(names) {
+      stats.tx++;
       const st = stores.get(Array.isArray(names) ? names[0] : names);
       const tx = { oncomplete: null, onerror: null, onabort: null };
       tx.objectStore = () => ({
         get(k) { const r = req(); later(() => { r.result = st.get(k); if (r.onsuccess) r.onsuccess({ target: r }); }); return r; },
-        put(v, k) { const r = req(); st.set(k, v); later(() => { r.result = k; if (r.onsuccess) r.onsuccess({ target: r }); }); return r; },
+        put(v, k) { stats.put++; const r = req(); st.set(k, v); later(() => { r.result = k; if (r.onsuccess) r.onsuccess({ target: r }); }); return r; },
         delete(k) { const r = req(); st.delete(k); later(() => { r.result = undefined; if (r.onsuccess) r.onsuccess({ target: r }); }); return r; },
         openCursor() {
           const r = req(), keys = [...st.keys()].sort();
@@ -87,6 +89,7 @@ function fakeIndexedDB() {
   };
   return {
     stores,
+    stats,
     open() {
       const r = req();
       later(() => {
@@ -277,4 +280,74 @@ test('a reload seeds signatures so the first save leaves restored tabs alone', a
   await vm.runInContext('sessionWrite', ctx);
   assert.notEqual(store.get('tab:a'), a0, 'edited restored tab rewritten');
   assert.equal(store.get('tab:b'), b0, 'other restored tab still untouched');
+});
+
+test('an idle session save does no IndexedDB work and skips the unchanged index', async () => {
+  const { ctx, idb } = sessionContext();
+  ctx.tabSet.items = [readyTab('a', 'A'.repeat(40000)), readyTab('b', 'B'.repeat(80000))];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  const store = idb.stores.get('session');
+  const index0 = store.get('tabs'), a0 = store.get('tab:a'), b0 = store.get('tab:b');
+
+  idb.stats.tx = 0; idb.stats.put = 0;
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(idb.stats.tx, 0, 'idle save opens no transaction');
+  assert.equal(idb.stats.put, 0, 'idle save puts nothing');
+  assert.equal(store.get('tabs'), index0);
+
+  // editing a tab rewrites that record, but the unchanged index is not put again
+  ctx.tabSet.items[0].primary.source.entries[0].text = 'A'.repeat(40001);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(idb.stats.tx, 1);
+  assert.equal(idb.stats.put, 1);
+  assert.equal(store.get('tabs'), index0, 'same index object, not rewritten');
+  assert.equal(store.get('tab:b'), b0);
+  assert.notEqual(store.get('tab:a'), a0);
+
+  // index-only changes are written: switching the active tab, renaming a tab
+  ctx.tabSet.activeId = 'b';
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  const index1 = store.get('tabs');
+  assert.notEqual(index1, index0);
+  assert.equal(index1.active, 'b');
+  idb.stats.put = 0;
+  ctx.tabSet.items[0].title = 'renamed.gbr';
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(idb.stats.put, 2, 'title change writes the tab record and the index');
+  assert.equal(store.get('tabs').tabs[0].title, 'renamed.gbr');
+});
+
+test('a reload remembers the saved index signature for the first save', async () => {
+  const { ctx: first, idb } = sessionContext();
+  first.tabSet.items = [readyTab('a', 'A'.repeat(40000)), readyTab('b', 'B'.repeat(80000))];
+  vm.runInContext('saveSession()', first);
+  await vm.runInContext('sessionWrite', first);
+  const store = idb.stores.get('session');
+  const index0 = store.get('tabs'), a0 = store.get('tab:a'), b0 = store.get('tab:b');
+
+  const { ctx } = sessionContext(idb);
+  ctx.savedIndex = index0;
+  vm.runInContext('noteSavedIndex(savedIndex)', ctx);
+  const restored = tab => {
+    const rec = { id: tab.id, _saved: { ...SI.summarize(tab), key: 'tab:' + tab.id } };
+    ctx.rec = rec;
+    return vm.runInContext('loadSavedPayload(rec)', ctx).then(full => {
+      ctx.tabSet.items.push({
+        id: full.id, title: full.title, restoreState: 'ready', panelDesigns: [],
+        primary: { model: { items: [] }, source: full.primary.source, schSource: null, files: {} },
+        comparison: { model: null, source: null, files: {} },
+      });
+    });
+  };
+  await restored(a0); await restored(b0);
+  idb.stats.tx = 0; idb.stats.put = 0;
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(idb.stats.tx, 0, 'first save after reload does no IndexedDB work');
+  assert.equal(store.get('tabs'), index0);
 });
