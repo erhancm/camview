@@ -224,6 +224,7 @@ $('rbLighting').onclick = () => openPaneSection('dLighting');
 $('rbStackup').onclick = () => openPaneSection('dStackup');
 $('rbTour').onclick = () => tourStep(0);
 $('rbGuide').onclick = () => openHelp();
+$('btnSimHow').onclick = () => openHelp('simhow');
 $('rbKeys').onclick = () => openHelp('@keys');
 $('chkTips').onchange = () => { rbPrefs.noTips = !$('chkTips').checked; rbSave(); };
 

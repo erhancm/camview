@@ -101,3 +101,14 @@ test('script tags still load trace-sim before app-sim with cache-bust tokens', (
   assert.ok(ts && sim && help, 'missing ?v= tokens');
   assert.ok(html.indexOf('trace-sim.js') < html.indexOf('app-sim.js'));
 });
+
+test('RF ribbon commands are all described, searchable and consolidated into the guide', () => {
+  const help = fs.readFileSync(path.join(WWW, 'app-help.js'), 'utf8');
+  const ribbon = fs.readFileSync(path.join(WWW, 'app-ribbon.js'), 'utf8');
+  for (const [id, key] of [['btnSimBatch', 'simbatch'], ['btnNoburf', 'noburf'], ['btnSimHow', 'simhow']]) {
+    assert.match(html, new RegExp(`id="${id}"[^>]*data-help="${key}"`), `${id} needs data-help=${key} for tips, F1 and Tell me`);
+    assert.match(help, new RegExp(`\\b${key}: \\{`), `HELP.${key} missing`);
+  }
+  assert.match(ribbon, /\$\('btnSimHow'\)\.onclick = \(\) => openHelp\('simhow'\)/);
+  assert.doesNotMatch(html, /class="rb-note wide"/, 'the long RFC paragraph belongs in the feature guide, not the ribbon');
+});

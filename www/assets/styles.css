@@ -894,9 +894,11 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 /* keep the drawer buttons clear of the 3D axis gizmo (top right) */
 body.mode3d #mobRight { top: 138px; }
 @media (max-width: 760px) {
-  /* the export dialog on a phone: a smaller preview, a scrolling right side
+  /* the export dialog on a phone: a smaller preview, a scrolling body (the
+     layer rows stacked under the preview overflowed the clipped dialog)
      and a footer that does not sit on top of the last rows */
   #expPreview { max-height: 38vh; }
+  #exportDialog .expBody { overflow-y: auto; }
   #exportDialog .expRight { overflow-y: auto; }
   #exportDialog .stepButtons { position: relative; z-index: 4; background: #252526; padding-top: 8px; }
   /* the layer rows: two equal columns take the place of the fixed 56 px gap,

@@ -200,10 +200,10 @@
     <div class="rb-panel" data-rpanel="simulate" role="tabpanel" aria-label="RF simulation">
       <div class="rb-group"><div class="rb-items">
         <button id="btnSimulate" class="rb-btn lg" data-help="simulate" title="Open the RF analysis dialog for the selected trace or net: impedance, S-parameters, loss breakdown and TDR from the actual Gerber geometry and a fab stackup"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-play"/></svg><span class="lbl">Simulate…</span></button>
-        <button id="btnSimBatch" class="rb-btn lg" title="Simulate every routed net in the design with the current stackup and options, and compare Z₀, deviation from target and insertion loss in one sortable table"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg><span class="lbl">All nets…</span></button>
+        <button id="btnSimBatch" class="rb-btn lg" data-help="simbatch" title="Simulate every routed net in the design with the current stackup and options, and compare Z₀, deviation from target and insertion loss in one sortable table"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg><span class="lbl">All nets…</span></button>
         <button id="btnSimDiff" class="rb-btn lg" data-help="simdiff" title="Verify a differential pair from the real routed copper: length and skew, edge gap constancy, coupled Zdiff, trace widths, vias and reference plane"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-checks"/></svg><span class="lbl">Diff pair…</span></button>
         <button id="btnSimArea" class="rb-btn lg" data-help="simarea" title="Draw a box around an RF structure (filter, antenna, coupled lines) and open the 3D full-wave setup for all copper inside it"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-frame"/></svg><span class="lbl">RF area…</span></button>
-        <button id="btnNoburf" class="rb-btn lg" title="Run a 3D full-wave check on the selected trace or net and the current fab stackup, right inside the RF analysis dialog (FDTD on WebGPU or CPU; vias, stubs, coupling and plane effects)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D full-wave…</span></button>
+        <button id="btnNoburf" class="rb-btn lg" data-help="noburf" title="Run a 3D full-wave check on the selected trace or net and the current fab stackup, right inside the RF analysis dialog (FDTD on WebGPU or CPU; vias, stubs, coupling and plane effects)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D full-wave…</span></button>
       </div><div class="rb-glabel">Analyze</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
         <span id="simTargetNote" class="rb-note">Select a trace or net, then click Simulate…</span>
@@ -212,9 +212,9 @@
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
         <span id="simOptsNote" class="rb-note"></span>
       </div></div><div class="rb-glabel">Sweep &amp; ports</div></div>
-      <div class="rb-group"><div class="rb-items"><div class="rb-col">
-        <span class="rb-note wide">2D: quasi-TEM cross-section solve per trace width (microstrip, stripline, CPWG, coupled pairs) with dielectric dispersion, roughness and via models. 3D: the bundled NobuRF FDTD engine in this dialog, fed from the same Gerber path and stackup. Nothing is uploaded.</span>
-      </div></div><div class="rb-glabel">How it works</div></div>
+      <div class="rb-group"><div class="rb-items">
+        <button id="btnSimHow" class="rb-btn lg" data-help="simhow" title="How RF simulation works: 2D cross-section solve and 3D full-wave, in this browser"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-info"/></svg><span class="lbl">How it works</span></button>
+      </div><div class="rb-glabel">Help</div></div>
     </div>
     <!-- THERMAL (work in progress) -->
     <div class="rb-panel" data-rpanel="thermal" role="tabpanel" aria-label="Thermal">
@@ -499,7 +499,7 @@
   </div>
 </div>
 <div id="presetMenu" role="menu" hidden></div>
-<div id="dlgColors" hidden>
+<div id="dlgColors" hidden role="dialog" aria-labelledby="dcHeading">
   <div class="dt" id="dcTitle"><b id="dcHeading">Display Colors Setup</b><button type="button" id="dcClose" title="Close (Esc)" aria-label="Close">&times;</button></div>
   <div class="db">
     <div class="dtop">

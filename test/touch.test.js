@@ -69,6 +69,15 @@ test('the feature guide stacks its topic list above the text on a phone', () => 
   assert.match(ribbonCss, /\.hd-nav \{[^}]*max-height: 34%/);
 });
 
+test('the export dialog body scrolls on a phone instead of clipping the layer rows', () => {
+  const block = css.slice(css.indexOf('@media (max-width: 760px) {\n  /* the export dialog on a phone'));
+  assert.match(block, /#exportDialog \.expBody \{ overflow-y: auto; \}/);
+});
+
+test('the colour dialog is labelled as a dialog for assistive tech', () => {
+  assert.match(html, /<div id="dlgColors"[^>]*role="dialog"[^>]*aria-labelledby="dcHeading"/);
+});
+
 test('the export layer rows fit on a phone: two equal columns, no source-file column', () => {
   const block = css.slice(css.indexOf('@media (max-width: 760px) {\n  /* the export dialog on a phone'));
   assert.match(block, /#expRows \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); column-gap: 10px; \}/);

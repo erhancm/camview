@@ -7,3 +7,9 @@ Short record of layout/visual choices so later GUI passes keep them.
 - **Status bar hints**: below 900 px `#help`/`#help3d` are hidden (touch uses the gesture hint); at medium widths the long hint shrinks with an ellipsis (`min-width:0` + `text-overflow:ellipsis`) rather than clipping mid-word.
 - **Visible file inputs** (`input[type=file]`) use the dark `::file-selector-button` style matching `#tpDialog` buttons, with 34 px touch targets on coarse pointers.
 - Desktop ribbon layout (≥901 px), the `rb-wrap` row-wrapping logic for wide contextual panels, and the 1180 px tab-label rules are unchanged.
+
+## Pass 2 (item 194)
+
+- **No prose paragraphs inside the RF simulation ribbon.** The 2D/3D engine explanation lives in the feature guide topic `simhow`; the ribbon has a compact **How it works** button that opens it. Every ribbon button carries `data-help` so it gets a hover tip, F1 page and a Tell me result (All nets… and 3D full-wave… were missing this). Do not re-add long notes to ribbon groups.
+- **Phone Export dialog scrolls its body** (`#exportDialog .expBody { overflow-y: auto }` under 760 px) so the stacked layer-mapping rows stay reachable while the footer stays in place; keep the preview capped at 38vh.
+- **`#dlgColors` is exposed as `role="dialog"` labelled by its title** (like `#dlgPanel`), so screen readers announce the Display colors window.
