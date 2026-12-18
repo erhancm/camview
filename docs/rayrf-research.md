@@ -1,0 +1,60 @@
+# RayRF Studio field research (2026-12-18)
+
+Source: public website https://www.rayrf.com (home, `/rf-calculators`, `/docs/editor/parametric`,
+sitemap dated 2026-11-26). RayRF Studio 1.2.17 AppImage was not reachable from this host;
+findings below are from the published docs and calculator pages. Product pages cite RayRF
+Studio 1.2.17-level features (GPU/CPU FDTD, live editor, parametric editor, built-in calculators).
+
+## What RayRF is
+
+- Full-GUI 3D EM simulator (FDTD) for RF PCBs; runs locally on GPU or CPU. Claims 39.6 Gcell/s on
+  RTX 5090 (173.7x openEMS) and 4.62 Gcell/s CPU; ~1 s live preview on edits; auto mesh, in-board
+  refinement, boundary conditions and air margins from one quality preset; validation suite within
+  1 % of VNA measurements.
+- 2.5D layer-based editor with PCB-style controls: stackup/layers, geometry, ports/excitation,
+  PNG/Gerber/DXF/KiCad/openEMS import; DXF/KiCad-footprint/openEMS export.
+- Simulation modes: auto, advanced, mesh regions, boundaries, unit cells, sweeps, run history.
+- Results: S-parameters (Smith/polar), radiation pattern (2D/3D), full 3D time-domain field viewer,
+  sweeps; CSV, PNG and Touchstone (.s1p/.s2p/.sNp) export; headless CLI and remote runner.
+
+## Parametric system (most interesting gap)
+
+- Named variables with expressions (`+ - * / // % **`, parentheses, trig in degrees, `sqrt abs min
+  max floor ceil round exp log log10`, constants `pi`, `e`), optional min/max, groups.
+- Any numeric field can bind to an expression (shape params, layer properties, domain/FDTD
+  settings, generator params); vertices bind relative to the shape origin; categorical fields do
+  not bind. Cycles/undefined names/NaN/infinity are rejected with the offending token.
+- Constraint solver (least-squares) keeps relations true while drawing/dragging: coincident,
+  point_on_line, point_on_circle, horizontal, vertical, distance, angle, radius, diameter, equal,
+  tangent, fix. Redundant dimensions become driven references. Keyboard arming (D/I/H/V/T/N/K/E).
+- Generators stamp copies of a master shape (cloners).
+
+## Built-in RF calculators (12)
+
+Microstrip, stripline, patch antenna, inverted-F antenna, CPW, GCPW, differential pair, embedded
+microstrip, free-space wavelength, wavelength in dielectric, quarter-wave transformer, Smith
+chart. Each page shows inputs, results and an "Analytical calculation" breakdown with references.
+
+CAMView already covers microstrip/stripline/CPW/GCPW/differential pair/width solving/wavelength
+and Smith chart in the RF workbench and Stackup Studio. Missing: **patch antenna** and
+**inverted-F antenna** calculators.
+
+## Browser-feasible plan (for STATE.md backlog)
+
+1. **Patch antenna calculator** — DONE in item 172. Balanis 4e transmission-line model, substrate
+   taken from the Stackup Studio layer (εr, h): W, εeff, ΔL, L, edge Rin from slot conductance
+   integrals G1/G12 (Simpson), Hammerstad VSWR<2 bandwidth, λ0/λg. Verified against RayRF's
+   published reference numbers (2.45 GHz RO4350B: W 40.082, L 31.578, εeff 3.432, ΔL 0.724,
+   Rin 292.6 Ω, BW 1.18 %).
+2. **Inverted-F antenna calculator** — PCB IFA arm length/feed tap/shorting-stub geometry from
+   closed-form formulas; add after validating formulas against published references.
+3. **Expression fields in Stackup Studio / RF calculator** — small safe expression parser
+   (variables, degree trig, math funcs), binding numeric inputs with cycle/NaN errors shown
+   inline. No geometry solver at first; high value for tuning widths/gaps.
+4. **Generators/cloners** — stamp N×M copies of a selected shape; CAMView's panel/multi-board
+   machinery may already cover most of it — audit before building.
+5. **Calculator transparency** — show the formula/steps under each result (RayRF does this);
+   cheap UX win for trust.
+
+Source URLs: https://www.rayrf.com, https://www.rayrf.com/rf-calculators/patch-antenna-calculator,
+https://www.rayrf.com/docs/editor/parametric.

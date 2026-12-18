@@ -279,6 +279,9 @@ function stMarkup() {
         <div class="out" id="stCalcWidthOut"></div>
         <div class="st-row" style="margin-top:8px"><label>Guided wavelength</label><button type="button" id="stCalcLambda" style="flex:1">From current result</button></div>
         <div class="out" id="stCalcLambdaOut"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcPatchF">Patch antenna f₀ (GHz)</label><input id="stCalcPatchF" type="number" step="0.01" min="0.01" value="2.45" style="width:80px"></div>
+        <button type="button" id="stCalcPatch" style="width:100%">Design patch on layer</button>
+        <div class="out" id="stCalcPatchOut"></div>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
@@ -1455,6 +1458,25 @@ function stCalcLambda() {
   const lamG = lam0 / Math.sqrt(eps);
   out.textContent = `free space λ₀ = ${lam0.toFixed(2)} mm\nλg = ${lamG.toFixed(2)} mm (εeff ${eps.toFixed(3)})\nλg/4 = ${(lamG / 4).toFixed(2)} mm`;
 }
+function stCalcPatch() {
+  const out = stEl('stCalcPatchOut');
+  if (!out) return;
+  if (typeof RfCalcPatch === 'undefined' || !RfCalcPatch.patchAntenna) { out.textContent = 'Patch calculator module not loaded.'; return; }
+  const f0GHz = +(stEl('stCalcPatchF') ? stEl('stCalcPatchF').value : 2.45);
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `Patch antenna needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const r = RfCalcPatch.patchAntenna({ f0GHz, er: spec.er, hMm: spec.h });
+    out.textContent = `W ${stF(r.Wmm, 3)}  L ${stF(r.Lmm, 3)} mm\n` +
+      `εeff ${stF(r.epsEff, 3)}  ΔL ${stF(r.dLmm, 3)} mm\n` +
+      `Rin ${stF(r.rinOhm, 1)} Ω  BW ${stF(r.bwPct, 2)} %\n` +
+      `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGmm, 2)} mm\n` +
+      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`;
+  } catch (e) { out.textContent = 'Patch solve failed: ' + (e.message || e); }
+}
 
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
@@ -1749,6 +1771,7 @@ function stWire() {
   $('stCalcVswr').addEventListener('input', stUpdateCalc);
   $('stCalcWidth').addEventListener('click', stCalcWidth);
   $('stCalcLambda').addEventListener('click', stCalcLambda);
+  $('stCalcPatch').addEventListener('click', stCalcPatch);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
 
   // actions
