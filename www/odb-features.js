@@ -69,6 +69,9 @@
     if (cw) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; } else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
     const seg = Math.max(2, Math.ceil(Math.abs(sweep) / ARC_STEP));
     let w = out.length;
+    // The arc always adds seg pairs (interior points + end point): grow the
+    // ring once and write by index instead of updating its length per point.
+    out.length = w + seg * 2;
     if (r > 0) {
       const step = sweep / seg, cd = Math.cos(step), sd = Math.sin(step);
       let c = dxs / r, s = dys / r;
@@ -77,18 +80,20 @@
         s = s * cd + c * sd;
         c = nc;
         const px = xc + r * c, py = yc + r * s;
-        out[w++] = px;
-        out[w++] = py;
+        out[w] = px;
+        out[w + 1] = py;
+        w += 2;
         if (px < x0) x0 = px; if (py < y0) y0 = py;
         if (px > x1) x1 = px; if (py > y1) y1 = py;
       }
     } else {
       if (xc < x0) x0 = xc; if (yc < y0) y0 = yc;
       if (xc > x1) x1 = xc; if (yc > y1) y1 = yc;
-      for (let i = 2; i < seg * 2; i += 2) { out[w++] = xc; out[w++] = yc; }
+      for (let i = 2; i < seg * 2; i += 2) { out[w] = xc; out[w + 1] = yc; w += 2; }
     }
-    out[w++] = xe;
-    out[w++] = ye;
+    out[w] = xe;
+    out[w + 1] = ye;
+    w += 2;
     if (xe < x0) x0 = xe; if (ye < y0) y0 = ye;
     if (xe > x1) x1 = xe; if (ye > y1) y1 = ye;
     BBX0 = x0; BBY0 = y0; BBX1 = x1; BBY1 = y1;
@@ -224,9 +229,6 @@
       if (v === undefined) return 0;
       FAST_OUT[k] = v;
       i = NUM_POS;
-      if (i >= end) return 0;
-      c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return 0;
     }
     while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
     if (i >= end) return 0;
@@ -247,7 +249,6 @@
     let v = scanFloat(text, i, end);
     if (v === undefined) return false;
     FAST_OUT[0] = v; i = NUM_POS;
-    if (i >= end) return false;
     while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
     v = scanFloat(text, i, end);
     if (v === undefined) return false;
@@ -278,9 +279,6 @@
       const v = scanFloat(text, i, end);
       if (v === undefined) return false;
       P_OUT[k] = v; i = NUM_POS;
-      if (i >= end) return false;
-      c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return false;
     }
     let si = P_OUT[2], resize = 1;
     while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
@@ -289,17 +287,11 @@
       let v = scanFloat(text, i, end);
       if (v === undefined) return false;
       si = v; i = NUM_POS;
-      if (i >= end) return false;
-      c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return false;
       while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
       if (i >= end) return false;
       v = scanFloat(text, i, end);
       if (v === undefined) return false;
       resize = v || 1; i = NUM_POS;
-      if (i >= end) return false;
-      c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return false;
       while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
       if (i >= end) return false;
     }
@@ -342,9 +334,6 @@
       const v = scanFloat(text, i, end);
       if (v === undefined) return 0;
       FAST_OUT[k] = v; i = NUM_POS;
-      if (i >= end) return 0;
-      c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return 0;
     }
     while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
     if (i >= end) return 0;
@@ -413,6 +402,17 @@
     // Attributes are sliced out only for the lines that store them (L/A/P/S);
     // most lines of a large file carry none.
     const attrAt = (raw, semi) => semi < 0 ? EMPTY_ATTRS : attrsOf(raw.slice(semi + 1));
+    // Runs of features commonly carry the same attribute text; compare against
+    // the last attribute span before slicing and hashing the string again.
+    let lastAttrS = null, lastAttrV = null;
+    const attrSpan = (from, to) => {
+      const len = to - from;
+      if (lastAttrS !== null && lastAttrS.length === len && text.startsWith(lastAttrS, from)) return lastAttrV;
+      const s = text.slice(from, to);
+      const v = attrsOf(s);
+      lastAttrS = s; lastAttrV = v;
+      return v;
+    };
     const putPad = (fi, xRaw, yRaw, si, resize, neg, orient, angleDeg, attrs) => {
       const sh = symbol(si);
       if (!sh) return;
@@ -462,7 +462,7 @@
         if (semiCursor >= 0 && semiCursor < p) semiCursor = text.indexOf(';', p);
         let semi = semiCursor >= 0 && semiCursor < end ? semiCursor : -1;
         let e = semi < 0 ? end : semi;
-        while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
+        if (semi >= 0) while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
         if (c0 === 76 && e > p) {
           const pol = parseLFast(text, p, e);
           if (pol) {
@@ -475,14 +475,14 @@
               let x0 = Infinity, y0 = Infinity, x3 = -Infinity, y3 = -Infinity;
               if (x1 < x0) x0 = x1; if (y1 < y0) y0 = y1; if (x1 > x3) x3 = x1; if (y1 > y3) y3 = y1;
               if (x2 < x0) x0 = x2; if (y2 < y0) y0 = y2; if (x2 > x3) x3 = x2; if (y2 > y3) y3 = y2;
-              put({ neg: pol === 78, pts: [x1, y1, x2, y2], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)), bb: [x0 - h, y0 - h, x3 + h, y3 + h] });
+              put({ neg: pol === 78, pts: [x1, y1, x2, y2], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: semi < 0 ? EMPTY_ATTRS : attrSpan(semi + 1, end), bb: [x0 - h, y0 - h, x3 + h, y3 + h] });
             }
             continue;
           }
         } else if (c0 === 80 && e > p) {
           if (parsePFast(text, p, e)) {
             fi++;
-            putPad(fi, P_OUT[0], P_OUT[1], P_OUT[2], P_OUT[3], P_OUT[6] === 1, P_OUT[4], P_OUT[5], semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)));
+            putPad(fi, P_OUT[0], P_OUT[1], P_OUT[2], P_OUT[3], P_OUT[6] === 1, P_OUT[4], P_OUT[5], semi < 0 ? EMPTY_ATTRS : attrSpan(semi + 1, end));
             continue;
           }
         }

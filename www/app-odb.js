@@ -151,13 +151,22 @@ function buildOdbDesign(files) {
   };
 
   // ---- drill holes (before copper so via pads get their drill)
-  // Via drill lookup: rounded x (to 1e-3 mm) -> rounded y -> drill size.
-  const viaDrill = new Map();
+  // Via drill lookup: rounded x (to 1e-3 mm) and y -> drill size. Common
+  // coordinates use one flat numeric key; extreme values keep the nested maps.
+  const viaDrill = new Map(), viaDrillWide = new Map();
+  const VK = 4294967296, VIA_X = 2097151, VIA_Y = 2147483647;
+  const viaKey = (xq, yq) => Math.abs(xq) <= VIA_X && Math.abs(yq) <= VIA_Y;
   const setViaDrill = (x, y, d) => {
-    const xq = Math.round(x * 1000);
-    let r = viaDrill.get(xq);
-    if (!r) viaDrill.set(xq, r = new Map());
-    r.set(Math.round(y * 1000), d);
+    const xq = Math.round(x * 1000), yq = Math.round(y * 1000);
+    if (viaKey(xq, yq)) { viaDrill.set(xq * VK + yq, d); return; }
+    let r = viaDrillWide.get(xq);
+    if (!r) viaDrillWide.set(xq, r = new Map());
+    r.set(yq, d);
+  };
+  const getViaDrill = (xq, yq) => {
+    if (viaKey(xq, yq)) return viaDrill.get(xq * VK + yq);
+    const r = viaDrillWide.get(xq);
+    return r ? r.get(yq) : undefined;
   };
   for (const l of drills) {
     const links = linksOfLayer(l);
@@ -176,22 +185,29 @@ function buildOdbDesign(files) {
   }
 
   // ---- copper: classified by the eda/data links (pin pad, via, trace, plane), else by feature type
-  const cuOps = new Map();
+  const cuOps = new Map(), cuBB = new Map();
   M._odbCu = {};
   copper.forEach((l, i) => {
     const L = i + 1;
     if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
     const moved = featuresOf(l);
     cuOps.set(l.NAME, moved);
+    cuBB.set(l.NAME, null);
     const m = moved.length;
     if (!m) return;
+    let layerBB = null;
     const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), pads: new Map(), count: 0 };
     const links = linksOfLayer(l);
     let idx = 0, curInst, curMap = null, curComp = null, curNets = null;
     let lastNet, lastNid = -1, lastNRec = null;
     let allX0 = Infinity, allY0 = Infinity, allX1 = -Infinity, allY1 = -Infinity;
     for (const op of moved) {
-      if (op.neg) continue;
+      if (op.neg) {
+        let nb = op.bb; if (!nb) op.bb = nb = odbOpBB(op);
+        if (!layerBB) layerBB = nb.slice();
+        else { if (nb[0] < layerBB[0]) layerBB[0] = nb[0]; if (nb[1] < layerBB[1]) layerBB[1] = nb[1]; if (nb[2] > layerBB[2]) layerBB[2] = nb[2]; if (nb[3] > layerBB[3]) layerBB[3] = nb[3]; }
+        continue;
+      }
       if (op.inst !== curInst) {
         curInst = op.inst;
         curMap = links.fids.get(curInst) || null;
@@ -227,8 +243,7 @@ function buildOdbDesign(files) {
         if (part) meta.pads.set(idx, { part, pin, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y });
         meta.drill[idx] = pin ? pin.drill : 0;
       } else if (id === 3) {
-        const r = viaDrill.get(Math.round(op.x * 1000));
-        meta.drill[idx] = r ? r.get(Math.round(op.y * 1000)) || 0 : 0;
+        meta.drill[idx] = getViaDrill(Math.round(op.x * 1000), Math.round(op.y * 1000)) || 0;
       }
       // Same bbox and item count as odbCuOpBox(), inline: most ops are
       // strokes without rings and already carry their parsed bbox.
@@ -261,8 +276,11 @@ function buildOdbDesign(files) {
       if (part) part._cuBB = odbGrowBB(part._cuBB, bb);
       if (bb[0] < allX0) allX0 = bb[0]; if (bb[1] < allY0) allY0 = bb[1];
       if (bb[2] > allX1) allX1 = bb[2]; if (bb[3] > allY1) allY1 = bb[3];
+      if (!layerBB) layerBB = bb.slice();
+      else { if (bb[0] < layerBB[0]) layerBB[0] = bb[0]; if (bb[1] < layerBB[1]) layerBB[1] = bb[1]; if (bb[2] > layerBB[2]) layerBB[2] = bb[2]; if (bb[3] > layerBB[3]) layerBB[3] = bb[3]; }
       idx++;
     }
+    cuBB.set(l.NAME, layerBB);
     if (!idx) return;
     if (idx < m) {
       meta.ops.length = idx;
@@ -299,16 +317,42 @@ function buildOdbDesign(files) {
     part.items.push(add({ t: 'text', L: compLayer[part.mir ? 'B' : 'T'], m: mT((part.bb[0] + part.bb[2]) / 2, (part.bb[1] + part.bb[3]) / 2), h, hj: 'CENTER', vj: 'CENTER', str: part.label || part.ref, cls: 'label', ref: true, part: part.ref }));
   }
   for (const it of M.items) {
-    if (it.net) { const n = netOf(it.net); n.bb = unionBB([n.bb, it.bb]); }
+    if (it.net) {
+      const n = netOf(it.net), nb = it.bb;
+      if (nb) {
+        if (!n.bb) n.bb = nb.slice();
+        else { if (nb[0] < n.bb[0]) n.bb[0] = nb[0]; if (nb[1] < n.bb[1]) n.bb[1] = nb[1]; if (nb[2] > n.bb[2]) n.bb[2] = nb[2]; if (nb[3] > n.bb[3]) n.bb[3] = nb[3]; }
+      }
+    }
     const l = M.layers[it.L]; l.count = (l.count || 0) + 1;
   }
   let cuItems = 0;
   for (const [L, meta] of Object.entries(M._odbCu)) { const l = M.layers[L]; l.count = (l.count || 0) + meta.count; cuItems += meta.count; }
-  const board = M.items.filter(it => it.L === 'BOARD');
-  M.bb = unionBB((board.length ? board : M.items).map(it => it.bb));
-  M.allBB = unionBB(M.items.map(it => it.bb).concat(M._cuAllBB ? [M._cuAllBB] : []));
+  let boardBB = null, hasBoard = false;
+  for (const it of M.items) if (it.L === 'BOARD') {
+    hasBoard = true;
+    const x = it.bb;
+    if (!x) continue;
+    if (!boardBB) boardBB = x.slice();
+    else { if (x[0] < boardBB[0]) boardBB[0] = x[0]; if (x[1] < boardBB[1]) boardBB[1] = x[1]; if (x[2] > boardBB[2]) boardBB[2] = x[2]; if (x[3] > boardBB[3]) boardBB[3] = x[3]; }
+  }
+  if (!hasBoard) for (const it of M.items) if (it.bb) {
+    const x = it.bb;
+    if (!boardBB) boardBB = x.slice();
+    else { if (x[0] < boardBB[0]) boardBB[0] = x[0]; if (x[1] < boardBB[1]) boardBB[1] = x[1]; if (x[2] > boardBB[2]) boardBB[2] = x[2]; if (x[3] > boardBB[3]) boardBB[3] = x[3]; }
+  }
+  M.bb = boardBB;
+  let allBB = null;
+  const growAll = x => {
+    if (!x) return;
+    if (!allBB) allBB = x.slice();
+    else { if (x[0] < allBB[0]) allBB[0] = x[0]; if (x[1] < allBB[1]) allBB[1] = x[1]; if (x[2] > allBB[2]) allBB[2] = x[2]; if (x[3] > allBB[3]) allBB[3] = x[3]; }
+  };
+  for (const it of M.items) growAll(it.bb);
+  growAll(M._cuAllBB);
+  M.allBB = allBB;
   delete M._cuAllBB;
-  M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache, layerOps: cuOps });
+  M.odb = buildOdb(files, M, { step, insts, parsed, symbolCache: cache, layerOps: cuOps, layerBB: cuBB });
   M.warnings = [...new Set([...warnings, ...M.odb.warnings])];
   // a stable identity for panel/export settings: lazy layers must not change it when shown
   M._keyItems = M.items.length + cuItems;

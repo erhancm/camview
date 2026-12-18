@@ -29,6 +29,17 @@ function buildOdb(files, model, opts = {}) {
   copper.forEach((l, i) => {
     const L = i === copper.length - 1 ? max : Math.min(i + 1, max);
     const pre = opts.layerOps && opts.layerOps.get(l.NAME);
+    // buildOdbDesign already has these layers in model units with final
+    // bboxes: reuse its array and bbox instead of copying and scanning again.
+    if (pre && k === 1 && opts.layerBB && opts.layerBB.has(l.NAME)) {
+      let allBB = true;
+      for (const op of pre) if (!op.bb) { allBB = false; break; }
+      if (allBB) {
+        const pb = opts.layerBB.get(l.NAME);
+        out.layers[L] = { name: l.NAME, ops: pre, bb: pb ? pb.slice() : null };
+        return;
+      }
+    }
     const ops = [];
     let any = !!pre;
     if (pre) {

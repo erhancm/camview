@@ -90,8 +90,7 @@ function parseOdbEda(text) {
         const s0 = p2;
         while (p2 < e2 && text.charCodeAt(p2) > 32) p2++;
         const side = text.slice(s0, p2);
-        let ok = true;
-        const nums = [NaN, NaN];
+        let ok = true, v0 = NaN, v1 = NaN;
         for (let q = 0; q < 2 && ok; q++) {
           while (p2 < e2 && ((c = text.charCodeAt(p2)) === 32 || c === 9)) p2++;
           if (p2 >= e2) { ok = false; break; }
@@ -101,11 +100,11 @@ function parseOdbEda(text) {
           let v = 0;
           while (a < e2) { const d = text.charCodeAt(a); if (d < 48 || d > 57) break; v = v * 10 + (d - 48); a++; }
           if (a < e2 && text.charCodeAt(a) > 32) { ok = false; break; }
-          nums[q] = neg ? -v : v;
+          if (q === 0) v0 = neg ? -v : v; else v1 = neg ? -v : v;
           p2 = a;
         }
         if (ok) {
-          snt = { net: out.nets.length - 1, kind, side, comp: nums[0], toe: nums[1] };
+          snt = { net: out.nets.length - 1, kind, side, comp: v0, toe: v1 };
           pos = nl + 1;
           continue;
         }
