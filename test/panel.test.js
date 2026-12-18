@@ -783,6 +783,39 @@ test('multi-board: unresolvable members are pruned and a lone primary returns to
   assert.ok(G.boards.length > 0);
 });
 
+test('multi-board: collapsing back to the primary keeps its grid shape, turn and copy count', () => {
+  const boxes = { primary: [0, 0, 50, 30] };
+  const drop = s => Panel.pruneMembers(Panel.normalize(s), boxes);
+  const boards = R => Panel.layout([0, 0, 50, 30], R.settings, { fiducial: { sides: 'none' }, copper: [] }).boards.length;
+  // a 10 x 2 grid turned 90° keeps its shape and turn when the extra board goes
+  let R = drop({ cols: 10, rows: 2, rot: 90, members: [
+    { id: 'm0', design: 'primary', copies: 20, rot: 90 }, { id: 'm1', design: 'd1', copies: 1 },
+  ] });
+  assert.strictEqual(R.collapsed, true);
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows, R.settings.rot], [10, 2, 90]);
+  assert.strictEqual(boards(R), 20);
+  // a copy count that no longer matches the old grid picks the exact factor pair closest to square
+  R = drop({ cols: 1, rows: 1, members: [
+    { id: 'm0', design: 'primary', copies: 60, rot: 0 }, { id: 'm1', design: 'd1', copies: 1 },
+  ] });
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows], [10, 6]);
+  // 100 copies is 10 x 10, not 50 x 2
+  R = drop({ cols: 5, rows: 4, members: [
+    { id: 'm0', design: 'primary', copies: 100, rot: 0 }, { id: 'm1', design: 'd1', copies: 1 },
+  ] });
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows], [10, 10]);
+  assert.strictEqual(boards(R), 100);
+  // a prime above 50 keeps every copy in one row instead of rounding up to 100
+  R = drop({ cols: 1, rows: 1, members: [
+    { id: 'm0', design: 'primary', copies: 53, rot: 0 }, { id: 'm1', design: 'd1', copies: 1 },
+  ] });
+  assert.deepStrictEqual([R.settings.cols, R.settings.rows], [53, 1]);
+  assert.strictEqual(boards(R), 53);
+  // the grid accepts up to 100 columns and rows, clamped there
+  assert.deepStrictEqual([Panel.normalize({ cols: 90, rows: 100 }).cols, Panel.normalize({ cols: 90, rows: 100 }).rows], [90, 100]);
+  assert.deepStrictEqual([Panel.normalize({ cols: 250, rows: 250 }).cols, Panel.normalize({ cols: 250, rows: 250 }).rows], [100, 100]);
+});
+
 test('multi-board: auto-flow of mixed designs with copies and rotation', () => {
   const bb = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
   const P = Panel.layout(bb, {

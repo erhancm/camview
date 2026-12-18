@@ -18,6 +18,9 @@
   const METHODS = { vcut: 'V-cut', milling: 'Milling (tabs and mouse bites)' };
   const PATTERNS = { none: 'None', rows: 'Every second row 180°', cols: 'Every second column 180°', checker: 'Checkerboard 180°' };
   const FID_SIDES = { auto: 'As on the board', top: 'Top', bottom: 'Bottom', both: 'Top and bottom', none: 'None' };
+  // Largest plain rows x cols grid: one member holds at most 100 copies, and a
+  // copy count that does not factor below this becomes a single row/column.
+  const GRID_MAX = 100;
 
   // Settings a new panel starts from. null = take the value from the fab profile.
   function defaults() {
@@ -73,7 +76,7 @@
     if (!PP.PROFILES.some(p => p.id === o.profile)) o.profile = d.profile;
     if (!METHODS[o.method]) o.method = d.method;
     if (!FRAMES[o.frame]) o.frame = d.frame;
-    o.rows = clampInt(o.rows, 1, 50, d.rows); o.cols = clampInt(o.cols, 1, 50, d.cols);
+    o.rows = clampInt(o.rows, 1, GRID_MAX, d.rows); o.cols = clampInt(o.cols, 1, GRID_MAX, d.cols);
     o.rot = ROTATIONS.includes(+o.rot) ? +o.rot : 0;
     // the old 'alternate rows' checkbox is the 'rows' pattern
     if (!PATTERNS[o.pattern] || (s && s.altRot && s.pattern === undefined)) o.pattern = s && s.altRot ? 'rows' : 'none';
@@ -490,6 +493,22 @@
   }
 
 
+  // Plain rows x cols grid holding exactly `copies` copies. The grid the
+  // panel already had (prefCols x prefRows) is kept when it holds the same
+  // count, so going to mixed boards and back keeps the layout's shape;
+  // otherwise the exact factor pair closest to square is used. A prime count
+  // above the old 50 cap becomes a single row/column instead of rounding up.
+  function gridShape(copies, prefCols, prefRows) {
+    copies = clampInt(copies, 1, 100, 1);
+    const ok = (c, r) => Number.isFinite(+c) && Number.isFinite(+r) && +c >= 1 && +r >= 1 && +c <= GRID_MAX && +r <= GRID_MAX && +c * +r === copies;
+    if (ok(prefCols, prefRows)) return { cols: +prefCols, rows: +prefRows };
+    for (let r = Math.floor(Math.sqrt(copies)); r >= 1; r--) {
+      if (copies % r) continue;
+      const c = copies / r;
+      if (c <= GRID_MAX) return { cols: c, rows: r };
+    }
+    return { cols: Math.min(copies, GRID_MAX), rows: Math.ceil(copies / GRID_MAX) };
+  }
   // A saved panel may name member boards that are not open in this tab any
   // more (an extra design lives only in the tab's memory): drop those whose
   // outline box is missing, and when only the primary board is left go back
@@ -503,10 +522,8 @@
     if (!o.members.length) return { settings: o, dropped: [], collapsed: false };
     const gridOf = m => {
       const copies = Math.max(1, Math.min(100, +(m && m.copies) || Math.max(1, Math.min(2500, (o.cols || 1) * (o.rows || 1)))));
-      let cols, rows;
-      if (copies <= 50) { rows = Math.floor(Math.sqrt(copies)); while (rows > 1 && copies % rows) rows--; cols = copies / rows; }
-      else { cols = Math.min(50, copies); rows = Math.max(1, Math.ceil(copies / 50)); }
-      return normalize(Object.assign({}, o, { members: [], cols, rows, rot: (m && m.rot) || 0 }));
+      const g = gridShape(copies, o.cols, o.rows);
+      return normalize(Object.assign({}, o, { members: [], cols: g.cols, rows: g.rows, rot: (m && m.rot) || 0 }));
     };
     if (opts.forceGrid) {
       const m = o.members.find(q => q.design === 'primary') || o.members[0] || null;
@@ -531,7 +548,7 @@
   return {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copyDist,
     copySide, defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle,
-    hitKey, invert, loopDrilled, mapBB, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
+    gridShape, hitKey, invert, loopDrilled, mapBB, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
     transformOf
   };
 });

@@ -21,8 +21,8 @@ if (s.members.length) {
 } else if (panelTabShown === 'layout') {
   const dGap = s.method === 'vcut' ? P.rules.vcutGap : P.rules.millGap;
   h += '<div class="grid">';
-  h += `<label for="dpCols">Columns</label><input type="number" id="dpCols" min="1" max="50" step="1" value="${s.cols}"><span></span>`;
-  h += `<label for="dpRows">Rows</label><input type="number" id="dpRows" min="1" max="50" step="1" value="${s.rows}"><span></span>`;
+  h += `<label for="dpCols">Columns</label><input type="number" id="dpCols" min="1" max="100" step="1" value="${s.cols}"><span></span>`;
+  h += `<label for="dpRows">Rows</label><input type="number" id="dpRows" min="1" max="100" step="1" value="${s.rows}"><span></span>`;
   h += `<label for="dpRot">Rotation</label><select id="dpRot">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === s.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select><span class="dflt">counter-clockwise</span>`;
   h += `<label for="dpPattern">Pattern</label><select id="dpPattern" title="Turn alternate copies 180° more">${Object.entries(Panel.PATTERNS).map(([k, v]) => `<option value="${k}"${k === s.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">added to the rotation</span>`;
   h += numRow('dpGapX', 'Gap between columns', s.gapX, dGap, 'mm', 'Space between boards side by side. Empty: the profile value for the separation method');

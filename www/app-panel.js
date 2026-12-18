@@ -620,7 +620,7 @@ function panelAddDesign(design, opts = {}) {
     let s = panelSettings || loadPanelSettings();
     if (!s.members.length) {
       const copies = Math.max(1, Math.min(100, (s.cols || 1) * (s.rows || 1)));
-      s = Object.assign({}, s, { members: [{ id: 'm0', design: 'primary', copies, rot: 0 }] });
+      s = Object.assign({}, s, { members: [{ id: 'm0', design: 'primary', copies, rot: s.rot || 0 }] });
     }
     const mem = { id: panelNextMemberId(s), design: design.id, copies: opts.copies || 1, rot: opts.rot || 0 };
     s.members = s.members.concat([mem]);
@@ -647,8 +647,8 @@ function panelRemoveMember(id) {
   panelDesigns = panelDesigns.filter(d => used.has(d.id));
   let patch = { members };
   if (members.length === 1 && members[0].design === 'primary') {
-    const m = members[0], copies = Math.max(1, Math.min(100, +m.copies || 1));
-    patch = { members: [], cols: Math.min(50, copies), rows: Math.max(1, Math.ceil(copies / 50)), rot: m.rot || 0 };
+    const m = members[0], g = Panel.gridShape(m.copies, panelSettings.cols, panelSettings.rows);
+    patch = { members: [], cols: g.cols, rows: g.rows, rot: m.rot || 0 };
   }
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch));
   saveSession();
