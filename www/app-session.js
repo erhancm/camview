@@ -11,6 +11,9 @@ let restoringSession = false, sessionCleared = false, sessionWrite = Promise.res
 // tab id -> payload signature of the record last written, so a save only puts
 // the tabs whose files actually changed (see SessionIndex.signature).
 const sessionWritten = new Map();
+// Signature of the small tab index last in the browser, so an idle save does
+// not even rewrite (or open a transaction for) the unchanged index.
+let sessionIndexSig = null;
 // Per-tab records (SessionIndex.PREFIX) are swept against the index on every save,
 // so closed tabs and records left by a crashed run do not linger.
 function sweepTabRecords(st, keep) {
@@ -78,15 +81,24 @@ function writeSession(index, payloads, keys) {
   // A tab whose payload signature matches the record already in the browser is
   // left untouched: editing one tab no longer clones and rewrites every tab.
   const changed = payloads.filter(p => sessionWritten.get(p.data.id) !== p.sig);
+  const idxSig = SessionIndex.signature(index);
+  if (!changed.length && idxSig === sessionIndexSig) return Promise.resolve();
   return sessionTx('readwrite', st => {
     for (const p of changed) st.put(p.data, SessionIndex.payloadKey(p.data.id));
     sweepTabRecords(st, keys);
+    if (idxSig === sessionIndexSig) return undefined;
     return index.tabs.length ? st.put(index, SESSION_TABS_KEY) : st.delete(SESSION_TABS_KEY);
   }).then(() => {
     for (const p of changed) sessionWritten.set(p.data.id, p.sig);
+    sessionIndexSig = idxSig;
     for (const id of [...sessionWritten.keys()])
       if (!keys.has(SessionIndex.payloadKey(id))) sessionWritten.delete(id);
   });
+}
+// Remember the index record already in the browser so the first save after a
+// reload leaves it alone too (the per-tab signatures are seeded separately).
+function noteSavedIndex(record) {
+  if (SessionIndex.isIndex(record)) sessionIndexSig = SessionIndex.signature(record);
 }
 // "Close all": forget the index and every per-tab file record.
 async function clearSession() {
@@ -98,6 +110,7 @@ async function clearSession() {
       return st.delete(SESSION_TABS_KEY);
     });
     sessionWritten.clear();
+    sessionIndexSig = null;
   } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
 function saveSessionView() {
@@ -569,6 +582,7 @@ async function restoreSession() {
   let saved = null, legacy = null;
   try { saved = await sessionTx('readonly', st => st.get(SESSION_TABS_KEY)); }
   catch (e) { console.warn('Could not read the kept session:', e); bootHide(); return; }
+  noteSavedIndex(saved);
   if (!saved || !Array.isArray(saved.tabs) || !saved.tabs.length) {
     // sessions kept by earlier versions had one design: open it as a single tab
     try { legacy = await sessionTx('readonly', st => st.get(SESSION_KEY)); } catch (e) { legacy = null; }
