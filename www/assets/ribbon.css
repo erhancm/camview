@@ -98,6 +98,7 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 .rb-search input { width: 210px; height: 26px; }
 .rb-note { color: var(--rb-fg2); font-size: 11px; padding: 3px 4px; max-width: 260px; white-space: normal; }
 .rb-note.wide { max-width: 280px; }
+@media (min-width: 900px) { .rb-note.wide { max-width: 320px; } }
 @media (min-width: 1200px) { .rb-note.wide { max-width: 360px; } }
 .rb-group:has(#measHint:empty) { display: none; }
 .rb-findcol { justify-content: flex-start; }
