@@ -169,6 +169,7 @@ function odbInstances(files, root, step) {
 function odbOpMove(op, m) {
   if (!m) return op;
   const o = Object.assign({}, op);
+  o.bb = null; // transformed points need a fresh bounding box
   if (op.rings) o.rings = op.rings.map(r => mPts(m, r));
   if (op.pts) o.pts = mPts(m, op.pts);
   if (op.x !== undefined) [o.x, o.y] = mApply(m, op.x, op.y);

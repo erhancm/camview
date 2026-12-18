@@ -53,6 +53,10 @@
   // One atan2 and one sin/cos per arc: the start direction comes straight from the
   // centre offset and each further point is the previous direction rotated by the
   // fixed step (arc-heavy copper layers have >500k of these segments).
+  // BBX0..BBY1 are the feature bounding-box scratch values; point producers
+  // (odbArc, odbPadPts, the line/surface parsers) grow them as they go so
+  // ops never need a second pass over their point arrays.
+  let BBX0 = Infinity, BBY0 = Infinity, BBX1 = -Infinity, BBY1 = -Infinity;
   function odbArc(xs, ys, xe, ye, xc, yc, cw) {
     const dxs = xs - xc, dys = ys - yc, dxe = xe - xc, dye = ye - yc;
     const r = Math.hypot(dxs, dys);
@@ -67,14 +71,21 @@
         const nc = c * cd - s * sd;
         s = s * cd + c * sd;
         c = nc;
-        p[2 * i - 2] = xc + r * c;
-        p[2 * i - 1] = yc + r * s;
+        const px = xc + r * c, py = yc + r * s;
+        p[2 * i - 2] = px;
+        p[2 * i - 1] = py;
+        if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
+        if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
       }
     } else {
+      if (xc < BBX0) BBX0 = xc; if (yc < BBY0) BBY0 = yc;
+      if (xc > BBX1) BBX1 = xc; if (yc > BBY1) BBY1 = yc;
       for (let i = 2; i < seg * 2; i += 2) { p[i - 2] = xc; p[i - 1] = yc; }
     }
     p[seg * 2 - 2] = xe;
     p[seg * 2 - 1] = ye;
+    if (xe < BBX0) BBX0 = xe; if (ye < BBY0) BBY0 = ye;
+    if (xe > BBX1) BBX1 = xe; if (ye > BBY1) BBY1 = ye;
     return p;
   }
   // Mirrored, scaled and rotated symbol outline (a pad's rings or a stroke path).
@@ -82,8 +93,11 @@
     const o = new Array(pts.length);
     for (let j = 0; j < pts.length; j += 2) {
       const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
-      o[j] = x0 + x * c + y * s;
-      o[j + 1] = y0 - x * s + y * c;
+      const px = x0 + x * c + y * s, py = y0 - x * s + y * c;
+      o[j] = px;
+      o[j + 1] = py;
+      if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
+      if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
     }
     return o;
   }
@@ -94,6 +108,9 @@
   // back to the original split path, so behaviour stays identical.
   const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
   const FAST_OUT = [0, 0, 0, 0, 0];
+  // P line: x, y, symbol (or -1, symbol, resize), polarity, a skipped token,
+  // orientation and (for 8/9) a free angle.
+  const P_OUT = [0, 0, 0, 0, 0, 0, 0];
   let NUM_POS = 0;
   function scanFloat(text, i, end) {
     if (i >= end) return undefined;
@@ -179,6 +196,93 @@
     }
     return true;
   }
+  // `P x y sym [polarity ...]` or `P x y -1 sym resize polarity ...`.
+  // Fills P_OUT: 0 x, 1 y, 2 symbol, 3 resize, 4 orientation, 5 angle, 6 neg.
+  function parsePFast(text, p, end) {
+    let i = p + 1, c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+    for (let k = 0; k < 3; k++) {
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      const v = scanFloat(text, i, end);
+      if (v === undefined) return false;
+      P_OUT[k] = v; i = NUM_POS;
+      if (i >= end) return false;
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return false;
+    }
+    let si = P_OUT[2], resize = 1;
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    if (i >= end) return false;
+    if (si === -1) {
+      let v = scanFloat(text, i, end);
+      if (v === undefined) return false;
+      si = v; i = NUM_POS;
+      if (i >= end) return false;
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return false;
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      if (i >= end) return false;
+      v = scanFloat(text, i, end);
+      if (v === undefined) return false;
+      resize = v || 1; i = NUM_POS;
+      if (i >= end) return false;
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return false;
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      if (i >= end) return false;
+    }
+    const polStart = i;
+    while (i < end && ((c = text.charCodeAt(i)) !== 32 && c !== 9)) i++;
+    if (i === polStart || i >= end) return false;
+    const neg = i - polStart === 1 && text.charCodeAt(polStart) === 78; // 'N'
+    c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+    // The token between polarity and orientation is not used by the parser.
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    if (i >= end) return false;
+    while (i < end && ((c = text.charCodeAt(i)) !== 32 && c !== 9)) i++;
+    if (i >= end) return false;
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    if (i >= end) return false;
+    let v = scanFloat(text, i, end);
+    if (v === undefined) return false;
+    const orient = v; i = NUM_POS;
+    let angle = 0;
+    if (orient >= 8 && i < end) {
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return false;
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      if (i < end) {
+        v = scanFloat(text, i, end);
+        if (v === undefined) return false;
+        angle = v; i = NUM_POS;
+      }
+    }
+    P_OUT[2] = si; P_OUT[3] = resize; P_OUT[4] = orient; P_OUT[5] = angle; P_OUT[6] = neg ? 1 : 0;
+    return true;
+  }
+  // `OC xe ye xc yc Y|N`: five numbers and the direction char code (0 on fallback).
+  function parseOcFast(text, p, end) {
+    let i = p + 2, c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9) return 0;
+    for (let k = 0; k < 5; k++) {
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      const v = scanFloat(text, i, end);
+      if (v === undefined) return 0;
+      FAST_OUT[k] = v; i = NUM_POS;
+      if (i >= end) return 0;
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return 0;
+    }
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    if (i >= end) return 0;
+    const dir = text.charCodeAt(i++);
+    if (i < end) {
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return 0;
+    }
+    return dir;
+  }
   // Parses one features file into ops: { neg, rings } (filled, even-odd) or { neg, pts, w, cap } (stroked). Coordinates in mm.
   // Each op also carries its feature: fi (index used by eda/data FID records), rec (L/A/P/S), attrs; pads add x, y, sym, size;
   // surfaces add holes (per ring: true for a hole of the preceding island).
@@ -229,6 +333,33 @@
     // Attributes are sliced out only for the lines that store them (L/A/P/S);
     // most lines of a large file carry none.
     const attrAt = (raw, semi) => semi < 0 ? EMPTY_ATTRS : attrsOf(raw.slice(semi + 1));
+    const putPad = (fi, xRaw, yRaw, si, resize, neg, orient, angleDeg, attrs) => {
+      const sh = symbol(si);
+      if (!sh) return;
+      const mir = orient >= 4 && orient <= 7 || orient === 9;
+      const ang = (orient >= 8 ? angleDeg : (orient % 4) * 90) * Math.PI / 180;
+      const c = Math.cos(ang), s = Math.sin(ang), x0 = xRaw * mm, y0 = yRaw * mm, k = resize !== 1 && resize > 0 ? resize : 1;
+      const pad = { fi, rec: 'P', attrs, x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
+      if (sh.rings) {
+        charge(sh.rings.reduce((n, r) => n + r.length, 0));
+        BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
+        const rings = new Array(sh.rings.length);
+        for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(sh.rings[j], mir, k, c, s, x0, y0);
+        put(Object.assign({ neg, rings, bb: [BBX0, BBY0, BBX1, BBY1] }, pad));
+      } else for (const op of sh.ops) {
+        charge(op.rings ? op.rings.reduce((n, r) => n + r.length, 0) : op.pts.length);
+        if (op.rings) {
+          BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
+          const rings = new Array(op.rings.length);
+          for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(op.rings[j], mir, k, c, s, x0, y0);
+          put(Object.assign({ neg: neg !== op.neg, rings, bb: [BBX0, BBY0, BBX1, BBY1] }, pad));
+        } else {
+          BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
+          const pts = odbPadPts(op.pts, mir, k, c, s, x0, y0), w = op.w * k, e = w / 2;
+          put(Object.assign({ neg: neg !== op.neg, pts, w, cap: op.cap, bb: [BBX0 - e, BBY0 - e, BBX1 + e, BBY1 + e] }, pad));
+        }
+      }
+    };
     for (let pos = 0; pos < text.length;) {
       let nl = text.indexOf('\n', pos);
       if (nl < 0) nl = text.length;
@@ -240,7 +371,7 @@
       // generic split path below.
       let p = lineStart, c0 = 0;
       while (p < end && ((c0 = text.charCodeAt(p)) === 32 || c0 === 9)) p++;
-      if (p < end && (c0 === 76 || c0 === 79)) {
+      if (p < end && (c0 === 76 || c0 === 79 || c0 === 80)) {
         let semi = -1;
         for (let k = p; k < end; k++) if (text.charCodeAt(k) === 59) { semi = k; break; }
         let e = semi < 0 ? end : semi;
@@ -250,17 +381,57 @@
           if (pol) {
             fi++;
             const sh = symbol(FAST_OUT[4]);
-            if (sh) { charge(4); put({ neg: pol === 78, pts: [FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)) }); }
+            if (sh) {
+              charge(4);
+              const x1 = FAST_OUT[0] * mm, y1 = FAST_OUT[1] * mm, x2 = FAST_OUT[2] * mm, y2 = FAST_OUT[3] * mm, h = sh.d / 2;
+              let x0 = Infinity, y0 = Infinity, x3 = -Infinity, y3 = -Infinity;
+              if (x1 < x0) x0 = x1; if (y1 < y0) y0 = y1; if (x1 > x3) x3 = x1; if (y1 > y3) y3 = y1;
+              if (x2 < x0) x0 = x2; if (y2 < y0) y0 = y2; if (x2 > x3) x3 = x2; if (y2 > y3) y3 = y2;
+              put({ neg: pol === 78, pts: [x1, y1, x2, y2], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)), bb: [x0 - h, y0 - h, x3 + h, y3 + h] });
+            }
             continue;
           }
-        } else if (c0 === 79 && e - p >= 3) {
+        } else if (c0 === 80 && e > p) {
+          if (parsePFast(text, p, e)) {
+            fi++;
+            putPad(fi, P_OUT[0], P_OUT[1], P_OUT[2], P_OUT[3], P_OUT[6] === 1, P_OUT[4], P_OUT[5], semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)));
+            continue;
+          }
+        } else if (c0 === 79 && e - p >= 2) {
           const c1 = text.charCodeAt(p + 1);
           if (c1 === 66) {
             if (!surf) continue;
-            if (parsePairFast(text, p, e, true)) { charge(2); ring = [FAST_OUT[0] * mm, FAST_OUT[1] * mm]; surf.rings.push(ring); surf.holes.push(FAST_OUT[2] === 72); continue; }
+            if (parsePairFast(text, p, e, true)) {
+              charge(2);
+              const x = FAST_OUT[0] * mm, y = FAST_OUT[1] * mm;
+              ring = [x, y]; surf.rings.push(ring); surf.holes.push(FAST_OUT[2] === 72);
+              if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
+              if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+              continue;
+            }
           } else if (c1 === 83) {
             if (!ring) continue;
-            if (parsePairFast(text, p, e, false)) { charge(2); ring.push(FAST_OUT[0] * mm, FAST_OUT[1] * mm); continue; }
+            if (parsePairFast(text, p, e, false)) {
+              charge(2);
+              const x = FAST_OUT[0] * mm, y = FAST_OUT[1] * mm;
+              ring.push(x, y);
+              if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
+              if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+              continue;
+            }
+          } else if (c1 === 67) {
+            if (!ring) continue;
+            const dir = parseOcFast(text, p, e);
+            if (dir) {
+              const n = ring.length;
+              BBX0 = surf._x0; BBY0 = surf._y0; BBX1 = surf._x1; BBY1 = surf._y1;
+              const arc = odbArc(ring[n - 2], ring[n - 1], FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm, dir === 89);
+              charge(arc.length); ring.push(...arc);
+              surf._x0 = BBX0; surf._y0 = BBY0; surf._x1 = BBX1; surf._y1 = BBY1;
+              continue;
+            }
+          } else if (c1 === 69 && e - p === 2) {
+            ring = null; continue;
           }
         }
       }
@@ -274,7 +445,14 @@
         case 'L': {
           fi++;
           const sh = symbol(+f[5]);
-          if (sh) { charge(4); put({ neg: f[6] === 'N', pts: [+f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: attrAt(raw, semi) }); }
+          if (sh) {
+            charge(4);
+            const x1 = +f[1] * mm, y1 = +f[2] * mm, x2 = +f[3] * mm, y2 = +f[4] * mm, h = sh.d / 2;
+            let x0 = Infinity, y0 = Infinity, x3 = -Infinity, y3 = -Infinity;
+            if (x1 < x0) x0 = x1; if (y1 < y0) y0 = y1; if (x1 > x3) x3 = x1; if (y1 > y3) y3 = y1;
+            if (x2 < x0) x0 = x2; if (y2 < y0) y0 = y2; if (x2 > x3) x3 = x2; if (y2 > y3) y3 = y2;
+            put({ neg: f[6] === 'N', pts: [x1, y1, x2, y2], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: attrAt(raw, semi), bb: [x0 - h, y0 - h, x3 + h, y3 + h] });
+          }
           break;
         }
         case 'A': {
@@ -282,9 +460,12 @@
           const sh = symbol(+f[7]);
           const xs = +f[1] * mm, ys = +f[2] * mm, xe = +f[3] * mm, ye = +f[4] * mm, xc = +f[5] * mm, yc = +f[6] * mm;
           if (sh) {
+            BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
+            if (xs < BBX0) BBX0 = xs; if (ys < BBY0) BBY0 = ys; if (xs > BBX1) BBX1 = xs; if (ys > BBY1) BBY1 = ys;
             const arc = odbArc(xs, ys, xe, ye, xc, yc, f[10] === 'Y');
             charge(2 + arc.length);
-            put({ neg: f[8] === 'N', pts: [xs, ys, ...arc], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrAt(raw, semi) });
+            const h = sh.d / 2;
+            put({ neg: f[8] === 'N', pts: [xs, ys, ...arc], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrAt(raw, semi), bb: [BBX0 - h, BBY0 - h, BBX1 + h, BBY1 + h] });
           }
           break;
         }
@@ -292,36 +473,37 @@
           fi++;
           let si = +f[3], i = 4, resize = 1;
           if (si === -1) { si = +f[4]; resize = +f[5] || 1; i = 6; }
-          const sh = symbol(si);
-          if (!sh) break;
           const neg = f[i] === 'N', orient = +f[i + 2] || 0;
-          const mir = orient >= 4 && orient <= 7 || orient === 9;
-          const ang = (orient >= 8 ? +f[i + 3] || 0 : (orient % 4) * 90) * Math.PI / 180;
-          const c = Math.cos(ang), s = Math.sin(ang), x0 = +f[1] * mm, y0 = +f[2] * mm, k = resize !== 1 && resize > 0 ? resize : 1;
-          // mirror in X first, then rotate clockwise
-          const pad = { fi, rec: 'P', attrs: attrAt(raw, semi), x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
-          if (sh.rings) {
-            charge(sh.rings.reduce((n, r) => n + r.length, 0));
-            const rings = new Array(sh.rings.length);
-            for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(sh.rings[j], mir, k, c, s, x0, y0);
-            put(Object.assign({ neg, rings }, pad));
-          } else for (const op of sh.ops) {
-            charge(op.rings ? op.rings.reduce((n, r) => n + r.length, 0) : op.pts.length);
-            if (op.rings) {
-              const rings = new Array(op.rings.length);
-              for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(op.rings[j], mir, k, c, s, x0, y0);
-              put(Object.assign({ neg: neg !== op.neg, rings }, pad));
-            } else put(Object.assign({ neg: neg !== op.neg, pts: odbPadPts(op.pts, mir, k, c, s, x0, y0), w: op.w * k, cap: op.cap }, pad));
-          }
+          putPad(fi, +f[1], +f[2], si, resize, neg, orient, orient >= 8 ? +f[i + 3] || 0 : 0, attrAt(raw, semi));
           break;
         }
         case 'T': case 'B': fi++; break;
-        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrAt(raw, semi) }; break;
-        case 'OB': if (surf) { charge(2); ring = [+f[1] * mm, +f[2] * mm]; surf.rings.push(ring); surf.holes.push(f[3] === 'H'); } break;
-        case 'OS': if (ring) { charge(2); ring.push(+f[1] * mm, +f[2] * mm); } break;
-        case 'OC': if (ring) { const n = ring.length, arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y'); charge(arc.length); ring.push(...arc); } break;
+        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrAt(raw, semi), _x0: Infinity, _y0: Infinity, _x1: -Infinity, _y1: -Infinity }; break;
+        case 'OB': if (surf) {
+          charge(2);
+          const x = +f[1] * mm, y = +f[2] * mm;
+          ring = [x, y]; surf.rings.push(ring); surf.holes.push(f[3] === 'H');
+          if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
+          if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+        } break;
+        case 'OS': if (ring) {
+          charge(2);
+          const x = +f[1] * mm, y = +f[2] * mm;
+          ring.push(x, y);
+          if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
+          if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+        } break;
+        case 'OC': if (ring) {
+          const n = ring.length;
+          BBX0 = surf._x0; BBY0 = surf._y0; BBX1 = surf._x1; BBY1 = surf._y1;
+          const arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y');
+          charge(arc.length); ring.push(...arc);
+          surf._x0 = BBX0; surf._y0 = BBY0; surf._x1 = BBX1; surf._y1 = BBY1;
+        } break;
         case 'OE': ring = null; break;
-        case 'SE': if (surf && surf.rings.length) put(surf); surf = null; ring = null; break;
+        case 'SE':
+          if (surf && surf.rings.length) put({ neg: surf.neg, rings: surf.rings, holes: surf.holes, fi: surf.fi, rec: 'S', attrs: surf.attrs, bb: [surf._x0, surf._y0, surf._x1, surf._y1] });
+          surf = null; ring = null; break;
         default:
           if (f[0][0] === '$') { const n = +f[0].slice(1), name = f[1].toLowerCase(), k = f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit; syms[n] = { name, k, key: name + '|' + k }; }
           else if (f[0][0] === '@') attrNames[+f[0].slice(1)] = f[1];

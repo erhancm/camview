@@ -23,13 +23,13 @@ const ODB_CU_OT = [undefined, 'pad', 'trace', 'via', 'copper', 'copper'];
 // (rings marked as holes belong to the preceding island), a stroked path is one item.
 function odbCuOpBox(op) {
   const rings = op.rings;
-  if (!rings) { op.bb = odbOpBB(op); return 1; }
+  if (!rings) { if (!op.bb) op.bb = odbOpBB(op); return 1; }
   if (op.rec === 'P' && rings.length === 1 && ODB_CU_RE.test(op.sym || '')) {
     const r = op.size / 2;
     op.bb = [op.x - r, op.y - r, op.x + r, op.y + r];
     return 1;
   }
-  op.bb = odbOpBB(op);
+  if (!op.bb) op.bb = odbOpBB(op);
   if (rings.length === 1) return 1;
   let n = 0; const holes = op.holes;
   for (let k = 0; k < rings.length; k++) if (!(holes && holes[k] && n)) n++;

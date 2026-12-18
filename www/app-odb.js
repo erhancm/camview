@@ -69,7 +69,10 @@ function buildOdbDesign(files) {
   M.layers.BOARD = { num: 'BOARD', name: 'Board outline', pseudo: true };
   M.layers.DRILL = { num: 'DRILL', name: 'Drill holes', pseudo: true };
   M.layers.KEEPOUT = { num: 'KEEPOUT', name: 'Keepouts', pseudo: true };
-  const add = it => { it.bb = bboxOf(it); M.items.push(it); return it; };
+  const add = (it, bb) => { it.bb = bb || bboxOf(it); M.items.push(it); return it; };
+  // A layer item whose points and width are the parsed feature's own can use
+  // the feature's parsed bbox instead of scanning the points a second time.
+  const opBB = (op, it) => (it.pts && it.w === op.w && (it.pts === op.pts || (op.rings && op.rings.length === 1 && op.rings[0] === it.pts))) ? op.bb : null;
   const opItems = odbOpItems;
 
   // ---- nets, parts and pins (eda/data + components), per copy: names get the copy's tag
@@ -167,7 +170,7 @@ function buildOdbDesign(files) {
         Object.assign(it, { cls: 'drill', net: s ? netName(op.inst, s.net) : undefined, drill: size, plated });
         if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
         else if (op.rec === 'P') { it.via = op.sym; setViaDrill(op.x, op.y, size); }
-        add(it);
+        add(it, opBB(op, it));
       }
     }
   }
@@ -255,7 +258,7 @@ function buildOdbDesign(files) {
       M.layers[num].lazy = true;
       continue;
     }
-    for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }));
+    for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }), opBB(op, it));
   }
   if (lazy.size) M._odbLazy = { files, root, insts, layers: lazy, units };
   for (const inst of insts) for (const op0 of parse(inst.step, 'profile')) if (op0.rings) for (const r of odbOpMove(op0, inst.m).rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });

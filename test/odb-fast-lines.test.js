@@ -39,3 +39,84 @@ test('parseOdbFeatures fast path: L, OB/OS and fallbacks match the generic path'
   assert.equal(ops[3].neg, false);
   assert.equal(ops[3].fi, 3);
 });
+
+function scanBB(op) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  if (op.rings) {
+    for (const p of op.rings) for (let i = 0; i < p.length; i += 2) {
+      if (p[i] < x0) x0 = p[i]; if (p[i + 1] < y0) y0 = p[i + 1];
+      if (p[i] > x1) x1 = p[i]; if (p[i + 1] > y1) y1 = p[i + 1];
+    }
+  } else {
+    const p = op.pts, e = op.w / 2;
+    for (let i = 0; i < p.length; i += 2) {
+      if (p[i] - e < x0) x0 = p[i] - e; if (p[i + 1] - e < y0) y0 = p[i + 1] - e;
+      if (p[i] + e > x1) x1 = p[i] + e; if (p[i + 1] + e > y1) y1 = p[i + 1] + e;
+    }
+  }
+  return [x0, y0, x1, y1];
+}
+
+test('parseOdbFeatures fast path: P, OC/OE and precomputed bounding boxes', () => {
+  const text = [
+    'UNITS=MM',
+    '$0 r1000',
+    '$1 rect2000x1000',
+    '@0 Name',
+    'P 1 2 0 P 0 0 ;0=pad',
+    'P 4 5 -1 0 2 N 0 0',
+    'P 6 7 1 N 0 8 45 ;0=rot',
+    'P 1e0 2 0 P 0 0',
+    'S P 0',
+    'OB 0 0 I',
+    'OS 2 0',
+    'OC 2 2 1 1 N',
+    'OE',
+    'SE',
+    'L 0 0 3 4 0 N',
+    'A 1 0 0 1 0 0 0 N 0 Y',
+  ].join('\n');
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 7);
+  for (const op of ops) assert.deepEqual(op.bb, scanBB(op), op.rec + ' bbox matches a scan of its points');
+
+  const pad = ops[0];
+  assert.equal(pad.rec, 'P'); assert.equal(pad.sym, 'r1000');
+  assert.equal(pad.x, 1); assert.equal(pad.y, 2); assert.equal(pad.size, 1);
+  assert.equal(pad.neg, false); assert.deepEqual(pad.attrs, { Name: 'pad' });
+  assert.ok(Math.abs(pad.rings[0][0] - 1.5) < 1e-9 && Math.abs(pad.rings[0][1] - 2) < 1e-9);
+
+  const resized = ops[1];
+  assert.equal(resized.rec, 'P'); assert.equal(resized.neg, true);
+  assert.equal(resized.x, 4); assert.equal(resized.y, 5); assert.equal(resized.size, 2);
+  assert.equal(resized.fi, 1);
+
+  const rotated = ops[2];
+  assert.equal(rotated.rec, 'P'); assert.equal(rotated.neg, true);
+  assert.equal(rotated.sym, 'rect2000x1000'); assert.equal(rotated.size, 1);
+  assert.ok(Math.abs(rotated.rings[0][0] - (6 - Math.SQRT1_2 * 1.5)) < 1e-9);
+  assert.ok(Math.abs(rotated.rings[0][1] - (7 + Math.SQRT1_2 * 0.5)) < 1e-9);
+  assert.deepEqual(rotated.attrs, { Name: 'rot' });
+
+  // exponent coordinates take the generic split fallback and still get a bbox
+  assert.equal(ops[3].rec, 'P'); assert.equal(ops[3].x, 1); assert.equal(ops[3].y, 2);
+
+  const surf = ops[4];
+  assert.equal(surf.rec, 'S');
+  assert.equal(surf.rings.length, 1);
+  assert.deepEqual(surf.rings[0].slice(0, 2), [0, 0]);
+  assert.deepEqual(surf.rings[0].slice(-2), [2, 2]);
+  assert.ok(surf.rings[0].length > 4, 'OC arc points were appended');
+  assert.deepEqual(surf.holes, [false]);
+  assert.ok(Math.abs(surf.bb[2] - (1 + Math.SQRT2)) < 1e-9);
+  assert.equal(surf.bb[3], 2);
+
+  const line = ops[5];
+  assert.equal(line.rec, 'L'); assert.equal(line.neg, true);
+  assert.deepEqual(line.bb, [-0.5, -0.5, 3.5, 4.5]);
+
+  const arc = ops[6];
+  assert.equal(arc.rec, 'A'); assert.equal(arc.neg, true);
+  assert.ok(arc.pts.length > 4);
+  assert.deepEqual(arc.bb, scanBB(arc));
+});
