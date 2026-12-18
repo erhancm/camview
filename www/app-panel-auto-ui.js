@@ -1,0 +1,109 @@
+'use strict';
+// Panel dialog: Auto-arrange action over mixed members (wires PanelAuto to Panel.layout).
+// Pack the mixed member blocks: compare orders, quarter-turns and widths with
+// PanelAuto, apply the best layout as manual at/rot positions, then re-run the
+// normal layout and DRC (a layout that adds errors falls back to no turns).
+function panelAutoArrange() {
+  if (!panelOn || !panelP || !panelSettings || panelSettings.members.length < 2) return;
+  const boxes = panelDesignBoxes(), g = panelP.gaps;
+  let bd, pick;
+  try { bd = panelBoardData(); pick = bd.fids[panelSettings.fid.pick] || bd.fids[0]; } catch (e) { return; }
+  let bdMap = {};
+  try { bdMap = panelLayoutBoard(bd, pick) || {}; } catch (e) { bdMap = {}; }
+  const frameLabel = { tb: 'rails top/bottom', lr: 'rails left/right', frame: 'rails on all sides', none: 'no rails' };
+  const optionSets = () => {
+    const frames = [panelSettings.frame];
+    if (panelSettings.frame === 'tb') frames.push('lr');
+    else if (panelSettings.frame === 'lr') frames.push('tb');
+    const pairs = [[g.gapX, g.gapY]];
+    if (panelSettings.method === 'vcut') {
+      if (g.gapX > 1e-6 || g.gapY > 1e-6) pairs.push([0, 0]);
+    } else {
+      const mn = Math.max(0, panelP.rules.millGapMin || 0);
+      const ax = Math.max(g.gapX, mn), ay = Math.max(g.gapY, mn);
+      if (Math.abs(ax - g.gapX) > 1e-6 || Math.abs(ay - g.gapY) > 1e-6) pairs.push([ax, ay]);
+    }
+    const fid = panelP.marks && panelP.marks.params && panelP.marks.params.fid;
+    const out = [];
+    for (const [gx, gy] of pairs) for (const frame of frames) {
+      let sEff;
+      try { sEff = Panel.normalize(Object.assign({}, panelSettings, { gapX: gx, gapY: gy, frame })); } catch (e) { continue; }
+      const e = Panel.effective(sEff, panelP.rules);
+      // same auto rail growth as Panel.layout when a profile-width rail carries fiducials
+      if (fid && fid.sides !== 'none') {
+        const fidRails = e.rail.t > 0 && e.rail.b > 0 ? ['t', 'b'] : e.rail.l > 0 && e.rail.r > 0 ? ['l', 'r'] : [];
+        const need = Math.ceil(fid.edge + fid.clear / 2 - 1e-6);
+        for (const k of fidRails) if (sEff.rail[k] == null && e.rail[k] < need) e.rail[k] = need;
+      }
+      const notes = [];
+      if (Math.abs(gx - g.gapX) > 1e-6 || Math.abs(gy - g.gapY) > 1e-6) {
+        notes.push(panelSettings.method === 'vcut' ? 'no board gap (shared V-score)' : `minimum mill gap ${fmtMM(gx)}/${fmtMM(gy)} mm`);
+      }
+      if (frame !== panelSettings.frame) notes.push(frameLabel[frame] || frame);
+      out.push({
+        gapX: gx, gapY: gy, frame,
+        padL: e.rail.l + (e.rail.l ? e.railGap : 0),
+        padB: e.rail.b + (e.rail.b ? e.railGap : 0),
+        padR: e.rail.r + (e.rail.r ? e.railGap : 0),
+        padT: e.rail.t + (e.rail.t ? e.railGap : 0),
+        note: notes.join(', '),
+      });
+    }
+    return out;
+  };
+ const memberSpecs = () => {
+    const out = [];
+    for (const m of panelSettings.members) {
+      const b = boxes[m.design];
+      if (!b) return null;
+      const D = bdMap[m.design];
+      out.push({ id: m.id, rot: m.rot, bb: b, copies: m.copies, overhang: D && D.overhang ? D.overhang : null });
+    }
+    return out;
+  };
+  const withPlan = plan => {
+    const by = new Map(plan.placements.map(p => [p.id, p]));
+    const opt = plan.option || {};
+    const patch = {
+      members: panelSettings.members.map(m => {
+        const p = by.get(m.id);
+        return p ? Object.assign({}, m, { rot: p.rot, at: { x: p.x, y: p.y } }) : m;
+      }),
+      routEnds: {}, rout: Object.assign({}, panelSettings.rout, { sectBits: {} }),
+    };
+    if (opt.gapX != null && Math.abs(opt.gapX - g.gapX) > 1e-9) patch.gapX = opt.gapX;
+    if (opt.gapY != null && Math.abs(opt.gapY - g.gapY) > 1e-9) patch.gapY = opt.gapY;
+    if (opt.frame && opt.frame !== panelSettings.frame) patch.frame = opt.frame;
+    return Panel.normalize(Object.assign({}, panelSettings, patch));
+  };
+  const errCount = Q => Q.findings.filter(f => f.level === 'error').length;
+  const warnCount = Q => Q.findings.filter(f => f.level === 'warn').length;
+  const baseErr = errCount(panelP), baseWarn = warnCount(panelP);
+  const specs = memberSpecs();
+  if (!specs) { panelAutoLayoutNote = 'Auto-arrange skipped: no board outline available.'; syncPanelUI(); return; }
+  const opts = optionSets();
+  const basePadX = g.rail.l + (g.rail.l ? g.railGap : 0) + (g.rail.r ? g.railGap : 0) + g.rail.r;
+  const basePadY = g.rail.b + (g.rail.b ? g.railGap : 0) + (g.rail.t ? g.railGap : 0) + g.rail.t;
+  let chosen = null, rejected = 0;
+  for (const allowRot of [true, false]) {
+    const plan = PanelAuto.arrange({
+      members: specs, allowRot, options: opts,
+      gapX: g.gapX, gapY: g.gapY, padX: basePadX, padY: basePadY,
+      method: panelSettings.method, panelMin: panelP.rules.panelMin, panelMax: panelP.rules.panelMax,
+    });
+    if (!plan) continue;
+    let cand, Q;
+    try { cand = withPlan(plan); Q = Panel.layout(boxes, cand, panelLayoutBoard(bd, pick)); } catch (e) { rejected++; continue; }
+    if (errCount(Q) <= baseErr && warnCount(Q) <= baseWarn) { chosen = { plan, cand }; break; }
+    rejected++;
+  }
+  if (!chosen) {
+    panelAutoLayoutNote = rejected ? 'Auto-arrange skipped: every compact layout added a design-rule error or warning to the current state.' : 'Auto-arrange skipped: no board outline available.';
+    syncPanelUI();
+    return;
+  }
+  panelSettings = chosen.cand;
+  panelAutoLayoutNote = 'Auto-arranged: ' + chosen.plan.reason + '. Drag a board to adjust it.';
+  relayoutPanel(true);
+}
+
