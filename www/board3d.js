@@ -789,138 +789,134 @@ function chainWalls(chains, z0, z1, sm = 0) {
   const enX = new Float64Array(maxN), enY = new Float64Array(maxN), el = new Float64Array(maxN);
   const vnX = new Float64Array(maxN), vnY = new Float64Array(maxN), vsm = new Uint8Array(maxN);
   const cut = new Uint8Array(maxN);
-  // Prefix sums over a run's edges (length and normal x length). A fully
-  // smooth closed ring is laid out three times so both windows can wrap.
-  const pLen = new Float64Array(maxN * 3 + 2), pX = new Float64Array(maxN * 3 + 2), pY = new Float64Array(maxN * 3 + 2);
+  // Prefix lengths along a smooth run. A fully smooth closed ring is laid
+  // out three times so both windows can wrap.
+  const pLen = new Float64Array(maxN * 3 + 2);
   const cosSmooth = Math.cos(40 * Math.PI / 180), smMin = Math.max(sm, 1e-9);
   let o = 0;
   const put = (x, y, z, nx, ny, c) => { stepCh[o / 3] = c; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = 0; o += 3; };
-  // One smooth run of m edges from `start` (cyclic for a closed chain): every
-  // vertex between two edges of the run averages the edges within `sm` on
-  // either side. Two monotonic pointers keep that O(m) instead of walking a
-  // fresh window per vertex; `pLen/pX/pY` are the run's prefix sums.
-  const smoothRun = (start, m, ne) => {
-    pLen[0] = 0; pX[0] = 0; pY[0] = 0;
-    for (let t = 0; t < m; t++) {
-      let e = start + t; if (e >= ne) e -= ne;
-      const w = el[e];
-      pLen[t + 1] = pLen[t] + w; pX[t + 1] = pX[t] + enX[e] * w; pY[t + 1] = pY[t] + enY[e] * w;
-    }
-    let q = 0, rr = 0;
-    for (let j = 1; j < m; j++) {
-      // backwards from edge j-1: edges q..j-1, plus a partial edge q-1
-      const tb = pLen[j] - smMin;
-      while (q < j && pLen[q] < tb) q++;
-      let x, y;
-      if (q === 0) { x = pX[j]; y = pY[j]; }
-      else {
-        const left = smMin - (pLen[j] - pLen[q]);
-        let e = start + q - 1; if (e >= ne) e -= ne;
-        x = pX[j] - pX[q]; y = pY[j] - pY[q];
-        if (left > 0) { x += enX[e] * left; y += enY[e] * left; }
-      }
-      // forwards from edge j: edges j..rr-2, plus a partial edge rr-1
-      if (rr < j) rr = j;
-      const tf = pLen[j] + smMin;
-      while (rr < m && pLen[rr] < tf) rr++;
-      if (rr === m && pLen[m] < tf) { x += pX[m] - pX[j]; y += pY[m] - pY[j]; }
-      else {
-        const left = smMin - (pLen[rr - 1] - pLen[j]);
-        let e = start + rr - 1; if (e >= ne) e -= ne;
-        x += pX[rr - 1] - pX[j]; y += pY[rr - 1] - pY[j];
-        if (left > 0) { x += enX[e] * left; y += enY[e] * left; }
-      }
-      const l = Math.sqrt(x * x + y * y);
-      if (l > 1e-12) {
-        let v = start + j; if (v >= ne) v -= ne;
-        vnX[v] = x / l; vnY[v] = y / l; vsm[v] = 1;
-      }
-    }
-  };
-  // A closed ring with no sharp corner: all vertices smooth, windows wrap
-  // around the ring but stop after one lap (the old walk's `seen < ne`).
-  const smoothRing = ne => {
-    const M = ne * 3;
-    pLen[0] = 0; pX[0] = 0; pY[0] = 0;
-    let e = 0;
-    for (let t = 0; t < M; t++) {
-      const w = el[e];
-      pLen[t + 1] = pLen[t] + w; pX[t + 1] = pX[t] + enX[e] * w; pY[t + 1] = pY[t] + enY[e] * w;
-      if (++e === ne) e = 0;
-    }
-    let q = 0, rr = ne;
-    for (let i = 0; i < ne; i++) {
-      const p = ne + i, minQ = i;
-      if (q < minQ) q = minQ;
-      const tb = pLen[p] - smMin;
-      while (q < p && pLen[q] < tb) q++;
-      let x, y;
-      if (q === minQ) { x = pX[p] - pX[q]; y = pY[p] - pY[q]; }
-      else {
-        const left = smMin - (pLen[p] - pLen[q]);
-        let e1 = q - 1; if (e1 >= ne) e1 -= ne; if (e1 >= ne) e1 -= ne;
-        x = pX[p] - pX[q]; y = pY[p] - pY[q];
-        if (left > 0) { x += enX[e1] * left; y += enY[e1] * left; }
-      }
-      const maxF = p + ne;
-      if (rr < p) rr = p;
-      const tf = pLen[p] + smMin;
-      while (rr < maxF && pLen[rr] < tf) rr++;
-      if (rr === maxF && pLen[maxF] < tf) { x += pX[maxF] - pX[p]; y += pY[maxF] - pY[p]; }
-      else {
-        const left = smMin - (pLen[rr - 1] - pLen[p]);
-        let e2 = rr - 1; if (e2 >= ne) e2 -= ne; if (e2 >= ne) e2 -= ne;
-        x += pX[rr - 1] - pX[p]; y += pY[rr - 1] - pY[p];
-        if (left > 0) { x += enX[e2] * left; y += enY[e2] * left; }
-      }
-      const l = Math.sqrt(x * x + y * y);
-      if (l > 1e-12) { vnX[i] = x / l; vnY[i] = y / l; vsm[i] = 1; }
-    }
-  };
   for (const { pts: r, closed, ch } of chains) {
     const n = r.length / 2, ne = closed ? n : n - 1, chv = ch || 0;
+    let cuts = 0, first = 0;
     for (let i = 0; i < ne; i++) {
       const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], d = dx * dx + dy * dy, l = Math.sqrt(d) || 1;
       enX[i] = dy / l; enY[i] = -dx / l; el[i] = Math.sqrt(d);
+      if (i) {
+        const c = enX[i - 1] * enX[i] + enY[i - 1] * enY[i] < cosSmooth ? 1 : 0;
+        cut[i] = c;
+        if (closed && c) { if (!cuts) first = i; cuts++; }
+      }
     }
     for (let i = 0; i < n; i++) vsm[i] = 0;
     if (ne > 0) {
       if (closed) {
-        let cuts = 0, firstCut = 0;
-        for (let k = 0; k < ne; k++) {
-          const p = k ? k - 1 : ne - 1;
-          const c = enX[p] * enX[k] + enY[p] * enY[k] < cosSmooth ? 1 : 0;
-          cut[k] = c;
-          if (c) { if (!cuts) firstCut = k; cuts++; }
-        }
-        if (!cuts) smoothRing(ne);
-        else {
-          let t = 0;
-          while (t < ne) {
-            let m = 1;
-            while (t + m < ne) {
-              let k = firstCut + t + m; if (k >= ne) k -= ne;
-              if (cut[k]) break;
-              m++;
-            }
-            if (m > 1) {
-              let s = firstCut + t; if (s >= ne) s -= ne;
-              smoothRun(s, m, ne);
-            }
-            t += m;
-          }
-        }
-      } else {
+        const c0 = enX[ne - 1] * enX[0] + enY[ne - 1] * enY[0] < cosSmooth ? 1 : 0;
+        cut[0] = c0;
+        if (c0) { first = 0; cuts++; }
+      } else cut[0] = 1;
+      if (!closed || cuts) {
+        // One smooth run at a time: every vertex between two edges of the run
+        // averages the edges within `sm` on either side. Prefix lengths and
+        // two monotonic pointers keep that O(edges) instead of walking a
+        // fresh window from every vertex. Edge vectors telescope, so a run's
+        // summed normal is just the rotated difference of its end points.
+        const rot = closed ? first : 0;
         let t = 0;
         while (t < ne) {
           let m = 1;
           while (t + m < ne) {
-            const k = t + m;
-            if (enX[k - 1] * enX[k] + enY[k - 1] * enY[k] < cosSmooth) break;
+            let k = rot + t + m; if (k >= ne) k -= ne;
+            if (cut[k]) break;
             m++;
           }
-          if (m > 1) smoothRun(t, m, ne);
+          if (m > 1) {
+            let start = rot + t; if (start >= ne) start -= ne;
+            pLen[0] = 0;
+            for (let u = 0; u < m; u++) {
+              let e = start + u; if (e >= ne) e -= ne;
+              pLen[u + 1] = pLen[u] + el[e];
+            }
+            let q = 0, rr = 0;
+            for (let j = 1; j < m; j++) {
+              let vj = start + j; if (vj >= n) vj -= n;
+              const xj = r[2 * vj], yj = r[2 * vj + 1];
+              const tb = pLen[j] - smMin;
+              while (q < j && pLen[q] < tb) q++;
+              let x, y;
+              if (q === 0) {
+                x = yj - r[2 * start + 1]; y = r[2 * start] - xj;
+              } else {
+                let vq = start + q; if (vq >= n) vq -= n;
+                x = yj - r[2 * vq + 1]; y = r[2 * vq] - xj;
+                const left = smMin - (pLen[j] - pLen[q]);
+                if (left > 0) {
+                  let e = start + q - 1; if (e >= ne) e -= ne;
+                  x += enX[e] * left; y += enY[e] * left;
+                }
+              }
+              if (rr < j) rr = j;
+              const tf = pLen[j] + smMin;
+              while (rr < m && pLen[rr] < tf) rr++;
+              if (rr === m && pLen[m] < tf) {
+                let vm = start + m; if (vm >= n) vm -= n;
+                x += r[2 * vm + 1] - yj; y += xj - r[2 * vm];
+              } else {
+                let vf = start + rr - 1; if (vf >= n) vf -= n;
+                x += r[2 * vf + 1] - yj; y += xj - r[2 * vf];
+                const left = smMin - (pLen[rr - 1] - pLen[j]);
+                if (left > 0) {
+                  let e = start + rr - 1; if (e >= ne) e -= ne;
+                  x += enX[e] * left; y += enY[e] * left;
+                }
+              }
+              const l = Math.sqrt(x * x + y * y);
+              if (l > 1e-12) { vnX[vj] = x / l; vnY[vj] = y / l; vsm[vj] = 1; }
+            }
+          }
           t += m;
+        }
+      } else {
+        // A closed ring with no sharp corner: all vertices smooth, windows wrap
+        // around the ring but stop after one lap (the old walk's `seen < ne`).
+        const M = ne * 3;
+        pLen[0] = 0;
+        for (let u = 0; u < M; u++) pLen[u + 1] = pLen[u] + el[u % ne];
+        let q = 0, rr = ne;
+        for (let i = 0; i < ne; i++) {
+          const p = ne + i, minQ = i, xi = r[2 * i], yi = r[2 * i + 1];
+          if (q < minQ) q = minQ;
+          const tb = pLen[p] - smMin;
+          while (q < p && pLen[q] < tb) q++;
+          let x, y;
+          if (q === minQ) {
+            let vq = q; if (vq >= ne) vq -= ne;
+            x = yi - r[2 * vq + 1]; y = r[2 * vq] - xi;
+          } else {
+            let vq = q; if (vq >= ne) vq -= ne;
+            x = yi - r[2 * vq + 1]; y = r[2 * vq] - xi;
+            const left = smMin - (pLen[p] - pLen[q]);
+            if (left > 0) {
+              let e1 = q - 1; if (e1 >= ne) e1 -= ne; if (e1 >= ne) e1 -= ne;
+              x += enX[e1] * left; y += enY[e1] * left;
+            }
+          }
+          const maxF = p + ne;
+          if (rr < p) rr = p;
+          const tf = pLen[p] + smMin;
+          while (rr < maxF && pLen[rr] < tf) rr++;
+          if (rr === maxF && pLen[maxF] < tf) {
+            // full lap: end vertex is i again (sum is zero)
+          } else {
+            let vf = rr - 1; if (vf >= ne) vf -= ne; if (vf >= ne) vf -= ne;
+            x += r[2 * vf + 1] - yi; y += xi - r[2 * vf];
+            const left = smMin - (pLen[rr - 1] - pLen[p]);
+            if (left > 0) {
+              let e2 = rr - 1; if (e2 >= ne) e2 -= ne; if (e2 >= ne) e2 -= ne;
+              x += enX[e2] * left; y += enY[e2] * left;
+            }
+          }
+          const l = Math.sqrt(x * x + y * y);
+          if (l > 1e-12) { vnX[i] = x / l; vnY[i] = y / l; vsm[i] = 1; }
         }
       }
     }
