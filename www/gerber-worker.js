@@ -45,9 +45,9 @@ async function cachedNets(key) {
   try {
     const rec = await netsTx('readonly', st => st.get(key));
     if (!rec || !rec.delta) return null;
-    const touch = { t: Date.now(), delta: rec.delta };
-    if (rec.bytes != null) touch.bytes = rec.bytes;
-    netsTx('readwrite', st => st.put(touch, key)).catch(() => {});
+    // Bump age in a tiny side record; rewriting the delta just for t can move
+    // tens of MB on every cache hit.
+    netsTx('readwrite', st => st.put({ t: Date.now() }, NetsCache.touchKey(key))).catch(() => {});
     return rec.delta;
   } catch (e) { return null; }
 }
@@ -64,8 +64,11 @@ function keepNets(key, delta) {
     const cur = st.openCursor();
     cur.onsuccess = () => {
       const c = cur.result;
-      if (c) { entries.push({ key: c.key, t: c.value.t || 0, bytes: c.value.bytes, delta: c.value.delta }); c.continue(); return; }
-      for (const k of NetsCache.evictKeys(entries, key, bytes)) st.delete(k);
+      if (c) { entries.push({ key: c.key, value: c.value }); c.continue(); return; }
+      for (const k of NetsCache.evictKeys(NetsCache.entriesFromRecords(entries), key, bytes)) {
+        st.delete(k);
+        st.delete(NetsCache.touchKey(k));
+      }
     };
     return null;
   });
