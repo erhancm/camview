@@ -124,4 +124,4 @@ Remaining UI gaps (backlog, largest first):
    persist in studio settings and history recall restores expressions.
 3. Notices panel with warning dismissals keyed to the value that triggered the
    warning; CAMView lists findings but does not remember dismissals.
-4. Run history comparison and RayRF's LIVE re-run mode (bigger, FDTD-specific).
+4. Run history comparison — DONE in item 229 for 2D analyses: every solved result is stored (last 8, persisted), the Runs tab compares A/B metrics with deltas and overlays |S21|/|S11| over the shared band. RayRF's LIVE re-run mode and the 3D full-wave wiring remain: item 230 adds a `kind:'3d'` snapshot adapter (band S11/S21, Zin, mesh cells) to the same store and kind-aware compare/overlay; LIVE re-run (auto re-solve when stackup/geometry changes) needs stored input args and is the next gap after that.
