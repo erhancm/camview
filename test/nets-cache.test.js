@@ -16,6 +16,19 @@ test('deltaBytes counts typed buffers, arrays and strings', () => {
   assert.ok(C.deltaBytes(big) > b + 100 * 128);
 });
 
+test('deltaTransfer lists each delta buffer once for postMessage', () => {
+  const rects = new Float64Array([0, 0, 1, 1]);
+  const shared = new Int32Array([1, 2]);
+  const d = {
+    idx: new Int32Array([0, 1]), ids: shared, bb: new Float64Array(4),
+    split: [[0, [[0, [0, 0, 1, 1], rects], [1, [0, 0, 2, 2], rects], [2, null, shared]]]],
+  };
+  const t = C.deltaTransfer(d);
+  assert.equal(t.length, 4);
+  assert.ok(t.includes(d.idx.buffer) && t.includes(shared.buffer) && t.includes(d.bb.buffer) && t.includes(rects.buffer));
+  assert.deepEqual(C.deltaTransfer({}), []);
+});
+
 test('evictKeys keeps the newest boards within count and byte budgets', () => {
   const entries = [
     { key: 'old', t: 1, bytes: 10 }, { key: 'mid', t: 2, bytes: 10 },
@@ -69,6 +82,16 @@ test('the worker touches a side record on hit and cleans touches on evict', () =
   assert.doesNotMatch(src, /put\(touch, key\)/);
   assert.match(src, /NetsCache\.entriesFromRecords\(entries\)/);
   assert.match(src, /st\.delete\(NetsCache\.touchKey\(k\)\)/);
+});
+
+test('a deferred cache hit posts the board before reading and sends the delta', () => {
+  const fs = require('fs'), path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'www', 'gerber-worker.js'), 'utf8');
+  const at = src.indexOf('if (cached) { postNetsDelta(id, cached); return; }');
+  assert.ok(at > 0, 'cached delta is sent to the page');
+  assert.ok(src.lastIndexOf('self.postMessage({ id, model });', at) > 0, 'board is posted first');
+  assert.match(src, /NetsCache\.deltaTransfer\(delta\)/);
+  assert.doesNotMatch(src, /if \(delta\) Gerber\.applyNetsDelta\(model, delta\);\s*} catch \(err\) \{ \/\* worked out below \*\/ \}\s*} else/);
 });
 
 test('the worker uses the cache bounds and falls back cleanly on quota errors', () => {

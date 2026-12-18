@@ -34,6 +34,16 @@
   }
   const deltaBytes = delta => valueBytes(delta);
 
+  // Transfer list for postMessage: the delta's typed buffers move to the page
+  // without copying. Dedupe in case a buffer is shared between fields.
+  function deltaTransfer(d) {
+    const seen = new Set(), out = [];
+    const add = b => { if (b && !seen.has(b)) { seen.add(b); out.push(b); } };
+    for (const a of [d && d.idx, d && d.ids, d && d.bb]) if (a && a.buffer) add(a.buffer);
+    for (const [, list] of (d && d.split) || []) for (const [, , rects] of list) if (rects && rects.buffer) add(rects.buffer);
+    return out;
+  }
+
   function canKeep(bytes, budget = NETS_BUDGET) { return bytes <= budget; }
 
   // A cache hit bumps a tiny side record instead of rewriting the whole delta
@@ -75,5 +85,5 @@
     return del;
   }
 
-  return { NETS_BUDGET, NETS_KEEP, deltaBytes, evictKeys, canKeep, touchKey, isTouchKey, entriesFromRecords };
+  return { NETS_BUDGET, NETS_KEEP, deltaBytes, deltaTransfer, evictKeys, canKeep, touchKey, isTouchKey, entriesFromRecords };
 });
