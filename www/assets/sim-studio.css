@@ -220,6 +220,16 @@
 /* right rail */
 #simStudio .st-rail-card { background: #10151e; border: 1px solid var(--st-line); border-radius: 9px; padding: 10px; margin-bottom: 9px; }
 #simStudio .st-rail-card h4 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #9fb0c7; font-weight: 600; }
+#simStudio .st-notice-count { display: inline-block; min-width: 17px; padding: 1px 5px; margin-left: 4px; border-radius: 9px; background: #3a2f14; color: #ffcf6a; font-size: 10px; text-align: center; letter-spacing: 0; }
+#simStudio .st-notices { list-style: none; margin: 0; padding: 0; max-height: 210px; overflow-y: auto; }
+#simStudio .st-notice { display: flex; align-items: flex-start; gap: 6px; padding: 6px 0; border-bottom: 1px solid #1b2534; font-size: 11px; line-height: 1.4; }
+#simStudio .st-notice:last-child { border-bottom: 0; }
+#simStudio .st-notice-text { flex: 1 1 auto; min-width: 0; color: #a9b7cb; overflow-wrap: anywhere; }
+#simStudio .st-notice-text b { color: #e8f0fc; }
+#simStudio .st-notice-x { flex: 0 0 auto; width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 4px; font-size: 13px; color: #9fb0c7; }
+#simStudio .st-notice-x:hover, #simStudio .st-notice-x:focus-visible { color: #ffcf6a; border-color: #ffcf6a; }
+#simStudio .st-notice-hint { margin: 6px 0 0; font-size: 10px; color: var(--st-faint); }
+#simStudio #stNoticesEmpty[hidden] { display: none; }
 #simStudio .st-verdict { display: flex; align-items: center; gap: 8px; font-weight: 650; }
 #simStudio .st-verdict .badge { padding: 3px 10px; border-radius: 12px; font-size: 11px; letter-spacing: .5px; }
 #simStudio .st-verdict .badge.pass { background: #173a26; color: #7ee09a; border: 1px solid #24603c; }

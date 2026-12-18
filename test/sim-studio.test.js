@@ -28,15 +28,17 @@ function model4(items) {
 
 test('studio modules are present and wired in index.html', () => {
   for (const f of ['app-sim-studio.js', 'app-stackup-studio.js', 'sim-viz-fields.js', 'sim-viz-radiation.js', 'sim-viz-charts.js',
-    'pcb-materials.js', 'trace-sim-types.js', 'trace-sim-cutout.js', 'trace-sim-waveguide.js', 'stackup-designer.js']) {
+    'pcb-materials.js', 'trace-sim-types.js', 'trace-sim-cutout.js', 'trace-sim-waveguide.js', 'stackup-designer.js', 'sim-notices.js']) {
     assert.ok(fs.existsSync(path.join(root, f)), f + ' exists');
   }
   const html = read('index.html');
   for (const f of ['app-sim-studio.js', 'app-stackup-studio.js', 'sim-viz-fields.js', 'sim-viz-radiation.js', 'sim-viz-charts.js',
-    'pcb-materials.js', 'trace-sim-types.js', 'trace-sim-cutout.js', 'trace-sim-waveguide.js', 'stackup-designer.js', 'assets/sim-studio.css']) {
+    'pcb-materials.js', 'trace-sim-types.js', 'trace-sim-cutout.js', 'trace-sim-waveguide.js', 'stackup-designer.js', 'sim-notices.js', 'assets/sim-studio.css']) {
     assert.ok(html.includes(f), 'index.html loads ' + f);
   }
   const studio = read('app-sim-studio.js');
+  assert.ok(html.indexOf('sim-notices.js') < html.indexOf('app-sim-studio.js'), 'notices module loads before the studio');
+  assert.ok(studio.includes('id="stNotices"') && studio.includes('stDismissNotice'), 'studio renders dismissible notices');
   for (const id of ['simStudio', 'stFieldCanvas', 'stWgCanvas', 'stRad3d', 'stCutApply', 'stStackEdit', 'stLineType', 'stTables', 'stBanner']) {
     if (id === 'stBanner') continue;
     assert.ok(studio.includes('id="' + id + '"') || studio.includes("'" + id + "'"), 'studio has ' + id);

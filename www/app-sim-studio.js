@@ -9,6 +9,7 @@ const ST_DEFAULTS = {
   tab: 'overview',
   calcGroup: 'impedance',
   calcVars: [],
+  notices: {},
   cutMarginMm: 5, isolate: false,
   lineAuto: true, lineType: '', lineParams: {},
   fieldQty: 'E', fieldEqui: true, fieldVec: true, fieldMask: true,
@@ -22,9 +23,11 @@ const stRaw = (typeof loadPrefSetting === 'function' ? loadPrefSetting(ST_KEY, {
 stSettings = Object.assign(stSettings, stRaw);
 stSettings.lineParams = stRaw.lineParams && typeof stRaw.lineParams === 'object' ? stRaw.lineParams : {};
 stSettings.calcVars = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.activeRows) ? RfCalcVarTable.activeRows(stRaw.calcVars) : [];
+stSettings.notices = (typeof SimNotices !== 'undefined' && SimNotices.normalizeDismissed) ? SimNotices.normalizeDismissed(stRaw.notices) : {};
 function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
+let stCalcNotices = {};           // calculator notice per calculator group
 let stCutout = null;              // { model, rect, summary }
 let stModel = null;               // detected / solved line type info
 let stGeom = null, stFieldSol = null;
@@ -270,6 +273,12 @@ function stMarkup() {
         <h4>Verdict</h4>
         <div class="st-verdict"><span class="badge none" id="stVerdictBadge">NO RESULT</span><span id="stVerdictText" style="font-weight:500;font-size:11px;color:#a9b7cb"></span></div>
       </div>
+      <div class="st-rail-card" id="stNoticesCard" tabindex="-1">
+        <h4>Notices <span class="st-notice-count" id="stNoticeCount">0</span></h4>
+        <ul class="st-notices" id="stNotices" aria-label="Warning notices"></ul>
+        <p class="st-mini-note" id="stNoticesEmpty">No notices.</p>
+        <p class="st-mini-note st-notice-hint">Dismiss a warning to hide it for this value; it returns if the value changes.</p>
+      </div>
       <div class="st-rail-card"><h4>Key figures</h4><div id="stRailStats"></div></div>
       <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="Stackup layer preview"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
       <div class="st-rail-card st-calc">
@@ -387,6 +396,7 @@ function stOpenDialog(pref, dlg) {
   stUpdateCalc();
   stCalcShowGroup(stSettings.calcGroup || 'impedance', false);
   stRenderCalcHist();
+  stRenderNotices();
   stSheet(false);
   if (!dlg.open) {
     stOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -1098,6 +1108,7 @@ function stRenderAll() {
   if (!r) return;
   stRenderOverview(r);
   stRenderRail(r);
+  stRenderNotices();
   if (stSettings.tab === 'sparams') stRenderSParams();
   if (stSettings.tab === 'reflection') stRenderReflection();
   if (stSettings.tab === 'loss') stRenderLoss();
@@ -1126,12 +1137,21 @@ function stRenderOverview(r) {
   if (r.coupling && r.coupling.zDiff !== undefined) html += card('#4cc2ff', stF(r.coupling.zDiff, 1), ' Ω', 'Z differential', `Zcommon ${stF(r.coupling.zCommon, 1)} Ω · k ${stF(r.coupling.kCoupling, 3)}`);
   cards.innerHTML = html;
   const val = r.validity;
+  const dismissed = stSettings.notices;
   const rows = [];
   if (val) {
     const fv = +val.fValidGHz;
-    rows.push({ level: val.valid === false || (Number.isFinite(fv) && r.fmax / 1e9 > fv) ? 'warn' : 'ok', title: `Quasi-TEM model valid to ${Number.isFinite(fv) ? stF(fv, 2) + ' GHz' : '—'}`, text: val.note || '' });
+    const valWarn = val.valid === false || (Number.isFinite(fv) && r.fmax / 1e9 > fv);
+    if (!valWarn) rows.push({ level: 'ok', title: `Quasi-TEM model valid to ${Number.isFinite(fv) ? stF(fv, 2) + ' GHz' : '—'}`, text: val.note || '' });
   }
-  for (const c of (r.checks || [])) rows.push({ level: c.level || 'info', title: c.title, text: c.text });
+  const checkNotices = new Map((typeof SimNotices !== 'undefined' ? SimNotices.noticesFromChecks(r.checks || []) : []).map(n => [n.title + '\0' + n.text, n]));
+  for (const c of (r.checks || [])) {
+    if (c.level === 'warn') {
+      const n = checkNotices.get(String(c.title || 'Notice') + '\0' + String(c.text || ''));
+      if (n && typeof SimNotices !== 'undefined' && SimNotices.isDismissed(dismissed, n)) continue;
+    }
+    rows.push({ level: c.level || 'info', title: c.title, text: c.text });
+  }
   checks.innerHTML = rows.map(c => `<li class="${stEsc(c.level)}"><div><b>${stEsc(c.title)}</b>${c.text ? ' — ' + stEsc(c.text) : ''}</div></li>`).join('');
   const conf = stEl('stLineConf');
   if (conf && stModel && stModel.primary) conf.textContent = Math.round((+stModel.primary.confidence || 0) * 100) + '% match';
@@ -1141,10 +1161,16 @@ function stRenderRail(r) {
   const badge = stEl('stVerdictBadge'), text = stEl('stVerdictText'), stats = stEl('stRailStats');
   if (!badge) return;
   const checks = r.checks || [];
-  const warns = checks.filter(c => c.level === 'warn');
+  const dismissed = stSettings.notices;
+  const notices = (typeof SimNotices !== 'undefined' ? SimNotices.noticesFromChecks(checks) : []);
+  const activeNotices = (typeof SimNotices !== 'undefined' ? SimNotices.filterNotices(notices, dismissed) : notices);
+  const activeWarnKeys = new Set(activeNotices.map(n => n.title + '\0' + n.text));
+  const warns = checks.filter(c => c.level === 'warn' && activeWarnKeys.has(String(c.title || 'Notice') + '\0' + String(c.text || '')));
   const val = r.validity;
   const fv = val ? +val.fValidGHz : NaN;
-  const valBad = !!(val && (val.valid === false || (Number.isFinite(fv) && fv > 0 && r.fmax / 1e9 > fv + 1e-9)));
+  const valNotice = notices.find(n => /^Sweep exceeds quasi-TEM validity/i.test(n.title));
+  const valDismissed = !!(valNotice && typeof SimNotices !== 'undefined' && SimNotices.isDismissed(dismissed, valNotice));
+  const valBad = !valDismissed && !!(val && (val.valid === false || (Number.isFinite(fv) && fv > 0 && r.fmax / 1e9 > fv + 1e-9)));
   const pass = warns.length === 0 && !valBad;
   badge.className = 'badge ' + (pass ? 'pass' : 'warn');
   badge.textContent = pass ? 'PASS' : 'REVIEW';
@@ -1162,6 +1188,59 @@ function stRenderRail(r) {
     kv('RL @ fmax', stF(r.returnLossDb, 1) + ' dB') +
     (r.coupling ? kv('Zdiff', stF(r.coupling.zDiff, 1) + ' Ω') : '') +
     kv('Model valid', Number.isFinite(fv) ? 'to ' + stF(fv, 2) + ' GHz' : '—');
+}
+function stNoticeList() {
+  const list = (stLast && typeof SimNotices !== 'undefined') ? SimNotices.noticesFromChecks(stLast.checks || []) : [];
+  const pick = stEl('stCalcPick');
+  const group = pick && pick.value ? pick.value : 'impedance';
+  if (stCalcNotices[group]) list.push(stCalcNotices[group]);
+  return list;
+}
+function stRenderNotices() {
+  const host = stEl('stNotices'), count = stEl('stNoticeCount'), empty = stEl('stNoticesEmpty');
+  if (!host) return;
+  const all = stNoticeList();
+  const active = (typeof SimNotices !== 'undefined') ? SimNotices.filterNotices(all, stSettings.notices) : all;
+  host.textContent = '';
+  for (const n of active) {
+    const li = document.createElement('li');
+    li.className = 'st-notice';
+    li.dataset.noticeId = n.id;
+    const body = document.createElement('div');
+    body.className = 'st-notice-text';
+    const b = document.createElement('b');
+    b.textContent = n.title;
+    body.appendChild(b);
+    if (n.text) body.appendChild(document.createTextNode(' — ' + n.text));
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'st-notice-x';
+    btn.textContent = '×';
+    btn.title = 'Dismiss this notice until its value changes';
+    btn.setAttribute('aria-label', 'Dismiss notice: ' + n.title);
+    btn.addEventListener('click', () => stDismissNotice(n.id));
+    li.appendChild(body);
+    li.appendChild(btn);
+    host.appendChild(li);
+  }
+  if (count) count.textContent = String(active.length);
+  if (empty) empty.hidden = active.length > 0;
+}
+function stDismissNotice(id) {
+  const n = stNoticeList().find(x => x.id === id);
+  if (!n || typeof SimNotices === 'undefined') return;
+  stSettings.notices = SimNotices.dismiss(stSettings.notices, n);
+  stSave();
+  if (stLast) { stRenderOverview(stLast); stRenderRail(stLast); }
+  stRenderNotices();
+  const next = stEl('stNotices') && stEl('stNotices').querySelector('.st-notice-x');
+  if (next) { try { next.focus({ preventScroll: true }); } catch (e) { /* older browsers */ } }
+  else if (stEl('stNoticesCard')) { try { stEl('stNoticesCard').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+}
+function stSetCalcNotice(group, notice) {
+  if (notice) stCalcNotices[group] = notice;
+  else delete stCalcNotices[group];
+  stRenderNotices();
 }
 function stChart(kind, cv, r) {
   if (!cv) return;
@@ -1628,6 +1707,7 @@ function stCalcShowGroup(id, persist) {
     box.hidden = box.dataset.calcGroup !== gid;
   }
   if (persist !== false && stSettings.calcGroup !== gid) { stSettings.calcGroup = gid; stSave(); }
+  stRenderNotices();
   return gid;
 }
 // Re-validate every field against the current variables so inline errors
@@ -1979,6 +2059,7 @@ function stCalcMs() {
 function stCalcEmb() {
   const out = stEl('stCalcEmbOut');
   if (!out) return;
+  stSetCalcNotice('microstrip', null);
   if (typeof RfCalcEmbedded === 'undefined' || !RfCalcEmbedded.embeddedMicrostrip) { out.textContent = 'Covered microstrip module not loaded.'; return; }
   let widthMm, coverMm, erCover, f0GHz;
   try {
@@ -1997,9 +2078,14 @@ function stCalcEmb() {
     stCalcShow(out, `Z₀ ${stF(r.z0, 2)} Ω (open ${stF(r.z0Open, 2)} Ω)\n` +
       `εeff ${stF(r.epsEff, 3)} (open ${stF(r.epsEffOpen, 3)}), α ${stF(r.alpha, 4)}\n` +
       `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGMm, 2)} mm\n` +
-      `h₂/h ${stF(r.h2OverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer}), cover εr ${stF(r.erCover, 2)}` +
-      (r.warning ? `\n⚠ ${r.warning}` : ''),
+      `h₂/h ${stF(r.h2OverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer}), cover εr ${stF(r.erCover, 2)}`,
       stCalcSteps('embeddedSteps', { widthMm, coverMm, erCover, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+    if (r.warning && typeof SimNotices !== 'undefined') {
+      // Keyed by the two permittivities that trigger the >50% warning: changing
+      // either value makes the dismissed warning appear again.
+      const n = SimNotices.calcNotice('embedded', 'Covered microstrip', r.warning, `${stF(spec.er, 3)}|${stF(r.erCover, 3)}`);
+      if (n) stSetCalcNotice('microstrip', n);
+    }
     stCalcHistRecord('embedded', ['stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcMsF', 'stCalcLayer'], `Z₀ ${stF(r.z0, 2)} Ω · εeff ${stF(r.epsEff, 3)}`);
   } catch (e) { out.textContent = 'Covered microstrip solve failed: ' + (e.message || e); }
 }
@@ -2657,6 +2743,7 @@ function stRenderOverviewPlaceholder(note) {
   if (badge) { badge.className = 'badge none'; badge.textContent = 'NO RESULT'; }
   if (vtext) vtext.textContent = '';
   if (stats) stats.innerHTML = '';
+  stRenderNotices();
   const cv = stEl('stOvMini');
   if (cv) {
     const g = cv.getContext('2d');
