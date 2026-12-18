@@ -28,7 +28,8 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionRect, sectionPlanes } from './board3d-section.js?v=20261217b';
+import { sectionRect, sectionPlanes, sectionLocal } from './board3d-section.js?v=20261217b';
+import { sectionCapPlan, buildSectionCaps } from './board3d-section-caps.js?v=20261218a';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261217b';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
@@ -157,6 +158,7 @@ let building = null;  // promise of the build in progress
 // The STEP export's section: a rectangle in design mm ({ x0, y0, x1, y1 }),
 // drawn over the 3D view; preview clips the scene to it, export cuts the solids.
 let section = null, sectionPreview = true, secDraw = false, sectionOverlay = null, sectionModel = null;
+let sectionCaps = null, sectionCapKey = '';
 let dirty = true;
 // 0 assembled .. 1 apart by explodeHeight() .. EXPLODE_MAX: further apart, the same way
 const EXPLODE_MAX = 4;
@@ -1157,6 +1159,7 @@ const clone = s => JSON.parse(JSON.stringify(s));
 function disposeBoard() {
   dropDetail();
   clearGroup(boardGroup); clearGroup(barrelGroup); clearGroup(explodeGroup);
+  sectionCaps = null; sectionCapKey = '';
   if (!board) return;
   const t = new Set([board.tex.top, board.tex.bottom, U.pcbOff.value, ...Object.values(board.holeTex || {}), ...Object.values((board.routeTex && board.routeTex.tex) || {}), ...Object.values((board.drillTex && board.drillTex.tex) || {}), ...(board.innerTex || []).map(p => p.tex), ...Object.values(board.decal || {}).map(d => d.tex)]);
   for (const x of t) if (x) x.dispose();
@@ -1378,6 +1381,7 @@ const surfaceTopZ = () => Math.max(laminateZ('top') + sideCu('top'), laminateZ('
 function placeEdge() {
   const e = paintStackTex();
   for (const m of board.edgeMeshes) { m.position.z = (e.top + e.bottom) / 2; m.scale.z = Math.max(e.top - e.bottom, 1e-4); }
+  if (sectionCaps && board.edgeMesh) { sectionCaps.position.z = board.edgeMesh.position.z; sectionCaps.scale.z = board.edgeMesh.scale.z; }
   placeGrooves(e);
 }
 // The V-score grooves' sloped walls, for the edge's span e: two per face per
@@ -2675,6 +2679,33 @@ function screenToBoard(clientX, clientY, zPlane = 0) {
   o.addScaledVector(d, t);
   return { x: o.x / board.k + board.cx, y: o.y / board.k + board.cy };
 }
+function clearSectionCaps() {
+  if (!sectionCaps) return;
+  if (sectionCaps.parent) sectionCaps.parent.remove(sectionCaps);
+  sectionCaps.geometry.dispose();
+  sectionCaps = null; sectionCapKey = '';
+}
+// Close the four open cut faces of a clipped board: quads along the section
+// planes, built from the same outline regions as the board shell and drawn
+// with the edge material so the stackup bands, holes and grooves show exactly
+// as they do on the board's own edge.
+function syncSectionCaps() {
+  const key = [section.x0, section.y0, section.x1, section.y1].join(',');
+  if (sectionCaps && key === sectionCapKey) return;
+  clearSectionCaps();
+  const lr = sectionLocal(section, board.k, board.cx, board.cy);
+  const geo = buildSectionCaps(sectionCapPlan(lr, board.regions));
+  sectionCapKey = key;
+  if (!geo.position.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(geo.position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(geo.normal, 3));
+  const m = new THREE.Mesh(g, edgeMaterial);
+  m.name = 'sectionCaps'; m.frustumCulled = false;
+  if (board.edgeMesh) { m.position.z = board.edgeMesh.position.z; m.scale.z = board.edgeMesh.scale.z; }
+  boardGroup.add(m);
+  sectionCaps = m;
+}
 function syncSectionClip() {
   const clipped = !!(section && sectionPreview && board);
   if (clipped) {
@@ -2682,7 +2713,11 @@ function syncSectionClip() {
       const pl = new THREE.Plane(new THREE.Vector3(...p.normal), p.constant);
       return pl.applyMatrix4(boardRoot.matrixWorld);
     });
-  } else if (renderer.clippingPlanes.length) renderer.clippingPlanes = [];
+    syncSectionCaps();
+  } else {
+    if (renderer.clippingPlanes.length) renderer.clippingPlanes = [];
+    clearSectionCaps();
+  }
   // the shadow catcher and screen labels do not clip with the board: hide
   // them while previewing a section so only the section is shown
   ground.visible = !clipped;
@@ -3380,7 +3415,7 @@ window.CAMView3DView = {
       ? { x0: Math.min(sec.x0, sec.x1), x1: Math.max(sec.x0, sec.x1), y0: Math.min(sec.y0, sec.y1), y1: Math.max(sec.y0, sec.y1) } : null;
     sectionPreview = preview; stopSectionDraw(); updateSectionUI();
   },
-  sectionState: () => ({ rect: section && Object.assign({}, section), preview: sectionPreview, drawing: secDraw, planes: renderer.clippingPlanes.length, outline: !!sectionOverlay.visible(), handles: sectionOverlay.visible() ? 8 : 0 }),
+  sectionState: () => ({ rect: section && Object.assign({}, section), preview: sectionPreview, drawing: secDraw, planes: renderer.clippingPlanes.length, caps: sectionCaps ? sectionCaps.geometry.attributes.position.count / 6 : 0, outline: !!sectionOverlay.visible(), handles: sectionOverlay.visible() ? 8 : 0 }),
   goTo, settings, applyLook, gizmo: () => (drawGizmo(), gzEnds.map(e => ({ key: e.key, x: e.x, y: e.y, z: +e.z.toFixed(3) }))), lookAlong: key => lookAlong(gizmoEnds().find(e => e.key === key)), lookAxis, rollView, rebuild, setProjection, setExplode,
   setLight: (preset, over = {}) => { settings.lightPreset = preset; settings.light = Object.assign({}, LIGHTS[preset] || settings.light, over); lightChanged(); },
   // screen position of a model point on a copper sheet of the exploded stack
