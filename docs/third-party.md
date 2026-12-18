@@ -28,7 +28,7 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-18 19:16 UTC** (item 215 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-18 20:37 UTC** (item 220 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
@@ -38,10 +38,12 @@ camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-work
 dotfiles and directory listings return 403, unknown paths and root-only names (`/README.md`)
 fall back to `index.html` (no repo file exposure); POST/PUT/PATCH/DELETE/OPTIONS return 403,
 cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18. Secret scan 4/4,
-vendor integrity 12/12 (16/16 checks), full suite 1148/1148 pass. Newest code since the last
-pass (`odb-features.js`, `app-odb.js`, `app-odb-copper.js`, items 211–214) was reviewed: no
-`innerHTML`/DOM sinks, no `eval`/`new Function` or dynamic `RegExp`; the char-code fast paths
-bound every scan by the line end index and array lengths.
+vendor integrity 12/12 (16/16 checks), full suite 1157/1157 pass. Newest code since the last
+pass (items 216–219: `app-odb-eda.js`, `odb-features.js`, `board3d-section-caps.js`,
+`board3d.js`) was reviewed: no `innerHTML`/DOM sinks in the changed code (the existing
+`board3d.js` sinks assign static markup and constant kind colours), no `eval`/`new Function`
+or dynamic `RegExp`; the new parse caches reset on symbol redefinition and the cap builder
+bounds its intervals with finite checks.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
