@@ -738,7 +738,8 @@ test('multi-board: normalize members, carry resets them', () => {
   ] });
   assert.deepStrictEqual(s.members.map(m => m.id), ['a', 'm1', 'm2', 'm3']);
   assert.deepStrictEqual(s.members.map(m => m.design), ['d1', 'd2', 'd3', 'd4']);
-  assert.deepStrictEqual(s.members.map(m => m.copies), [4, 1, 1, 100]);
+  assert.deepStrictEqual(s.members.map(m => m.copies), [4, 1, 1, 1000]);
+  assert.strictEqual(Panel.normalize({ members: [{ design: 'big', copies: 50000 }] }).members[0].copies, 10000);
   assert.deepStrictEqual(s.members.map(m => m.rot), [90, 0, 0, 0]);
   assert.deepStrictEqual(s.members[0].at, { x: 1.2345, y: -2 });
   assert.strictEqual(s.members[1].at, null);
@@ -814,6 +815,42 @@ test('multi-board: collapsing back to the primary keeps its grid shape, turn and
   // the grid accepts up to 100 columns and rows, clamped there
   assert.deepStrictEqual([Panel.normalize({ cols: 90, rows: 100 }).cols, Panel.normalize({ cols: 90, rows: 100 }).rows], [90, 100]);
   assert.deepStrictEqual([Panel.normalize({ cols: 250, rows: 250 }).cols, Panel.normalize({ cols: 250, rows: 250 }).rows], [100, 100]);
+});
+
+test('multi-board: a single-board grid over 100 copies keeps every copy when boards are mixed', () => {
+  const bb = { primary: [0, 0, 50, 30], d1: [0, 0, 20, 10] };
+  assert.strictEqual(Panel.MAX_COPIES, 10000);
+  const s = Panel.normalize({ cols: 20, rows: 15, rot: 90 });
+  // what adding a second board does to a 20 x 15 grid: the primary member gets
+  // cols * rows copies instead of being clamped to 100
+  const mixed = Panel.normalize(Object.assign({}, s, { members: [
+    { id: 'm0', design: 'primary', copies: s.cols * s.rows, rot: s.rot },
+    { id: 'm1', design: 'd1', copies: 1, rot: 0 },
+  ] }));
+  assert.strictEqual(mixed.members[0].copies, 300);
+  const P = Panel.layout(bb, mixed, { fid: { sides: 'none' }, copper: [] });
+  assert.strictEqual(P.boards.filter(b => b.design === 'primary').length, 300);
+  // removing the extra board rebuilds the 20 x 15 grid at 90 deg, no count loss
+  const R = Panel.pruneMembers(mixed, { primary: bb.primary });
+  assert.strictEqual(R.collapsed, true);
+  assert.deepStrictEqual([R.settings.members.length, R.settings.cols, R.settings.rows, R.settings.rot], [0, 20, 15, 90]);
+  assert.strictEqual(Panel.layout(bb.primary, R.settings, { fid: { sides: 'none' }, copper: [] }).boards.length, 300);
+  // the 100 x 100 ceiling survives the mixed round-trip too
+  const big = Panel.normalize({ cols: 100, rows: 100, rot: 0, members: [
+    { id: 'm0', design: 'primary', copies: 10000, rot: 0 }, { id: 'm1', design: 'd1' },
+  ] });
+  assert.strictEqual(big.members[0].copies, 10000);
+  const BR = Panel.pruneMembers(big, { primary: bb.primary });
+  assert.deepStrictEqual([BR.settings.cols, BR.settings.rows], [100, 100]);
+  // a count no plain grid holds exactly (101 is prime, above the 100 limit)
+  // stays a member layout instead of silently rounding up to 200 copies
+  const odd = Panel.normalize({ cols: 1, rows: 1, members: [
+    { id: 'm0', design: 'primary', copies: 101, rot: 0 }, { id: 'm1', design: 'missing' },
+  ] });
+  const OR = Panel.pruneMembers(odd, { primary: bb.primary });
+  assert.strictEqual(OR.collapsed, false);
+  assert.deepStrictEqual(OR.dropped, ['m1']);
+  assert.deepStrictEqual(OR.settings.members.map(m => [m.design, m.copies]), [['primary', 101]]);
 });
 
 test('multi-board: auto-flow of mixed designs with copies and rotation', () => {

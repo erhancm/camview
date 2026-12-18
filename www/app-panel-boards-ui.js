@@ -26,7 +26,7 @@ function renderPanelBoards() {
   const rows = s.members.map(m => {
     const d = panelDesignById(m.design), name = m.design === 'primary' ? 'This board' : panelDesignTitle(m.design);
     const kind = d && d.kind ? ` <span class="hint">${escHtml(PANEL_KIND_NAME[d.kind] || d.kind)}</span>` : '';
-    const copies = `<input type="number" min="1" max="100" step="1" value="${m.copies}" data-mem-copies="${escHtml(m.id)}" aria-label="${escHtml(name)}: copies" title="Copies of this board in the panel" style="width:3.4em">`;
+    const copies = `<input type="number" min="1" max="${Panel.MAX_COPIES}" step="1" value="${m.copies}" data-mem-copies="${escHtml(m.id)}" aria-label="${escHtml(name)}: copies" title="Copies of this board in the panel" style="width:4.6em">`;
     const rot = `<select data-mem-rot="${escHtml(m.id)}" aria-label="${escHtml(name)}: rotation" title="Turn every copy counter-clockwise">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === m.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select>`;
     const auto = m.at ? `<button type="button" class="rb-btn sm" data-mem-auto="${escHtml(m.id)}" title="Back to automatic flow">Auto</button>` : '';
     const del = m.design === 'primary' ? '' : `<button type="button" class="rb-btn sm" data-mem-del="${escHtml(m.id)}" aria-label="Remove ${escHtml(name)}" title="Remove this board from the panel">✕</button>`;
@@ -104,7 +104,7 @@ async function panelImportFromFile(files) {
       const c = e.target.closest('[data-mem-copies]');
       if (c) {
         const v = Math.round(+c.value);
-        if (Number.isFinite(v) && v >= 1) panelUpdateMember(c.dataset.memCopies, { copies: Math.min(100, v) });
+        if (Number.isFinite(v) && v >= 1) panelUpdateMember(c.dataset.memCopies, { copies: Math.min(Panel.MAX_COPIES, v) });
         return;
       }
       const r = e.target.closest('[data-mem-rot]');

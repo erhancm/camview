@@ -18,9 +18,11 @@
   const METHODS = { vcut: 'V-cut', milling: 'Milling (tabs and mouse bites)' };
   const PATTERNS = { none: 'None', rows: 'Every second row 180°', cols: 'Every second column 180°', checker: 'Checkerboard 180°' };
   const FID_SIDES = { auto: 'As on the board', top: 'Top', bottom: 'Bottom', both: 'Top and bottom', none: 'None' };
-  // Largest plain rows x cols grid: one member holds at most 100 copies, and a
-  // copy count that does not factor below this becomes a single row/column.
+  // Largest plain rows x cols grid per dimension: a single-board grid holds at
+  // most 100 x 100 = 10,000 copies. Members use the same ceiling so adding a
+  // second board type keeps every copy of a large single-board grid.
   const GRID_MAX = 100;
+  const MAX_COPIES = GRID_MAX * GRID_MAX;
 
   // Settings a new panel starts from. null = take the value from the fab profile.
   function defaults() {
@@ -97,7 +99,7 @@
       if (!m || typeof m !== 'object') continue;
       const design = typeof m.design === 'string' ? m.design.trim().slice(0, 80) : '';
       if (!design) continue;
-      const copies = Number.isFinite(+m.copies) && +m.copies >= 1 ? Math.min(100, Math.round(+m.copies)) : 1;
+      const copies = Number.isFinite(+m.copies) && +m.copies >= 1 ? Math.min(MAX_COPIES, Math.round(+m.copies)) : 1;
       const rot = ROTATIONS.includes(+m.rot) ? +m.rot : 0;
       let id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(m.id) ? m.id : 'm' + o.members.length;
       for (let k = o.members.length; o.members.some(q => q.id === id); k++) id = 'm' + k;
@@ -496,10 +498,11 @@
   // Plain rows x cols grid holding exactly `copies` copies. The grid the
   // panel already had (prefCols x prefRows) is kept when it holds the same
   // count, so going to mixed boards and back keeps the layout's shape;
-  // otherwise the exact factor pair closest to square is used. A prime count
-  // above the old 50 cap becomes a single row/column instead of rounding up.
+  // otherwise the exact factor pair closest to square is used. A count that
+  // does not factor within the per-dimension limit falls back to the smallest
+  // such grid (rows * cols >= copies), so callers must check exactness.
   function gridShape(copies, prefCols, prefRows) {
-    copies = clampInt(copies, 1, 100, 1);
+    copies = clampInt(copies, 1, MAX_COPIES, 1);
     const ok = (c, r) => Number.isFinite(+c) && Number.isFinite(+r) && +c >= 1 && +r >= 1 && +c <= GRID_MAX && +r <= GRID_MAX && +c * +r === copies;
     if (ok(prefCols, prefRows)) return { cols: +prefCols, rows: +prefRows };
     for (let r = Math.floor(Math.sqrt(copies)); r >= 1; r--) {
@@ -521,7 +524,7 @@
     const o = normalize(s);
     if (!o.members.length) return { settings: o, dropped: [], collapsed: false };
     const gridOf = m => {
-      const copies = Math.max(1, Math.min(100, +(m && m.copies) || Math.max(1, Math.min(2500, (o.cols || 1) * (o.rows || 1)))));
+      const copies = Math.max(1, Math.min(MAX_COPIES, +(m && m.copies) || Math.max(1, Math.min(MAX_COPIES, (o.cols || 1) * (o.rows || 1)))));
       const g = gridShape(copies, o.cols, o.rows);
       return normalize(Object.assign({}, o, { members: [], cols: g.cols, rows: g.rows, rot: (m && m.rot) || 0 }));
     };
@@ -539,8 +542,14 @@
       else dropped.push(m.id);
     }
     if (!dropped.length) return { settings: o, dropped, collapsed: false };
-    if (!kept.length || (kept.length === 1 && kept[0].design === 'primary')) {
+    if (!kept.length) {
       return { settings: gridOf(kept[0] || null), dropped, collapsed: true };
+    }
+    if (kept.length === 1 && kept[0].design === 'primary') {
+      const g = gridShape(kept[0].copies, o.cols, o.rows);
+      // Only collapse when the plain grid holds the exact copy count: a
+      // member count that needs more than GRID_MAX columns/rows stays a member.
+      if (g.cols * g.rows === kept[0].copies) return { settings: gridOf(kept[0]), dropped, collapsed: true };
     }
     return { settings: normalize(Object.assign({}, o, { members: kept })), dropped, collapsed: false };
   }
@@ -548,7 +557,7 @@
   return {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copyDist,
     copySide, defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle,
-    gridShape, hitKey, invert, loopDrilled, mapBB, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
+    gridShape, hitKey, invert, loopDrilled, mapBB, MAX_COPIES, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
     transformOf
   };
 });

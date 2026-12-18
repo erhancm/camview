@@ -27,7 +27,7 @@
   'use strict';
   const {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copySide,
-    defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle, gridShape, hitKey,
+    defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle, gridShape, hitKey, MAX_COPIES,
     invert, loopDrilled, mapBB, normalize, outlineLoops, pruneMembers, rotOf, sameCircle, transformOf
   } = PanelGeom;
   const { EPS, fmt, outlineSides, scoreTargets, vcutDrc, vcutParams, vscores } = PanelVcut;
@@ -546,5 +546,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, gridShape, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc, memberNeighbours: PanelMembers.memberNeighbours, memberScores: PanelMembers.memberScores, memberDrc: PanelMembers.memberDrc };
+  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, gridShape, MAX_COPIES, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc, memberNeighbours: PanelMembers.memberNeighbours, memberScores: PanelMembers.memberScores, memberDrc: PanelMembers.memberDrc };
 });
