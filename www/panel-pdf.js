@@ -6,162 +6,26 @@
  * and the open findings. Coordinates are mm from the panel's lower-left corner,
  * seen from the top, the same as the fabrication files.
  *
- * The PDF writer is our own: vector paths and the standard Helvetica fonts
- * (WinAnsi), no embedded fonts, no compression; the output is plain ASCII.
- * Pure data in / data out: no DOM. Loaded as a classic script (window.PanelPdf)
- * and via require() in the Node tests.
+ * The PDF writer lives in panel-pdf-writer.js (fonts, Page, writePdf) and the
+ * sheet chrome/drawing primitives in panel-pdf-draw.js; this file composes the
+ * sheets, tables and instructions. Pure data in / data out: no DOM. Loaded as a
+ * classic script (window.PanelPdf) and via require() in the Node tests.
  */
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
   const api = factory(
     root.Panel || req('./panel.js'),
     root.PanelMill || req('./panel-mill.js'),
-    root.PanelProfiles || req('./panel-profiles.js')
+    root.PanelProfiles || req('./panel-profiles.js'),
+    root.PanelPdfWriter || req('./panel-pdf-writer.js'),
+    root.PanelPdfDraw || req('./panel-pdf-draw.js')
   );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PanelPdf = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PM, PP) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, PM, PP, W, Draw) {
   'use strict';
-
-  // ---------- fonts (Helvetica / Helvetica-Bold advance widths, 1/1000 em) ----------
-  const D10 = [556, 556, 556, 556, 556, 556, 556, 556, 556, 556];
-  const HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, ...D10,
-    278, 278, 584, 584, 584, 556, 1015,
-    667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-    278, 278, 278, 469, 556, 333,
-    556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500,
-    334, 260, 334, 584];
-  const HELVB = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, ...D10,
-    333, 333, 584, 584, 584, 611, 975,
-    722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-    333, 278, 333, 584, 556, 333,
-    556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500,
-    389, 280, 389, 584];
-  const HIGH = { 133: 1000, 145: 222, 146: 222, 147: 333, 148: 333, 149: 350, 150: 556, 151: 1000, 176: 400, 177: 584, 178: 333, 181: 556, 215: 584, 216: 778 };
-  // Unicode → WinAnsi codes; characters outside it get an ASCII stand-in
-  const WIN = { 0x2026: 133, 0x2018: 145, 0x2019: 146, 0x201c: 147, 0x201d: 148, 0x2022: 149, 0x2013: 150, 0x2014: 151, 0x20ac: 128 };
-  const SUB = { 0x2265: '>=', 0x2264: '<=', 0x2192: '->', 0x2190: '<-', 0x2248: '~', 0x2212: '-', 0x2194: '<->', 0x2026: '...' };
-  function codes(s) {
-    const out = [];
-    for (const ch of String(s)) {
-      const c = ch.codePointAt(0);
-      if (c >= 32 && c < 127) out.push(c);
-      else if (c >= 160 && c <= 255) out.push(c);
-      else if (WIN[c]) out.push(WIN[c]);
-      else if (SUB[c]) for (const k of SUB[c]) out.push(k.charCodeAt(0));
-      else if (c === 9 || c === 10) out.push(32);
-      else out.push(63);
-    }
-    return out;
-  }
-  const widthOf = (s, size, bold) => {
-    const T = bold ? HELVB : HELV;
-    let w = 0;
-    for (const c of codes(s)) w += c >= 32 && c < 127 ? T[c - 32] : (HIGH[c] || 556);
-    return w / 1000 * size * 25.4 / 72; // mm
-  };
-  const pdfStr = s => '(' + codes(s).map(c => c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : c < 127 ? String.fromCharCode(c) : '\\' + c.toString(8).padStart(3, '0')).join('') + ')';
-
-  // ---------- the PDF writer (page units: mm, origin lower left) ----------
-  const PT = 72 / 25.4;
-  const n2 = v => { const r = Math.round(v * PT * 100) / 100; return Object.is(r, -0) ? '0' : String(r); };
-  const rgb = c => { const h = c.replace('#', ''); return [0, 2, 4].map(i => (parseInt(h.substr(i, 2), 16) / 255).toFixed(3)).join(' '); };
-  class Page {
-    constructor() { this.c = ['1 J 1 j']; }
-    stroke(c) { this.c.push(rgb(c) + ' RG'); return this; }
-    fill(c) { this.c.push(rgb(c) + ' rg'); return this; }
-    lw(mm) { this.c.push(n2(mm) + ' w'); return this; }
-    dash(a) { this.c.push('[' + (a || []).map(n2).join(' ') + '] 0 d'); return this; }
-    caps(k) { this.c.push(k + ' J'); return this; }
-    poly(p, close) {
-      if (p.length < 4) return this;
-      this.c.push(n2(p[0]) + ' ' + n2(p[1]) + ' m');
-      for (let i = 2; i < p.length; i += 2) this.c.push(n2(p[i]) + ' ' + n2(p[i + 1]) + ' l');
-      if (close) this.c.push('h');
-      return this;
-    }
-    rect(x, y, w, h) { this.c.push([x, y, w, h].map(n2).join(' ') + ' re'); return this; }
-    circle(x, y, r) {
-      const k = 0.5523 * r, P = (a, b) => n2(a) + ' ' + n2(b);
-      this.c.push(P(x + r, y) + ' m', P(x + r, y + k) + ' ' + P(x + k, y + r) + ' ' + P(x, y + r) + ' c', P(x - k, y + r) + ' ' + P(x - r, y + k) + ' ' + P(x - r, y) + ' c',
-        P(x - r, y - k) + ' ' + P(x - k, y - r) + ' ' + P(x, y - r) + ' c', P(x + k, y - r) + ' ' + P(x + r, y - k) + ' ' + P(x + r, y) + ' c', 'h');
-      return this;
-    }
-    line(x0, y0, x1, y1) { return this.poly([x0, y0, x1, y1]).op('S'); }
-    op(o) { this.c.push(o); return this; } // S stroke, f fill, B both, f* / B* even-odd, n nothing, W n clip
-    save() { this.c.push('q'); return this; }
-    restore() { this.c.push('Q'); return this; }
-    // text at (x, y) baseline; o: { size (pt), bold, align: 'l'|'c'|'r', rot (deg), color }
-    text(x, y, s, o = {}) {
-      const size = o.size || 8, w = widthOf(s, size, o.bold), a = (o.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-      const dx = o.align === 'c' ? -w / 2 : o.align === 'r' ? -w : 0;
-      const tx = x + dx * ca, ty = y + dx * sa;
-      this.c.push('BT', rgb(o.color || '#000000') + ' rg', '/' + (o.bold ? 'F2' : 'F1') + ' ' + size + ' Tf',
-        [ca, sa, -sa, ca].map(v => (Math.round(v * 1e5) / 1e5).toString()).join(' ') + ' ' + n2(tx) + ' ' + n2(ty) + ' Tm', pdfStr(s) + ' Tj', 'ET');
-      return this;
-    }
-  }
-  function writePdf(pages, W, H, meta = {}) {
-    const objs = [];
-    const add = s => { objs.push(s); return objs.length; };
-    const cat = add(null), pagesId = add(null);
-    const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-    const f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-    const kids = [];
-    for (const p of pages) {
-      const body = p.c.join('\n');
-      const cs = add('<< /Length ' + body.length + ' >>\nstream\n' + body + '\nendstream');
-      kids.push(add('<< /Type /Page /Parent ' + pagesId + ' 0 R /MediaBox [0 0 ' + n2(W) + ' ' + n2(H) + '] /Resources << /Font << /F1 ' + f1 + ' 0 R /F2 ' + f2 + ' 0 R >> >> /Contents ' + cs + ' 0 R >>'));
-    }
-    objs[cat - 1] = '<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>';
-    objs[pagesId - 1] = '<< /Type /Pages /Kids [' + kids.map(k => k + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>';
-    const d = meta.date || new Date(), p2 = v => String(v).padStart(2, '0');
-    const pdfDate = 'D:' + d.getUTCFullYear() + p2(d.getUTCMonth() + 1) + p2(d.getUTCDate()) + p2(d.getUTCHours()) + p2(d.getUTCMinutes()) + p2(d.getUTCSeconds()) + 'Z';
-    const info = add('<< /Title ' + pdfStr(meta.title || 'Panel fabrication drawing') + ' /Producer (CAMView) /Creator (CAMView Panelize) /CreationDate (' + pdfDate + ') >>');
-    let out = '%PDF-1.4\n';
-    const offs = [];
-    objs.forEach((o, i) => { offs.push(out.length); out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
-    const xref = out.length;
-    out += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
-    out += 'trailer\n<< /Size ' + (objs.length + 1) + ' /Root ' + cat + ' 0 R /Info ' + info + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
-    return out;
-  }
-
-  // ---------- helpers ----------
-  const f2 = v => { const r = Math.round(v * 100) / 100; return (Object.is(r, -0) ? 0 : r).toString(); };
-  const f2p = v => (Math.round(v * 100) / 100).toFixed(2);
-  const plural = (n, a, b) => n + ' ' + (n === 1 ? a : (b || a + 's'));
-  function wrap(s, w, size, bold) {
-    const out = [];
-    for (const para of String(s).split('\n')) {
-      let cur = '';
-      for (const word of para.split(/ +/)) {
-        const t = cur ? cur + ' ' + word : word;
-        if (cur && widthOf(t, size, bold) > w) { out.push(cur); cur = word; } else cur = t;
-      }
-      out.push(cur);
-    }
-    return out;
-  }
-  const routSlots = P => (P.routes ? P.routes.slots.filter(q => !q.off && q.pts.length >= 4) : []);
-  const slotLen = q => { let l = 0; for (let i = 2; i < q.pts.length; i += 2) l += Math.hypot(q.pts[i] - q.pts[i - 2], q.pts[i + 1] - q.pts[i - 1]); return l; };
-
-  // ---------- the drawing ----------
-  const A3 = { W: 420, H: 297 };
-  const COL = {
-    sub: '#f3f6f0', subGrey: '#f6f6f6', rail: '#e4ebdd', board: '#cfe3c4', boardLine: '#2d5a27', grey: '#dcdcdc', greyLine: '#a8a8a8',
-    v: '#c0129a', vGrey: '#e6c3dd', rout: '#f0962e', routGrey: '#eadfd2', routLine: '#b45f00', drill: '#1f5fbf', fid: '#c88a1a', ink: '#1a1a1a', mute: '#666666',
-  };
-  // Lays the panel into box [x0, y0, x1, y1] (page mm): { s, X, Y }.
-  function fit(P, box) {
-    const s = Math.min((box[2] - box[0]) / P.w, (box[3] - box[1]) / P.h);
-    const ox = box[0] + ((box[2] - box[0]) - P.w * s) / 2, oy = box[1] + ((box[3] - box[1]) - P.h * s) / 2;
-    return { s, ox, oy, X: x => ox + x * s, Y: y => oy + y * s };
-  }
-
-  // fabDrawing(P, o) → PDF text. o: { name, source, format ('Gerber' | 'ODB++'),
-  //   outline: loops of { k: 'ln'|'arc', x0, y0, x, y, cx, cy, cw } in the board's frame,
-  //   files: [[name, what]], notes: [text], vcutFile, millFile, outlineFile, layers, date }
+  const { Page, writePdf, widthOf } = W;
+  const { f2, f2p, plural, wrap, routSlots, slotLen, A3, COL, box, tcol, fit, frame, titleBlock, scaleTxt, drawPanel, tag, dim, heading, kv, para, table, legendItem } = Draw;
   function fabDrawing(P, o = {}) {
     const date = o.date || new Date();
     const dateTxt = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
@@ -212,176 +76,15 @@
     }
     const contour = mill && P.mill && P.mill.contour ? P.mill.contour.loops.map(l => PM.sample(l, Math.PI / 24)) : null;
 
+    const D = { P, M, K, scores, slots, defBit, tabs, bites, holes, tools, fidPos, mixedInfo, contour, boardPolys };
+
     // ---- sheets ----
+
     const sheets = [];
     const sheet = (title, draw) => { const pg = new Page(); sheets.push({ pg, title }); draw(pg); return pg; };
-    const box = [26, 30, 288, 268], tcol = [300, 408];
 
-    function frame(pg, title) {
-      pg.stroke(COL.ink).lw(0.5).rect(10, 10, 400, 277).op('S');
-      pg.lw(0.25).line(10, 278, 410, 278);
-      pg.text(13, 280.8, 'PANEL FABRICATION DRAWING', { size: 11, bold: true });
-      pg.text(13 + widthOf('PANEL FABRICATION DRAWING', 11, true) + 4, 280.8, o.name || '', { size: 11, color: COL.mute });
-      pg.text(407, 280.8, title, { size: 11, bold: true, align: 'r' });
-    }
-    function titleBlock(pg, title, n, N, scale) {
-      const x0 = 298, x1 = 410, y0 = 10, rows = [
-        [['CAMView panel fabrication drawing', true]],
-        [['Project', false], [o.name || '', true]],
-        [['Source', false], [String(o.source || o.name || '').slice(0, 60), false]],
-        [['Sheet', false], [title, true], ['Sheet ' + n + ' / ' + N, true]],
-        [['Date', false], [dateTxt, false], ['Units: mm, view from top', false]],
-        [['Panel', false], [f2(P.w) + ' × ' + f2(P.h) + ' mm', false], [scale ? 'Scale ' + scale + ' (A3)' : 'A3', false]],
-      ], rh = 6;
-      const y1 = y0 + rows.length * rh;
-      pg.fill('#ffffff').stroke(COL.ink).lw(0.35).rect(x0, y0, x1 - x0, y1 - y0).op('B');
-      rows.forEach((r, i) => {
-        const y = y1 - (i + 1) * rh;
-        if (i) pg.lw(0.15).line(x0, y + rh, x1, y + rh);
-        if (r.length === 1) { pg.text(x0 + 2, y + 1.9, r[0][0], { size: 8, bold: true }); return; }
-        pg.text(x0 + 2, y + 2, r[0][0], { size: 6, color: COL.mute });
-        pg.text(x0 + 15, y + 1.9, r[1][0], { size: 7.5, bold: r[1][1] });
-        if (r[2]) pg.text(x1 - 2, y + 1.9, r[2][0], { size: 7, bold: r[2][1], align: 'r' });
-      });
-      return y1;
-    }
-    const scaleTxt = s => (s >= 1 ? f2(s) + ':1' : '1:' + f2(1 / s));
 
-    // the panel with one thing highlighted: hl is 'all', 'vcut', 'rout', 'drill' or 'fid'
-    function drawPanel(pg, T, hl) {
-      const { X, Y, s } = T, on = k => hl === 'all' || hl === k;
-      const tp = p => p.map((v, i) => (i % 2 ? Y(v) : X(v)));
-      // substrate and rails
-      if (contour) {
-        pg.fill(on('rout') ? '#fbe2c4' : '#efefef').stroke(COL.greyLine).lw(0.2).rect(X(0), Y(0), P.w * s, P.h * s).op('B');
-        pg.fill(hl === 'all' ? COL.sub : COL.subGrey);
-        for (const l of contour) pg.poly(tp(l), true);
-        pg.op('f*');
-      } else {
-        pg.fill(hl === 'all' ? COL.sub : COL.subGrey).stroke(COL.ink).lw(0.3).rect(X(0), Y(0), P.w * s, P.h * s).op('B');
-        pg.fill(hl === 'all' ? COL.rail : '#eeeeee');
-        for (const r of P.rails) pg.rect(X(r[0]), Y(r[1]), (r[2] - r[0]) * s, (r[3] - r[1]) * s);
-        if (P.rails.length) pg.op('f');
-      }
-      // boards
-      pg.fill(hl === 'all' ? COL.board : COL.grey).stroke(hl === 'all' ? COL.boardLine : COL.greyLine).lw(0.18);
-      for (const q of boardPolys) pg.poly(tp(q), true);
-      pg.op('B*');
-      if (contour) { pg.stroke(on('rout') ? COL.routLine : COL.greyLine).lw(on('rout') ? 0.3 : 0.15); for (const l of contour) pg.poly(tp(l), true); pg.op('S'); }
-      else pg.stroke(COL.ink).lw(0.3).rect(X(0), Y(0), P.w * s, P.h * s).op('S');
-      (mixedInfo ? mixedInfo.boards : P.boards).forEach((b, i) => {
-        const cx = X((b.bb[0] + b.bb[2]) / 2), cy = Y((b.bb[1] + b.bb[3]) / 2), sz = Math.max(5, Math.min(14, (b.bb[2] - b.bb[0]) * s / 4));
-        pg.text(cx, cy - sz * 0.13, String(i + 1) + (b.rot ? ' (' + b.rot + '°)' : ''), { size: sz, bold: true, align: 'c', color: hl === 'all' ? '#5f7f57' : '#bdbdbd' });
-      });
-      // tabs and mouse bites
-      if (tabs.length) { pg.fill(on('rout') ? '#d79a3a' : '#cfcfcf'); for (const t of tabs) pg.rect(X(t.rect[0]), Y(t.rect[1]), (t.rect[2] - t.rect[0]) * s, (t.rect[3] - t.rect[1]) * s); pg.op('f'); }
-      if (bites.length) {
-        pg.fill('#ffffff').stroke(on('rout') || on('drill') ? COL.ink : COL.greyLine).lw(0.08);
-        for (const b of bites) pg.circle(X(b.x), Y(b.y), Math.max(0.15, b.d / 2 * s));
-        pg.op('B');
-      }
-      // router slots: the cutter path at the bit's width
-      if (slots.length) {
-        pg.caps(1).stroke(on('rout') ? COL.rout : COL.routGrey);
-        for (const q of slots) { pg.lw(Math.max(0.3, (Number(q.bit) || defBit) * s)).poly(tp(q.pts)).op('S'); }
-        if (on('rout')) { pg.stroke(COL.routLine).lw(0.12).dash([0.8, 0.6]); for (const q of slots) pg.poly(tp(q.pts)).op('S'); pg.dash([]); }
-      }
-      // V-scores
-      if (scores.length) {
-        const hi = hl === 'vcut';
-        pg.stroke(on('vcut') ? COL.v : COL.vGrey).lw(hi ? 0.6 : on('vcut') ? 0.35 : 0.2).dash(hi ? [] : [2, 1.2]);
-        for (const v of scores) v.axis === 'x' ? pg.line(X(v.at), Y(v.from), X(v.at), Y(v.to)) : pg.line(X(v.from), Y(v.at), X(v.to), Y(v.at));
-        pg.dash([]);
-      }
-      // drilled holes, tooling holes, fiducials
-      if (holes.length) {
-        pg.fill('#ffffff').stroke(on('drill') ? COL.drill : COL.greyLine).lw(on('drill') ? 0.25 : 0.12);
-        for (const h of holes) pg.circle(X(h.x), Y(h.y), Math.max(0.5, h.d / 2 * s));
-        pg.op('B');
-      }
-      if (tools.length) {
-        const r = Math.max(0.9, M.tool.d / 2 * s), c = on('drill') ? COL.ink : COL.greyLine;
-        pg.fill('#ffffff').stroke(c).lw(0.25);
-        for (const t of tools) pg.circle(X(t.x), Y(t.y), r);
-        pg.op('B');
-        pg.lw(0.15);
-        for (const t of tools) { pg.line(X(t.x) - r * 1.5, Y(t.y), X(t.x) + r * 1.5, Y(t.y)); pg.line(X(t.x), Y(t.y) - r * 1.5, X(t.x), Y(t.y) + r * 1.5); }
-      }
-      if (fidPos.length) {
-        const r = Math.max(0.5, M.fid.d / 2 * s), rm = Math.max(r + 0.35, M.fid.mask / 2 * s);
-        pg.stroke(on('fid') ? COL.fid : COL.greyLine).lw(0.15).dash([0.5, 0.4]);
-        for (const f of fidPos) pg.circle(X(f.x), Y(f.y), rm);
-        pg.op('S').dash([]);
-        pg.fill(on('fid') ? COL.fid : COL.greyLine);
-        for (const f of fidPos) pg.circle(X(f.x), Y(f.y), r);
-        pg.op('f');
-      }
-      // datum
-      const ax = Math.min(12, P.w * s / 4);
-      pg.stroke('#d01010').lw(0.3).line(X(0), Y(0), X(0) + ax, Y(0)).line(X(0), Y(0), X(0), Y(0) + ax);
-      pg.fill('#d01010').poly([X(0) + ax, Y(0), X(0) + ax - 1.6, Y(0) + 0.6, X(0) + ax - 1.6, Y(0) - 0.6], true).op('f')
-        .poly([X(0), Y(0) + ax, X(0) - 0.6, Y(0) + ax - 1.6, X(0) + 0.6, Y(0) + ax - 1.6], true).op('f');
-      pg.circle(X(0), Y(0), 0.7).op('f');
-      pg.text(X(0) + ax + 1, Y(0) - 0.9, 'X', { size: 6.5, bold: true, color: '#d01010' });
-      pg.text(X(0) - 0.9, Y(0) + ax + 1.2, 'Y', { size: 6.5, bold: true, color: '#d01010' });
-      pg.text(X(0) - 1.2, Y(0) - 3.2, '0,0', { size: 6.5, bold: true, color: '#d01010', align: 'r' });
-    }
-    // a tag on the drawing: white box, coloured border and text
-    function tag(pg, x, y, s, color, size = 6) {
-      const w = widthOf(s, size, true) + 1.6, h = size * 0.3528 + 1.4;
-      pg.fill('#ffffff').stroke(color).lw(0.2).rect(x - w / 2, y - h / 2, w, h).op('B');
-      pg.text(x, y - size * 0.3528 * 0.36, s, { size, bold: true, align: 'c', color });
-    }
-    // dimension line with arrows between (x0, y0) and (x1, y1), label in the middle
-    function dim(pg, x0, y0, x1, y1, label, o2 = {}) {
-      const a = Math.atan2(y1 - y0, x1 - x0), L = 1.8, Wd = 0.55, c = Math.cos(a), sn = Math.sin(a);
-      pg.stroke(COL.ink).fill(COL.ink).lw(0.15).line(x0, y0, x1, y1);
-      pg.poly([x0, y0, x0 + L * c - Wd * sn, y0 + L * sn + Wd * c, x0 + L * c + Wd * sn, y0 + L * sn - Wd * c], true).op('f');
-      pg.poly([x1, y1, x1 - L * c - Wd * sn, y1 - L * sn + Wd * c, x1 - L * c + Wd * sn, y1 - L * sn - Wd * c], true).op('f');
-      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, rot = a * 180 / Math.PI, w = widthOf(label, 7.5, true) + 2;
-      pg.fill('#ffffff').save().op([c, sn, -sn, c].map(v => v.toFixed(5)).join(' ') + ' ' + n2(mx) + ' ' + n2(my) + ' cm').rect(-w / 2, -1.6, w, 3.2).op('f').restore();
-      pg.text(mx - (-sn) * 1.0, my - c * 1.0, label, { size: o2.size || 7.5, bold: true, align: 'c', rot });
-    }
-    function heading(pg, x, y, s, w) {
-      pg.text(x, y, s.toUpperCase(), { size: 8.5, bold: true });
-      pg.stroke(COL.ink).lw(0.25).line(x, y - 1.3, x + (w || tcol[1] - tcol[0]), y - 1.3);
-      return y - 5.5;
-    }
-    // key/value lines; returns the next y
-    function kv(pg, x, y, rows, w) {
-      const kw = 32;
-      for (const [k, v] of rows) {
-        const lines = wrap(v, (w || tcol[1] - tcol[0]) - kw, 7.5, false);
-        pg.text(x, y, k, { size: 7, color: COL.mute });
-        lines.forEach((l, i) => pg.text(x + kw, y - i * 3.4, l, { size: 7.5 }));
-        y -= 3.4 * lines.length + 0.8;
-      }
-      return y;
-    }
-    function para(pg, x, y, s, w, o2 = {}) {
-      const size = o2.size || 7.5;
-      for (const l of wrap(s, w || tcol[1] - tcol[0], size, o2.bold)) { pg.text(x, y, l, { size, bold: o2.bold, color: o2.color }); y -= size * 0.3528 * 1.35; }
-      return y - 1;
-    }
-    // a table from y down to yMin in column [x, x + w]; returns the rows left over
-    function table(pg, x, y, w, cols, rows, yMin) {
-      const rh = 3.5, tot = cols.reduce((a, c) => a + c.w, 0), cx = [];
-      let acc = x;
-      for (const c of cols) { cx.push(acc); acc += c.w / tot * w; }
-      const cellX = (i, al) => al === 'r' ? cx[i] + cols[i].w / tot * w - 1 : cx[i] + 1;
-      pg.fill('#e8e8e8').rect(x, y - rh + 0.9, w, rh).op('f');
-      cols.forEach((c, i) => pg.text(cellX(i, c.al), y - 1.6, c.h, { size: 6.5, bold: true, align: c.al === 'r' ? 'r' : 'l' }));
-      y -= rh;
-      let k = 0;
-      for (; k < rows.length; k++) {
-        if (y - rh < yMin) break;
-        if (k % 2) pg.fill('#f4f4f4').rect(x, y - rh + 0.9, w, rh).op('f');
-        rows[k].forEach((v, i) => pg.text(cellX(i, cols[i].al), y - 1.6, String(v), { size: 6.5, align: cols[i].al === 'r' ? 'r' : 'l', bold: i === 0 }));
-        y -= rh;
-      }
-      pg.stroke(COL.greyLine).lw(0.15).line(x, y + 0.9, x + w, y + 0.9);
-      return { rest: rows.slice(k), y };
-    }
+
     const contTables = [];
     // the rows that did not fit go to continuation sheets after the sheets
     function tableWithOverflow(pg, title, cols, rows, y, yMin) {
@@ -392,15 +95,15 @@
       }
       return r.y - 4;
     }
-    const legendItem = (pg, x, y, draw, label) => { draw(x + 3, y + 1); pg.text(x + 8, y, label, { size: 7 }); return y - 4.2; };
+
 
     // ---- 1 overview ----
     const ops = [];
     sheet('Overview', pg => {
       const T = fit(P, [box[0] + 8, box[1] + 6, box[2], box[3]]);
       pg._scale = T.s;
-      frame(pg, 'OVERVIEW');
-      drawPanel(pg, T, 'all');
+      frame(pg, o.name || '', 'OVERVIEW');
+      drawPanel(pg, T, 'all', D);
       // overall dimensions
       pg.stroke(COL.greyLine).lw(0.12).line(T.X(0), T.Y(0) - 1, T.X(0), T.Y(0) - 11).line(T.X(P.w), T.Y(0) - 1, T.X(P.w), T.Y(0) - 11)
         .line(T.X(0) - 1, T.Y(0), T.X(0) - 11, T.Y(0)).line(T.X(0) - 1, T.Y(P.h), T.X(0) - 11, T.Y(P.h));
@@ -440,8 +143,8 @@
     if (scores.length) sheet('V-scoring', pg => {
       const T = fit(P, [box[0] + 10, box[1] + 10, box[2] - 8, box[3] - 6]);
       pg._scale = T.s;
-      frame(pg, 'V-SCORING');
-      drawPanel(pg, T, 'vcut');
+      frame(pg, o.name || '', 'V-SCORING');
+      drawPanel(pg, T, 'vcut', D);
       // ordinates: x positions below the panel, y positions left of it, from the datum
       pg.stroke(COL.greyLine).lw(0.1);
       const xs = scores.filter(v => v.axis === 'x'), ys = scores.filter(v => v.axis === 'y');
@@ -487,8 +190,8 @@
     if (slots.length || mill) sheet(mill ? 'Milling' : 'Routing', pg => {
       const T = fit(P, [box[0], box[1], box[2], box[3]]);
       pg._scale = T.s;
-      frame(pg, mill ? 'MILLING' : 'ROUTING');
-      drawPanel(pg, T, 'rout');
+      frame(pg, o.name || '', mill ? 'MILLING' : 'ROUTING');
+      drawPanel(pg, T, 'rout', D);
       let y = heading(pg, tcol[0], 272, mill ? 'Milling specification' : 'Routing specification');
       if (mill) {
         const MP = P.mill.params;
@@ -525,8 +228,8 @@
     if (tools.length || holes.length) sheet('Drilling', pg => {
       const T = fit(P, [box[0], box[1], box[2], box[3]]);
       pg._scale = T.s;
-      frame(pg, 'DRILLING');
-      drawPanel(pg, T, 'drill');
+      frame(pg, o.name || '', 'DRILLING');
+      drawPanel(pg, T, 'drill', D);
       const rows = [];
       tools.forEach((t, i) => { rows.push(['H' + (i + 1), 'tooling hole', f2(M.tool.d), M.tool.plated ? 'PTH' : 'NPTH', f2p(t.x), f2p(t.y)]); tag(pg, T.X(t.x), T.Y(t.y) + Math.max(0.9, M.tool.d / 2 * T.s) * 1.5 + 2.6, 'H' + (i + 1), COL.ink, 5.5); });
       const showHoleTags = holes.length <= 120;
@@ -554,8 +257,8 @@
     if (fidPos.length) sheet('Fiducials', pg => {
       const T = fit(P, [box[0], box[1], box[2], box[3]]);
       pg._scale = T.s;
-      frame(pg, 'FIDUCIALS');
-      drawPanel(pg, T, 'fid');
+      frame(pg, o.name || '', 'FIDUCIALS');
+      drawPanel(pg, T, 'fid', D);
       fidPos.forEach((f, i) => tag(pg, T.X(f.x), T.Y(f.y) + Math.max(0.85, M.fid.mask / 2 * T.s) + 2.6, 'F' + (i + 1), COL.fid, 5.5));
       let y = heading(pg, tcol[0], 272, 'Fiducial specification');
       y = kv(pg, tcol[0], y, [
@@ -602,7 +305,7 @@
       let rows = ct.rows, part = 1;
       while (rows.length) {
         sheet(ct.title + ' (continued' + (part > 1 ? ' ' + part : '') + ')', pg => {
-          frame(pg, (ct.title + ' (continued)').toUpperCase());
+          frame(pg, o.name || '', (ct.title + ' (continued)').toUpperCase());
           const cw = 126, gap = 8;
           for (let c = 0; c < 3 && rows.length; c++) {
             const x = 14 + c * (cw + gap);
@@ -650,7 +353,7 @@
       while (bi < blocks.length) {
         const start = bi;
         sheet(bi ? 'Instructions (continued)' : 'Instructions', pg => {
-          frame(pg, bi ? 'INSTRUCTIONS AND FILES (CONTINUED)' : 'INSTRUCTIONS AND FILES');
+          frame(pg, o.name || '', bi ? 'INSTRUCTIONS AND FILES (CONTINUED)' : 'INSTRUCTIONS AND FILES');
           const cols = [[14, 202, 16], [214, 406, 52]];
           for (const [x0, x1, yMin] of cols) {
             let y = 272;
@@ -687,7 +390,7 @@
     }
 
     // title blocks, now that the count is known
-    sheets.forEach((S, i) => titleBlock(S.pg, S.title, i + 1, sheets.length, S.pg._scale ? scaleTxt(S.pg._scale) : ''));
+    sheets.forEach((S, i) => titleBlock(S.pg, S.title, i + 1, sheets.length, S.pg._scale ? scaleTxt(S.pg._scale) : '', { name: o.name, source: o.source, dateTxt, P }));
     return writePdf(sheets.map(S => S.pg), A3.W, A3.H, { title: 'Panel fabrication drawing ' + (o.name || ''), date });
   }
 
