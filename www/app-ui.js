@@ -337,7 +337,7 @@ let rotLocked = false;
 try { rotLocked = localStorage.getItem(ROT_LOCK_KEY) === '1'; } catch (e) { /* storage unavailable */ }
 function setRotLock(on) {
   rotLocked = !!on;
-  try { localStorage.setItem(ROT_LOCK_KEY, rotLocked ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+  savePrefSetting(ROT_LOCK_KEY, rotLocked ? '1' : '0');
   const c = $('chkLockRot');
   if (c) c.checked = rotLocked;
 }
@@ -350,7 +350,7 @@ function apply3dRotLock() {
 }
 function set3dRotLock(on) {
   rot3dLocked = !!on;
-  try { localStorage.setItem(ROT3D_LOCK_KEY, rot3dLocked ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+  savePrefSetting(ROT3D_LOCK_KEY, rot3dLocked ? '1' : '0');
   const c = $('chkLock3dRot');
   if (c) c.checked = rot3dLocked;
   apply3dRotLock();
@@ -1080,7 +1080,7 @@ if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !touc
     hint.hidden = false;
     const hide = () => {
       hint.hidden = true;
-      try { localStorage.setItem(TOUCH_HINT_KEY, '1'); } catch (e) { /* storage unavailable */ }
+      savePrefSetting(TOUCH_HINT_KEY, '1');
     };
     $('touchHintX').onclick = hide;
     setTimeout(hide, 14000);

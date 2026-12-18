@@ -467,6 +467,50 @@ test('a session that cannot be read names the read failure, not a save failure',
   assert.equal(noticeBox.hidden, true);
 });
 
+test('a refused preference save shows the settings warning once, and recovers per key', () => {
+  const { ctx, noticeBox, noticeText, storage, failStorageNext } = sessionContext();
+  const err = new Error('The quota has been exceeded.'); err.name = 'QuotaExceededError';
+  failStorageNext(err);
+  const saved = vm.runInContext("savePrefSetting('camview.ribbon.v1', '{\"tab\":\"tools\"}')", ctx);
+  assert.equal(saved, false);
+  assert.equal(noticeBox.hidden, false, 'warning is shown');
+  assert.match(noticeText.textContent, /Settings not saved in this browser: storage is full/);
+  assert.match(noticeText.textContent, /apply now but will reset on reload/);
+  assert.match(noticeText.title, /preferences could not be kept/);
+  assert.equal(storage.has('camview.ribbon.v1'), false, 'nothing written');
+
+  // A successful save of a different key does not clear the failed key's warning.
+  assert.equal(vm.runInContext("savePrefSetting('camview.lockRotation.v1', '1')", ctx), true);
+  assert.equal(noticeBox.hidden, false, 'unrelated key keeps the warning');
+
+  // Retrying the failed key succeeds and clears the warning.
+  assert.equal(vm.runInContext("savePrefSetting('camview.ribbon.v1', '{\"tab\":\"tools\"}')", ctx), true);
+  assert.equal(noticeBox.hidden, true);
+  assert.equal(noticeText.textContent, '');
+  assert.equal(storage.get('camview.ribbon.v1'), '{"tab":"tools"}');
+});
+
+test('the design-save warning outranks a preference-save warning, then falls back to it', async () => {
+  const { ctx, idb, noticeBox, noticeText, failStorageNext } = sessionContext();
+  failStorageNext(new Error('storage off'));
+  vm.runInContext("savePrefSetting('camview.3d.v2', '{}')", ctx);
+  assert.match(noticeText.textContent, /Settings not saved/);
+
+  ctx.tabSet.items = [readyTab('a', 'G04 first*')];
+  idb.failNextTx(new Error('quota'));
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.match(noticeText.textContent, /Designs not saved in this browser/);
+
+  // Fixing the design save reveals the still-failing preference save.
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(noticeBox.hidden, false);
+  assert.match(noticeText.textContent, /Settings not saved in this browser/);
+  vm.runInContext('dismissSessionStorageNotice()', ctx);
+  assert.equal(noticeBox.hidden, true);
+});
+
 test('session save/boot/restore modules stay small and load in order', () => {
   const html = load('index.html');
   const order = ['session-save.js', 'session-boot.js', 'session-restore.js'];

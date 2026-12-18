@@ -310,7 +310,7 @@ let tourAt = -1;
 function tourStep(i) {
   tourAt = i;
   let ring = $('coachRing'), box = $('coach');
-  if (i < 0 || i >= TOUR.length) { ring?.remove(); box?.remove(); tourAt = -1; try { localStorage.setItem('camview.tourDone', '1'); } catch (e) { /* storage unavailable */ } return; }
+  if (i < 0 || i >= TOUR.length) { ring?.remove(); box?.remove(); tourAt = -1; savePrefSetting('camview.tourDone', '1'); return; }
   const s = TOUR[i];
   if (s.tab) ribbonSelectTab(s.tab, true);
   const el = document.querySelector(s.sel); if (!el) return tourStep(i + 1);

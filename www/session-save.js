@@ -84,14 +84,11 @@ function saveSession() {
     .then(() => {
       if (!sessionSaveFailed) return;
       sessionSaveFailed = false;
-      if (typeof setSessionStorageNotice === 'function') {
-        if (sessionViewSaveFailed) setSessionStorageNotice('view', sessionViewSaveErr);
-        else setSessionStorageNotice(null);
-      }
+      if (typeof clearSessionStorageNotice === 'function') clearSessionStorageNotice('session');
     })
     .catch(e => {
       sessionSaveFailed = true;
-      if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice('save', e);
+      if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice('session', e);
       console.warn('Could not keep the session in this browser:', e);
     });
 }
@@ -132,7 +129,9 @@ async function clearSession() {
     sessionSaveFailed = false;
     sessionViewSaveFailed = false;
     sessionViewSaveErr = null;
-    if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
+    if (typeof clearSessionStorageNotice === 'function') {
+      clearSessionStorageNotice('session'); clearSessionStorageNotice('view');
+    }
   } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
 function saveSessionView() {
@@ -150,7 +149,7 @@ function saveSessionView() {
     if (sessionViewSaveFailed) {
       sessionViewSaveFailed = false;
       sessionViewSaveErr = null;
-      if (!sessionSaveFailed && typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
+      if (typeof clearSessionStorageNotice === 'function') clearSessionStorageNotice('view');
     }
   } catch (e) {
     sessionViewSaveFailed = true;

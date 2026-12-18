@@ -5,7 +5,7 @@
 const ribbon = $('ribbon'), RB_KEY = 'camview.ribbon.v1';
 let rbPrefs = {};
 try { rbPrefs = JSON.parse(localStorage.getItem(RB_KEY) || '{}') || {}; } catch (e) { rbPrefs = {}; }
-const rbSave = () => { try { localStorage.setItem(RB_KEY, JSON.stringify(rbPrefs)); } catch (e) { /* storage unavailable */ } };
+const rbSave = () => savePrefSetting(RB_KEY, JSON.stringify(rbPrefs));
 const rbTabs = [...ribbon.querySelectorAll('.rb-tab')];
 
 // ---------- tabs, collapse ----------

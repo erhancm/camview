@@ -21,7 +21,7 @@ try {
   stSettings = Object.assign(stSettings, raw);
   stSettings.lineParams = raw.lineParams && typeof raw.lineParams === 'object' ? raw.lineParams : {};
 } catch (e) { /* first run */ }
-function stSave() { try { localStorage.setItem(ST_KEY, JSON.stringify(stSettings)); } catch (e) { /* ignore */ } }
+function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
 let stCutout = null;              // { model, rect, summary }

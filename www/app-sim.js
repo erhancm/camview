@@ -20,7 +20,7 @@ try {
   simSettings.customStacks = Array.isArray(stored.customStacks) ? stored.customStacks : [];
   simSettings.ports = stored.ports && typeof stored.ports === 'object' ? stored.ports : {};
 } catch (e) { simSettings = Object.assign({}, SIM_DEFAULTS, { s3d: Object.assign({}, SIM_DEFAULTS.s3d) }); }
-function simSaveSettings() { try { localStorage.setItem(SIM_KEY, JSON.stringify(simSettings)); } catch (e) { /* storage unavailable */ } }
+function simSaveSettings() { savePrefSetting(SIM_KEY, JSON.stringify(simSettings)); }
 
 let simLast = null, simBusy = false;
 let simTargets = [], simSelectedItem = null, simCtxTarget = null;

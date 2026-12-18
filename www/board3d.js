@@ -86,7 +86,7 @@ const settings = (() => {
   delete o.name;
   return o;
 })();
-const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* storage unavailable */ } };
+const saveSettings = () => savePrefSetting(SETTINGS_KEY, JSON.stringify(settings));
 
 // ---------------------------------------------------------------- renderer
 const canvas = $('view');

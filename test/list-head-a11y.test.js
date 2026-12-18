@@ -87,5 +87,5 @@ test('styles reset the button and show a keyboard focus ring', () => {
   assert.match(css, /button\.listHead \{ width: 100%; border: 0; border-left: 3px solid #9cdcfe; font: inherit; font-weight: 600; text-align: left; color: #9cdcfe; \}/);
   assert.match(css, /button\.listHead\.comparison \{ border-left-color: #74e9ff; color: #74e9ff; \}/);
   assert.match(css, /\.listHead:focus-visible \{ outline: 2px solid #f0b429; outline-offset: -2px; \}/);
-  assert.match(html, /<script src="list-head\.js\?v=[^"]+"><\/script>\s*<script src="app-ui\.js/);
+  assert.match(html, /<script src="list-head\.js\?v=[^"]+"><\/script>\s*(?:<script src="session-status\.js\?v=[^"]+"><\/script>\s*)?<script src="app-ui\.js/);
 });

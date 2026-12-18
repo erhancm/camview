@@ -45,7 +45,7 @@ function savePanelLayerConfig() {
     const st = panelStore(), out = {};
     for (const [k, v] of Object.entries(panelLayerConfig())) out[k] = { vis: v.vis, color: v.color };
     st.layers = out;
-    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+    savePrefSetting(PANEL_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
 // The panel guide: rail areas and the fiducials' clearance
@@ -53,7 +53,7 @@ function savePanelLayerConfig() {
 // Panel guide button turns it off, kept in this browser like the layers.
 function panelGuideOn() { return panelStore().guide !== false; }
 function setPanelGuide(on) {
-  try { const st = panelStore(); st.guide = !!on; localStorage.setItem(PANEL_KEY, JSON.stringify(st)); } catch (e) { /* storage unavailable */ }
+  try { const st = panelStore(); st.guide = !!on; savePrefSetting(PANEL_KEY, JSON.stringify(st)); } catch (e) { /* storage unavailable */ }
   syncPanelGuideBtn(); requestDraw();
 }
 function syncPanelGuideBtn() { const b = $('pnGuide'), on = panelGuideOn(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
@@ -165,7 +165,7 @@ function carryPanelSettings(oldKey) {
     const st = panelStore(), own = st.designs && st.designs[oldKey];
     if (!own) return;
     st.designs[newKey] = own;
-    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+    savePrefSetting(PANEL_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
 function savePanelSettings() {
@@ -177,7 +177,7 @@ function savePanelSettings() {
     st.designs[panelDesignKey()] = panelSettings; // most recent last
     const keys = Object.keys(st.designs);
     for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete st.designs[k];
-    localStorage.setItem(PANEL_KEY, JSON.stringify(st));
+    savePrefSetting(PANEL_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
 const panelUnit = () => unitMM(variants.primary.model.units);

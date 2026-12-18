@@ -26,7 +26,7 @@ function saveExportSettings() {
     st.designs[key] = expSet; // most recent last
     const keys = Object.keys(st.designs);
     for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete st.designs[k];
-    localStorage.setItem(EXPORT_KEY, JSON.stringify(st));
+    savePrefSetting(EXPORT_KEY, JSON.stringify(st));
   } catch (e) { /* storage unavailable */ }
 }
 function setExportSetting(patch) {
