@@ -79,6 +79,21 @@ test('channels splits several channels of a raster in one pass, matching channel
   assert.equal(T.channels(px, W, H, []).length, 0);
 });
 
+test('channels word-packing path matches channel() on every length and alignment', () => {
+  // the fast path packs 4 pixels to a 32-bit word: check widths that leave
+  // tails of 1-3 pixels, a raster over a 32-bit offset, and a large one
+  let seed = 99;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) & 255;
+  for (const [W, H] of [[1, 1], [2, 1], [3, 2], [7, 5], [13, 11], [256, 64]]) {
+    const n = W * H, px = new Uint8Array(n * 4 + 4);
+    for (let i = 0; i < px.length; i++) px[i] = rnd();
+    for (const view of [px.subarray(0, n * 4), px.subarray(4)]) {
+      const got = T.channels(view, W, H, [0, 1, 2]);
+      for (let ch = 0; ch < 3; ch++) assert.deepEqual([...got[ch]], [...T.channel(view, W, H, ch, ch === 1)], `${W}x${H} ch ${ch} offset ${view.byteOffset}`);
+    }
+  }
+});
+
 test('a wall edge gets vertices either side of where the other layers change', () => {
   // copper (red) everywhere; the coat is opened (green) for x >= 30.4
   const W = 60, H = 10, px = new Uint8Array(W * H * 4);

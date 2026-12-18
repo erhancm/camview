@@ -41,6 +41,34 @@
     const n = W * H, out = [];
     if (chs.length === 3 && chs[0] === 0 && chs[1] === 1 && chs[2] === 2) {
       const r = new Uint8Array(n), g = new Uint8Array(n), b = new Uint8Array(n);
+      // The RGBA pixels read as 32-bit words (little-endian: r in the low byte)
+      // and each output written 4 pixels to a 32-bit word: 4 loads + 3 stores
+      // per 4 pixels instead of 12 byte loads + 12 byte stores.
+      const le = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+      if (le && n >= 4 && px.buffer && (px.byteOffset & 3) === 0 && px.byteLength >= n * 4) {
+        const src = new Uint32Array(px.buffer, px.byteOffset, n);
+        const m = n >> 2;
+        const r32 = new Uint32Array(r.buffer, 0, m), g32 = new Uint32Array(g.buffer, 0, m), b32 = new Uint32Array(b.buffer, 0, m);
+        let k = 0, p = 0;
+        for (; k + 1 < m; k += 2, p += 8) {
+          let w0 = src[p], w1 = src[p + 1], w2 = src[p + 2], w3 = src[p + 3];
+          r32[k] = (w0 & 255) | ((w1 & 255) << 8) | ((w2 & 255) << 16) | ((w3 & 255) << 24);
+          g32[k] = ((~w0 >>> 8) & 255) | (((~w1 >>> 8) & 255) << 8) | (((~w2 >>> 8) & 255) << 16) | (((~w3 >>> 8) & 255) << 24);
+          b32[k] = ((w0 >>> 16) & 255) | (((w1 >>> 16) & 255) << 8) | (((w2 >>> 16) & 255) << 16) | (((w3 >>> 16) & 255) << 24);
+          w0 = src[p + 4]; w1 = src[p + 5]; w2 = src[p + 6]; w3 = src[p + 7];
+          r32[k + 1] = (w0 & 255) | ((w1 & 255) << 8) | ((w2 & 255) << 16) | ((w3 & 255) << 24);
+          g32[k + 1] = ((~w0 >>> 8) & 255) | (((~w1 >>> 8) & 255) << 8) | (((~w2 >>> 8) & 255) << 16) | (((~w3 >>> 8) & 255) << 24);
+          b32[k + 1] = ((w0 >>> 16) & 255) | (((w1 >>> 16) & 255) << 8) | (((w2 >>> 16) & 255) << 16) | (((w3 >>> 16) & 255) << 24);
+        }
+        if (k < m) {
+          const w0 = src[p], w1 = src[p + 1], w2 = src[p + 2], w3 = src[p + 3];
+          r32[k] = (w0 & 255) | ((w1 & 255) << 8) | ((w2 & 255) << 16) | ((w3 & 255) << 24);
+          g32[k] = ((~w0 >>> 8) & 255) | (((~w1 >>> 8) & 255) << 8) | (((~w2 >>> 8) & 255) << 16) | (((~w3 >>> 8) & 255) << 24);
+          b32[k] = ((w0 >>> 16) & 255) | (((w1 >>> 16) & 255) << 8) | (((w2 >>> 16) & 255) << 16) | (((w3 >>> 16) & 255) << 24);
+        }
+        for (let i = m * 4; i < n; i++) { const p = i * 4; r[i] = px[p]; g[i] = 255 - px[p + 1]; b[i] = px[p + 2]; }
+        return [r, g, b];
+      }
       for (let i = 0, p = 0; i < n; i++, p += 4) { r[i] = px[p]; g[i] = 255 - px[p + 1]; b[i] = px[p + 2]; }
       return [r, g, b];
     }
