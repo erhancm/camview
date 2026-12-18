@@ -37,8 +37,9 @@
     return ellipticK(k) / ellipticK(Math.sqrt(1 - k * k));
   }
 
-  // Finite-substrate CPW effective permittivity for the IFA arm.
-  function cpwEffectivePermittivity(er, hSubMm, traceWidthMm, heightMm) {
+  // Geometry and exact modulus ratios behind the finite-substrate CPW
+  // effective permittivity; exposed so the steps breakdown can show them.
+  function cpwParts(er, hSubMm, traceWidthMm, heightMm) {
     const w = traceWidthMm, span = traceWidthMm + 2 * heightMm;
     const k = w / span;
     // k1 = sinh(pi w / 4h) / sinh(pi span / 4h), evaluated in a stable
@@ -46,7 +47,13 @@
     const x = Math.PI * w / (4 * hSubMm);
     const y = Math.PI * span / (4 * hSubMm);
     const k1 = Math.exp(x - y) * Math.expm1(-2 * x) / Math.expm1(-2 * y);
-    return 1 + (er - 1) / 2 * (modulusRatio(k1) / modulusRatio(k));
+    const ratioK = modulusRatio(k);
+    const ratioK1 = modulusRatio(k1);
+    return { k, k1, ratioK, ratioK1, epsEff: 1 + (er - 1) / 2 * (ratioK1 / ratioK) };
+  }
+
+  function cpwEffectivePermittivity(er, hSubMm, traceWidthMm, heightMm) {
+    return cpwParts(er, hSubMm, traceWidthMm, heightMm).epsEff;
   }
 
   function ifaAntenna(opts) {
@@ -60,11 +67,13 @@
     if (!(traceWidthMm > 0)) throw new Error('Trace width must be greater than zero.');
 
     const lambda0Mm = C0_MM_GHZ / f0GHz;
-    const epsEff = cpwEffectivePermittivity(er, hSubMm, traceWidthMm, heightMm);
+    const parts = cpwParts(er, hSubMm, traceWidthMm, heightMm);
+    const epsEff = parts.epsEff;
     const Lmm = lambda0Mm / (4 * Math.sqrt(epsEff));
     const feedOffsetMm = Lmm / 6;
     return {
       Lmm, feedOffsetMm, epsEff,
+      k: parts.k, k1: parts.k1, ratioK: parts.ratioK, ratioK1: parts.ratioK1,
       radiatingMm: Lmm - feedOffsetMm,
       lambda0Mm,
       heightOverLambda: heightMm / lambda0Mm,
@@ -75,5 +84,5 @@
     };
   }
 
-  return { ifaAntenna, ellipticK, cpwEffectivePermittivity };
+  return { ifaAntenna, ellipticK, cpwEffectivePermittivity, cpwParts };
 });

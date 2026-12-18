@@ -1440,6 +1440,36 @@ function stCalcErr(id, label, e) {
   const el = stEl(id);
   if (el) el.textContent = label + ': ' + (e && e.message ? e.message : e);
 }
+// "Analytical calculation" breakdown for a calculator result: steps are plain
+// { name, formula, sub, out } records from RfCalcSteps.
+function stCalcSteps(name, args) {
+  return (typeof RfCalcSteps !== 'undefined' && RfCalcSteps[name]) ? RfCalcSteps[name](args) : [];
+}
+function stCalcShow(out, text, steps) {
+  if (!out) return;
+  out.textContent = text;
+  if (!steps || !steps.length || typeof document === 'undefined') return;
+  const d = document.createElement('details');
+  d.className = 'st-steps';
+  const sm = document.createElement('summary');
+  sm.textContent = 'Analytical calculation';
+  d.appendChild(sm);
+  const ol = document.createElement('ol');
+  ol.className = 'st-steps-list';
+  for (const s of steps) {
+    const li = document.createElement('li');
+    const nm = document.createElement('span'); nm.className = 'st-step-name'; nm.textContent = s.name;
+    const fm = document.createElement('code'); fm.className = 'st-step-formula'; fm.textContent = s.formula;
+    const sb = document.createElement('code'); sb.className = 'st-step-sub'; sb.textContent = '= ' + s.sub;
+    const ov = document.createElement('b'); ov.className = 'st-step-out'; ov.textContent = '= ' + s.out;
+    li.appendChild(nm); li.appendChild(document.createTextNode(' ')); li.appendChild(fm);
+    li.appendChild(document.createTextNode(' ')); li.appendChild(sb);
+    li.appendChild(document.createTextNode(' ')); li.appendChild(ov);
+    ol.appendChild(li);
+  }
+  d.appendChild(ol);
+  out.appendChild(d);
+}
 function stUpdateCalc() {
   const inp = stEl('stCalcVswr'), out = stEl('stCalcVswrOut');
   if (inp && out) {
@@ -1447,9 +1477,10 @@ function stUpdateCalc() {
       const s = stCalcVal('stCalcVswr', NaN);
       if (Number.isFinite(s) && s >= 1) {
         const g = (s - 1) / (s + 1);
-        const rl = -20 * Math.log10(Math.max(g, 1e-9));
+        const rl = g > 0 ? -20 * Math.log10(g) : Infinity;
         const ml = -10 * Math.log10(Math.max(1e-12, 1 - g * g));
-        out.textContent = `Γ = ${g.toFixed(4)}   RL = ${rl.toFixed(2)} dB\nmismatch loss = ${ml.toFixed(4)} dB`;
+        stCalcShow(out, `Γ = ${g.toFixed(4)}   RL = ${Number.isFinite(rl) ? rl.toFixed(2) + ' dB' : '∞ dB'}\nmismatch loss = ${ml.toFixed(4)} dB`,
+          stCalcSteps('vswrSteps', { vswr: s }));
       } else out.textContent = 'VSWR must be a number ≥ 1.';
     } catch (e) { stCalcErr('stCalcVswrOut', 'VSWR', e); }
   }
@@ -1471,9 +1502,10 @@ function stCalcWidth() {
   const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
   try {
     const res = StackupDesigner.findWidth({ stackup: stSelectedStack(), designLayer: layer, targetZ: z });
-    out.textContent = res && Number.isFinite(+res.widthMm)
-      ? `w = ${(+res.widthMm).toFixed(4)} mm\nZ₀ = ${(+res.z0).toFixed(2)} Ω (${res.iterations || '–'} it)`
-      : 'Could not solve for a width on this layer.';
+    if (res && Number.isFinite(+res.widthMm)) {
+      stCalcShow(out, `w = ${(+res.widthMm).toFixed(4)} mm\nZ₀ = ${(+res.z0).toFixed(2)} Ω (${res.iterations || '–'} it)`,
+        stCalcSteps('widthSteps', { targetZ: z, layer, result: res }));
+    } else out.textContent = 'Could not solve for a width on this layer.';
   } catch (e) { out.textContent = 'Width solve failed: ' + (e.message || e); }
 }
 function stCalcLambda() {
@@ -1484,7 +1516,8 @@ function stCalcLambda() {
   const eps = stLast.epsEff || 1;
   const lam0 = 299792458 / f * 1000;
   const lamG = lam0 / Math.sqrt(eps);
-  out.textContent = `free space λ₀ = ${lam0.toFixed(2)} mm\nλg = ${lamG.toFixed(2)} mm (εeff ${eps.toFixed(3)})\nλg/4 = ${(lamG / 4).toFixed(2)} mm`;
+  stCalcShow(out, `free space λ₀ = ${lam0.toFixed(2)} mm\nλg = ${lamG.toFixed(2)} mm (εeff ${eps.toFixed(3)})\nλg/4 = ${(lamG / 4).toFixed(2)} mm`,
+    stCalcSteps('wavelengthSteps', { fmaxHz: f, epsEff: eps }));
 }
 function stCalcPatch() {
   const out = stEl('stCalcPatchOut');
@@ -1499,11 +1532,12 @@ function stCalcPatch() {
   if (spec.type !== 'microstrip') { out.textContent = `Patch antenna needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
   try {
     const r = RfCalcPatch.patchAntenna({ f0GHz, er: spec.er, hMm: spec.h });
-    out.textContent = `W ${stF(r.Wmm, 3)}  L ${stF(r.Lmm, 3)} mm\n` +
+    stCalcShow(out, `W ${stF(r.Wmm, 3)}  L ${stF(r.Lmm, 3)} mm\n` +
       `εeff ${stF(r.epsEff, 3)}  ΔL ${stF(r.dLmm, 3)} mm\n` +
       `Rin ${stF(r.rinOhm, 1)} Ω  BW ${stF(r.bwPct, 2)} %\n` +
       `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGmm, 2)} mm\n` +
-      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`;
+      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
+      stCalcSteps('patchSteps', { f0GHz, er: spec.er, hMm: spec.h, result: r }));
   } catch (e) { out.textContent = 'Patch solve failed: ' + (e.message || e); }
 }
 
@@ -1524,12 +1558,13 @@ function stCalcIfa() {
   if (spec.type !== 'microstrip') { out.textContent = `IFA needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
   try {
     const r = RfCalcIfa.ifaAntenna({ f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm });
-    out.textContent = `L ${stF(r.Lmm, 3)}  feed ${stF(r.feedOffsetMm, 3)} mm\n` +
+    stCalcShow(out, `L ${stF(r.Lmm, 3)}  feed ${stF(r.feedOffsetMm, 3)} mm\n` +
       `εeff ${stF(r.epsEff, 3)}  radiating ${stF(r.radiatingMm, 3)} mm\n` +
       `cutout ${stF(r.cutoutLengthMm, 2)} × ${stF(r.cutoutWidthMm, 2)} mm\n` +
       `ground ≥ ${stF(r.minGroundMm, 2)} (λ0/2 ${stF(r.recGroundMm, 2)}) mm\n` +
       `λ0 ${stF(r.lambda0Mm, 2)}  H/λ0 ${stF(r.heightOverLambda, 4)}\n` +
-      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`;
+      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
+      stCalcSteps('ifaSteps', { f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm, result: r }));
   } catch (e) { out.textContent = 'IFA solve failed: ' + (e.message || e); }
 }
 
