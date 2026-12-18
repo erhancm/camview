@@ -94,3 +94,33 @@ https://www.rayrf.com/rf-calculators/quarter-wave-transformer-calculator,
 https://www.rayrf.com/rf-calculators/microstrip-calculator,
 https://www.rayrf.com/rf-calculators/embedded-microstrip-calculator,
 https://www.rayrf.com/docs/editor/parametric.
+
+## UI comparison pass (item 198, 2026-12-18)
+
+Compared the published interface/editor/results docs and the app screenshots
+(`/marketing/app/editor-idf01.webp`, `calculators-patch.webp`, `simulate-pa08.webp`,
+`sparams-smith-pa08.webp`, `mesh-preview-idf01.webp`) against the running CAMView
+RF Simulation Studio (same demo board, 1400x900 browser).
+
+Already at parity or better in CAMView: F1/? shortcut sheet, keyboard-driven
+calculator fields with named variables, analytical steps under each result,
+session calculator history with one-click recall, 2D/3D field views and probe,
+sweeps, VSWR/return-loss calculator, Smith chart, S-parameters, stackup editor.
+
+Gap fixed in item 198: RayRF's patch calculator shows a dimensioned top-view
+preview of the antenna beside the inputs (W and L callouts with arrows and the
+feed stub), while CAMView printed numbers only. CAMView now draws inline SVG
+top views for the patch and inverted-F results (`www/rf-calc-diagram.js`), scaled
+to the real footprint ratio, labelled with the calculated dimensions and exposed
+as `role="img"` with an aria-label.
+
+Remaining UI gaps (backlog, largest first):
+
+1. Calculator picker: RayRF opens one calculator card at a time; CAMView's rail
+   stacks all eleven calculators in one tall column.
+2. Variable Studio table: RayRF has per-variable Name/Value/Min/Max rows and an
+   Add variable button; CAMView uses one expression line (`f0=2.45; h=1.53`).
+   Min/max columns would also feed the sweep ranges.
+3. Notices panel with warning dismissals keyed to the value that triggered the
+   warning; CAMView lists findings but does not remember dismissals.
+4. Run history comparison and RayRF's LIVE re-run mode (bigger, FDTD-specific).

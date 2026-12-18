@@ -238,6 +238,18 @@
 #simStudio .st-calc .st-steps-list .st-step-formula { color: #8c98ab; }
 #simStudio .st-calc .st-steps-list .st-step-sub { color: #b9c6d8; }
 #simStudio .st-calc .st-steps-list .st-step-out { color: var(--st-cyan); font-weight: 600; }
+#simStudio .st-calc .st-fig-wrap { white-space: normal; margin: 6px 0 2px; }
+#simStudio .st-calc .st-fig { display: block; width: 100%; max-width: 270px; height: auto; margin: 2px auto 4px; }
+#simStudio .st-fig-ground { fill: #1b2534; stroke: #3b4d66; stroke-width: 1; }
+#simStudio .st-fig-cut { fill: #0b1017; stroke: #33455f; stroke-width: 1; stroke-dasharray: 3 2; }
+#simStudio .st-fig-copper { fill: #e07a5f; stroke: #f0a48f; stroke-width: 0.8; }
+#simStudio .st-fig-copper-line { stroke: #e07a5f; stroke-width: 4; stroke-linecap: butt; }
+#simStudio .st-fig-dim { stroke: #7f93ad; stroke-width: 1; fill: none; }
+#simStudio .st-fig-arr { fill: #7f93ad; }
+#simStudio .st-fig-txt { fill: #d7e2f0; font-size: 9.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#simStudio .st-fig-cap { fill: #8c98ab; font-size: 8.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#simStudio .st-fig-mark { fill: none; stroke: #4cc2ff; stroke-width: 1.6; }
+#simStudio .st-fig-dot { fill: #4cc2ff; }
 #simStudio .st-calc .st-sweep-out { white-space: normal; }
 #simStudio .st-calc .st-field-out { white-space: normal; }
 #simStudio .st-field-canvas { width: 100%; height: 258px; display: block; border-radius: 8px; background: #0a0e14; }

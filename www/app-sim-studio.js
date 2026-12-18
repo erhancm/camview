@@ -1526,9 +1526,15 @@ function stCalcErr(id, label, e) {
 function stCalcSteps(name, args) {
   return (typeof RfCalcSteps !== 'undefined' && RfCalcSteps[name]) ? RfCalcSteps[name](args) : [];
 }
-function stCalcShow(out, text, steps) {
+function stCalcShow(out, text, steps, figure) {
   if (!out) return;
   out.textContent = text;
+  if (figure && typeof document !== 'undefined') {
+    const fw = document.createElement('div');
+    fw.className = 'st-fig-wrap';
+    fw.innerHTML = figure;
+    out.appendChild(fw);
+  }
   if (!steps || !steps.length || typeof document === 'undefined') return;
   const d = document.createElement('details');
   d.className = 'st-steps';
@@ -1709,12 +1715,13 @@ function stCalcPatch() {
   if (spec.type !== 'microstrip') { out.textContent = `Patch antenna needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
   try {
     const r = RfCalcPatch.patchAntenna({ f0GHz, er: spec.er, hMm: spec.h });
+    const fig = typeof RfCalcDiagram !== 'undefined' ? RfCalcDiagram.patchTopView(r) : '';
     stCalcShow(out, `W ${stF(r.Wmm, 3)}  L ${stF(r.Lmm, 3)} mm\n` +
       `εeff ${stF(r.epsEff, 3)}  ΔL ${stF(r.dLmm, 3)} mm\n` +
       `Rin ${stF(r.rinOhm, 1)} Ω  BW ${stF(r.bwPct, 2)} %\n` +
       `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGmm, 2)} mm\n` +
       `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
-      stCalcSteps('patchSteps', { f0GHz, er: spec.er, hMm: spec.h, result: r }));
+      stCalcSteps('patchSteps', { f0GHz, er: spec.er, hMm: spec.h, result: r }), fig);
     stCalcHistRecord('patch', ['stCalcPatchF', 'stCalcLayer'], `W ${stF(r.Wmm, 3)} · L ${stF(r.Lmm, 3)} mm`);
   } catch (e) { out.textContent = 'Patch solve failed: ' + (e.message || e); }
 }
@@ -1736,13 +1743,15 @@ function stCalcIfa() {
   if (spec.type !== 'microstrip') { out.textContent = `IFA needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
   try {
     const r = RfCalcIfa.ifaAntenna({ f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm });
+    const fig = typeof RfCalcDiagram !== 'undefined'
+      ? RfCalcDiagram.ifaTopView(Object.assign({}, r, { heightMm, traceWidthMm })) : '';
     stCalcShow(out, `L ${stF(r.Lmm, 3)}  feed ${stF(r.feedOffsetMm, 3)} mm\n` +
       `εeff ${stF(r.epsEff, 3)}  radiating ${stF(r.radiatingMm, 3)} mm\n` +
       `cutout ${stF(r.cutoutLengthMm, 2)} × ${stF(r.cutoutWidthMm, 2)} mm\n` +
       `ground ≥ ${stF(r.minGroundMm, 2)} (λ0/2 ${stF(r.recGroundMm, 2)}) mm\n` +
       `λ0 ${stF(r.lambda0Mm, 2)}  H/λ0 ${stF(r.heightOverLambda, 4)}\n` +
       `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
-      stCalcSteps('ifaSteps', { f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm, result: r }));
+      stCalcSteps('ifaSteps', { f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm, result: r }), fig);
     stCalcHistRecord('ifa', ['stCalcIfaF', 'stCalcIfaWt', 'stCalcIfaH', 'stCalcLayer'], `L ${stF(r.Lmm, 3)} · feed ${stF(r.feedOffsetMm, 3)} mm`);
   } catch (e) { out.textContent = 'IFA solve failed: ' + (e.message || e); }
 }
