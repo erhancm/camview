@@ -44,11 +44,25 @@ function odbCuOpBox(op) {
   for (let k = 0; k < rings.length; k++) if (!(holes && holes[k] && n)) n++;
   return n;
 }
+// Pad link for one copper op. Builds keep them in sorted parallel arrays
+// (index, part, pin, pin x, pin y); hand-built test metadata uses a Map.
+function odbCuPadInfo(meta, i) {
+  if (meta.pads) return meta.pads.get(i);
+  const ids = meta.padIdx;
+  if (!ids || !ids.length) return undefined;
+  let lo = 0, hi = ids.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, k = ids[mid];
+    if (k === i) return { part: meta.padPart[mid], pin: meta.padPin[mid], wx: meta.padWx[mid], wy: meta.padWy[mid] };
+    if (k < i) lo = mid + 1; else hi = mid - 1;
+  }
+  return undefined;
+}
 function odbCuFillItem(meta, i, it) {
   const id = meta.cls[i], op = meta.ops[i], net = meta.net[i] >= 0 ? meta.nets[meta.net[i]] : undefined;
   it.cls = ODB_CU_CLS[id]; it.net = net;
   if (id === 1) {
-    const info = meta.pads.get(i);
+    const info = odbCuPadInfo(meta, i);
     it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = meta.drill[i];
     if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
   } else if (id === 3) { it.via = op.sym; it.size = op.size; it.drill = meta.drill[i]; }
@@ -93,18 +107,62 @@ function odbMaterializeCopper(model) {
     const byL = byLayer ? (byLayer[num] || (byLayer[num] = [])) : null;
     const tc = hasType && !meta.tcDone ? (layer.tc || (layer.tc = {})) : null;
     const netIdx = meta.net, nets = meta.nets, pads = meta.pads, drill = meta.drill;
+    const padIdx = meta.padIdx, padPart = meta.padPart, padPin = meta.padPin, padWx = meta.padWx, padWy = meta.padWy;
+    let padPos = 0;
+    let kinds = meta.kind;
+    if (!kinds) {
+      kinds = new Uint8Array(ops.length);
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i], rings = op.rings;
+        kinds[i] = !rings ? 1 : (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym) ? 2 : 3);
+      }
+    }
     for (let i = 0; i < ops.length; i++) {
       const cid = cls[i];
       if (!cid) continue;
-      const op = ops[i], net = netIdx[i] >= 0 ? nets[netIdx[i]] : undefined, c = ODB_CU_CLS[cid], ob = op.bb;
-      const ot = ODB_CU_OT[cid], info = cid === 1 ? pads.get(i) : null, rings = op.rings;
+      const ni = netIdx[i], op = ops[i], net = ni >= 0 ? nets[ni] : undefined, c = ODB_CU_CLS[cid], ob = op.bb;
+      const ot = ODB_CU_OT[cid], kind = kinds[i];
+      let part, pin, pwx, pwy, hasPad = false;
+      if (cid === 1) {
+        if (padIdx) {
+          if (padPos < padIdx.length && padIdx[padPos] === i) {
+            part = padPart[padPos]; pin = padPin[padPos]; pwx = padWx[padPos]; pwy = padWy[padPos];
+            padPos++; hasPad = true;
+          }
+        } else {
+          const info = pads && pads.get(i);
+          if (info) { part = info.part; pin = info.pin; pwx = info.wx; pwy = info.wy; hasPad = true; }
+        }
+      }
       let it;
-      if (!rings) {
-        it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb: ob && ob.slice() };
-      } else if (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
-        it = { t: 'circ', L: num, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true, cls: c, net, bb: ob && ob.slice() };
+      if (kind === 1) {
+        const bb = ob && ob.slice();
+        if (cid === 1) {
+          const wx = hasPad ? pwx : op.x, wy = hasPad ? pwy : op.y;
+          it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb, shape: op.sym, size: op.size, wx, wy, drill: drill[i] };
+          if (hasPad) { it.part = part.ref; it.pin = pin.name; }
+        } else if (cid === 3) {
+          it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb, via: op.sym, size: op.size, drill: drill[i] };
+        } else if (cid === 4) {
+          it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb, name: net || '' };
+        } else {
+          it = { t: 'poly', L: num, pts: op.pts, w: op.w, closed: false, fill: false, cls: c, net, bb };
+        }
+      } else if (kind === 2) {
+        const bb = ob && ob.slice(), cx = op.x, cy = op.y, r = op.size / 2;
+        if (cid === 1) {
+          const wx = hasPad ? pwx : op.x, wy = hasPad ? pwy : op.y;
+          it = { t: 'circ', L: num, cx, cy, r, w: 0, fill: true, cls: c, net, bb, shape: op.sym, size: op.size, wx, wy, drill: drill[i] };
+          if (hasPad) { it.part = part.ref; it.pin = pin.name; }
+        } else if (cid === 3) {
+          it = { t: 'circ', L: num, cx, cy, r, w: 0, fill: true, cls: c, net, bb, via: op.sym, size: op.size, drill: drill[i] };
+        } else if (cid === 4) {
+          it = { t: 'circ', L: num, cx, cy, r, w: 0, fill: true, cls: c, net, bb, name: net || '' };
+        } else {
+          it = { t: 'circ', L: num, cx, cy, r, w: 0, fill: true, cls: c, net, bb };
+        }
       } else {
-        const opHoles = op.holes, single = rings.length === 1;
+        const rings = op.rings, opHoles = op.holes, single = rings.length === 1;
         let last = null;
         for (let k = 0; k < rings.length; k++) {
           const ring = rings[k];
@@ -112,28 +170,23 @@ function odbMaterializeCopper(model) {
           it = { t: 'poly', L: num, pts: ring, closed: true, fill: true, w: 0, cls: c, net, bb: single && ob ? ob.slice() : null };
           if (opHoles && opHoles[k]) it.holes = [];
           if (cid === 1) {
-            it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = drill[i];
-            if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
+            it.shape = op.sym; it.size = op.size; it.wx = hasPad ? pwx : op.x; it.wy = hasPad ? pwy : op.y; it.drill = drill[i];
+            if (hasPad) { it.part = part.ref; it.pin = pin.name; }
           } else if (cid === 3) { it.via = op.sym; it.size = op.size; it.drill = drill[i]; }
           else if (cid === 4) it.name = net || '';
           if (!it.bb) it.bb = bboxOf(it);
           if (hasType) { it.ot = ot; if (tc) tc[ot] = (tc[ot] || 0) + 1; }
           items.push(it); if (byL) byL.push(it);
-          if (info) { info.part.items.push(it); info.pin.items.push(it); }
+          if (hasPad) { part.items.push(it); pin.items.push(it); }
           last = it;
           any = true;
         }
         continue;
       }
-      if (cid === 1) {
-        it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = drill[i];
-        if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
-      } else if (cid === 3) { it.via = op.sym; it.size = op.size; it.drill = drill[i]; }
-      else if (cid === 4) it.name = net || '';
       if (!it.bb) it.bb = bboxOf(it);
       if (hasType) { it.ot = ot; if (tc) tc[ot] = (tc[ot] || 0) + 1; }
       items.push(it); if (byL) byL.push(it);
-      if (info) { info.part.items.push(it); info.pin.items.push(it); }
+      if (hasPad) { part.items.push(it); pin.items.push(it); }
       any = true;
     }
   }

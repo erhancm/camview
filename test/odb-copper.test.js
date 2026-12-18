@@ -90,3 +90,25 @@ test('materialization counts per object type once, matching the old path', () =>
   vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model }));
   assert.deepEqual(JSON.parse(JSON.stringify(model.layers[1].tc)), { pad: 1, trace: 1, copper: 3 });
 });
+
+test('materializes from precomputed kinds and sorted pad arrays (build metadata)', () => {
+  const ctx = appOdb();
+  const { model, part, pin } = makeModel();
+  const meta = model._odbCu[1];
+  const info = meta.pads.get(0);
+  delete meta.pads;
+  meta.kind = Uint8Array.from([2, 1, 3, 3]);
+  meta.padIdx = [0]; meta.padPart = [info.part]; meta.padPin = [info.pin];
+  meta.padWx = [info.wx]; meta.padWy = [info.wy];
+  const hit = vm.runInContext('odbCuHitItems(__m._odbCu[1], 0, 1)', Object.assign(ctx, { __m: model }));
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].cls, 'pad'); assert.equal(hit[0].part, 'R1'); assert.equal(hit[0].pin, '1');
+  assert.equal(hit[0].wx, 5); assert.equal(hit[0].wy, 5.2);
+  assert.equal(vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model })), true);
+  assert.equal(model.items.length, 5);
+  const pad = model.items[0];
+  assert.equal(pad.t, 'circ'); assert.equal(pad.shape, 'r1000');
+  assert.equal(pad.wx, 5); assert.equal(pad.wy, 5.2); assert.equal(pad.part, 'R1'); assert.equal(pad.pin, '1');
+  assert.equal(part.items[0], pad); assert.equal(pin.items[0], pad);
+  assert.equal(model.items[1].t, 'poly'); assert.equal(model.items[2].cls, 'pour');
+});

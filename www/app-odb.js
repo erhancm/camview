@@ -155,18 +155,12 @@ function buildOdbDesign(files) {
   // coordinates use one flat numeric key; extreme values keep the nested maps.
   const viaDrill = new Map(), viaDrillWide = new Map();
   const VK = 4294967296, VIA_X = 2097151, VIA_Y = 2147483647;
-  const viaKey = (xq, yq) => Math.abs(xq) <= VIA_X && Math.abs(yq) <= VIA_Y;
   const setViaDrill = (x, y, d) => {
-    const xq = Math.round(x * 1000), yq = Math.round(y * 1000);
-    if (viaKey(xq, yq)) { viaDrill.set(xq * VK + yq, d); return; }
+    const xq = Math.floor(x * 1000 + 0.5), yq = Math.floor(y * 1000 + 0.5);
+    if (xq >= -VIA_X && xq <= VIA_X && yq >= -VIA_Y && yq <= VIA_Y) { viaDrill.set(xq * VK + yq, d); return; }
     let r = viaDrillWide.get(xq);
     if (!r) viaDrillWide.set(xq, r = new Map());
     r.set(yq, d);
-  };
-  const getViaDrill = (xq, yq) => {
-    if (viaKey(xq, yq)) return viaDrill.get(xq * VK + yq);
-    const r = viaDrillWide.get(xq);
-    return r ? r.get(yq) : undefined;
   };
   for (const l of drills) {
     const links = linksOfLayer(l);
@@ -196,10 +190,17 @@ function buildOdbDesign(files) {
     const m = moved.length;
     if (!m) return;
     let layerBB = null;
-    const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), pads: new Map(), count: 0 };
+    // Flat per-layer metadata: typed arrays aligned with the op index, `kind`
+    // holds the shape branch (1 stroke, 2 round pad, 3 surface), and pad links
+    // sit in sorted parallel arrays instead of a Map entry and object per pad.
+    const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), kind: new Uint8Array(m), padIdx: [], padPart: [], padPin: [], padWx: [], padWy: [], count: 0 };
+    const opsArr = meta.ops, clsArr = meta.cls, netArr = meta.net, drillArr = meta.drill;
+    const kindArr = meta.kind, netMap = meta.netMap, metaNets = meta.nets;
+    const padIdx = meta.padIdx, padPart = meta.padPart, padPin = meta.padPin, padWx = meta.padWx, padWy = meta.padWy;
     const links = linksOfLayer(l);
+    let count = 0;
     let idx = 0, curInst, curMap = null, curComp = null, curNets = null;
-    let lastNet, lastNid = -1, lastNRec = null;
+    let lastNet, lastNid = -1, lastNetRec = null, lastNetBB = null;
     let allX0 = Infinity, allY0 = Infinity, allX1 = -Infinity, allY1 = -Infinity;
     for (const op of moved) {
       if (op.neg) {
@@ -237,23 +238,33 @@ function buildOdbDesign(files) {
       else if (rec === 'P') id = op.attrs['.pad_usage'] === '1' ? 3 : 1;
       else if (rec === 'S') id = kind === 'PLN' ? 4 : 5;
       else id = kind === 'PLN' ? 5 : 2;
-      meta.ops[idx] = op;
-      meta.cls[idx] = id;
+      opsArr[idx] = op;
+      clsArr[idx] = id;
       if (id === 1) {
-        if (part) meta.pads.set(idx, { part, pin, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y });
-        meta.drill[idx] = pin ? pin.drill : 0;
+        if (part) {
+          padIdx.push(idx); padPart.push(part); padPin.push(pin);
+          padWx.push(pin ? pin.x : op.x); padWy.push(pin ? pin.y : op.y);
+        }
+        drillArr[idx] = pin ? pin.drill : 0;
       } else if (id === 3) {
-        meta.drill[idx] = getViaDrill(Math.round(op.x * 1000), Math.round(op.y * 1000)) || 0;
+        const xq = Math.floor(op.x * 1000 + 0.5), yq = Math.floor(op.y * 1000 + 0.5);
+        let vd;
+        if (xq >= -VIA_X && xq <= VIA_X && yq >= -VIA_Y && yq <= VIA_Y) vd = viaDrill.get(xq * VK + yq);
+        else { const vr = viaDrillWide.get(xq); vd = vr ? vr.get(yq) : undefined; }
+        drillArr[idx] = vd || 0;
       }
       // Same bbox and item count as odbCuOpBox(), inline: most ops are
       // strokes without rings and already carry their parsed bbox.
       let bb = op.bb, cnt = 1;
       const rings = op.rings;
-      if (!rings) { if (!bb) op.bb = bb = odbOpBB(op); }
+      let shapeKind;
+      if (!rings) { shapeKind = 1; if (!bb) op.bb = bb = odbOpBB(op); }
       else if (rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
+        shapeKind = 2;
         const rr = op.size / 2;
         op.bb = bb = [op.x - rr, op.y - rr, op.x + rr, op.y + rr];
       } else {
+        shapeKind = 3;
         if (!bb) op.bb = bb = odbOpBB(op);
         if (rings.length > 1) {
           let n = 0; const holes = op.holes;
@@ -261,19 +272,33 @@ function buildOdbDesign(files) {
           cnt = n;
         }
       }
-      meta.count += cnt;
+      kindArr[idx] = shapeKind;
+      count += cnt;
       if (net !== undefined) {
         if (net !== lastNet) {
-          let nid = meta.netMap.get(net);
-          if (nid === undefined) { nid = meta.nets.length; meta.netMap.set(net, nid); meta.nets.push(net); }
-          lastNet = net; lastNid = nid; lastNRec = netOf(net);
+          let nid = netMap.get(net);
+          if (nid === undefined) { nid = metaNets.length; netMap.set(net, nid); metaNets.push(net); }
+          lastNet = net; lastNid = nid;
+          const recN = netOf(net);
+          lastNetRec = recN; lastNetBB = recN.bb;
         }
-        meta.net[idx] = lastNid;
-        const nb = lastNRec.bb;
-        if (!nb) lastNRec.bb = bb.slice();
-        else { if (bb[0] < nb[0]) nb[0] = bb[0]; if (bb[1] < nb[1]) nb[1] = bb[1]; if (bb[2] > nb[2]) nb[2] = bb[2]; if (bb[3] > nb[3]) nb[3] = bb[3]; }
+        netArr[idx] = lastNid;
+        const nb = lastNetBB;
+        if (!nb) {
+          lastNetRec.bb = lastNetBB = bb.slice();
+        } else {
+          if (bb[0] < nb[0]) nb[0] = bb[0]; if (bb[1] < nb[1]) nb[1] = bb[1];
+          if (bb[2] > nb[2]) nb[2] = bb[2]; if (bb[3] > nb[3]) nb[3] = bb[3];
+        }
       }
-      if (part) part._cuBB = odbGrowBB(part._cuBB, bb);
+      if (part) {
+        const pb = part._cuBB;
+        if (!pb) part._cuBB = bb.slice();
+        else {
+          if (bb[0] < pb[0]) pb[0] = bb[0]; if (bb[1] < pb[1]) pb[1] = bb[1];
+          if (bb[2] > pb[2]) pb[2] = bb[2]; if (bb[3] > pb[3]) pb[3] = bb[3];
+        }
+      }
       if (bb[0] < allX0) allX0 = bb[0]; if (bb[1] < allY0) allY0 = bb[1];
       if (bb[2] > allX1) allX1 = bb[2]; if (bb[3] > allY1) allY1 = bb[3];
       if (!layerBB) layerBB = bb.slice();
@@ -282,11 +307,13 @@ function buildOdbDesign(files) {
     }
     cuBB.set(l.NAME, layerBB);
     if (!idx) return;
+    meta.count = count;
     if (idx < m) {
       meta.ops.length = idx;
       meta.cls = meta.cls.subarray(0, idx);
       meta.net = meta.net.subarray(0, idx);
       meta.drill = meta.drill.subarray(0, idx);
+      meta.kind = meta.kind.subarray(0, idx);
     }
     const ab = M._cuAllBB;
     if (!ab) M._cuAllBB = [allX0, allY0, allX1, allY1];
