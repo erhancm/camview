@@ -599,7 +599,7 @@ function testpointReportMarkup(report) {
     `Testpoints are matched by probe position (same side, XY within ${fmt(r.tolerance, 6)} mm), not by name, because fixture probes cannot move.</p>` +
     '<div class="tp-cards">' + TP_ORDER.map(k => `<div class="tp-card" style="border-color:${TP_STATUS[k].color}"><b>${count(k)}</b>${esc(TP_STATUS[k].label)}<small>${esc(TP_STATUS[k].hint)}</small></div>`).join('') + '</div>' +
     (count('new') ? `<p class="tp-alert">${count('new')} testpoint position(s) are not on an existing probe: the bed-of-nails fixture cannot test them as is.` +
-      (nearMisses.length ? ` ${nearMisses.length} of them are a near miss (${nearMisses.map(l => (l.after[0] || {}).label + ' ' + fmt(l.nearMiss, 4) + ' mm').join(', ')}): probably intended to reuse an old probe.` : '') + '</p>' : '') +
+      (nearMisses.length ? ` ${nearMisses.length} of them are a near miss (${nearMisses.map(l => esc((l.after[0] || {}).label || '') + ' ' + fmt(l.nearMiss, 4) + ' mm').join(', ')}): probably intended to reuse an old probe.` : '') + '</p>' : '') +
     r.warnings.map(w => '<p class="warn">' + esc(w) + '</p>').join('') +
     (!r.referenceCount || !r.candidateCount ? '<p class="warn">One or both designs have no detected testpoint pins. Check the detection rules and export contents.</p>' : '') +
     `<h3>Testpoint map (viewed from ${report.mirror ? 'bottom, mirrored' : 'top'})</h3>` + tools + testpointMapSvg(r, report.mirror) + legend +
