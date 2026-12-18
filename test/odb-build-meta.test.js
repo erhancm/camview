@@ -31,6 +31,34 @@ test('parseOdbEda reads plain, CRLF, tail and malformed FID lines', () => {
   assert.equal(eda.layers.length, 2);
 });
 
+test('parseOdbEda SNT fast path covers TRC/VIA/PLN, attributes and tabs', () => {
+  const ctx = appOdb();
+  const eda = vm.runInContext('parseOdbEda(__t)', Object.assign(ctx, { __t: [
+    'LYR top bottom', 'NET N1', 'SNT TRC', 'FID C 0 1',
+    'NET N2', 'SNT\tTOP\tT\t3\t4\t;0=x', 'FID C 1 2',
+    'NET N3', 'SNT PLN S C 0', 'FID C 0 3',
+    'NET N4', 'SNT VIA ;tail', 'FID C 1 4',
+  ].join('\n') }));
+  const top = eda.fids.get('top'), bot = eda.fids.get('bottom');
+  assert.equal(top.get(1).kind, 'TRC');
+  assert.equal(top.get(1).net, 0);
+  assert.equal(top.get(1).side, undefined);
+  assert.ok(Number.isNaN(top.get(1).comp) && Number.isNaN(top.get(1).toe));
+  assert.deepEqual([bot.get(2).kind, bot.get(2).side, bot.get(2).comp, bot.get(2).toe, bot.get(2).net], ['TOP', 'T', 3, 4, 1]);
+  assert.deepEqual([top.get(3).kind, top.get(3).side, top.get(3).toe, top.get(3).net], ['PLN', 'S', 0, 2]);
+  assert.ok(Number.isNaN(top.get(3).comp));
+  assert.deepEqual([bot.get(4).kind, bot.get(4).net, bot.get(4).side], ['VIA', 3, undefined]);
+});
+
+test('parseOdbEda CR package outline keeps its 48-point circle', () => {
+  const ctx = appOdb();
+  const eda = vm.runInContext('parseOdbEda(__t)', Object.assign(ctx, { __t: 'U MM\nPKG P1 0 0 0 0 0 0\nCR 1 2 0.5\n' }));
+  const ring = eda.pkgs[0].outline[0];
+  assert.equal(ring.length, 96);
+  assert.ok(Math.abs(Math.hypot(ring[0] - 1, ring[1] - 2) - 0.5) < 1e-9);
+  assert.ok(Math.abs(Math.hypot(ring[94] - 1, ring[95] - 2) - 0.5) < 1e-9);
+});
+
 // A tiny job: two copper layers top/bottom and a drill layer.
 function viaJob() {
   const f = new Map();

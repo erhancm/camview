@@ -3,7 +3,27 @@
 // ---------- ODB++ as a design on its own (no PADS layout) ----------
 // Units given by a "U MM|INCH" / "UNITS=MM|INCH" line, in mm per file unit; ODB++ files without one are in inches.
 const odbFileUnits = (text, def = 25.4) => { const m = /^\s*(?:U\s+|UNITS\s*=\s*)(MM|INCH)\b/im.exec(text || ''); return m ? (m[1].toUpperCase() === 'MM' ? 1 : 25.4) : def; };
-const odbCircle = (cx, cy, r, seg = 48) => { const p = []; for (let i = 0; i < seg; i++) { const a = i / seg * 2 * Math.PI; p.push(cx + r * Math.cos(a), cy + r * Math.sin(a)); } return p; };
+// Unit-circle direction table for the common 48-segment outline circle: building
+// a circle otherwise calls Math.cos/Math.sin 96 times per CR package record.
+const CIRCLE48 = (() => { const t = new Array(96); for (let i = 0; i < 48; i++) { const a = i / 48 * 2 * Math.PI; t[i * 2] = Math.cos(a); t[i * 2 + 1] = Math.sin(a); } return t; })();
+const odbCircle = (cx, cy, r, seg = 48) => {
+  const p = new Array(seg * 2);
+  if (seg === 48) {
+    for (let i = 0; i < 96; i += 2) { p[i] = cx + r * CIRCLE48[i]; p[i + 1] = cy + r * CIRCLE48[i + 1]; }
+    return p;
+  }
+  for (let i = 0; i < seg; i++) { const a = i / seg * 2 * Math.PI; p[i * 2] = cx + r * Math.cos(a); p[i * 2 + 1] = cy + r * Math.sin(a); }
+  return p;
+};
+// Sparse feature-index -> SNT link table: feature ids are small integers, so an
+// array-backed map is noticeably cheaper to fill than a Map with hundreds of
+// thousands of integer keys (eda/data of a large job carries ~800k FID lines).
+class OdbFidMap {
+  constructor() { this.a = []; }
+  set(k, v) { this.a[k] = v; return this; }
+  get(k) { return this.a[k]; }
+  has(k) { return Object.prototype.hasOwnProperty.call(this.a, k); }
+}
 // eda/data: net names, packages (outline + pin centres, mm) and the FID links of features to nets / component pins
 function parseOdbEda(text) {
   const k = odbFileUnits(text), n = s => +s * k;
@@ -32,10 +52,60 @@ function parseOdbEda(text) {
           let map = fidMaps[L];
           if (map === undefined) {
             const nm = out.layers[L];
-            map = nm === undefined ? null : (out.fids.get(nm) || (out.fids.set(nm, new Map()), out.fids.get(nm)));
+            map = nm === undefined ? null : (out.fids.get(nm) || (out.fids.set(nm, new OdbFidMap()), out.fids.get(nm)));
             fidMaps[L] = map;
           }
           if (map) map.set(fi, snt);
+          pos = nl + 1;
+          continue;
+        }
+      }
+    }
+    // Most remaining lines are `SNT <kind> [side comp toe]` (one per stub /
+    // via / pin net attachment). Read their tokens in place; anything that does
+    // not fit the plain space-separated shape falls through to the generic path.
+    if (end - pos > 4 && text.charCodeAt(pos) === 83 && text.charCodeAt(pos + 1) === 78 && text.charCodeAt(pos + 2) === 84) {
+      let e2 = end;
+      for (let k = pos + 3; k < e2; k++) if (text.charCodeAt(k) === 59) { e2 = k; break; }
+      while (e2 > pos + 4 && text.charCodeAt(e2 - 1) <= 32) e2--;
+      let i = pos + 3, c;
+      let ws = false;
+      while (i < e2 && ((c = text.charCodeAt(i)) === 32 || c === 9)) { i++; ws = true; }
+      if (ws && i < e2) {
+        let j = i;
+        while (j < e2 && text.charCodeAt(j) > 32) j++;
+        let kind;
+        if (j - i === 3) {
+          const a = text.charCodeAt(i), b = text.charCodeAt(i + 1), c3 = text.charCodeAt(i + 2);
+          kind = a === 84 && b === 79 && c3 === 80 ? 'TOP' : a === 86 && b === 73 && c3 === 65 ? 'VIA'
+            : a === 84 && b === 82 && c3 === 67 ? 'TRC' : a === 80 && b === 76 && c3 === 78 ? 'PLN' : text.slice(i, j);
+        } else kind = text.slice(i, j);
+        let p2 = j;
+        while (p2 < e2 && ((c = text.charCodeAt(p2)) === 32 || c === 9)) p2++;
+        if (p2 >= e2) {
+          snt = { net: out.nets.length - 1, kind, side: undefined, comp: NaN, toe: NaN };
+          pos = nl + 1;
+          continue;
+        }
+        const s0 = p2;
+        while (p2 < e2 && text.charCodeAt(p2) > 32) p2++;
+        const side = text.slice(s0, p2);
+        let ok = true;
+        const nums = [NaN, NaN];
+        for (let q = 0; q < 2 && ok; q++) {
+          while (p2 < e2 && ((c = text.charCodeAt(p2)) === 32 || c === 9)) p2++;
+          if (p2 >= e2) { ok = false; break; }
+          let a = p2, neg = false;
+          if (text.charCodeAt(a) === 45) { neg = true; a++; }
+          if (a >= e2 || text.charCodeAt(a) < 48 || text.charCodeAt(a) > 57) { ok = false; break; }
+          let v = 0;
+          while (a < e2) { const d = text.charCodeAt(a); if (d < 48 || d > 57) break; v = v * 10 + (d - 48); a++; }
+          if (a < e2 && text.charCodeAt(a) > 32) { ok = false; break; }
+          nums[q] = neg ? -v : v;
+          p2 = a;
+        }
+        if (ok) {
+          snt = { net: out.nets.length - 1, kind, side, comp: nums[0], toe: nums[1] };
           pos = nl + 1;
           continue;
         }
@@ -55,7 +125,7 @@ function parseOdbEda(text) {
       case 'FID': {
         const L = snt && out.layers[+f[2]];
         if (!L) break;
-        if (!out.fids.has(L)) out.fids.set(L, new Map());
+        if (!out.fids.has(L)) out.fids.set(L, new OdbFidMap());
         out.fids.get(L).set(+f[3], snt);
         break;
       }
