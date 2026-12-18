@@ -95,3 +95,99 @@ test('each chain in one call gets its own channel and its own normals', () => {
   // positions of the second chain start after the first chain's quads
   assert.deepEqual([...g.attrs.position.slice(36, 39)], [0, 10, 1]);
 });
+
+// Reference oracle: the original per-vertex window walk (two directions, stop
+// at >40° turns, at most one lap). Returns the four normal components each
+// edge's quad gets (start x,y and end x,y), in edge order.
+function refEdgeNormals(chain, sm) {
+  const r = chain.pts, closed = chain.closed, n = r.length / 2, ne = closed ? n : n - 1;
+  const enX = new Float64Array(n), enY = new Float64Array(n), el = new Float64Array(n);
+  for (let i = 0; i < ne; i++) {
+    const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], d = dx * dx + dy * dy, l = Math.sqrt(d) || 1;
+    enX[i] = dy / l; enY[i] = -dx / l; el[i] = Math.sqrt(d);
+  }
+  const cosSmooth = Math.cos(40 * Math.PI / 180), smMin = Math.max(sm, 1e-9);
+  const vx = new Float64Array(n), vy = new Float64Array(n), vs = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    let pi = i - 1, qi = i;
+    if (closed) { if (pi < 0) pi += ne; if (qi >= ne) qi -= ne; }
+    if (pi < 0 || qi >= ne || enX[pi] * enX[qi] + enY[pi] * enY[qi] < cosSmooth) continue;
+    let x = 0, y = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      let left = smMin, k = pass ? qi : pi, prev = -1, seen = 0;
+      const step = pass ? 1 : -1;
+      while (left > 0 && seen < ne) {
+        if (closed) { if (k < 0) k += ne; else if (k >= ne) k -= ne; }
+        else if (k < 0 || k >= ne) break;
+        if (prev >= 0 && enX[prev] * enX[k] + enY[prev] * enY[k] < cosSmooth) break;
+        const w = Math.min(el[k], left);
+        x += enX[k] * w; y += enY[k] * w;
+        left -= el[k]; prev = k; k += step; seen++;
+      }
+    }
+    const l = Math.sqrt(x * x + y * y);
+    if (l > 1e-12) { vx[i] = x / l; vy[i] = y / l; vs[i] = 1; }
+  }
+  const out = new Float64Array(ne * 4);
+  for (let i = 0; i < ne; i++) {
+    const j = (i + 1) % n;
+    out[i * 4] = vs[i] ? vx[i] : enX[i];
+    out[i * 4 + 1] = vs[i] ? vy[i] : enY[i];
+    out[i * 4 + 2] = vs[j] ? vx[j] : enX[i];
+    out[i * 4 + 3] = vs[j] ? vy[j] : enY[i];
+  }
+  return out;
+}
+test('prefix-sum smoothing matches the per-vertex walk on random and wrapped outlines', () => {
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const cases = [];
+  for (let t = 0; t < 120; t++) {
+    const chains = [], nc = 1 + Math.floor(rnd() * 2);
+    for (let c = 0; c < nc; c++) {
+      const closed = rnd() < 0.6, n = 2 + Math.floor(rnd() * (rnd() < 0.15 ? 3 : 24)), pts = [];
+      let x = 0, y = 0, a = rnd() * 6.28;
+      for (let i = 0; i < n; i++) {
+        pts.push(x, y);
+        a += rnd() < 0.18 ? (rnd() - 0.5) * 2 : (rnd() - 0.5) * 0.3;
+        const len = rnd() < 0.06 ? 0 : rnd() * 3 + 0.001;
+        x += Math.cos(a) * len; y += Math.sin(a) * len;
+      }
+      chains.push({ pts, closed, ch: c });
+    }
+    cases.push({ chains, sm: [0, 0.001, 0.2, 1, 5, 100][Math.floor(rnd() * 6)] });
+  }
+  // rings: fully smooth with and without wrap, a tiny ring shorter than sm, and
+  // a smooth arc closed by a sharp corner
+  for (const n of [1, 2, 3, 12, 64]) for (const sm of [0, 0.01, 1, 5, 100]) {
+    const pts = [];
+    for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI; pts.push(10 * Math.cos(a), 10 * Math.sin(a)); }
+    cases.push({ chains: [{ pts, closed: true, ch: 0 }], sm });
+  }
+  {
+    const pts = [0, 0, 1, 0, 0, 1];
+    cases.push({ chains: [{ pts, closed: true, ch: 0 }], sm: 100 });
+    const arc = [];
+    for (let k = 0; k <= 12; k++) { const a = (k / 12) * Math.PI / 2; arc.push(10 * Math.cos(a), 10 * Math.sin(a)); }
+    const ring = { pts: [arc[0], arc[1], ...arc.slice(4), arc[2], arc[3]], closed: true, ch: 0 };
+    cases.push({ chains: [ring], sm: 3 });
+  }
+  for (const { chains, sm } of cases) {
+    const g = chainWalls(chains, 0, 1, sm);
+    let edgeOffset = 0;
+    for (const c of chains) {
+      const ne = c.closed ? c.pts.length / 2 : c.pts.length / 2 - 1;
+      const ref = refEdgeNormals(c, sm), nrm = g.attrs.normal;
+      for (let e = 0; e < ne; e++) {
+        const base = (edgeOffset + e) * 18;
+        for (const k of [0, 9]) { // start vertex appears at quad vertices 0 and 3
+          assert.ok(Math.abs(nrm[base + k] - ref[e * 4]) < 2e-7 && Math.abs(nrm[base + k + 1] - ref[e * 4 + 1]) < 2e-7, `start normal edge ${e}`);
+        }
+        for (const k of [3, 12]) { // end vertex appears at quad vertices 1 and 2
+          assert.ok(Math.abs(nrm[base + k] - ref[e * 4 + 2]) < 2e-7 && Math.abs(nrm[base + k + 1] - ref[e * 4 + 3]) < 2e-7, `end normal edge ${e}`);
+        }
+      }
+      edgeOffset += ne;
+    }
+  }
+});
