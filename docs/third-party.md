@@ -28,19 +28,20 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-18 16:48 UTC** (item 205 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-18 18:15 UTC** (item 210 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
 OSV `querybatch`, 150 queries total). Live headers on camview.erhancm.com matched `deploy/nginx.conf`
 for `/`, `/noburf/`, `/step-worker.js`, `/.well-known/security.txt` and 403 responses (`/vendor/`,
-`/assets/`, `/.git/HEAD`); dotfiles and directory listings return 403, unknown paths fall
-back to `index.html` (no repo file exposure, no server banner); POST/PUT/PATCH/DELETE/OPTIONS
-return 403, cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18.
-Secret scan 4/4, vendor integrity 12/12 (16/16 checks), full suite 1139/1139 pass. Newest code
-since the last pass (`rf-calc-vartable.js`, `app-sim-studio.js`, `panel-auto.js`,
-`app-panel-auto-ui.js`, `gerber-nets.js`, `odb-features.js`, `app-odb-job.js`) was reviewed:
-all innerHTML interpolations escaped via `stEsc`/numeric indices, no new eval or unsafe HTML sinks.
+`/assets/`, `/.git/HEAD`); dotfiles and directory listings return 403, unknown paths and
+root-only names (`/README.md`) fall back to `index.html` (no repo file exposure, no server
+banner); POST/PUT/PATCH/DELETE/OPTIONS return 403, cross-origin GET has no ACAO header.
+security.txt is valid to 2027-12-18. Secret scan 4/4, vendor integrity 12/12 (16/16 checks),
+full suite 1145/1145 pass. Newest code since the last pass (`odb-features.js`, `app-odb.js`,
+`app-odb-eda.js`, `app-odb-copper.js`, `app-odb-job.js`) was reviewed: no `innerHTML`/DOM
+sinks, no `eval`/`new Function` or dynamic `RegExp`; the char-code parser fast paths bound
+every scan by the line end index and fall back to the split parser for unexpected layouts.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
