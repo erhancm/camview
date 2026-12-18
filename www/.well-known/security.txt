@@ -1,0 +1,4 @@
+# CAMView vulnerability disclosure (RFC 9116)
+Contact: mailto:security@erhancm.com
+Expires: 2027-12-18T00:00:00.000Z
+Preferred-Languages: en, de
