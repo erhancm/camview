@@ -1,0 +1,9 @@
+# UI decisions (GUI polish passes)
+
+Short record of layout/visual choices so later GUI passes keep them.
+
+- **Ribbon tabs at ≤900 px wrap onto multiple rows** instead of scrolling horizontally with a hidden scrollbar. All tabs stay visible, including the contextual **3D View** and **Panel** tabs. Do not reintroduce horizontal tab scrolling for phones; if a new tab is added, let it wrap. Tabs are 36 px tall (40 px on coarse pointers) and the brand icon aligns with the first row.
+- **The narrow command pop-up (`#ribbon.peek .rb-body`) sits at `top: var(--rbTabsH, 44px)`**, where `ribbonFit()` in `www/app-ribbon.js` writes the measured `.rb-tabs` height. Don't hard-code 44 px again — 3D/Panel modes use three tab rows at 390 px.
+- **Status bar hints**: below 900 px `#help`/`#help3d` are hidden (touch uses the gesture hint); at medium widths the long hint shrinks with an ellipsis (`min-width:0` + `text-overflow:ellipsis`) rather than clipping mid-word.
+- **Visible file inputs** (`input[type=file]`) use the dark `::file-selector-button` style matching `#tpDialog` buttons, with 34 px touch targets on coarse pointers.
+- Desktop ribbon layout (≥901 px), the `rb-wrap` row-wrapping logic for wide contextual panels, and the 1180 px tab-label rules are unchanged.
