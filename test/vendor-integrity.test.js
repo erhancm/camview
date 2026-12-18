@@ -137,6 +137,8 @@ test('server-level headers lock down sniffing, referrers, features and cross-ori
   for (const h of [
     'add_header X-Content-Type-Options "nosniff" always;',
     'add_header Referrer-Policy "no-referrer" always;',
+    'add_header X-Frame-Options "DENY" always;',
+    'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
     'add_header Cross-Origin-Opener-Policy "same-origin" always;',
     'add_header Cross-Origin-Resource-Policy "same-origin" always;',
   ]) assert.ok(server.includes(h), `server headers missing: ${h}`);
@@ -153,6 +155,7 @@ test('every location that sets headers repeats nosniff, Referrer-Policy and CORP
     if (!/add_header Content-Security-Policy/.test(b.body)) continue;
     assert.ok(/add_header X-Content-Type-Options "nosniff" always;/.test(b.body), `${b.head} drops nosniff`);
     assert.ok(/add_header Referrer-Policy "no-referrer" always;/.test(b.body), `${b.head} drops Referrer-Policy`);
+    assert.ok(/add_header X-Frame-Options "DENY" always;/.test(b.body), `${b.head} drops X-Frame-Options`);
     assert.ok(/add_header Cross-Origin-Resource-Policy "same-origin" always;/.test(b.body), `${b.head} drops CORP`);
   }
 });
