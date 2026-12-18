@@ -8,6 +8,9 @@
 const SESSION_DB = 'camview', SESSION_STORE = 'session', SESSION_KEY = 'designs', SESSION_TABS_KEY = 'tabs', SESSION_VIEW_KEY = 'camview.sessionView.v1';
 const SESSION_TABS_VIEW_KEY = TAB_VIEW_KEY;
 let restoringSession = false, sessionCleared = false, sessionWrite = Promise.resolve();
+// tab id -> payload signature of the record last written, so a save only puts
+// the tabs whose files actually changed (see SessionIndex.signature).
+const sessionWritten = new Map();
 // Per-tab records (SessionIndex.PREFIX) are swept against the index on every save,
 // so closed tabs and records left by a crashed run do not linger.
 function sweepTabRecords(st, keep) {
@@ -44,7 +47,7 @@ function saveSession() {
   const payloads = [], entries = [], keys = new Set();
   const add = (tab, payload) => {
     const e = SessionIndex.summarize(tab);
-    payloads.push(payload); entries.push(e); keys.add(e.key);
+    payloads.push({ data: payload, sig: SessionIndex.signature(payload) }); entries.push(e); keys.add(e.key);
   };
   for (const t of tabSet.items) {
     const waiting = t.restoreState === 'pending' || t.restoreState === 'loading';
@@ -72,10 +75,17 @@ function saveSession() {
     .catch(e => console.warn('Could not keep the session in this browser:', e));
 }
 function writeSession(index, payloads, keys) {
+  // A tab whose payload signature matches the record already in the browser is
+  // left untouched: editing one tab no longer clones and rewrites every tab.
+  const changed = payloads.filter(p => sessionWritten.get(p.data.id) !== p.sig);
   return sessionTx('readwrite', st => {
-    for (const t of payloads) st.put(t, SessionIndex.payloadKey(t.id));
+    for (const p of changed) st.put(p.data, SessionIndex.payloadKey(p.data.id));
     sweepTabRecords(st, keys);
     return index.tabs.length ? st.put(index, SESSION_TABS_KEY) : st.delete(SESSION_TABS_KEY);
+  }).then(() => {
+    for (const p of changed) sessionWritten.set(p.data.id, p.sig);
+    for (const id of [...sessionWritten.keys()])
+      if (!keys.has(SessionIndex.payloadKey(id))) sessionWritten.delete(id);
   });
 }
 // "Close all": forget the index and every per-tab file record.
@@ -87,6 +97,7 @@ async function clearSession() {
       st.delete(SESSION_KEY);
       return st.delete(SESSION_TABS_KEY);
     });
+    sessionWritten.clear();
   } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
 function saveSessionView() {

@@ -487,7 +487,11 @@ async function loadOdbFile(src, target = 'primary', attach = false) {
     const odb = buildOdb(files, model);
     if (!Object.keys(odb.layers).length) throw new Error('No copper layer features found in the ODB++ job.');
     model.odb = odb; model.odbName = src.name;
-    if (variants[target].source) { variants[target].source.odb = { name: src.name, files }; saveSession(); }
+    if (variants[target].source) {
+      // A new source object (not a field edit) so the session save sees the change.
+      variants[target].source = Object.assign({}, variants[target].source, { odb: { name: src.name, files } });
+      saveSession();
+    }
     odb.warnings.unshift(...(files.skipped || []));
     for (const w of odb.warnings) console.warn(w);
     const ops = Object.values(odb.layers).reduce((n, l) => n + l.ops.length, 0);
