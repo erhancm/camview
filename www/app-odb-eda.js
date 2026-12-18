@@ -8,35 +8,47 @@ const odbCircle = (cx, cy, r, seg = 48) => { const p = []; for (let i = 0; i < s
 function parseOdbEda(text) {
   const k = odbFileUnits(text), n = s => +s * k;
   const out = { layers: [], nets: [], pkgs: [], fids: new Map() };
+  const fidMaps = []; // layer index -> its FID map (filled from out.fids / out.layers)
   let snt = null, pkg = null, pin = null, ring = null;
   const outline = pts => { if (pkg && !pin) pkg.outline.push(pts); };
   for (let pos = 0; pos < text.length;) {
     let nl = text.indexOf('\n', pos);
     if (nl < 0) nl = text.length;
     const end = nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+    // Most lines of a large eda/data are FID <column> <layer> <feature> without
+    // attributes: read the two indices straight from the text (no line slice,
+    // trim, split or token strings). Anything else takes the generic path below.
+    if (snt && end - pos > 8 && text.charCodeAt(pos) === 70 && text.charCodeAt(pos + 1) === 73 && text.charCodeAt(pos + 2) === 68 && text.charCodeAt(pos + 3) === 32) {
+      let i = pos + 4, ok = true;
+      while (i < end && text.charCodeAt(i) > 32) i++;
+      while (i < end && text.charCodeAt(i) <= 32) i++;
+      let L = 0;
+      while (i < end && text.charCodeAt(i) > 32) { const c = text.charCodeAt(i++) - 48; if (c < 0 || c > 9) { ok = false; break; } L = L * 10 + c; }
+      if (ok) {
+        while (i < end && text.charCodeAt(i) <= 32) i++;
+        let fi = 0;
+        while (i < end && text.charCodeAt(i) > 32) { const c = text.charCodeAt(i++) - 48; if (c < 0 || c > 9) { ok = false; break; } fi = fi * 10 + c; }
+        if (ok && i >= end) {
+          let map = fidMaps[L];
+          if (map === undefined) {
+            const nm = out.layers[L];
+            map = nm === undefined ? null : (out.fids.get(nm) || (out.fids.set(nm, new Map()), out.fids.get(nm)));
+            fidMaps[L] = map;
+          }
+          if (map) map.set(fi, snt);
+          pos = nl + 1;
+          continue;
+        }
+      }
+    }
     const raw = text.slice(pos, end);
     pos = nl + 1;
-    // Most lines of a large eda/data are FIDs: avoid split/trim allocations for them.
-    if (snt && raw.startsWith('FID ') && raw.indexOf(';') < 0) {
-      let i = 4, e = raw.length;
-      while (i < e && raw.charCodeAt(i) > 32) i++;
-      while (i < e && raw.charCodeAt(i) <= 32) i++;
-      let j = i; while (j < e && raw.charCodeAt(j) > 32) j++;
-      const L = out.layers[+raw.slice(i, j)];
-      if (L) {
-        i = j; while (i < e && raw.charCodeAt(i) <= 32) i++;
-        j = i; while (j < e && raw.charCodeAt(j) > 32) j++;
-        const map = out.fids.get(L) || (out.fids.set(L, new Map()), out.fids.get(L));
-        map.set(+raw.slice(i, j), snt);
-      }
-      continue;
-    }
     const semi = raw.indexOf(';');
     const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
     if (!line || line[0] === '#') continue;
     const f = line.split(/\s+/);
     switch (f[0]) {
-      case 'LYR': out.layers = f.slice(1).map(s => s.toLowerCase()); break;
+      case 'LYR': out.layers = f.slice(1).map(s => s.toLowerCase()); fidMaps.length = 0; break;
       case 'NET': out.nets.push(f[1]); snt = null; break;
       // SNT TOP <T|B> <component> <toeprint> | SNT TRC | SNT VIA | SNT PLN ...
       case 'SNT': snt = { net: out.nets.length - 1, kind: f[1], side: f[2], comp: +f[3], toe: +f[4] }; break;

@@ -18,13 +18,23 @@ function odbOpItems(op, L) {
 // copper ops and built ~800k duplicate item objects on open.
 const ODB_CU_CLS = [undefined, 'pad', 'trace', 'via', 'pour', 'copper'];
 const ODB_CU_OT = [undefined, 'pad', 'trace', 'via', 'copper', 'copper'];
-const odbCuItemBox = op => (op.rec === 'P' && ODB_CU_RE.test(op.sym || '') && op.rings && op.rings.length === 1)
-  ? (() => { const r = op.size / 2; return [op.x - r, op.y - r, op.x + r, op.y + r]; })() : odbOpBB(op);
-const odbOpItemCount = op => {
-  if (!op.rings) return 1;
-  if (op.rec === 'P' && ODB_CU_RE.test(op.sym || '') && op.rings.length === 1) return 1;
-  let n = 0; op.rings.forEach((r, i) => { if (!(op.holes && op.holes[i] && n)) n++; }); return n;
-};
+// Bounding box (set on op.bb) and item count of one copper op, in one pass:
+// a single-ring round pad is one circle, a surface is one polygon per island
+// (rings marked as holes belong to the preceding island), a stroked path is one item.
+function odbCuOpBox(op) {
+  const rings = op.rings;
+  if (!rings) { op.bb = odbOpBB(op); return 1; }
+  if (op.rec === 'P' && rings.length === 1 && ODB_CU_RE.test(op.sym || '')) {
+    const r = op.size / 2;
+    op.bb = [op.x - r, op.y - r, op.x + r, op.y + r];
+    return 1;
+  }
+  op.bb = odbOpBB(op);
+  if (rings.length === 1) return 1;
+  let n = 0; const holes = op.holes;
+  for (let k = 0; k < rings.length; k++) if (!(holes && holes[k] && n)) n++;
+  return n;
+}
 function odbCuFillItem(meta, i, it) {
   const id = meta.cls[i], op = meta.ops[i], net = meta.net[i] >= 0 ? meta.nets[meta.net[i]] : undefined;
   Object.assign(it, { cls: ODB_CU_CLS[id], net });

@@ -79,7 +79,17 @@ function buildOdbDesign(files) {
     return edas.get(st);
   };
   if (!insts.some(i => edaOf(i.step))) warn('No eda/data in the ODB++ job: nets, packages and pin links are not available.');
-  const netName = (inst, i) => { const e = edaOf(inst.step), n = e && e.nets[i]; return n && n !== '$NONE$' ? inst.tag + n : undefined; };
+  const netNames = new Map(); // instance -> prefixed net name by eda net index (built once per net)
+  const netName = (inst, i) => {
+    let a = netNames.get(inst);
+    if (a === undefined) netNames.set(inst, a = []);
+    let v = a[i];
+    if (v === undefined) {
+      const e = edaOf(inst.step), n = e && e.nets[i];
+      v = a[i] = n && n !== '$NONE$' ? (inst.tag ? inst.tag + n : n) : null;
+    }
+    return v || undefined;
+  };
   const netOf = name => M.nets[name] || (M.nets[name] = { name, pins: new Set(), bb: null });
   for (const inst of insts) { const e = edaOf(inst.step); if (e) for (const n of e.nets) if (n !== '$NONE$') netOf(inst.tag + n); }
   const rawComps = new Map(), comps = new Map(); // step|side -> parsed; inst -> { T, B } placed copies
@@ -113,31 +123,52 @@ function buildOdbDesign(files) {
       });
     }
   }
-  const lnameCache = new Map();
-  const linkOf = (l, op) => {
-    let nm = lnameCache.get(l);
-    if (nm === undefined) lnameCache.set(l, nm = l.NAME.toLowerCase());
-    const e = edaOf(op.inst.step), m = e && e.fids.get(nm);
-    return m && m.get(op.fi);
+  // Feature links of one layer: its eda/data FID maps and placed components per
+  // instance. A layer's features come instance by instance, so the current
+  // instance's maps are kept and only its ops do the single FID lookup.
+  const layerLinks = new Map();
+  const linksOfLayer = l => {
+    let s = layerLinks.get(l);
+    if (!s) {
+      const nm = l.NAME.toLowerCase(), fids = new Map(), compsByInst = new Map();
+      for (const inst of insts) { const e = edaOf(inst.step); fids.set(inst, e && e.fids.get(nm) || null); compsByInst.set(inst, comps.get(inst) || null); }
+      layerLinks.set(l, s = { fids, compsByInst, inst: undefined, map: null, comp: null });
+    }
+    return s;
+  };
+  const linkOf = (links, op) => {
+    if (op.inst !== links.inst) { links.inst = op.inst; links.map = links.fids.get(op.inst) || null; links.comp = links.compsByInst.get(op.inst) || null; }
+    return links.map ? links.map.get(op.fi) : undefined;
   };
   const NO_PIN = [];
-  const pinOf = (s, inst) => {
-    const c = s && s.kind === 'TOP' && (comps.get(inst)[s.side] || [])[s.comp];
+  const pinOf = (s, links) => {
+    if (!s || s.kind !== 'TOP') return NO_PIN;
+    const c = links.comp && (links.comp[s.side] || [])[s.comp];
     return c && c.part && c.pins[s.toe] ? [c.part, c.pins[s.toe]] : NO_PIN;
   };
 
   // ---- drill holes (before copper so via pads get their drill)
-  const viaDrill = new Map(), key = (x, y) => x.toFixed(3) + ',' + y.toFixed(3);
-  for (const l of drills) for (const op of featuresOf(l)) {
-    if (op.neg) continue;
-    const s = linkOf(l, op), pp = s ? pinOf(s, op.inst) : NO_PIN, part = pp[0], pin = pp[1];
-    const size = op.rec === 'P' ? op.size : op.w;
-    const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
-    for (const it of opItems(op, 'DRILL')) {
-      Object.assign(it, { cls: 'drill', net: s ? netName(op.inst, s.net) : undefined, drill: size, plated });
-      if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
-      else if (op.rec === 'P') { it.via = op.sym; viaDrill.set(key(op.x, op.y), size); }
-      add(it);
+  // Via drill lookup: rounded x (to 1e-3 mm) -> rounded y -> drill size.
+  const viaDrill = new Map();
+  const setViaDrill = (x, y, d) => {
+    const xq = Math.round(x * 1000);
+    let r = viaDrill.get(xq);
+    if (!r) viaDrill.set(xq, r = new Map());
+    r.set(Math.round(y * 1000), d);
+  };
+  for (const l of drills) {
+    const links = linksOfLayer(l);
+    for (const op of featuresOf(l)) {
+      if (op.neg) continue;
+      const s = linkOf(links, op), pp = s ? pinOf(s, links) : NO_PIN, part = pp[0], pin = pp[1];
+      const size = op.rec === 'P' ? op.size : op.w;
+      const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
+      for (const it of opItems(op, 'DRILL')) {
+        Object.assign(it, { cls: 'drill', net: s ? netName(op.inst, s.net) : undefined, drill: size, plated });
+        if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
+        else if (op.rec === 'P') { it.via = op.sym; setViaDrill(op.x, op.y, size); }
+        add(it);
+      }
     }
   }
 
@@ -153,31 +184,63 @@ function buildOdbDesign(files) {
     for (const op of moved) if (!op.neg) m++;
     if (!m) return;
     const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), pads: new Map(), count: 0 };
-    let idx = 0;
+    const links = linksOfLayer(l);
+    let idx = 0, curInst, curMap = null, curComp = null, curNets = null;
+    let lastNet, lastNid = -1, lastNRec = null;
     for (const op of moved) {
       if (op.neg) continue;
-      const s = linkOf(l, op), kind = s && s.kind, pp = s ? pinOf(s, op.inst) : NO_PIN;
-      const part = pp[0], pin = pp[1], net = s ? netName(op.inst, s.net) : undefined;
-      const cls = kind === 'TOP' ? 'pad' : kind === 'VIA' ? 'via'
-        : op.rec === 'P' ? (op.attrs['.pad_usage'] === '1' ? 'via' : 'pad')
-        : op.rec === 'S' ? (kind === 'PLN' ? 'pour' : 'copper') : kind === 'PLN' ? 'copper' : 'trace';
-      meta.ops[idx] = op;
-      const id = cls === 'pad' ? 1 : cls === 'trace' ? 2 : cls === 'via' ? 3 : cls === 'pour' ? 4 : 5;
-      meta.cls[idx] = id;
-      if (net) {
-        let nid = meta.netMap.get(net);
-        if (nid === undefined) { nid = meta.nets.length; meta.netMap.set(net, nid); meta.nets.push(net); }
-        meta.net[idx] = nid;
+      if (op.inst !== curInst) {
+        curInst = op.inst;
+        curMap = links.fids.get(curInst) || null;
+        curComp = links.compsByInst.get(curInst) || null;
+        curNets = netNames.get(curInst);
+        if (curNets === undefined) netNames.set(curInst, curNets = []);
       }
-      if (cls === 'pad') {
+      const s = curMap ? curMap.get(op.fi) : undefined;
+      let kind, part, pin, net;
+      if (s) {
+        kind = s.kind;
+        if (kind === 'TOP' && curComp) {
+          const c = (curComp[s.side] || [])[s.comp];
+          if (c && c.part && c.pins[s.toe]) { part = c.part; pin = c.pins[s.toe]; }
+        }
+        let v = curNets[s.net];
+        if (v === undefined) {
+          const e = edaOf(curInst.step), n = e && e.nets[s.net];
+          v = curNets[s.net] = n && n !== '$NONE$' ? (curInst.tag ? curInst.tag + n : n) : null;
+        }
+        if (v) net = v;
+      }
+      let id;
+      if (kind === 'TOP') id = 1;
+      else if (kind === 'VIA') id = 3;
+      else if (op.rec === 'P') id = op.attrs['.pad_usage'] === '1' ? 3 : 1;
+      else if (op.rec === 'S') id = kind === 'PLN' ? 4 : 5;
+      else id = kind === 'PLN' ? 5 : 2;
+      meta.ops[idx] = op;
+      meta.cls[idx] = id;
+      if (id === 1) {
         if (part) meta.pads.set(idx, { part, pin, wx: pin ? pin.x : op.x, wy: pin ? pin.y : op.y });
         meta.drill[idx] = pin ? pin.drill : 0;
-      } else if (cls === 'via') meta.drill[idx] = viaDrill.get(key(op.x, op.y)) || 0;
-      op.bb = odbCuItemBox(op);
-      if (part) part._cuBB = odbGrowBB(part._cuBB, op.bb);
-      if (net) { const n = netOf(net); n.bb = odbGrowBB(n.bb, op.bb); }
-      M._cuAllBB = odbGrowBB(M._cuAllBB, op.bb);
-      meta.count += odbOpItemCount(op);
+      } else if (id === 3) {
+        const r = viaDrill.get(Math.round(op.x * 1000));
+        meta.drill[idx] = r ? r.get(Math.round(op.y * 1000)) || 0 : 0;
+      }
+      meta.count += odbCuOpBox(op);
+      const bb = op.bb;
+      if (net !== undefined) {
+        if (net !== lastNet) {
+          let nid = meta.netMap.get(net);
+          if (nid === undefined) { nid = meta.nets.length; meta.netMap.set(net, nid); meta.nets.push(net); }
+          lastNet = net; lastNid = nid; lastNRec = netOf(net);
+        }
+        meta.net[idx] = lastNid;
+        lastNRec.bb = odbGrowBB(lastNRec.bb, bb);
+      }
+      if (part) part._cuBB = odbGrowBB(part._cuBB, bb);
+      const ab = M._cuAllBB;
+      if (ab) { if (bb[0] < ab[0]) ab[0] = bb[0]; if (bb[1] < ab[1]) ab[1] = bb[1]; if (bb[2] > ab[2]) ab[2] = bb[2]; if (bb[3] > ab[3]) ab[3] = bb[3]; }
+      else M._cuAllBB = bb.slice();
       idx++;
     }
     M._odbCu[L] = meta;
