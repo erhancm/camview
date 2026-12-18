@@ -210,3 +210,27 @@ test('parseOdbFeatures OC fast path handles CRLF, trailing spaces and later semi
   assert.deepEqual(ops[1].attrs, {});
   assert.deepEqual(ops[2].attrs, { Name: 'x' });
 });
+
+test('pad orientations alternate through the cached transform path without changing points', () => {
+  // The same symbol placed with different orientations, mirroring, scale and
+  // a free angle in a row: the per-symbol "last transform" shortcut must
+  // switch cleanly and give exactly the points a fresh single-pad parse gives.
+  const def = ['UNITS=MM', '$0 rect2000x1000'];
+  const pads = [
+    'P 5 5 0 P 0 0',
+    'P 5 5 0 P 0 2',
+    'P 5 5 0 P 0 1',
+    'P 5 5 0 P 0 4',
+    'P 5 5 0 P 0 0',
+    'P 5 5 -1 0 2 P 0 0',
+    'P 5 5 0 P 0 8 45',
+    'P 5 5 0 P 0 3',
+  ];
+  const ops = OF.parseOdbFeatures(def.concat(pads).join('\n'), () => undefined);
+  assert.equal(ops.length, pads.length);
+  for (let i = 0; i < pads.length; i++) {
+    const single = OF.parseOdbFeatures(def.concat([pads[i]]).join('\n'), () => undefined);
+    assert.deepEqual(ops[i].rings, single[0].rings, pads[i]);
+    assert.deepEqual(ops[i].bb, single[0].bb, pads[i] + ' bbox');
+  }
+});

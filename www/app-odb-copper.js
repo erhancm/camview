@@ -46,12 +46,12 @@ function odbCuOpBox(op) {
 }
 function odbCuFillItem(meta, i, it) {
   const id = meta.cls[i], op = meta.ops[i], net = meta.net[i] >= 0 ? meta.nets[meta.net[i]] : undefined;
-  Object.assign(it, { cls: ODB_CU_CLS[id], net });
+  it.cls = ODB_CU_CLS[id]; it.net = net;
   if (id === 1) {
     const info = meta.pads.get(i);
-    Object.assign(it, { shape: op.sym, size: op.size, wx: info ? info.wx : op.x, wy: info ? info.wy : op.y, drill: meta.drill[i] });
-    if (info) Object.assign(it, { part: info.part.ref, pin: info.pin.name });
-  } else if (id === 3) Object.assign(it, { via: op.sym, size: op.size, drill: meta.drill[i] });
+    it.shape = op.sym; it.size = op.size; it.wx = info ? info.wx : op.x; it.wy = info ? info.wy : op.y; it.drill = meta.drill[i];
+    if (info) { it.part = info.part.ref; it.pin = info.pin.name; }
+  } else if (id === 3) { it.via = op.sym; it.size = op.size; it.drill = meta.drill[i]; }
   else if (id === 4) it.name = net || '';
   return it;
 }

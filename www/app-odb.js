@@ -176,8 +176,8 @@ function buildOdbDesign(files) {
       const size = op.rec === 'P' ? op.size : op.w;
       const plated = op.attrs['.drill'] !== '1'; // .drill options: plated, non_plated, via
       for (const it of opItems(op, 'DRILL')) {
-        Object.assign(it, { cls: 'drill', net: s ? netName(op.inst, s.net) : undefined, drill: size, plated });
-        if (part) { Object.assign(it, { part: part.ref, pin: pin.name }); part.items.push(it); pin.drill = size; }
+        it.cls = 'drill'; it.net = s ? netName(op.inst, s.net) : undefined; it.drill = size; it.plated = plated;
+        if (part) { it.part = part.ref; it.pin = pin.name; part.items.push(it); pin.drill = size; }
         else if (op.rec === 'P') { it.via = op.sym; setViaDrill(op.x, op.y, size); }
         add(it, opBB(op, it));
       }
@@ -303,7 +303,7 @@ function buildOdbDesign(files) {
       M.layers[num].lazy = true;
       continue;
     }
-    for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) add(Object.assign(it, { cls: 'line' }), opBB(op, it));
+    for (const op of featuresOf(l)) if (!op.neg) for (const it of opItems(op, num)) { it.cls = 'line'; add(it, opBB(op, it)); }
   }
   if (lazy.size) M._odbLazy = { files, root, insts, layers: lazy, units };
   for (const inst of insts) for (const op0 of parse(inst.step, 'profile')) if (op0.rings) for (const r of odbOpMove(op0, inst.m).rings) add({ t: 'poly', L: 'BOARD', pts: r, w: 0, closed: true, cls: 'board' });

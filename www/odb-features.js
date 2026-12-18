@@ -186,6 +186,10 @@
   // P line: x, y, symbol (or -1, symbol, resize), polarity, a skipped token,
   // orientation and (for 8/9) a free angle.
   const P_OUT = [0, 0, 0, 0, 0, 0, 0];
+  // Quarter-turn pad rotation values, computed once with the same expression
+  // the per-pad path used so placed coordinates stay bit-identical.
+  const PAD_COS = [1, Math.cos(90 * Math.PI / 180), Math.cos(180 * Math.PI / 180), Math.cos(270 * Math.PI / 180)];
+  const PAD_SIN = [0, Math.sin(90 * Math.PI / 180), Math.sin(180 * Math.PI / 180), Math.sin(270 * Math.PI / 180)];
   let NUM_POS = 0;
   function scanFloat(text, i, end) {
     if (i >= end) return undefined;
@@ -417,8 +421,16 @@
       const sh = symbol(si);
       if (!sh) return;
       const mir = orient >= 4 && orient <= 7 || orient === 9;
-      const ang = (orient >= 8 ? angleDeg : (orient % 4) * 90) * Math.PI / 180;
-      const c = ang ? Math.cos(ang) : 1, s = ang ? Math.sin(ang) : 0, x0 = xRaw * mm, y0 = yRaw * mm, k = resize !== 1 && resize > 0 ? resize : 1;
+      let c = 1, s = 0;
+      if (orient >= 8) {
+        const ang = angleDeg * Math.PI / 180;
+        if (ang) { c = Math.cos(ang); s = Math.sin(ang); }
+      } else {
+        const q = orient % 4;
+        if (q === 1 || q === 2 || q === 3) { c = PAD_COS[q]; s = PAD_SIN[q]; }
+        else if (q !== 0) { const ang = q * 90 * Math.PI / 180; c = Math.cos(ang); s = Math.sin(ang); }
+      }
+      const x0 = xRaw * mm, y0 = yRaw * mm, k = resize !== 1 && resize > 0 ? resize : 1;
       const sym = syms[si].name, size = (sh.d || 0) * k;
       if (sh.rings) {
         const n = shapePts(sh);
