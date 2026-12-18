@@ -304,6 +304,14 @@ function stMarkup() {
         <div class="st-row" style="margin-top:8px"><label>Sweep widths 25–150 Ω</label><button type="button" id="stCalcSweep" style="flex:1">Sweep on layer</button></div>
         <div class="out st-sweep-out" id="stCalcSweepOut"></div>
       </div>
+      <div class="st-rail-card" id="stCalcHistCard">
+        <div class="st-hist-head">
+          <h4>RF history <span class="st-hist-count" id="stCalcHistCount">0</span></h4>
+          <button type="button" id="stCalcHistClear" class="st-hist-clear" disabled>Clear</button>
+        </div>
+        <div class="st-mini-note st-hist-empty" id="stCalcHistEmpty">Results you calculate appear here for one-click recall. This list lasts for the browser session.</div>
+        <ol class="st-hist-list" id="stCalcHistList" aria-label="Recent RF calculator results"></ol>
+      </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
         <p class="st-mini-note">All calculations run locally in this browser. The 3D solver uses the bundled NobuRF engine.</p>
@@ -336,6 +344,7 @@ function stOpenDialog(pref, dlg) {
   stDetectLine();
   stRenderStackMini();
   stUpdateCalc();
+  stRenderCalcHist();
   stSheet(false);
   if (!dlg.open) {
     stOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -1486,7 +1495,93 @@ function stCalcShow(out, text, steps) {
   d.appendChild(ol);
   out.appendChild(d);
 }
-function stUpdateCalc() {
+// ---------- calculator history (session-only) ----------
+let stCalcHistory = null, stCalcReplaying = false;
+
+function stCalcHistStore() {
+  if (!stCalcHistory && typeof RfCalcHistory !== 'undefined' && RfCalcHistory.createHistory) {
+    stCalcHistory = RfCalcHistory.createHistory({ limit: 6 });
+  }
+  return stCalcHistory;
+}
+function stCalcHistFields(ids) {
+  const out = {};
+  for (const id of ids) {
+    const el = stEl(id);
+    if (el) out[id] = String(el.value == null ? '' : el.value).trim();
+  }
+  return out;
+}
+function stCalcHistRecord(kind, ids, summary) {
+  if (stCalcReplaying) return;
+  const store = stCalcHistStore();
+  if (!store) return;
+  store.add({ kind, fields: stCalcHistFields(ids), summary });
+  stRenderCalcHist();
+}
+function stRenderCalcHist() {
+  const listEl = stEl('stCalcHistList'), empty = stEl('stCalcHistEmpty'),
+    countEl = stEl('stCalcHistCount'), clearBtn = stEl('stCalcHistClear');
+  if (!listEl) return;
+  const store = stCalcHistStore();
+  const rows = store ? store.list() : [];
+  listEl.textContent = '';
+  for (let i = 0; i < rows.length; i++) {
+    const e = rows[i];
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'st-hist-item';
+    b.dataset.histIndex = String(i);
+    b.title = 'Recall these inputs and recalculate';
+    const kind = document.createElement('span');
+    kind.className = 'st-hist-kind';
+    kind.textContent = e.label + (e.fields.stCalcLayer ? ' · L' + e.fields.stCalcLayer : '');
+    const sum = document.createElement('span');
+    sum.className = 'st-hist-sum';
+    sum.textContent = e.summary;
+    b.appendChild(kind); b.appendChild(sum);
+    li.appendChild(b);
+    listEl.appendChild(li);
+  }
+  if (empty) empty.hidden = rows.length > 0;
+  if (countEl) countEl.textContent = String(rows.length);
+  if (clearBtn) clearBtn.disabled = rows.length === 0;
+}
+const ST_CALC_RECALL = {
+  vswr: () => stUpdateCalc(true),
+  width: () => stCalcWidth(),
+  lambda: () => stCalcLambda(),
+  patch: () => stCalcPatch(),
+  ifa: () => stCalcIfa(),
+  qwt: () => stCalcQwt(),
+  ms: () => stCalcMs(),
+  embedded: () => stCalcEmb(),
+  sweep: () => stCalcSweep(),
+};
+function stCalcHistRecall(index) {
+  const store = stCalcHistStore();
+  const rows = store ? store.list() : [];
+  const e = rows[index];
+  if (!e) return;
+  for (const id of Object.keys(e.fields)) {
+    const el = stEl(id);
+    if (!el) continue;
+    if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === e.fields[id])) continue;
+    el.value = e.fields[id];
+  }
+  const run = ST_CALC_RECALL[e.kind];
+  if (!run) return;
+  stCalcReplaying = true;
+  try { run(); } finally { stCalcReplaying = false; }
+  stRenderCalcHist();
+}
+function stCalcHistClear() {
+  const store = stCalcHistStore();
+  if (store) store.clear();
+  stRenderCalcHist();
+}
+function stUpdateCalc(record) {
   const inp = stEl('stCalcVswr'), out = stEl('stCalcVswrOut');
   if (inp && out) {
     try {
@@ -1497,6 +1592,7 @@ function stUpdateCalc() {
         const ml = -10 * Math.log10(Math.max(1e-12, 1 - g * g));
         stCalcShow(out, `Γ = ${g.toFixed(4)}   RL = ${Number.isFinite(rl) ? rl.toFixed(2) + ' dB' : '∞ dB'}\nmismatch loss = ${ml.toFixed(4)} dB`,
           stCalcSteps('vswrSteps', { vswr: s }));
+        if (record === true) stCalcHistRecord('vswr', ['stCalcVswr'], `RL ${Number.isFinite(rl) ? rl.toFixed(2) + ' dB' : '∞ dB'} · Γ ${g.toFixed(4)}`);
       } else out.textContent = 'VSWR must be a number ≥ 1.';
     } catch (e) { stCalcErr('stCalcVswrOut', 'VSWR', e); }
   }
@@ -1521,6 +1617,7 @@ function stCalcWidth() {
     if (res && Number.isFinite(+res.widthMm)) {
       stCalcShow(out, `w = ${(+res.widthMm).toFixed(4)} mm\nZ₀ = ${(+res.z0).toFixed(2)} Ω (${res.iterations || '–'} it)`,
         stCalcSteps('widthSteps', { targetZ: z, layer, result: res }));
+      stCalcHistRecord('width', ['stCalcZ', 'stCalcLayer'], `w ${stF(res.widthMm, 4)} mm · Z₀ ${stF(res.z0, 2)} Ω`);
     } else out.textContent = 'Could not solve for a width on this layer.';
   } catch (e) { out.textContent = 'Width solve failed: ' + (e.message || e); }
 }
@@ -1534,6 +1631,7 @@ function stCalcLambda() {
   const lamG = lam0 / Math.sqrt(eps);
   stCalcShow(out, `free space λ₀ = ${lam0.toFixed(2)} mm\nλg = ${lamG.toFixed(2)} mm (εeff ${eps.toFixed(3)})\nλg/4 = ${(lamG / 4).toFixed(2)} mm`,
     stCalcSteps('wavelengthSteps', { fmaxHz: f, epsEff: eps }));
+  stCalcHistRecord('lambda', [], `λg/4 ${stF(lamG / 4, 3)} mm @ ${stF(f / 1e9, 3)} GHz`);
 }
 function stCalcPatch() {
   const out = stEl('stCalcPatchOut');
@@ -1554,6 +1652,7 @@ function stCalcPatch() {
       `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGmm, 2)} mm\n` +
       `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
       stCalcSteps('patchSteps', { f0GHz, er: spec.er, hMm: spec.h, result: r }));
+    stCalcHistRecord('patch', ['stCalcPatchF', 'stCalcLayer'], `W ${stF(r.Wmm, 3)} · L ${stF(r.Lmm, 3)} mm`);
   } catch (e) { out.textContent = 'Patch solve failed: ' + (e.message || e); }
 }
 
@@ -1581,6 +1680,7 @@ function stCalcIfa() {
       `λ0 ${stF(r.lambda0Mm, 2)}  H/λ0 ${stF(r.heightOverLambda, 4)}\n` +
       `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
       stCalcSteps('ifaSteps', { f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm, result: r }));
+    stCalcHistRecord('ifa', ['stCalcIfaF', 'stCalcIfaWt', 'stCalcIfaH', 'stCalcLayer'], `L ${stF(r.Lmm, 3)} · feed ${stF(r.feedOffsetMm, 3)} mm`);
   } catch (e) { out.textContent = 'IFA solve failed: ' + (e.message || e); }
 }
 
@@ -1607,6 +1707,7 @@ function stCalcQwt() {
       `εeff ${stF(r.epsEff, 3)}  λg ${stF(r.lambdaGMm, 2)} mm\n` +
       `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
       stCalcSteps('qwtSteps', { zSource, zLoad, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+    stCalcHistRecord('qwt', ['stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcLayer'], `Zt ${stF(r.zt, 2)} Ω · ℓ ${stF(r.lengthMm, 3)} mm`);
   } catch (e) { out.textContent = 'Quarter-wave solve failed: ' + (e.message || e); }
 }
 
@@ -1631,6 +1732,7 @@ function stCalcMs() {
       `λg/4 ${stF(r.quarterMm, 3)} mm (${stF(r.quarterMil, 1)} mil)\n` +
       `w/h ${stF(r.uOverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
       stCalcSteps('msSteps', { widthMm, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+    stCalcHistRecord('ms', ['stCalcMsW', 'stCalcMsF', 'stCalcLayer'], `Z₀ ${stF(r.z0, 2)} Ω · εeff ${stF(r.epsEff, 3)}`);
   } catch (e) { out.textContent = 'Microstrip solve failed: ' + (e.message || e); }
 }
 
@@ -1658,6 +1760,7 @@ function stCalcEmb() {
       `h₂/h ${stF(r.h2OverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer}), cover εr ${stF(r.erCover, 2)}` +
       (r.warning ? `\n⚠ ${r.warning}` : ''),
       stCalcSteps('embeddedSteps', { widthMm, coverMm, erCover, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+    stCalcHistRecord('embedded', ['stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcMsF', 'stCalcLayer'], `Z₀ ${stF(r.z0, 2)} Ω · εeff ${stF(r.epsEff, 3)}`);
   } catch (e) { out.textContent = 'Covered microstrip solve failed: ' + (e.message || e); }
 }
 
@@ -1698,6 +1801,7 @@ function stCalcSweep() {
     note.className = 'st-mini-note';
     note.textContent = `εr ${spec.er}, h ${spec.h} mm (L${layer}), f₀ ${f0GHz} GHz`;
     out.appendChild(note);
+    stCalcHistRecord('sweep', ['stCalcMsF', 'stCalcLayer'], `${rows.length} targets ${rows[0].targetZ}–${rows[rows.length - 1].targetZ} Ω @ ${stF(f0GHz, 3)} GHz`);
   } catch (e) { out.textContent = 'Width sweep failed: ' + (e.message || e); }
 }
 
@@ -1991,7 +2095,8 @@ function stWire() {
   });
 
   // calculator
-  $('stCalcVswr').addEventListener('input', stUpdateCalc);
+  $('stCalcVswr').addEventListener('input', () => stUpdateCalc());
+  $('stCalcVswr').addEventListener('change', () => stUpdateCalc(true));
   $('stCalcWidth').addEventListener('click', stCalcWidth);
   $('stCalcLambda').addEventListener('click', stCalcLambda);
   $('stCalcPatch').addEventListener('click', stCalcPatch);
@@ -2001,6 +2106,11 @@ function stWire() {
   $('stCalcEmb').addEventListener('click', stCalcEmb);
   $('stCalcSweep').addEventListener('click', stCalcSweep);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
+  $('stCalcHistClear').addEventListener('click', stCalcHistClear);
+  $('stCalcHistList').addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('.st-hist-item') : null;
+    if (b && $('stCalcHistList').contains(b)) stCalcHistRecall(+b.dataset.histIndex);
+  });
 
   // actions
   $('stOpenClassic').addEventListener('click', () => {
@@ -2050,6 +2160,7 @@ function stInit() {
   stClassicOpen = typeof openSimDialog === 'function' ? openSimDialog : null;
   stFillLineTypes();
   stWire();
+  stRenderCalcHist();
   stWireTabSemantics();
   window.stOpenStudio = stOpen;
   window.stOpenStudioTab = function (pref, tab) {

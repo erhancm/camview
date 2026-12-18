@@ -241,6 +241,16 @@
 #simStudio .st-sweep-table td { text-align: right; padding: 2px 3px; border-bottom: 1px dashed #172132; }
 #simStudio .st-sweep-table th:first-child, #simStudio .st-sweep-table td:first-child { text-align: left; }
 #simStudio .st-sweep-chart { display: block; width: 100%; height: auto; margin-top: 4px; }
+#simStudio .st-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+#simStudio .st-hist-head h4 { margin: 0; display: flex; align-items: center; gap: 6px; }
+#simStudio .st-hist-count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 9px; background: #1e3a52; color: var(--st-cyan); font: 600 9.5px/15px var(--st-mono); text-align: center; letter-spacing: 0; }
+#simStudio .st-hist-clear { padding: 2px 8px; font-size: 10px; }
+#simStudio .st-hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#simStudio .st-hist-item { display: block; width: 100%; text-align: left; padding: 5px 7px; background: #0c1119; border: 1px solid var(--st-line); border-radius: 6px; font: 10.5px/1.45 var(--st-mono); color: #cfe0f5; }
+#simStudio .st-hist-item:hover { background: #0f1722; border-color: var(--st-line2); }
+#simStudio .st-hist-kind { display: flex; justify-content: space-between; gap: 6px; color: #9fb0c7; }
+#simStudio .st-hist-sum { display: block; color: var(--st-cyan); overflow-wrap: anywhere; }
+#simStudio .st-hist-empty[hidden] { display: none; }
 #simStudio .st-kv { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 11.5px; border-bottom: 1px dashed #1f2939; }
 #simStudio .st-kv:last-child { border-bottom: 0; }
 #simStudio .st-kv span:first-child { color: var(--st-dim); }
