@@ -16,13 +16,11 @@ function downloadProjectText(text, name, type) {
 // read that record rather than forcing the rest of its parse to finish.
 async function projectTabPayload(t) {
   if (t.restoreState === 'pending' || t.restoreState === 'loading') {
-    const key = t._saved && t._saved.key;
-    if (key) {
-      try {
-        const full = await sessionTx('readonly', st => st.get(key));
-        if (full && full.primary) return full;
-      } catch (e) { console.warn('Could not read a tab that is still loading:', e); }
-    }
+    let full = null;
+    try {
+      full = await ProjectUI.restoringPayload(t._saved, key => sessionTx('readonly', st => st.get(key)));
+    } catch (e) { console.warn('Could not read a tab that is still loading:', e); }
+    if (full) return full;
     throw new Error(`"${t.title || 'A tab'}" is still loading. Wait a moment and save the project again.`);
   }
   return sessionTabPayload(t);
@@ -39,7 +37,7 @@ async function collectLiveProject() {
       view: t.viewCfg || null,
       section: t.section || null,
       panel: t.panelSettings ? { settings: t.panelSettings } : null,
-      checks: live && panelP ? ProjectUI.checksFromFindings(panelP.findings) : null,
+      checks: live && panelP ? ProjectUI.checksFromFindings(panelP.findings) : (t.checks || null),
     });
   }
   return ProjectUI.buildProject({
@@ -113,6 +111,8 @@ async function openProjectTabs(project) {
     rec._savedView = pt.view || null;
     rec.section = pt.section || null;
     rec.panelSettings = pt.panel && pt.panel.settings ? pt.panel.settings : null;
+    rec.checks = pt.checks && Array.isArray(pt.checks.findings) ? pt.checks : null;
+    rec.checksSavedAt = rec.checks ? (project.savedAt || null) : null;
     return tabSet.add(rec, { activate: false });
   });
   if (!records.length) throw new Error('The project has no design tabs.');

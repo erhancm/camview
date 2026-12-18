@@ -175,6 +175,9 @@ async function applyTabWorkspace(tab) {
     if (tab.viewCfg.visible && id in tab.viewCfg.visible) v.visible = !!tab.viewCfg.visible[id];
     if (tab.viewCfg.layers && tab.viewCfg.layers[id]) applyStyleConfig(v.model, tab.viewCfg.layers[id]);
   }
+  // A project tab saved its panel check findings: keep them in the tab record
+  // and show them next to the checks computed from the live panel.
+  if (typeof setPanelSavedChecks === 'function') setPanelSavedChecks(tab.checks, tab.checksSavedAt || null);
   // A project tab saved with its panel settings: keep them under this design's
   // key so turning Panelize on uses the project's layout and members.
   if (tab.panelSettings && typeof panelDesignKey === 'function') {

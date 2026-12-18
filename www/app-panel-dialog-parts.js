@@ -133,18 +133,39 @@ function setPanelTurn(kind, at, rot) {
   relayoutPanel(false);
 }
 // The Checks tab: findings grouped by level, worst first; data-f keeps the
-// index into P.findings so a click still zooms to the spot.
-function panelChecksHtml(list) {
-  if (!list.length) return '<ul class="findings"><li class="ok">No problems found for this profile.</li></ul>';
+// index into P.findings so a click still zooms to the spot. Saved project
+// findings are a snapshot from the file, shown beside the live checks.
+function panelSavedChecksHtml(saved, live) {
+  if (!saved || !Array.isArray(saved.findings) || !saved.findings.length) return '';
+  const n = saved.findings.length;
+  const d = saved.savedAt ? new Date(saved.savedAt) : null;
+  const when = d && !isNaN(d.getTime()) ? ' on ' + d.toLocaleString() : '';
+  if (typeof ProjectUI !== 'undefined' && ProjectUI.findingsMatch && ProjectUI.findingsMatch(saved.findings, live))
+    return `<p class="note saved-checks">Saved with this project${escHtml(when)}: the ${n} saved finding${n === 1 ? '' : 's'} match the current checks above.</p>`;
+  let h = `<h4>Saved with this project${escHtml(when)} (${n})</h4>` +
+    '<p class="note saved-checks">These findings were stored in the project file when it was saved; they differ from the checks computed from the current panel above.</p>';
   const groups = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Notes']];
-  let h = list.some(f => f.bb) ? '<p class="note">Click an underlined check to zoom the panel to it.</p>' : '';
   for (const [lv, title] of groups) {
-    const items = list.map((f, i) => [f, i]).filter(([f]) => f.level === lv);
+    const items = saved.findings.filter(f => f.level === lv);
     if (!items.length) continue;
-    h += `<h4>${title} (${items.length})</h4><ul class="findings">` + items.map(([f, i]) =>
-      `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('') + '</ul>';
+    h += `<h4>${title} (${items.length})</h4><ul class="findings saved">` + items.map(f => `<li class="${f.level}">${escHtml(f.text)}</li>`).join('') + '</ul>';
   }
   return h;
+}
+function panelChecksHtml(list, saved) {
+  let h = '';
+  if (!list.length) h += '<ul class="findings"><li class="ok">No problems found for this profile.</li></ul>';
+  else {
+    const groups = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Notes']];
+    h += list.some(f => f.bb) ? '<p class="note">Click an underlined check to zoom the panel to it.</p>' : '';
+    for (const [lv, title] of groups) {
+      const items = list.map((f, i) => [f, i]).filter(([f]) => f.level === lv);
+      if (!items.length) continue;
+      h += `<h4>${title} (${items.length})</h4><ul class="findings">` + items.map(([f, i]) =>
+        `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('') + '</ul>';
+    }
+  }
+  return h + panelSavedChecksHtml(saved, list);
 }
 // Count of errors / warnings on the Checks tab button.
 function panelCheckBadge(list) {

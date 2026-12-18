@@ -31,6 +31,45 @@
     return { findings: out };
   }
 
+  // The reverse: project check findings back to the panel's `warn` levels.
+  function findingsFromChecks(checks) {
+    const PANEL_LEVELS = { error: 'error', warning: 'warn', warn: 'warn', info: 'info' };
+    const list = Array.isArray(checks && checks.findings) ? checks.findings : [];
+    const out = [];
+    for (const f of list) {
+      if (!f || typeof f.text !== 'string') continue;
+      const text = f.text.trim();
+      if (!text) continue;
+      out.push({ level: PANEL_LEVELS[f.level] || 'info', text });
+    }
+    return out;
+  }
+
+  // Whether two finding lists say the same thing (order-insensitive).
+  function findingsMatch(a, b) {
+    const norm = list => (Array.isArray(list) ? list : [])
+      .filter(f => f && typeof f.text === 'string')
+      .map(f => (f.level || 'info') + '\u0000' + f.text)
+      .sort();
+    const aa = norm(a), bb = norm(b);
+    if (aa.length !== bb.length) return false;
+    for (let i = 0; i < aa.length; i++) if (aa[i] !== bb[i]) return false;
+    return true;
+  }
+
+  // A tab still restoring keeps its design payload either as its full record
+  // (already read back from IndexedDB) or as a small index entry with a key
+  // that has to be read first. Returns null when neither holds a design.
+  async function restoringPayload(saved, loadByKey) {
+    if (saved && saved.primary) return saved;
+    const key = saved && saved.key;
+    if (key && typeof loadByKey === 'function') {
+      const full = await loadByKey(key);
+      if (full && full.primary) return full;
+    }
+    return null;
+  }
+
   // Assemble and normalise the project saved from the session's tabs.
   // tabs: [{ payload (session tab shape), view?, section?, panel?, checks? }].
   function buildProject(input) {
@@ -101,5 +140,5 @@
     return out;
   }
 
-  return { buildProject, checksFromFindings, fileName, errorMessage, ERROR_TEXT };
+  return { buildProject, checksFromFindings, findingsFromChecks, findingsMatch, restoringPayload, fileName, errorMessage, ERROR_TEXT };
 });

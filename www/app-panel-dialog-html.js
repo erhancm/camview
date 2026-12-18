@@ -190,6 +190,6 @@ if (s.members.length) {
   }
 } else if (panelTabShown === 'balance') {
   h += panelBalanceHtml(s, P);
-} else if (panelTabShown === 'checks') h += panelChecksHtml(P.findings);
+} else if (panelTabShown === 'checks') h += panelChecksHtml(P.findings, panelSavedChecks);
   return h;
 }

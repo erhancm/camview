@@ -6,6 +6,20 @@
 // design itself is never changed; it is drawn once per copy (instsOf).
 const PANEL_KEY = 'camview.panel.v1';
 let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
+// Panel check findings stored in a .camview project for this tab (shown next
+// to the live checks): { findings, savedAt } or null.
+let panelSavedChecks = null;
+function setPanelSavedChecks(checks, savedAt) {
+  const findings = typeof ProjectUI !== 'undefined' && ProjectUI.findingsFromChecks
+    ? ProjectUI.findingsFromChecks(checks)
+    : [];
+  panelSavedChecks = findings.length ? { findings, savedAt: savedAt || null } : null;
+}
+function savedChecksWhen(savedAt) {
+  if (!savedAt) return '';
+  const d = new Date(savedAt);
+  return isNaN(d.getTime()) ? '' : ' · ' + d.toLocaleString();
+}
 // Expression fields: raw text typed in the panel grid/copy/gap boxes, named
 // variables and inline errors. Kept in memory; the resolved numbers live in
 // panelSettings, so saved settings and exports stay plain numbers.
@@ -1319,14 +1333,24 @@ function panelCutFinding() {
   if (panelP) panelP.findings = panelP.findings.filter(f => !f.cut);
 }
 function findingsHtml(list) {
-  if (!list.length) return '<li class="ok">No problems found for this profile.</li>';
-  return list.map((f, i) => {
+  const out = [];
+  if (!list.length) out.push('<li class="ok">No problems found for this profile.</li>');
+  else list.forEach((f, i) => {
     const spot = !!f.bb;
     const attrs = spot
       ? ` data-f="${i}" role="button" tabindex="0" aria-label="${escHtml(PanelFindings.label(f))}" title="Show where on the panel"`
       : '';
-    return `<li class="${f.level}${spot ? ' spot' : ''}"${attrs}>${escHtml(f.text)}</li>`;
-  }).join('');
+    out.push(`<li class="${f.level}${spot ? ' spot' : ''}"${attrs}>${escHtml(f.text)}</li>`);
+  });
+  if (panelSavedChecks) {
+    const n = panelSavedChecks.findings.length;
+    const when = savedChecksWhen(panelSavedChecks.savedAt);
+    const same = typeof ProjectUI !== 'undefined' && ProjectUI.findingsMatch && ProjectUI.findingsMatch(panelSavedChecks.findings, list);
+    out.push(`<li class="saved-checks">Saved with this project${escHtml(when)}: ${n} finding${n === 1 ? '' : 's'}${same ? ', same as above' : ' — open Advanced… ▸ Checks to compare'}</li>`);
+    if (!same) for (const f of panelSavedChecks.findings)
+      out.push(`<li class="${f.level} saved-finding">${escHtml(f.text)}</li>`);
+  }
+  return out.join('');
 }
 // A click on a finding with a place zooms the panel to it and outlines the spot.
 function panelShowFinding(e) {

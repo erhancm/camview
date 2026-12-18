@@ -76,6 +76,39 @@ test('checksFromFindings maps warn to warning, keeps order and drops empty text'
   assert.deepEqual(UI.checksFromFindings(null).findings, []);
 });
 
+test('findingsFromChecks maps warning back to warn and drops bad rows', () => {
+  assert.deepEqual(UI.findingsFromChecks({ findings: [
+    { level: 'warning', text: 'Member too close' },
+    { level: 'error', text: 'No outline' },
+    { level: 'info', text: '' },
+    { level: 'info', text: 'Note' },
+    null,
+  ] }), [
+    { level: 'warn', text: 'Member too close' },
+    { level: 'error', text: 'No outline' },
+    { level: 'info', text: 'Note' },
+  ]);
+  assert.deepEqual(UI.findingsFromChecks(null), []);
+  assert.deepEqual(UI.findingsFromChecks({ findings: 'nope' }), []);
+});
+
+test('findingsMatch compares levels and text regardless of order', () => {
+  const a = [{ level: 'warn', text: 'B' }, { level: 'error', text: 'A' }];
+  assert.equal(UI.findingsMatch(a, [{ level: 'error', text: 'A' }, { level: 'warn', text: 'B' }]), true);
+  assert.equal(UI.findingsMatch(a, [{ level: 'error', text: 'A' }]), false);
+  assert.equal(UI.findingsMatch(a, [{ level: 'error', text: 'B' }, { level: 'warn', text: 'A' }]), false);
+  assert.equal(UI.findingsMatch([], []), true);
+});
+
+test('restoringPayload uses a full saved payload or loads it by key', async () => {
+  const full = sessionTab('r1', 'Restoring');
+  assert.equal(await UI.restoringPayload(full, () => { throw new Error('must not read'); }), full);
+  assert.equal(await UI.restoringPayload({ key: 'idx-1' }, async key => key === 'idx-1' ? full : null), full);
+  assert.equal(await UI.restoringPayload({ key: 'idx-1' }, async () => null), null);
+  assert.equal(await UI.restoringPayload(null), null);
+  assert.equal(await UI.restoringPayload({ key: 'idx-1' }, async () => ({ nope: true })), null);
+});
+
 test('fileName: safe .camview name from the active tab title', () => {
   const project = { activeTab: 'b', tabs: [
     { id: 'a', title: 'Other' },
@@ -130,4 +163,12 @@ test('File ribbon exposes Save/Open project and the project scripts load in orde
   assert.match(project, /startRecordRestore/);
   assert.match(project, /restoreRecordLive/);
   assert.match(project, /ProjectUI\.buildProject/);
+  assert.match(project, /ProjectUI\.restoringPayload\(/);
+  assert.match(project, /rec\.checks = pt\.checks/);
+  const panel = read('app-panel.js');
+  assert.match(panel, /function setPanelSavedChecks\(/);
+  assert.match(panel, /panelSavedChecks/);
+  const htmlMod = read('app-panel-dialog-html.js');
+  assert.match(htmlMod, /panelChecksHtml\(P\.findings, panelSavedChecks\)/);
+  assert.match(read('app.js'), /setPanelSavedChecks\(tab\.checks, tab\.checksSavedAt/);
 });

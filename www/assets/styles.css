@@ -591,6 +591,8 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #pnFindings li.warn::before, #dpBody ul.findings li.warn::before { content: "!"; color: #e3b341; left: 5px; }
 #pnFindings li.info::before, #dpBody ul.findings li.info::before { content: "i"; color: #79c0ff; left: 5px; }
 #pnFindings li.ok::before { content: "✓"; color: #56d364; }
+#pnFindings li.saved-checks, #dpBody .saved-checks { color: #9aa0aa; font-size: 11px; border-top: 1px solid #3c3c3c; margin-top: 5px; padding-top: 5px; }
+#pnFindings li.saved-finding { color: #aaa; }
 #dlgPanel { position: fixed; top: 70px; left: 300px; z-index: 20; width: 640px; max-width: calc(100vw - 40px); background: #2d2d30; border: 1px solid #666; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.6); max-height: calc(100% - 90px); display: flex; flex-direction: column; color: #ddd; }
 #dlgPanel[hidden] { display: none; }
 #dlgPanel .dt { padding: 6px 10px; background: #0e639c; color: #fff; cursor: move; display: flex; align-items: center; user-select: none; border-radius: 3px 3px 0 0; }
