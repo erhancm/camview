@@ -28,8 +28,10 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-17** — npm `/latest` metadata, OSV API queries (0 advisories
-at every shipped version), GitHub releases for libarchive.
+Last reviewed: **2026-12-18** — re-ran npm `/latest` metadata and OSV API queries
+(0 advisories at every shipped version: three 0.187.0, earcut 2.2.4, replicad-opencascadejs
+1.2.1, libarchive.js 2.0.2, js-clipper 6.4.2); GitHub releases for libarchive unchanged (still
+3.7.2 in wasm, 3.8.11 upstream).
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
