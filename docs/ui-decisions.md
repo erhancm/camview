@@ -13,3 +13,9 @@ Short record of layout/visual choices so later GUI passes keep them.
 - **No prose paragraphs inside the RF simulation ribbon.** The 2D/3D engine explanation lives in the feature guide topic `simhow`; the ribbon has a compact **How it works** button that opens it. Every ribbon button carries `data-help` so it gets a hover tip, F1 page and a Tell me result (All nets… and 3D full-wave… were missing this). Do not re-add long notes to ribbon groups.
 - **Phone Export dialog scrolls its body** (`#exportDialog .expBody { overflow-y: auto }` under 760 px) so the stacked layer-mapping rows stay reachable while the footer stays in place; keep the preview capped at 38vh.
 - **`#dlgColors` is exposed as `role="dialog"` labelled by its title** (like `#dlgPanel`), so screen readers announce the Display colors window.
+
+## Project files (item 195)
+
+- **File ▸ Project group** holds the compact **Save project…** (download icon) and **Open project…** (open icon) buttons between Open and Export. Both carry `data-help` topics (`saveProject`, `openProject`) so hover tips, F1 and Tell me cover them.
+- **Open project replaces the open tabs after a confirm** when designs are loaded, then runs the page-reload restore path (project's active tab first, the rest in the background under the restore overlay). Invalid files are refused before anything closes, with a plain-language alert naming the file plus the technical detail.
+- **Per-tab extras live on the tab record** (`section`, `panelSettings`): `captureTab()` reads the 3D section when the scene belongs to the tab and the panel settings while panelized. On restore the panel settings go into the panel preferences under the design key and the section is re-applied only after `CAMView3DView.ready()` (a model change resets the section).
