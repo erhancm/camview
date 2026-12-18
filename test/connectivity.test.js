@@ -74,6 +74,25 @@ test('a Gerber set with X2 nets keeps them', () => {
   assert.equal(M.derivedNets, undefined);
 });
 
+test('a tall comb pour fills across its rows: teeth join at the spine, gaps and holes stay open', () => {
+  // 10 teeth on a base bar, 12 mm tall (about 600 scanlines), so the fill scan
+  // takes its row-sweep path instead of the small-shape path.
+  const pts = [0, 0, 20, 0, 20, 1];
+  for (let k = 9; k >= 0; k--) { const a = 1 + 2 * k, b = a + 0.8; pts.push(b, 1, b, 12, a, 12, a, 1); }
+  pts.push(0, 1);
+  const comb = { t: 'poly', L: 1, pts, w: 0, closed: true, fill: true, cls: 'copper', holes: [] };
+  // a clear square in the middle of tooth 5 near its top cuts the prong off
+  const cut = rect(1, 10.8, 9, 12, 10, true);
+  const top = pad(1, 11.4, 11, 0.1), root = pad(1, 11.4, 5, 0.1), t0 = pad(1, 1.4, 11, 0.1), t9 = pad(1, 19.4, 11, 0.1);
+  const gap = pad(1, 10.4, 5, 0.1);
+  const M = model([comb, cut, top, root, t0, t9, gap]);
+  G.deriveNets(M);
+  assert.equal(t0.net, root.net, 'separate teeth join through the base bar');
+  assert.equal(t9.net, root.net);
+  assert.notEqual(gap.net, root.net, 'the gap between teeth is not copper');
+  assert.notEqual(top.net, root.net, 'the clear cut splits the tooth top');
+});
+
 test('thermal macro: exposure-off parts cut the plane relief, spokes keep the pad on the plane', () => {
   // a dark plane, a clear-flashed thermal (outer on, inner and cross off), then the pad
   const g = ['%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Copper,L2,Inr*%',

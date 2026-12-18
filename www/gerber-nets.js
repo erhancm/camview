@@ -72,14 +72,16 @@
   // on a large board, so even a small array per fill is too much garbage).
   let fillY0 = new Float64Array(64), fillY1 = new Float64Array(64);
   let fillX = new Float64Array(64), fillSl = new Float64Array(64);
-  let fillOrd = new Int32Array(64), fillAct = new Int32Array(64), fillXs = new Float64Array(64);
+  let fillBr = new Int32Array(64), fillNext = new Int32Array(64);
+  let fillAct = new Int32Array(64), fillXs = new Float64Array(64), fillHead = new Int32Array(64);
   function growFill(n) {
     let m = fillY0.length;
     while (m < n) m *= 2;
     const y0 = new Float64Array(m), y1 = new Float64Array(m), x = new Float64Array(m), sl = new Float64Array(m);
     y0.set(fillY0); y1.set(fillY1); x.set(fillX); sl.set(fillSl);
     fillY0 = y0; fillY1 = y1; fillX = x; fillSl = sl;
-    fillOrd = new Int32Array(m); fillAct = new Int32Array(m); fillXs = new Float64Array(m);
+    fillBr = new Int32Array(m); fillNext = new Int32Array(m);
+    fillAct = new Int32Array(m); fillXs = new Float64Array(m);
   }
   // Calls put(row, lo, hi) for every piece of the object on rows r0..r1
   // (row j lies at y0 + (j + 0.5) * px). grow widens the shape by that much.
@@ -135,29 +137,46 @@
               for (let k = 0; k + 1 < nx; k += 2) put(j, fillXs[k] - grow, fillXs[k + 1] + grow);
             }
           } else {
-            // Many rows: sort the edges once by start y and sweep them.
-            for (let k = 0; k < ne; k++) fillOrd[k] = k;
-            for (let k = 1; k < ne; k++) {
-              const o = fillOrd[k], y0e = fillY0[o];
-              let i = k;
-              while (i > 0 && fillY0[fillOrd[i - 1]] > y0e) { fillOrd[i] = fillOrd[i - 1]; i--; }
-              fillOrd[i] = o;
+            // Many rows: bucket the edges on the first row they cross, then
+            // sweep row by row keeping the active list in x order. Edges of a
+            // polygon do not cross, so each row only shifts the list a little;
+            // sorting from scratch on every row was quadratic on a big pour.
+            const nr = b - a + 1;
+            if (fillHead.length < nr) fillHead = new Int32Array(Math.max(64, nr * 2));
+            fillHead.fill(-1, 0, nr);
+            for (let k = 0; k < ne; k++) {
+              const loY = fillY0[k], hiY = fillY1[k];
+              let ar = Math.max(a, Math.ceil((loY - y0) / px - 0.5));
+              while (ar > a && rowOf(ar - 1) >= loY) ar--;
+              while (ar <= b && rowOf(ar) < loY) ar++;
+              let br2 = Math.min(b, Math.ceil((hiY - y0) / px - 0.5) - 1);
+              while (br2 >= a && rowOf(br2) >= hiY) br2--;
+              while (br2 + 1 <= b && rowOf(br2 + 1) < hiY) br2++;
+              if (ar > br2) continue;
+              fillBr[k] = br2;
+              fillNext[k] = fillHead[ar - a];
+              fillHead[ar - a] = k;
             }
-            let next = 0, na = 0;
+            let na = 0;
             for (let j = a; j <= b; j++) {
               const y = rowOf(j);
-              while (next < ne && fillY0[fillOrd[next]] <= y) fillAct[na++] = fillOrd[next++];
               let m = 0;
-              for (let k = 0; k < na; k++) if (fillY1[fillAct[k]] > y) fillAct[m++] = fillAct[k];
-              na = m;
-              let nx = 0;
               for (let k = 0; k < na; k++) {
-                const e = fillAct[k], x = fillX[e] + (y - fillY0[e]) * fillSl[e];
-                let i = nx++;
-                while (i > 0 && fillXs[i - 1] > x) { fillXs[i] = fillXs[i - 1]; i--; }
-                fillXs[i] = x;
+                const e = fillAct[k];
+                if (fillBr[e] >= j) { fillAct[m] = e; fillXs[m++] = fillX[e] + (y - fillY0[e]) * fillSl[e]; }
               }
-              for (let k = 0; k + 1 < nx; k += 2) put(j, fillXs[k] - grow, fillXs[k + 1] + grow);
+              na = m;
+              for (let e = fillHead[j - a]; e >= 0; e = fillNext[e]) {
+                fillAct[na] = e;
+                fillXs[na++] = fillX[e] + (y - fillY0[e]) * fillSl[e];
+              }
+              for (let k = 1; k < na; k++) {
+                const x = fillXs[k], e = fillAct[k];
+                let i = k;
+                while (i > 0 && fillXs[i - 1] > x) { fillXs[i] = fillXs[i - 1]; fillAct[i] = fillAct[i - 1]; i--; }
+                fillXs[i] = x; fillAct[i] = e;
+              }
+              for (let k = 0; k + 1 < na; k += 2) put(j, fillXs[k] - grow, fillXs[k + 1] + grow);
             }
           }
         }

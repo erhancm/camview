@@ -105,3 +105,10 @@ Baseline 2026-12-17 (ms, 1 run; software WebGL):
    `splitAtLayers`/`layerState` remain the target for the 3D trace page cost.
 6. **Hard limits**: `MAX_ITEMS = 1M` caps stars-5M..20M; 50M (1.1 GB) cannot be
    loaded as one JS string at all. The memory64 pads sample also hits the cap.
+
+Re-measured 2026-12-18 (item 202): the 2026-12-17 baseline predates the
+allocation-free fill scan (item 129), which made polygon fills sort every
+active edge on every scanline — quadratic on tall pours. The row-sweep fill in
+`scanItem` now keeps the active edge list in x order: region-72K nets 932 → 54 ms,
+region-648K >40 s (timeout) → 324 ms, region-1.8M >180 s → 886 ms, arc-1.3M
+nets 9671 → 3137 ms. ODB++ zaius-plain build (8.1 s) is the next perf target.
