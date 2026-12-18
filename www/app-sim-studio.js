@@ -301,6 +301,8 @@ function stMarkup() {
         <div class="st-row"><label for="stCalcEmbEr2">Cover εr</label><input id="stCalcEmbEr2" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="3.4" style="width:80px" title="Cover permittivity, e.g. 3.4 for soldermask"></div>
         <button type="button" id="stCalcEmb" style="width:100%">Design covered microstrip</button>
         <div class="out" id="stCalcEmbOut"></div>
+        <div class="st-row" style="margin-top:8px"><label>Sweep widths 25–150 Ω</label><button type="button" id="stCalcSweep" style="flex:1">Sweep on layer</button></div>
+        <div class="out st-sweep-out" id="stCalcSweepOut"></div>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
@@ -1659,6 +1661,46 @@ function stCalcEmb() {
   } catch (e) { out.textContent = 'Covered microstrip solve failed: ' + (e.message || e); }
 }
 
+function stCalcSweep() {
+  const out = stEl('stCalcSweepOut');
+  if (!out) return;
+  if (typeof RfCalcSweep === 'undefined' || !RfCalcSweep.sweepTargets || !RfCalcSweep.chartSvg) {
+    out.textContent = 'Sweep calculator module not loaded.'; return;
+  }
+  out.textContent = '';
+  let f0GHz;
+  try { f0GHz = stCalcVal('stCalcMsF', 2.45); } catch (e) { stCalcErr('stCalcSweepOut', 'Frequency', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `Width sweep needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const rows = RfCalcSweep.sweepTargets({ er: spec.er, hMm: spec.h, f0GHz });
+    const curve = RfCalcSweep.sweepCurve({ er: spec.er, hMm: spec.h, f0GHz, zMin: 25, zMax: 150, n: 41 });
+    const tbl = document.createElement('table');
+    tbl.className = 'st-sweep-table';
+    const head = tbl.insertRow();
+    for (const h of ['Z₀ Ω', 'W mm', 'w/h', 'εeff', 'λg mm', 'λg/4 mm']) {
+      const th = document.createElement('th'); th.textContent = h; head.appendChild(th);
+    }
+    for (const r of rows) {
+      const tr = tbl.insertRow();
+      const cells = [r.targetZ.toFixed(0), r.widthMm.toFixed(3), r.wOverH.toFixed(3),
+        r.epsEff.toFixed(3), r.lambdaGMm.toFixed(2), r.quarterMm.toFixed(2)];
+      for (const v of cells) { tr.insertCell().textContent = v; }
+    }
+    out.appendChild(tbl);
+    const chart = document.createElement('div');
+    chart.innerHTML = RfCalcSweep.chartSvg({ curve });
+    out.appendChild(chart);
+    const note = document.createElement('div');
+    note.className = 'st-mini-note';
+    note.textContent = `εr ${spec.er}, h ${spec.h} mm (L${layer}), f₀ ${f0GHz} GHz`;
+    out.appendChild(note);
+  } catch (e) { out.textContent = 'Width sweep failed: ' + (e.message || e); }
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -1957,6 +1999,7 @@ function stWire() {
   $('stCalcQwt').addEventListener('click', stCalcQwt);
   $('stCalcMs').addEventListener('click', stCalcMs);
   $('stCalcEmb').addEventListener('click', stCalcEmb);
+  $('stCalcSweep').addEventListener('click', stCalcSweep);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
 
   // actions
