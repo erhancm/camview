@@ -105,7 +105,10 @@ panelSettings.members = [{ id:'m0', design:'<design-id>', copies:4, rot:0, at:{x
 ## 6. Open questions for Erhan
 
 - Placement UX: auto grid of board blocks vs hand placement first; need fixed panel-size "fill" of mixed boards?
-- Mixed thickness/stackup (V-cut web, 3D, STEP): reject with a finding, or allow? Proposed: one per panel, flag mismatches.
+- (Resolved, item 233) Mixed thickness/stackup (V-cut web, 3D, STEP): one stackup per
+  panel. Members, 3D and exports fold onto the deepest member stack; a panel finding
+  warns when member designs have different copper layer counts. V-cut thickness stays
+  the panel's single setting.
 - Mirroring per member allowed? Rotation only proposed.
 - Can a member be an ODB++ job with its own step-and-repeat (one design block)? Which export
   format wins for mixed sources (Gerber vs ODB++)?

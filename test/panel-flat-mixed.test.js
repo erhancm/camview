@@ -25,6 +25,14 @@ const B = [
   { name: 'b-Edge_Cuts.gbr', text: '%TF.FileFunction,Profile,NP*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D02*X20000000Y0D01*X20000000Y15000000D01*X0Y15000000D01*X0Y0D01*X5000000Y5000000D02*X10000000Y5000000D01*X10000000Y10000000D01*X5000000Y10000000D01*X5000000Y5000000D01*M02*' },
   { name: 'b-PTH.drl', text: 'M48\nMETRIC,TZ\nT1C0.600\n%\nG90\nT1\nX4.0Y4.0\nM30\n' },
 ];
+// a 4-layer design, for the mixed-stackup fold (one design cannot hold both stacks)
+const C4 = [
+  { name: 'c-F_Cu.gbr', text: '%TF.FileFunction,Copper,L1,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X5000000Y5000000D03*M02*' },
+  { name: 'c-In1_Cu.gbr', text: '%TF.FileFunction,Copper,L2,Inr*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X6000000Y5000000D03*M02*' },
+  { name: 'c-In2_Cu.gbr', text: '%TF.FileFunction,Copper,L3,Inr*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X7000000Y5000000D03*M02*' },
+  { name: 'c-B_Cu.gbr', text: '%TF.FileFunction,Copper,L4,Bot*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X8000000Y5000000D03*M02*' },
+  { name: 'c-Edge_Cuts.gbr', text: '%TF.FileFunction,Profile,NP*%%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D02*X20000000Y0D01*X20000000Y15000000D01*X0Y15000000D01*X0Y0D01*M02*' },
+];
 function model(entries) {
   const M = G.buildDesign(entries), by = {};
   for (const it of M.items) (by[it.L] || (by[it.L] = [])).push(it);
@@ -88,6 +96,18 @@ test('mixed flatten: 3D extract sees every member side and hole; locate maps cop
   assert.equal(at0.i, 0); assert.equal(at0.design, 'primary');
   assert.equal(at2.i, 2); assert.equal(at2.design, 'b');
   assert.ok(Math.abs(at2.x - 7.5) < 1e-6 && Math.abs(at2.y - 7.5) < 1e-6, 'copy 2 taken back to B\'s own frame');
+});
+
+test('mixed flatten: a thinner design folds onto the deepest member stack', () => {
+  const P = Panel.layout({ primary: [0, 0, 30, 20], c: [0, 0, 20, 15] }, {
+    profile: 'generic', method: 'vcut', frame: 'none', fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'primary', copies: 1 }, { id: 'm1', design: 'c', copies: 1 }],
+  }, { primary: board([0, 0, 30, 20], null), c: board([0, 0, 20, 15], null) });
+  const F = PF.flattenMixed({ primary: model(A), c: model(C4) }, P, { k: 1 });
+  assert.equal(F.maxLayer, 4, 'the panel is one 4-layer stack');
+  assert.equal(D3.sideLayers(F, 'bottom').copper, 4);
+  const n = L => (F.byLayer[L] || []).filter(it => it.src && it.t === 'circ').length;
+  assert.deepEqual([n(1), n(2), n(3), n(4)], [3, 1, 1, 2], '2-layer top/bottom land on L1/L4; inner layers hold only the 4-layer design');
 });
 
 test('mixed STEP: copper primitives and OCCT readback include both designs', { timeout: 120000 }, async () => {

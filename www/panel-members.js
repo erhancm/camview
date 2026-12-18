@@ -123,5 +123,28 @@
     return overlapDrc(P).concat(gapDrc(P));
   }
 
-  return { memberNeighbours, memberScores, overlapDrc, gapDrc, memberDrc };
+  // Mixed stackups: each member design has its own copper layer count, but a
+  // panel is built as one stackup (the deepest one; the 3D view and exports
+  // fold every member into it). Warn when the designs disagree so the layer
+  // count is a deliberate choice, not a surprise at the fab.
+  function stackDrc(P) {
+    const out = [], M = P.members || [], B = P.memberBoards || [];
+    if (M.length < 2) return out;
+    const by = new Map();
+    M.forEach((m, i) => {
+      const bd = B[i], c = Number(bd && bd.copperLayers);
+      if (!Number.isFinite(c) || c < 1) return;
+      const name = (bd && bd.label) || m.design || m.id;
+      if (!by.has(c)) by.set(c, []);
+      const a = by.get(c);
+      if (!a.includes(name)) a.push(name);
+    });
+    if (by.size < 2) return out;
+    const layers = [...by.keys()].sort((a, b) => a - b), min = layers[0], max = layers[layers.length - 1];
+    const list = layers.map(c => by.get(c).join(' and ') + ' ' + c + '-layer').join(', ');
+    out.push({ level: 'warn', text: `Mixed stackups: ${list}. A panel has one stackup; the layout, 3D view and exports fold them into one ${max}-layer stack, so the ${min}-layer board gets empty inner layers. Check this is what you want, or panelize boards with the same layer count.` });
+    return out;
+  }
+
+  return { memberNeighbours, memberScores, overlapDrc, gapDrc, memberDrc, stackDrc };
 });

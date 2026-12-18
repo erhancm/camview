@@ -265,7 +265,8 @@ function panelBoardDataForModel(M, k) {
   let bb = O ? O.bb : null;
   if (!panelBoxOk(bb)) { const mb = Array.isArray(M.bb) && M.bb.length === 4 ? M.bb.map(n => n * k) : null; if (panelBoxOk(mb)) bb = mb; }
   if (!panelBoxOk(bb)) throw new Error('The board has no usable outline box to panelize.');
-  const D = { k, copper, outline, bb, silk };
+  const cuLayers = Object.values(M.layers || {}).filter(l => l && l.copper && !l.pseudo).length || Math.max(1, +M.maxLayer || 1);
+  const D = { k, copper, outline, bb, silk, copperLayers: cuLayers };
   // How far markings that cross the edge reach past each side of the outline's
   // box. Objects wholly outside it are not panelized (the export leaves them out).
   D.overhang = { l: 0, b: 0, r: 0, t: 0 };
@@ -543,7 +544,7 @@ function panelLayoutBoard(bd, pick) {
     const map = {};
     for (const m of panelSettings.members) {
       const D = panelBoardForDesign(m.design, pick, bd);
-      if (D) map[m.design] = D;
+      if (D) map[m.design] = Object.assign({}, D, { label: m.design === 'primary' ? 'This board' : panelDesignTitle(m.design) });
     }
     return map;
   }

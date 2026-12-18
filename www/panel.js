@@ -128,6 +128,7 @@
     P.findings = check(P).concat(errors);
     P.findings.push(...marksDrc(P));
     P.findings.push(...PanelMembers.memberDrc(P));
+    P.findings.push(...PanelMembers.stackDrc(P));
     P.findings.push(...overhangDrc(P, board));
     if (P.mill) P.findings.push(...P.mill.findings);
     if (P.routes) P.findings.push(...P.routes.findings);
@@ -546,5 +547,5 @@
     return normalize(Object.assign({}, s, { vedit: ve }));
   }
 
-  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, GRID_MAX, gridShape, MAX_COPIES, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc, memberNeighbours: PanelMembers.memberNeighbours, memberScores: PanelMembers.memberScores, memberDrc: PanelMembers.memberDrc };
+  return { cutLoops, outsideCut, insideCut, cutGroups, trapezoids, circleOfLoop, sameCircle, fitCircle, outlineLoops, detectCircles, detectEdgeHoles, loopDrilled, circleKey, routParams, vcutRoutes, autoRoute, editSectionBit, editRoute, addRoute, offsetPath, moveMark, PATTERNS, rotOf, editTurn, carry, vcutParams, FACES, GLYPH, textWidth, millParams, millTabs, millContour, boardGeom, copyHits, editTab, textStrokes, FID_SIDES, findFiducials, markParams, marks, marksDrc, symmetric, expandText, editMark, ROTATIONS, FRAMES, METHODS, defaults, normalize, pruneMembers, GRID_MAX, gridShape, MAX_COPIES, effective, layout, fill, transformOf, apply, invert, mapBB, vscores, scoreTargets, editScore, outlineSides, vcutDrc, memberNeighbours: PanelMembers.memberNeighbours, memberScores: PanelMembers.memberScores, memberDrc: PanelMembers.memberDrc, stackDrc: PanelMembers.stackDrc };
 });
