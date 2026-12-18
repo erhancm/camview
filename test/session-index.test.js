@@ -99,8 +99,8 @@ function fakeIndexedDB() {
   };
 }
 
-function sessionContext() {
-  const idb = fakeIndexedDB();
+function sessionContext(storeIdb) {
+  const idb = storeIdb || fakeIndexedDB();
   const ctx = vm.createContext({
     indexedDB: idb, queueMicrotask, setTimeout, clearTimeout, console, Set, Map, Promise,
     TAB_VIEW_KEY: 'camview.tabsView.v1',
@@ -238,4 +238,43 @@ test('saveSession writes only the tab whose files changed', async () => {
   vm.runInContext('saveSession()', ctx);
   await vm.runInContext('sessionWrite', ctx);
   assert.equal(store.has('tab:a'), true, 'record written again after clearing');
+});
+
+test('a reload seeds signatures so the first save leaves restored tabs alone', async () => {
+  const { ctx: first, idb } = sessionContext();
+  first.tabSet.items = [readyTab('a', 'A'.repeat(40000)), readyTab('b', 'B'.repeat(80000))];
+  vm.runInContext('saveSession()', first);
+  await vm.runInContext('sessionWrite', first);
+  const store = idb.stores.get('session');
+  const a0 = store.get('tab:a'), b0 = store.get('tab:b');
+
+  // a fresh page: empty signature map, same browser storage
+  const { ctx } = sessionContext(idb);
+  const restored = tab => {
+    const rec = { id: tab.id, _saved: { ...SI.summarize(tab), key: 'tab:' + tab.id } };
+    ctx.rec = rec;
+    return vm.runInContext('loadSavedPayload(rec)', ctx).then(full => {
+      // the live tab after restore: same files, now ready to be saved again
+      ctx.tabSet.items.push({
+        id: full.id, title: full.title, restoreState: 'ready', panelDesigns: [],
+        primary: { model: { items: [] }, source: full.primary.source, schSource: null, files: {} },
+        comparison: { model: null, source: null, files: {} },
+      });
+    });
+  };
+  await restored(a0); await restored(b0);
+  ctx.tabSet.items.reverse(); // restored index order may differ
+  ctx.tabSet.items.sort((x, y) => x.id.localeCompare(y.id));
+  assert.equal(vm.runInContext('sessionWritten.size', ctx), 2);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(store.get('tab:a'), a0, 'restored tab a left alone on the first save');
+  assert.equal(store.get('tab:b'), b0, 'restored tab b left alone on the first save');
+
+  // editing one restored tab rewrites only that record
+  ctx.tabSet.items[0].primary.source.entries[0].text = 'A'.repeat(40001);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.notEqual(store.get('tab:a'), a0, 'edited restored tab rewritten');
+  assert.equal(store.get('tab:b'), b0, 'other restored tab still untouched');
 });
