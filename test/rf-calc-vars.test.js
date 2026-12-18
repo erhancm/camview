@@ -56,12 +56,12 @@ test('studio card has variables input, inline error, wiring and history capture'
   const panelScript = html.indexOf('<script src="panel-expr.js');
   const appScript = html.indexOf('<script src="app-sim-studio.js');
   assert.ok(varsScript > panelScript && varsScript < appScript, 'rf-calc-vars loads after panel-expr and before app-sim-studio');
-  assert.match(studio, /<label for="stCalcVars">Variables<\/label>/);
+  assert.match(studio, /<span id="stCalcVarsLabel">Variables<\/span>/);
   assert.match(studio, /id="stCalcVars"[^>]*aria-describedby="stCalcVarsErr"/);
   assert.match(studio, /id="stCalcVarsErr" role="status"/);
-  assert.match(studio, /RfCalcVars\.parse\(/);
-  assert.match(studio, /RfCalcVars\.evalField\(/);
-  assert.match(studio, /\$\('stCalcVars'\)\.addEventListener\('input'/);
+  assert.match(studio, /RfCalcVarTable\.parse\(/);
+  assert.match(studio, /RfCalcVars/);
+  assert.match(studio, /\$\('stCalcVarRows'\)\.addEventListener\('input'/);
   assert.match(studio, /fields\.stCalcVars = varsText/);
   assert.match(css, /#simStudio \.st-calc \.st-verr/);
   assert.match(css, /#simStudio \.st-calc input\[aria-invalid="true"\]/);

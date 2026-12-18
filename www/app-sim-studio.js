@@ -8,6 +8,7 @@ const ST_KEY = 'camview.simStudio.v1';
 const ST_DEFAULTS = {
   tab: 'overview',
   calcGroup: 'impedance',
+  calcVars: [],
   cutMarginMm: 5, isolate: false,
   lineAuto: true, lineType: '', lineParams: {},
   fieldQty: 'E', fieldEqui: true, fieldVec: true, fieldMask: true,
@@ -20,6 +21,7 @@ let stSettings = JSON.parse(JSON.stringify(ST_DEFAULTS));
 const stRaw = (typeof loadPrefSetting === 'function' ? loadPrefSetting(ST_KEY, {}) : {}) || {};
 stSettings = Object.assign(stSettings, stRaw);
 stSettings.lineParams = stRaw.lineParams && typeof stRaw.lineParams === 'object' ? stRaw.lineParams : {};
+stSettings.calcVars = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.activeRows) ? RfCalcVarTable.activeRows(stRaw.calcVars) : [];
 function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
@@ -272,7 +274,12 @@ function stMarkup() {
       <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="Stackup layer preview"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
       <div class="st-rail-card st-calc">
         <h4>RF calculator</h4>
-        <div class="st-row"><label for="stCalcVars">Variables</label><input id="stCalcVars" type="text" autocomplete="off" spellcheck="false" placeholder="f0=2.45; h=1.53; z2=4*z0" style="width:100%" title="Shared named variables usable in every RF calculator field, e.g. f0=2.45; h=1.53" aria-describedby="stCalcVarsErr"></div>
+        <div class="st-vars" role="group" aria-labelledby="stCalcVarsLabel">
+          <div class="st-var-head"><span id="stCalcVarsLabel">Variables</span><button type="button" id="stCalcVarAdd" class="st-var-add" title="Add a named variable row">Add variable</button></div>
+          <div class="st-var-cols" aria-hidden="true"><span>Name</span><span>Value</span><span>Min</span><span>Max</span><span></span></div>
+          <div id="stCalcVarRows" role="group" aria-label="Variables: name, value and optional minimum and maximum" aria-describedby="stCalcVarsErr"></div>
+          <input id="stCalcVars" type="hidden" value="" aria-describedby="stCalcVarsErr">
+        </div>
         <div class="st-verr" id="stCalcVarsErr" role="status"></div>
         <div class="st-row stack st-calc-pick"><label for="stCalcPick">Calculator</label><select id="stCalcPick" title="Choose which RF calculator to show"><option value="impedance">Impedance &amp; wavelength</option><option value="antenna">Antennas</option><option value="match">Quarter-wave match</option><option value="microstrip">Microstrip</option><option value="sweep">Sweeps</option><option value="solve">Z₀ solver</option><option value="field">Field view</option></select></div>
         <div class="st-calc-group" data-calc-group="impedance" role="group" aria-label="Impedance and wavelength">
@@ -316,12 +323,12 @@ function stMarkup() {
         <div class="st-calc-group" data-calc-group="sweep" role="group" aria-label="Sweeps" hidden>
         <div class="st-row" style="margin-top:8px"><label>Sweep widths 25–150 Ω</label><button type="button" id="stCalcSweep" style="flex:1">Sweep on layer</button></div>
         <div class="out st-sweep-out" id="stCalcSweepOut"></div>
-        <div class="st-row" style="margin-top:8px"><label for="stCalcVarSweepName">Sweep variable</label><input id="stCalcVarSweepName" type="text" autocomplete="off" spellcheck="false" value="h" style="width:56px" title="h substrate height (mm), er permittivity, w trace width (mm), f0 GHz, or a variable from Variables used by a calculator field" aria-describedby="stCalcVarSweepHint"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcVarSweepName">Sweep variable</label><input id="stCalcVarSweepName" type="text" autocomplete="off" spellcheck="false" value="h" style="width:56px" title="h substrate height (mm), er permittivity, w trace width (mm), f0 GHz, or a variable from the Variables table used by a calculator field" aria-describedby="stCalcVarSweepHint"></div>
         <div class="st-row"><label for="stCalcVarSweepMin">From → to</label><input id="stCalcVarSweepMin" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.8" style="width:48px" title="Range start (number or formula)"> <input id="stCalcVarSweepMax" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.0" style="width:48px" title="Range end (number or formula)"></div>
         <div class="st-row"><label for="stCalcVarSweepN">Points</label><input id="stCalcVarSweepN" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="13" style="width:48px" title="Number of sample points (2–101)"></div>
         <button type="button" id="stCalcVarSweep" style="width:100%">Sweep variable</button>
         <div class="out st-sweep-out" id="stCalcVarSweepOut"></div>
-        <div class="st-mini-note" id="stCalcVarSweepHint">Sweeps h, εr, W or f₀ through the microstrip model; other names sweep a variable from Variables through the W or f₀ field.</div>
+        <div class="st-mini-note" id="stCalcVarSweepHint">Sweeps h, εr, W or f₀ through the microstrip model; other names sweep a variable from the Variables table through the W or f₀ field; a row with Min/Max fills the range.</div>
         </div>
         <div class="st-calc-group" data-calc-group="solve" role="group" aria-label="Z₀ solver" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcSolveZ">Solve Z₀ target (Ω)</label><input id="stCalcSolveZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Target impedance for the solver, number or formula"></div>
@@ -1481,19 +1488,129 @@ function stRenderStackMini() {
 }
 
 // ---------- calculator ----------
-// Shared named variables for the calculator fields ("f0=2.45; h=1.53").
-// Parse errors are shown inline under the variables box; a plain field still
-// evaluates while the box is mid-edit, only references fail as unknown names.
-function stCalcVarsState() {
-  const box = stEl('stCalcVars'), errBox = stEl('stCalcVarsErr');
-  let vars = {}, error = '';
-  if (typeof RfCalcVars !== 'undefined' && RfCalcVars.parse) {
-    const r = RfCalcVars.parse(box ? box.value : '');
-    vars = r.vars; error = r.error;
+// Variable Studio table (RayRF parity): each row is Name / Value / optional
+// Min / Max. Rows serialise to "name=expr; ..." (kept in the hidden stCalcVars
+// input for history recall) and validate through RfCalcVars + RfCalcVarTable.
+function stCalcVarRowEls() {
+  return Array.from(document.querySelectorAll('#stCalcVarRows .st-var-row'));
+}
+function stCalcVarReadRows() {
+  return stCalcVarRowEls().map(row => ({
+    name: (row.querySelector('.st-var-name') || {}).value || '',
+    value: (row.querySelector('.st-var-value') || {}).value || '',
+    min: (row.querySelector('.st-var-min') || {}).value || '',
+    max: (row.querySelector('.st-var-max') || {}).value || '',
+  }));
+}
+function stCalcVarRowNode(r) {
+  const row = document.createElement('div');
+  row.className = 'st-var-row';
+  row.dataset.varRow = '1';
+  const defs = [
+    ['name', 'st-var-name', 'Variable name', 'name', r.name],
+    ['value', 'st-var-value', 'Value or formula', 'value/expr', r.value],
+    ['min', 'st-var-min', 'Minimum', 'min', r.min],
+    ['max', 'st-var-max', 'Maximum', 'max', r.max],
+  ];
+  for (const [field, cls, label, ph, val] of defs) {
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.className = cls;
+    inp.value = val == null ? '' : String(val);
+    inp.placeholder = ph; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.setAttribute('aria-label', label); inp.dataset.varField = field;
+    if (field === 'min' || field === 'max') inp.inputMode = 'decimal';
+    row.appendChild(inp);
   }
-  if (box) box.setAttribute('aria-invalid', error ? 'true' : 'false');
-  if (errBox) errBox.textContent = error;
-  return { vars, error };
+  const del = document.createElement('button');
+  del.type = 'button'; del.className = 'st-var-del'; del.textContent = '×';
+  del.title = 'Remove this variable'; del.setAttribute('aria-label', 'Remove variable');
+  row.appendChild(del);
+  return row;
+}
+function stCalcVarWriteRows(rows) {
+  const host = stEl('stCalcVarRows'); if (!host) return;
+  const list = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.normalizeRows) ? RfCalcVarTable.normalizeRows(rows) : [];
+  host.textContent = '';
+  const shown = list.length ? list : [{ name: '', value: '', min: '', max: '' }];
+  for (const r of shown) host.appendChild(stCalcVarRowNode(r));
+}
+function stCalcVarText() {
+  const rows = stCalcVarReadRows();
+  return (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.textFromRows) ? RfCalcVarTable.textFromRows(rows) : '';
+}
+// Parse errors are shown inline under the table; a plain field still evaluates
+// while a row is mid-edit, only references to broken variables fail.
+function stCalcVarsState() {
+  const errBox = stEl('stCalcVarsErr');
+  const rows = stCalcVarReadRows();
+  const table = typeof RfCalcVarTable !== 'undefined' ? RfCalcVarTable : null;
+  const mod = typeof RfCalcVars !== 'undefined' ? RfCalcVars : null;
+  const res = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.parse) ? RfCalcVarTable.parse(rows, mod)
+    : { vars: {}, error: '', bounds: {}, fieldErrors: [] };
+  const hidden = stEl('stCalcVars');
+  if (hidden) {
+    hidden.value = table ? table.textFromRows(rows) : '';
+    hidden.setAttribute('aria-invalid', res.error ? 'true' : 'false');
+  }
+  if (errBox) errBox.textContent = res.error || '';
+  const els = stCalcVarRowEls();
+  for (const rowEl of els) {
+    for (const inp of rowEl.querySelectorAll('input')) {
+      inp.removeAttribute('aria-invalid'); inp.removeAttribute('title');
+    }
+  }
+  for (const fe of (res.fieldErrors || [])) {
+    const rowEl = els[fe.row]; if (!rowEl) continue;
+    const inp = rowEl.querySelector('.st-var-' + fe.field) || rowEl.querySelector('input');
+    if (inp) { inp.setAttribute('aria-invalid', 'true'); inp.title = fe.message; }
+  }
+  return { vars: res.vars, error: res.error, bounds: res.bounds || {}, rows };
+}
+function stCalcVarSync(editedInput) {
+  const st = stCalcVarsState();
+  if (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.activeRows) {
+    stSettings.calcVars = RfCalcVarTable.activeRows(st.rows);
+    stSave();
+  }
+  stCalcValidateFields(); stUpdateCalc();
+  if (editedInput && editedInput.closest) {
+    const rowEl = editedInput.closest('.st-var-row');
+    const nameInp = rowEl ? rowEl.querySelector('.st-var-name') : null;
+    const name = nameInp ? nameInp.value.trim() : '';
+    const sw = stEl('stCalcVarSweepName');
+    if (name && sw && sw.value.trim() === name) stCalcVarSweepFill(st.bounds);
+  }
+  return st;
+}
+function stCalcVarAdd() {
+  const host = stEl('stCalcVarRows'); if (!host) return;
+  const rows = Array.from(host.querySelectorAll('.st-var-row'));
+  for (const row of rows) {
+    const blank = Array.from(row.querySelectorAll('input')).every(i => !String(i.value || '').trim());
+    if (blank) { const inp = row.querySelector('.st-var-name'); if (inp) inp.focus(); return; }
+  }
+  if (rows.length >= (RfCalcVarTable ? RfCalcVarTable.MAX_ROWS : 32)) return;
+  const row = stCalcVarRowNode({ name: '', value: '', min: '', max: '' });
+  host.appendChild(row);
+  const inp = row.querySelector('.st-var-name'); if (inp) inp.focus();
+}
+function stCalcVarRemove(rowEl) {
+  const host = stEl('stCalcVarRows'); if (!host || !rowEl) return;
+  rowEl.remove();
+  if (!host.querySelector('.st-var-row')) host.appendChild(stCalcVarRowNode({ name: '', value: '', min: '', max: '' }));
+  stCalcVarSync();
+  const inp = host.querySelector('.st-var-name'); if (inp) inp.focus();
+}
+// Optional Min/Max bounds feed the sweep range when the sweep variable matches.
+function stCalcVarSweepFill(bounds) {
+  const nameEl = stEl('stCalcVarSweepName'), minEl = stEl('stCalcVarSweepMin'), maxEl = stEl('stCalcVarSweepMax');
+  if (!nameEl) return false;
+  const b = (bounds || stCalcVarsState().bounds || {})[nameEl.value.trim()];
+  if (!b) return false;
+  let hit = false;
+  if (b.min != null && minEl) { minEl.value = String(b.min); hit = true; }
+  if (b.max != null && maxEl) { maxEl.value = String(b.max); hit = true; }
+  return hit;
 }
 const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
   'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
@@ -1610,8 +1727,7 @@ function stCalcHistRecord(kind, ids, summary) {
   const store = stCalcHistStore();
   if (!store) return;
   const fields = stCalcHistFields(ids);
-  const varsEl = stEl('stCalcVars');
-  const varsText = varsEl ? String(varsEl.value == null ? '' : varsEl.value).trim() : '';
+  const varsText = stCalcVarText();
   if (varsText) fields.stCalcVars = varsText;
   store.add({ kind, fields, summary });
   stRenderCalcHist();
@@ -1674,11 +1790,28 @@ function stCalcHistRecall(index) {
     if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === e.fields[id])) continue;
     el.value = e.fields[id];
   }
+  stCalcVarRestoreFromHistory(e.fields);
   const run = ST_CALC_RECALL[e.kind];
   if (!run) return;
   stCalcReplaying = true;
   try { run(); } finally { stCalcReplaying = false; }
   stRenderCalcHist();
+}
+// Recall restores the expression values from history while keeping any
+// Min/Max bounds already configured for the same variable name.
+function stCalcVarRestoreFromHistory(fields) {
+  if (!fields || fields.stCalcVars == null) return;
+  const keep = {};
+  for (const r of stCalcVarReadRows()) if (r.name) keep[r.name] = r;
+  const base = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.rowsFromText)
+    ? RfCalcVarTable.rowsFromText(fields.stCalcVars)
+    : [];
+  const rows = base.map(r => {
+    const old = keep[r.name] || { min: '', max: '' };
+    return { name: r.name, value: r.value, min: old.min || '', max: old.max || '' };
+  });
+  stCalcVarWriteRows(rows);
+  stCalcVarsState();
 }
 function stCalcHistClear() {
   const store = stCalcHistStore();
@@ -1940,7 +2073,7 @@ function stCalcVarSweep() {
     if (canon) {
       rows = RfCalcVarSweep.sweepVariation({ name: canon, from, to, n, er: spec.er, hMm: spec.h, widthMm, f0GHz });
     } else {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName)) throw new Error('Enter a variable name such as h, er, w, f0, or a name from Variables.');
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName)) throw new Error('Enter a variable name such as h, er, w, f0, or a name from the Variables table.');
       const vars = stCalcVarsState().vars;
       const wEl = stEl('stCalcMsW'), fEl = stEl('stCalcMsF');
       const wSrc = String(wEl && wEl.value != null ? wEl.value : '').trim();
@@ -2467,7 +2600,16 @@ function stWire() {
   });
 
   // calculator
-  $('stCalcVars').addEventListener('input', () => { stCalcValidateFields(); stUpdateCalc(); });
+  $('stCalcVarAdd').addEventListener('click', stCalcVarAdd);
+  $('stCalcVarRows').addEventListener('input', e => {
+    const t = e.target;
+    if (t && t.closest && t.closest('.st-var-row')) stCalcVarSync(t);
+  });
+  $('stCalcVarRows').addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('.st-var-del') : null;
+    if (b) stCalcVarRemove(b.closest('.st-var-row'));
+  });
+  $('stCalcVarSweepName').addEventListener('change', () => stCalcVarSweepFill());
   $('stCalcPick').addEventListener('change', () => stCalcShowGroup($('stCalcPick').value));
   $('stCalcVswr').addEventListener('input', () => stUpdateCalc());
   $('stCalcVswr').addEventListener('change', () => stUpdateCalc(true));
@@ -2537,6 +2679,8 @@ function stInit() {
   stClassicOpen = typeof openSimDialog === 'function' ? openSimDialog : null;
   stFillLineTypes();
   stWire();
+  stCalcVarWriteRows(stSettings.calcVars);
+  stCalcVarsState();
   stRenderCalcHist();
   stWireTabSemantics();
   window.stOpenStudio = stOpen;
