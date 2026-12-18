@@ -83,6 +83,17 @@
   pair(6, 0, 2); pair(9, 0, 2); pair(7, 3, 0); pair(8, 3, 0);
   pair(5, 3, 0, 2, 1); pair(10, 0, 1, 3, 2);
   pair(16, 0, 1, 3, 2); pair(17, 3, 0, 2, 1);
+  // Oriented pieces: which listed pair needs its ends swapped so the region
+  // lies on the left. It only depends on the state (which corners are inside);
+  // derived from the corner flags with crossings at cell-edge midpoints.
+  const SWAP = new Uint8Array([0,0, 1,0, 1,0, 1,0, 0,0, 1,0, 0,0, 1,0, 0,0, 1,0, 1,0, 1,0, 0,0, 0,0, 0,0, 0,0, 0,1, 0,1]);
+  const SE = new Int8Array(36).fill(-1), EE = new Int8Array(36).fill(-1);
+  for (let kk = 0; kk < 18; kk++) for (let q = 0; q < 2; q++) {
+    const e1 = q ? EC[kk] : EA[kk]; if (e1 < 0) continue;
+    const e2 = q ? ED[kk] : EB[kk];
+    if (SWAP[kk * 2 + q]) { SE[kk * 2 + q] = e2; EE[kk * 2 + q] = e1; }
+    else { SE[kk * 2 + q] = e1; EE[kk * 2 + q] = e2; }
+  }
   // interpolation lookup: (127.5 - a)/(b - a) for differing corner values
   const INTERP = new Float64Array(256*256);
   for (let a = 0; a < 256; a++) for (let b = 0; b < 256; b++) {
@@ -130,6 +141,10 @@
     const offs = pk ? new Int32Array(pk.length) : null;
     if (pk) for (let q = 0, acc = 0; q < pk.length; q++) { offs[q] = acc; acc += pk[q][2] * pk[q][3]; }
     let byteA = pk ? new Uint8Array(W) : null, byteB = pk ? new Uint8Array(W) : null;
+    // Full-plane rows whose byte offset is 4-aligned can take 4 inside bytes at
+    // once: the top bit of each of the 4 bytes packs into a nibble.
+    const v32 = !region && !(W & 3) && !(v.byteOffset & 3) && new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
+      ? new Uint32Array(v.buffer, v.byteOffset, (W * H) >> 2) : null;
     const words = (src, base, w, dst) => {
       const p0 = w << 5, e = Math.min(p0 + 32, W);
       let word = 0;
@@ -138,6 +153,19 @@
     };
     const flags = (row, dst, bytes) => {
       if (!region) {
+        if (v32) {
+          const r32 = row * (W >> 2), n32 = W >> 2;
+          for (let w = 0; w < ww; w++) {
+            const p0 = w << 3, e = Math.min(p0 + 8, n32);
+            let word = 0;
+            for (let q = p0; q < e; q++) {
+              const nib = Math.imul((v32[r32 + q] & 0x80808080) >>> 7, 0x01020408) >>> 24;
+              word |= nib << ((q - p0) << 2);
+            }
+            dst[w] = word;
+          }
+          return;
+        }
         const base = row * W;
         for (let w = 0; w < ww; w++) {
           const p0 = w << 5, e = Math.min(p0 + 32, W);
@@ -187,12 +215,16 @@
           const k = ((x >>> t) & 1) << 3 | ((b1 >>> t) & 1) << 2 | ((c1 >>> t) & 1) << 1 | ((y >>> t) & 1);
           const a = RA[ro + i], b = RA[ro + i + 1], c = RB[rn + i + 1], d = RB[rn + i];
           // the corner flags, and the piece list this state leaves the cell with
-          const A = k >> 3 & 1, B = k >> 2 & 1, C = k >> 1 & 1, D = k & 1;
           const kk = k === 5 ? ((a + b + c + d) / 4 >= 128 ? 5 : 16) : k === 10 ? ((a + b + c + d) / 4 >= 128 ? 10 : 17) : k;
+          if (ns + 2 > cap) {
+            let nc = cap; while (ns + 2 > nc) nc *= 2;
+            const nx = new Float64Array(4 * nc), nn = new Int32Array(nc), nh = new Uint8Array(nc);
+            nx.set(segX); nn.set(next); nh.set(hasPrev); segX = nx; next = nn; hasPrev = nh; cap = nc;
+          }
           for (let q = 0; q < 2; q++) {
-            const e1 = q ? EC[kk] : EA[kk];
+            const e1 = SE[kk * 2 + q];
             if (e1 < 0) break;
-            const e2 = q ? ED[kk] : EB[kk];
+            const e2 = EE[kk * 2 + q];
             // crossings on an edge: 0 top (a-b), 1 right (b-c), 2 bottom (d-c), 3 left (a-d);
             // at 127.5, strictly between two pixels: a crossing never sits on a corner
             let x1, y1, x2, y2;
@@ -204,29 +236,16 @@
             else if (e2 === 1) { x2 = i + 1; y2 = j + INTERP[b*256+c]; }
             else if (e2 === 2) { x2 = i + INTERP[d*256+c]; y2 = j + 1; }
             else { x2 = i; y2 = j + INTERP[a*256+d]; }
-            // towards the inside at the middle, from the corners' inside flags (raw
-            // values can cancel out, and a piece facing the wrong way breaks its chain)
-            const u = (x1 + x2) / 2 - i, v2 = (y1 + y2) / 2 - j;
-            const gx = (B - A) * (1 - v2) + (C - D) * v2, gy = (D - A) * (1 - u) + (C - B) * u;
-            const dx = x2 - x1, dy = y2 - y1;
-            if (ns === cap) {
-              const nc = cap * 2, nx = new Float64Array(4 * nc), nn = new Int32Array(nc), nh = new Uint8Array(nc);
-              nx.set(segX); nn.set(next); nh.set(hasPrev); segX = nx; next = nn; hasPrev = nh; cap = nc;
-            }
             const p4 = 4 * ns;
-            // in board mm (y up) the region must lie on the left
-            // es/ee: the edge the piece starts at and the edge it ends at
-            let es = e1, ee = e2;
-            if (gy * dx - gx * dy > 0) { segX[p4] = x2; segX[p4 + 1] = y2; segX[p4 + 2] = x1; segX[p4 + 3] = y1; es = e2; ee = e1; }
-            else { segX[p4] = x1; segX[p4 + 1] = y1; segX[p4 + 2] = x2; segX[p4 + 3] = y2; }
+            segX[p4] = x1; segX[p4 + 1] = y1; segX[p4 + 2] = x2; segX[p4 + 3] = y2;
             // pick the pending table of an edge: a piece that ends here waits for
             // this start, a piece that started here waits for this end
             let arr, ix;
-            if (es === 0) { arr = hA; ix = i; } else if (es === 1) { arr = vp; ix = i + 1; } else if (es === 2) { arr = hB; ix = i; } else { arr = vp; ix = i; }
+            if (e1 === 0) { arr = hA; ix = i; } else if (e1 === 1) { arr = vp; ix = i + 1; } else if (e1 === 2) { arr = hB; ix = i; } else { arr = vp; ix = i; }
             const held = arr[ix];
             next[ns] = -1;
             if (held < 0) { const q = -held - 1; next[q] = ns; hasPrev[ns] = 1; arr[ix] = 0; } else arr[ix] = ns + 1;
-            if (ee === 0) { arr = hA; ix = i; } else if (ee === 1) { arr = vp; ix = i + 1; } else if (ee === 2) { arr = hB; ix = i; } else { arr = vp; ix = i; }
+            if (e2 === 0) { arr = hA; ix = i; } else if (e2 === 1) { arr = vp; ix = i + 1; } else if (e2 === 2) { arr = hB; ix = i; } else { arr = vp; ix = i; }
             const back = arr[ix];
             if (back > 0) { const q = back - 1; next[ns] = q; hasPrev[q] = 1; arr[ix] = 0; } else arr[ix] = -(ns + 1);
             ns++;
