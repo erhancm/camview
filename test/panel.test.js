@@ -746,6 +746,18 @@ test('multi-board: normalize members, carry resets them', () => {
   assert.strictEqual(Panel.carry({ members: s.members, profile: 'generic' }).members.length, 0, 'carry drops the layout');
 });
 
+test('multi-board: prototype keys are never accepted as member ids or design references', () => {
+  const s = Panel.normalize({ members: [
+    { design: 'd1' },
+    { id: '__proto__', design: 'd2' },
+    { id: 'constructor', design: 'prototype' },
+    { id: 'prototype', design: '__proto__' },
+  ] });
+  assert.deepEqual(s.members.map(m => m.id), ['m0', 'm1']);
+  assert.deepEqual(s.members.map(m => m.design), ['d1', 'd2']);
+  assert.equal({}.polluted, undefined);
+});
+
 
 test('multi-board: unresolvable members are pruned and a lone primary returns to its grid', () => {
   const s = Panel.normalize({ rows: 1, cols: 1, members: [

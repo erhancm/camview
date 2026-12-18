@@ -18,6 +18,9 @@
   const METHODS = { vcut: 'V-cut', milling: 'Milling (tabs and mouse bites)' };
   const PATTERNS = { none: 'None', rows: 'Every second row 180°', cols: 'Every second column 180°', checker: 'Checkerboard 180°' };
   const FID_SIDES = { auto: 'As on the board', top: 'Top', bottom: 'Bottom', both: 'Top and bottom', none: 'None' };
+  // Member ids and design references are used as plain-object keys; never
+  // accept the prototype keys for them.
+  const DANGEROUS = new Set(['__proto__', 'constructor', 'prototype']);
   // Largest plain rows x cols grid per dimension: a single-board grid holds at
   // most 100 x 100 = 10,000 copies. Members use the same ceiling so adding a
   // second board type keeps every copy of a large single-board grid.
@@ -98,10 +101,10 @@
       if (o.members.length >= 12) break;
       if (!m || typeof m !== 'object') continue;
       const design = typeof m.design === 'string' ? m.design.trim().slice(0, 80) : '';
-      if (!design) continue;
+      if (!design || DANGEROUS.has(design)) continue;
       const copies = Number.isFinite(+m.copies) && +m.copies >= 1 ? Math.min(MAX_COPIES, Math.round(+m.copies)) : 1;
       const rot = ROTATIONS.includes(+m.rot) ? +m.rot : 0;
-      let id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(m.id) ? m.id : 'm' + o.members.length;
+      let id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(m.id) && !DANGEROUS.has(m.id) ? m.id : 'm' + o.members.length;
       for (let k = o.members.length; o.members.some(q => q.id === id); k++) id = 'm' + k;
       let at = null;
       if (m.at && typeof m.at === 'object' && Number.isFinite(+m.at.x) && Number.isFinite(+m.at.y) && m.at.x !== null && m.at.y !== null && m.at.x !== '' && m.at.y !== '') {

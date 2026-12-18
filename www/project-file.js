@@ -80,8 +80,10 @@
     return v;
   }
   const TOKEN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+  // Identifiers double as plain-object keys elsewhere (panel design boxes,
+  // per-tab maps), so the prototype keys are never accepted as ids.
   function token(v, fallback) {
-    return typeof v === 'string' && TOKEN_RE.test(v) ? v : fallback;
+    return typeof v === 'string' && TOKEN_RE.test(v) && !DANGEROUS.has(v) ? v : fallback;
   }
   const HEX_RE = /^#[0-9a-f]{6}$/i;
   function hex(v) { return typeof v === 'string' && HEX_RE.test(v) ? v.toLowerCase() : null; }
@@ -298,7 +300,11 @@
     const p = `tabs[${i}]`;
     if (!isObj(t)) fail('INVALID_TAB', 'Tab must be an object', p);
     let id = token(t.id, '');
-    if (!id) id = 'tab' + (i + 1);
+    if (!id) {
+      let n = i + 1;
+      while (ids.has('tab' + n)) n++;
+      id = 'tab' + n;
+    }
     if (ids.has(id)) fail('DUPLICATE_TAB', `Duplicate tab id "${id}"`, p);
     ids.add(id);
     const used = new Set();

@@ -128,6 +128,23 @@ test('prototype-pollution keys are rejected at parse and from direct objects', (
   assert.equal({}.polluted, undefined);
 });
 
+test('prototype keys are never accepted as tab ids or panel design ids', () => {
+  const source = { kind: 'gerber', name: 'b', entries: [{ name: 'b.gbr', text: 'G04*' }] };
+  for (const bad of ['__proto__', 'constructor', 'prototype']) {
+    const tab = PF.parse(JSON.stringify({
+      format: PF.FORMAT, version: 1,
+      tabs: [{ id: bad, title: 'x', primary: null, panelDesigns: [{ id: bad, title: 'P', source }] }],
+    })).tabs[0];
+    assert.equal(tab.id, 'tab1', `${bad} as tab id must fall back to a generated id`);
+    assert.equal(tab.panelDesigns[0].id, 'd1', `${bad} as design id must fall back to a generated id`);
+  }
+  // A project active tab can never be the raw prototype key.
+  const proj = PF.parse(JSON.stringify({
+    format: PF.FORMAT, version: 1, activeTab: '__proto__', tabs: [{ id: '__proto__', primary: null }],
+  }));
+  assert.equal(proj.activeTab, 'tab1');
+});
+
 test('size and nesting caps stop oversized or deeply nested files before parsing', () => {
   const text = JSON.stringify(sampleProject());
   assert.throws(() => PF.parse(text, { limits: { fileBytes: 100 } }), e => e.code === 'TOO_LARGE');
