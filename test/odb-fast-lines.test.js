@@ -234,3 +234,33 @@ test('pad orientations alternate through the cached transform path without chang
     assert.deepEqual(ops[i].bb, single[0].bb, pads[i] + ' bbox');
   }
 });
+
+test('parseOdbFeatures attribute and number fast paths keep split-path semantics', () => {
+  // Unique-ish attribute tokens (spaces, extra '=' signs, empty comma slots)
+  // must parse exactly like kv.trim().split('='), and fused number scanning
+  // must keep accepting leading '+', tabs and multiple spaces.
+  const text = [
+    'UNITS=MM',
+    '$0 r1000',
+    '@0 A',
+    '@1 B',
+    '@2 C',
+    'L 1 2 3 4 0 P ;0=1, 1 = two words ,2=a=b',
+    'L 1 2 3 4 0 P ;0=v;ID=7',
+    'L 1 2 3 4 0 P ;0=1,,1=2',
+    'L 1 2 3 4 0 P ;',
+    'L 1 2 3 4 0 P ; 0 = spaced ',
+    'L +1.5 2  3 4 0 P',
+    'L\t1 2 3 4 0 P',
+  ].join('\n');
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 7);
+  assert.deepEqual(ops[0].attrs, { A: '1', B: ' two words', C: 'a' });
+  assert.deepEqual(ops[1].attrs, { A: 'v;ID' });
+  assert.deepEqual(ops[2].attrs, { A: true, B: '2' });
+  assert.deepEqual(ops[3].attrs, {});
+  assert.deepEqual(ops[4].attrs, { A: ' spaced' });
+  assert.deepEqual(ops[5].pts, [1.5, 2, 3, 4]);
+  assert.deepEqual(ops[6].pts, [1, 2, 3, 4]);
+  assert.ok(Object.isFrozen(ops[0].attrs));
+});

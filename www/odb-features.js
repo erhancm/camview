@@ -11,6 +11,8 @@
   // Most features carry no attributes: share one empty object instead of
   // allocating one per parsed feature (hundreds of thousands on large jobs).
   const EMPTY_ATTRS = Object.freeze({});
+  // Whitespace trimmed by String.prototype.trim for the Latin-1 feature text.
+  const isAttrWs = c => c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 5760 || (c >= 8192 && c <= 8202) || c === 8232 || c === 8233 || c === 8239 || c === 8287 || c === 12288 || c === 65279;
   // A small features file can still ask for gigabytes: one pad symbol repeated
   // by many pads, or one very long outline, comes from the file text and each
   // repeat copies its coordinate numbers. Real jobs (the KiCad ODB++ fixtures)
@@ -192,30 +194,18 @@
   const PAD_SIN = [0, Math.sin(90 * Math.PI / 180), Math.sin(180 * Math.PI / 180), Math.sin(270 * Math.PI / 180)];
   let NUM_POS = 0;
   function scanFloat(text, i, end) {
-    if (i >= end) return undefined;
     let c = text.charCodeAt(i), neg = false;
-    if (c === 45) { neg = true; i++; } else if (c === 43) i++;
+    if (c === 45) { neg = true; c = text.charCodeAt(++i); } else if (c === 43) c = text.charCodeAt(++i);
     let n = 0, digits = 0, frac = 0;
-    while (i < end) {
-      c = text.charCodeAt(i);
-      if (c < 48 || c > 57) break;
-      n = n * 10 + (c - 48); digits++; i++;
-    }
-    if (i < end && text.charCodeAt(i) === 46) {
-      i++;
-      while (i < end) {
-        c = text.charCodeAt(i);
-        if (c < 48 || c > 57) break;
-        n = n * 10 + (c - 48); digits++; frac++; i++;
-      }
+    while (c >= 48 && c <= 57) { n = n * 10 + (c - 48); digits++; c = text.charCodeAt(++i); }
+    if (c === 46) {
+      c = text.charCodeAt(++i);
+      while (c >= 48 && c <= 57) { n = n * 10 + (c - 48); digits++; frac++; c = text.charCodeAt(++i); }
     }
     if (!digits || digits > 15 || frac > 22) return undefined;
-    if (i < end) {
-      c = text.charCodeAt(i);
-      // End-of-line also terminates a number so the tight surface loop can
-      // parse lines without first locating each newline.
-      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) return undefined;
-    }
+    // Reading past `end` can only yield a non-digit (newline, CR, ';', space
+    // or NaN at EOF), so the digit loops need no per-character end test.
+    if (i < end && c !== 32 && c !== 9 && c !== 10 && c !== 13) return undefined;
     NUM_POS = i;
     let v = n;
     if (frac) v /= POW10[frac];
@@ -224,15 +214,27 @@
   // Returns the polarity char code ('P'/'N' or any single-char token), or 0 to
   // fall back. Fills FAST_OUT[0..4] with x1, y1, x2, y2 and the symbol index.
   function parseLFast(text, p, end) {
-    let i = p + 1;
-    let c = text.charCodeAt(i);
+    let i = p + 1, c = text.charCodeAt(i);
     if (c !== 32 && c !== 9) return 0;
     for (let k = 0; k < 5; k++) {
-      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
-      const v = scanFloat(text, i, end);
-      if (v === undefined) return 0;
-      FAST_OUT[k] = v;
-      i = NUM_POS;
+      // Fused number scan: skip the separator spaces and scan digits without
+      // calling scanFloat and without a per-character end check (only a
+      // non-digit can sit at `end`, see scanFloat).
+      do { c = text.charCodeAt(++i); } while (c === 32 || c === 9);
+      if (i >= end) return 0;
+      let neg = false;
+      if (c === 45) { neg = true; c = text.charCodeAt(++i); } else if (c === 43) c = text.charCodeAt(++i);
+      let n = 0, digits = 0, frac = 0;
+      while (c >= 48 && c <= 57) { n = n * 10 + (c - 48); digits++; c = text.charCodeAt(++i); }
+      if (c === 46) {
+        c = text.charCodeAt(++i);
+        while (c >= 48 && c <= 57) { n = n * 10 + (c - 48); digits++; frac++; c = text.charCodeAt(++i); }
+      }
+      if (!digits || digits > 15 || frac > 22) return 0;
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) return 0;
+      let v = n;
+      if (frac) v /= POW10[frac];
+      FAST_OUT[k] = neg ? -v : v;
     }
     while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
     if (i >= end) return 0;
@@ -372,7 +374,40 @@
       const hit = attrCache.get(s);
       if (hit) return hit;
       const o = {};
-      for (const kv of s.split(',')) { const [i, v] = kv.trim().split('='); if (attrNames[+i]) o[attrNames[+i]] = v === undefined ? true : v; }
+      // Hand scanner instead of split(',').map(kv.trim().split('=')): big
+      // files can carry hundreds of thousands of unique attribute strings
+      // (e.g. a per-feature ;ID= number), where the array/trim allocations
+      // dominated the parse. Same parsing rules as the split form.
+      const len = s.length;
+      let start = 0;
+      while (start <= len) {
+        let comma = s.indexOf(',', start);
+        if (comma < 0) comma = len;
+        let a = start, b = comma;
+        while (a < b && isAttrWs(s.charCodeAt(a))) a++;
+        while (b > a && isAttrWs(s.charCodeAt(b - 1))) b--;
+        let eq = s.indexOf('=', a);
+        if (eq >= b) eq = -1;
+        if (eq < 0) {
+          // An empty trimmed token counts as index 0 (``+'' === 0``), matching +''.
+          const nm = attrNames[+s.slice(a, b)];
+          if (nm) o[nm] = true;
+        } else {
+          let idx = 0, plain = eq - a > 0 && eq - a <= 6;
+          for (let k = a; plain && k < eq; k++) {
+            const d = s.charCodeAt(k) - 48;
+            if (d < 0 || d > 9) plain = false; else idx = idx * 10 + d;
+          }
+          if (!plain) idx = +s.slice(a, eq);
+          const nm = attrNames[idx];
+          if (nm) {
+            const eq2 = s.indexOf('=', eq + 1);
+            o[nm] = s.slice(eq + 1, eq2 >= 0 && eq2 < b ? eq2 : b);
+          }
+        }
+        if (comma === len) break;
+        start = comma + 1;
+      }
       Object.freeze(o);
       attrCache.set(s, o);
       return o;
