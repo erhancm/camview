@@ -71,7 +71,7 @@ function parseOdbMatrix(text) {
   return { layers, steps };
 }
 // ODB++ symbols and features files: odb-features.js
-const { odbStdSymbol, odbArc, parseOdbFeatures } = OdbFeatures;
+const { odbStdSymbol, odbArc, odbArcInto, parseOdbFeatures } = OdbFeatures;
 // Bounding box of one op. Called for every op of a large job: loops inline instead
 // of an `add` closure per call.
 function odbOpBB(op) {

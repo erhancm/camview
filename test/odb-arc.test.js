@@ -54,3 +54,16 @@ test('tiny arcs still get two segments and a zero-radius arc collapses to the ce
   assert.equal(flat[flat.length - 2], 1);
   for (let i = 0; i < flat.length - 2; i += 2) { assert.equal(flat[i], 0); assert.equal(flat[i + 1], 0); }
 });
+
+test('odbArcInto appends the same points to an existing ring and returns its new length', () => {
+  const { odbArcInto } = require('../www/odb-features.js');
+  const ring = [9, 9];
+  const end = odbArcInto(ring, 1, 0, 0, 1, 0, 0, false);
+  const arc = odbArc(1, 0, 0, 1, 0, 0, false);
+  assert.equal(end, ring.length);
+  assert.equal(ring.length, 2 + arc.length);
+  assert.deepEqual(ring.slice(0, 2), [9, 9]);
+  assert.deepEqual(ring.slice(2), arc);
+  assert.equal(ring[ring.length - 2], 0);
+  assert.equal(ring[ring.length - 1], 1);
+});

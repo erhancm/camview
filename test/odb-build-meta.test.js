@@ -59,6 +59,18 @@ test('parseOdbEda CR package outline keeps its 48-point circle', () => {
   assert.ok(Math.abs(Math.hypot(ring[94] - 1, ring[95] - 2) - 0.5) < 1e-9);
 });
 
+test('parseOdbEda package outline appends an OC arc into the open ring', () => {
+  const ctx = appOdb();
+  const eda = vm.runInContext('parseOdbEda(__t)', Object.assign(ctx, { __t: 'U MM\nPKG P1 0 0 0 0 0 0\nOB 1 0\nOC 0 1 0 0 N\nOE\n' }));
+  const ring = eda.pkgs[0].outline[0];
+  assert.ok(ring.length > 4, 'arc points were appended to the outline ring');
+  assert.equal(ring[0], 1);
+  assert.equal(ring[1], 0);
+  assert.equal(ring[ring.length - 2], 0);
+  assert.equal(ring[ring.length - 1], 1);
+  for (let i = 2; i < ring.length; i += 2) assert.ok(Math.abs(Math.hypot(ring[i], ring[i + 1]) - 1) < 1e-9);
+});
+
 // A tiny job: two copper layers top/bottom and a drill layer.
 function viaJob() {
   const f = new Map();

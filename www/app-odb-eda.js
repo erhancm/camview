@@ -136,7 +136,7 @@ function parseOdbEda(text) {
       case 'SQ': { const x = n(f[1]), y = n(f[2]), h = n(f[3]); outline([x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h]); break; }
       case 'OB': ring = [n(f[1]), n(f[2])]; break;
       case 'OS': if (ring) ring.push(n(f[1]), n(f[2])); break;
-      case 'OC': if (ring) { const m = ring.length; ring.push(...odbArc(ring[m - 2], ring[m - 1], n(f[1]), n(f[2]), n(f[3]), n(f[4]), f[5] === 'Y')); } break;
+      case 'OC': if (ring) { const m = ring.length; odbArcInto(ring, ring[m - 2], ring[m - 1], n(f[1]), n(f[2]), n(f[3]), n(f[4]), f[5] === 'Y'); } break;
       case 'OE': if (ring) outline(ring); ring = null; break;
     }
   }

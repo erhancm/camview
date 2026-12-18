@@ -57,13 +57,16 @@
   // (odbArc, odbPadPts, the line/surface parsers) grow them as they go so
   // ops never need a second pass over their point arrays.
   let BBX0 = Infinity, BBY0 = Infinity, BBX1 = -Infinity, BBY1 = -Infinity;
-  function odbArc(xs, ys, xe, ye, xc, yc, cw) {
+  // Appends the tessellated arc's points (interior points and the end point)
+  // to `out` and returns its new length, growing a surface ring in place so
+  // arc-heavy layers need no temporary array and copy per OC line.
+  function odbArcInto(out, xs, ys, xe, ye, xc, yc, cw) {
     const dxs = xs - xc, dys = ys - yc, dxe = xe - xc, dye = ye - yc;
     const r = Math.hypot(dxs, dys);
     let sweep = Math.atan2(dxs * dye - dys * dxe, dxs * dxe + dys * dye);
     if (cw) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; } else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
     const seg = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 32)));
-    const p = new Array(seg * 2);
+    let w = out.length;
     if (r > 0) {
       const step = sweep / seg, cd = Math.cos(step), sd = Math.sin(step);
       let c = dxs / r, s = dys / r;
@@ -72,20 +75,25 @@
         s = s * cd + c * sd;
         c = nc;
         const px = xc + r * c, py = yc + r * s;
-        p[2 * i - 2] = px;
-        p[2 * i - 1] = py;
+        out[w++] = px;
+        out[w++] = py;
         if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
         if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
       }
     } else {
       if (xc < BBX0) BBX0 = xc; if (yc < BBY0) BBY0 = yc;
       if (xc > BBX1) BBX1 = xc; if (yc > BBY1) BBY1 = yc;
-      for (let i = 2; i < seg * 2; i += 2) { p[i - 2] = xc; p[i - 1] = yc; }
+      for (let i = 2; i < seg * 2; i += 2) { out[w++] = xc; out[w++] = yc; }
     }
-    p[seg * 2 - 2] = xe;
-    p[seg * 2 - 1] = ye;
+    out[w++] = xe;
+    out[w++] = ye;
     if (xe < BBX0) BBX0 = xe; if (ye < BBY0) BBY0 = ye;
     if (xe > BBX1) BBX1 = xe; if (ye > BBY1) BBY1 = ye;
+    return w;
+  }
+  function odbArc(xs, ys, xe, ye, xc, yc, cw) {
+    const p = [];
+    odbArcInto(p, xs, ys, xe, ye, xc, yc, cw);
     return p;
   }
   // Mirrored, scaled and rotated symbol outline (a pad's rings or a stroke path).
@@ -395,6 +403,7 @@
         }
       }
     };
+    let semiCursor = text.indexOf(';', 0);
     for (let pos = 0; pos < text.length;) {
       let nl = text.indexOf('\n', pos);
       if (nl < 0) nl = text.length;
@@ -407,8 +416,8 @@
       let p = lineStart, c0 = 0;
       while (p < end && ((c0 = text.charCodeAt(p)) === 32 || c0 === 9)) p++;
       if (p < end && (c0 === 76 || c0 === 80)) {
-        let semi = text.indexOf(';', p);
-        if (semi >= end) semi = -1;
+        if (semiCursor >= 0 && semiCursor < p) semiCursor = text.indexOf(';', p);
+        let semi = semiCursor >= 0 && semiCursor < end ? semiCursor : -1;
         let e = semi < 0 ? end : semi;
         while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
         if (c0 === 76 && e > p) {
@@ -492,12 +501,9 @@
             if (dir) {
               const n = ring.length;
               BBX0 = sx0; BBY0 = sy0; BBX1 = sx1; BBY1 = sy1;
-              const arc = odbArc(ring[n - 2], ring[n - 1], FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm, dir === 89);
-              const an = arc.length;
+              const an = odbArcInto(ring, ring[n - 2], ring[n - 1], FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm, dir === 89) - n;
               if (an > maxPts - pts) throw tooMany('points', maxPts);
               pts += an;
-              const rl = ring.length;
-              for (let q = 0; q < an; q++) ring[rl + q] = arc[q];
               sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
               continue;
             }
@@ -533,10 +539,11 @@
           if (sh) {
             BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
             if (xs < BBX0) BBX0 = xs; if (ys < BBY0) BBY0 = ys; if (xs > BBX1) BBX1 = xs; if (ys > BBY1) BBY1 = ys;
-            const arc = odbArc(xs, ys, xe, ye, xc, yc, f[10] === 'Y');
-            charge(2 + arc.length);
+            const ptsA = [xs, ys];
+            odbArcInto(ptsA, xs, ys, xe, ye, xc, yc, f[10] === 'Y');
+            charge(ptsA.length);
             const h = sh.d / 2;
-            put({ neg: f[8] === 'N', pts: [xs, ys, ...arc], w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrAt(raw, semi), bb: [BBX0 - h, BBY0 - h, BBX1 + h, BBY1 + h] });
+            put({ neg: f[8] === 'N', pts: ptsA, w: sh.d, cap: sh.cap, fi, rec: 'A', attrs: attrAt(raw, semi), bb: [BBX0 - h, BBY0 - h, BBX1 + h, BBY1 + h] });
           }
           break;
         }
@@ -567,10 +574,8 @@
         case 'OC': if (ring) {
           const n = ring.length;
           BBX0 = sx0; BBY0 = sy0; BBX1 = sx1; BBY1 = sy1;
-          const arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y');
-          charge(arc.length);
-          const rl = ring.length;
-          for (let q = 0; q < arc.length; q++) ring[rl + q] = arc[q];
+          const an = odbArcInto(ring, ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y') - n;
+          charge(an);
           sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
         } break;
         case 'OE': ring = null; break;
@@ -585,5 +590,5 @@
     return ops;
   }
 
-  return { odbStdSymbol, odbArc, parseOdbFeatures, MAX_OPS, MAX_PTS };
+  return { odbStdSymbol, odbArc, odbArcInto, parseOdbFeatures, MAX_OPS, MAX_PTS };
 });
