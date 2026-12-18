@@ -293,16 +293,26 @@
   const CAM = /(^|\/)matrix\/matrix$|\.(gbr|ger|gbx|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|gp[12tb]|pho|art|gdo|gbrjob|drl|drd|xln|exc|nc|ncd|tap|npt|asc|cmp|sol|stc|sts|plc|pls)$/i;
 
   async function read(u8, name, opts = {}, depth = 0) {
+    const limit = opts.limit || MAX_TOTAL;
     const files = await extract(u8, name, opts);
     const names = [...files.keys()];
     if (depth >= 3 || names.some(p => CAM.test(p))) return files;
     const inner = names.filter(p => isArchiveName(p) || kind(files.get(p)));
     if (!inner.length) return files;
     const out = new Map([...files].filter(([p]) => !inner.includes(p)));
+    // The cap covers everything this call returns, nested archives included:
+    // each inner archive only gets what is left, not a fresh budget of its own.
+    let total = 0;
+    for (const data of out.values()) total += data.length;
     for (const p of inner) {
       let sub;
-      try { sub = await read(files.get(p), p, opts, depth + 1); }
+      try {
+        const left = Math.max(1, limit - total);
+        sub = await read(files.get(p), p, Object.assign({}, opts, { limit: left }), depth + 1);
+      }
       catch (err) {
+        // Over the cap is a refusal of the whole archive, not damage to skip.
+        if (err && err.code === 'tooBig') throw tooBig(limit);
         if (inner.length === 1) throw err;
         // One bad archive in a bundle is skipped, not fatal. opts.onSkip lets
         // the caller tell the user which part is missing.
@@ -311,7 +321,13 @@
         continue;
       }
       // one inner archive stands in for the outer one; several keep their names apart
-      for (const [q, data] of sub) out.set(inner.length === 1 ? q : p + '/' + q, data);
+      for (const [q, data] of sub) {
+        const key = inner.length === 1 ? q : p + '/' + q;
+        const prev = out.get(key);
+        if (prev) total -= prev.length;
+        if ((total += data.length) > limit) throw tooBig(limit);
+        out.set(key, data);
+      }
     }
     return out;
   }
@@ -345,7 +361,7 @@
     const prefix = new Int32Array(maxmax), suffix = new Uint8Array(maxmax);
     for (let i = 0; i < 256; i++) suffix[i] = i;
     const stack = new Uint8Array(maxmax + 2);
-    let out = new Uint8Array(Math.max(1024, Math.min(limit, u8.length * 4 + 1024)));
+    let out = new Uint8Array(Math.max(1, Math.min(limit, Math.max(1024, u8.length * 4 + 1024))));
     let outLen = 0;
     function ensure(n) {
       if (outLen + n <= out.length) return;
@@ -406,16 +422,20 @@
   // uncompressed copy of the same name wins); other entries are decoded as is.
   function asText(files, limit = MAX_TOTAL) {
     const dec = new TextDecoder('latin1'), out = new Map(), zs = [];
-    let ztotal = 0;
+    let total = 0;
     for (const [k, v] of files) {
       if (/\.z$/i.test(k) && v.length >= 3 && v[0] === 0x1f && v[1] === 0x9d) { zs.push([k, v]); continue; }
+      if ((total += v.length) > limit) throw tooBig(limit);
       out.set(k, dec.decode(v));
     }
     for (const [k, v] of zs) {
       const key = k.slice(0, -2);
       if (out.has(key)) continue;
-      const raw = uncompressZ(v, limit - ztotal);
-      if ((ztotal += raw.length) > limit) throw tooBig(limit);
+      if (total >= limit) throw tooBig(limit);
+      let raw;
+      try { raw = uncompressZ(v, limit - total); }
+      catch (err) { if (err && err.code === 'tooBig') throw tooBig(limit); throw err; }
+      if ((total += raw.length) > limit) throw tooBig(limit);
       out.set(key, dec.decode(raw));
     }
     return out;
