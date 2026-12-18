@@ -121,6 +121,42 @@ test('parseOdbFeatures fast path: P, OC/OE and precomputed bounding boxes', () =
   assert.deepEqual(arc.bb, scanBB(arc));
 });
 
+test('repeated pads reuse cached transforms without sharing point arrays; a symbol redefinition resets the cache', () => {
+  const text = [
+    'UNITS=MM',
+    '$0 r1000',
+    'P 1 2 0 P 0 0',
+    'P 11 12 0 P 0 0',
+    'P 3 4 0 P 0 4',
+    '$0 rect2000x1000',
+    'P 5 6 0 P 0 0',
+  ].join('\n');
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 4);
+  for (const op of ops) assert.deepEqual(op.bb, scanBB(op));
+
+  // Same symbol and orientation at a shifted origin: the cached relative
+  // offsets are added per pad and each pad owns its own array.
+  assert.equal(ops[0].rings[0].length, ops[1].rings[0].length);
+  for (let j = 0; j < ops[0].rings[0].length; j += 2) {
+    assert.ok(Math.abs((ops[1].rings[0][j] - ops[0].rings[0][j]) - 10) < 1e-12);
+    assert.ok(Math.abs((ops[1].rings[0][j + 1] - ops[0].rings[0][j + 1]) - 10) < 1e-12);
+  }
+  assert.notEqual(ops[0].rings[0], ops[1].rings[0]);
+  const first = ops[1].rings[0][0];
+  ops[0].rings[0][0] = 999;
+  assert.equal(ops[1].rings[0][0], first, 'editing one pad must not touch another');
+
+  // Mirrored placement on X (orientation 4).
+  assert.ok(Math.abs(ops[2].rings[0][0] - 2.5) < 1e-9 && Math.abs(ops[2].rings[0][1] - 4) < 1e-9);
+
+  // A later $0 line replaces the shape instead of using the first symbol's cache.
+  assert.equal(ops[3].sym, 'rect2000x1000');
+  assert.equal(ops[3].size, 1);
+  assert.deepEqual(ops[3].bb, scanBB(ops[3]));
+  assert.ok(ops[3].rings[0].length <= 8, 'rect symbol, not the earlier 40-gon');
+});
+
 test('parseOdbFeatures tight OS run handles CRLF, leading spaces and stops at OC/OE', () => {
   const text = [
     'UNITS=MM',

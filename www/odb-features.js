@@ -57,15 +57,17 @@
   // (odbArc, odbPadPts, the line/surface parsers) grow them as they go so
   // ops never need a second pass over their point arrays.
   let BBX0 = Infinity, BBY0 = Infinity, BBX1 = -Infinity, BBY1 = -Infinity;
+  const ARC_STEP = Math.PI / 32;
   // Appends the tessellated arc's points (interior points and the end point)
   // to `out` and returns its new length, growing a surface ring in place so
   // arc-heavy layers need no temporary array and copy per OC line.
   function odbArcInto(out, xs, ys, xe, ye, xc, yc, cw) {
+    let x0 = BBX0, y0 = BBY0, x1 = BBX1, y1 = BBY1;
     const dxs = xs - xc, dys = ys - yc, dxe = xe - xc, dye = ye - yc;
     const r = Math.hypot(dxs, dys);
     let sweep = Math.atan2(dxs * dye - dys * dxe, dxs * dxe + dys * dye);
     if (cw) { while (sweep >= -1e-9) sweep -= 2 * Math.PI; } else { while (sweep <= 1e-9) sweep += 2 * Math.PI; }
-    const seg = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 32)));
+    const seg = Math.max(2, Math.ceil(Math.abs(sweep) / ARC_STEP));
     let w = out.length;
     if (r > 0) {
       const step = sweep / seg, cd = Math.cos(step), sd = Math.sin(step);
@@ -77,18 +79,19 @@
         const px = xc + r * c, py = yc + r * s;
         out[w++] = px;
         out[w++] = py;
-        if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
-        if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
+        if (px < x0) x0 = px; if (py < y0) y0 = py;
+        if (px > x1) x1 = px; if (py > y1) y1 = py;
       }
     } else {
-      if (xc < BBX0) BBX0 = xc; if (yc < BBY0) BBY0 = yc;
-      if (xc > BBX1) BBX1 = xc; if (yc > BBY1) BBY1 = yc;
+      if (xc < x0) x0 = xc; if (yc < y0) y0 = yc;
+      if (xc > x1) x1 = xc; if (yc > y1) y1 = yc;
       for (let i = 2; i < seg * 2; i += 2) { out[w++] = xc; out[w++] = yc; }
     }
     out[w++] = xe;
     out[w++] = ye;
-    if (xe < BBX0) BBX0 = xe; if (ye < BBY0) BBY0 = ye;
-    if (xe > BBX1) BBX1 = xe; if (ye > BBY1) BBY1 = ye;
+    if (xe < x0) x0 = xe; if (ye < y0) y0 = ye;
+    if (xe > x1) x1 = xe; if (ye > y1) y1 = ye;
+    BBX0 = x0; BBY0 = y0; BBX1 = x1; BBY1 = y1;
     return w;
   }
   function odbArc(xs, ys, xe, ye, xc, yc, cw) {
@@ -97,12 +100,47 @@
     return p;
   }
   // Mirrored, scaled and rotated symbol outline (a pad's rings or a stroke path).
+  // Thousands of pads reuse the same symbol, orientation, mirror and resize, so
+  // the transformed offsets (and for plain translations their bounding box) are
+  // computed once per (outline, transform) pair; each pad then only adds its own
+  // x0/y0.
+  const PAD_XFORM = new WeakMap();
   function odbPadPts(pts, mir, k, c, s, x0, y0) {
-    const o = new Array(pts.length);
-    if (c === 1 && s === 0) {
-      // Common case (orientation 0/4): translate only.
-      for (let j = 0; j < pts.length; j += 2) {
-        const px = x0 + (mir ? -pts[j] : pts[j]) * k, py = y0 + pts[j + 1] * k;
+    const len = pts.length;
+    const translate = c === 1 && s === 0;
+    let byKey = PAD_XFORM.get(pts);
+    if (byKey === undefined) PAD_XFORM.set(pts, byKey = new Map());
+    const key = translate ? 'T' + (mir ? 1 : 0) + '|' + k : 'R' + (mir ? 1 : 0) + '|' + k + '|' + c + '|' + s;
+    let xf = byKey.get(key);
+    if (xf === undefined) {
+      if (!translate) {
+        // Rotated placement: keep the original arithmetic order — (x0 + x*c) + y*s
+        // and (y0 - x*s) + y*c — so coordinates stay bit-identical. Only the
+        // mirrored/scaled/rotated terms are cached.
+        const q = new Float64Array(len * 2);
+        for (let j = 0, m = 0; j < len; j += 2, m += 4) {
+          const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
+          q[m] = x * c; q[m + 1] = y * s; q[m + 2] = x * s; q[m + 3] = y * c;
+        }
+        byKey.set(key, xf = { q });
+      } else {
+        // Common case (orientation 0/4): translate only.
+        const rel = new Float64Array(len);
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+        for (let j = 0; j < len; j += 2) {
+          const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
+          rel[j] = x; rel[j + 1] = y;
+          if (x < bx0) bx0 = x; if (y < by0) by0 = y;
+          if (x > bx1) bx1 = x; if (y > by1) by1 = y;
+        }
+        xf = { rel, bx0, by0, bx1, by1 };
+        byKey.set(key, xf);
+      }
+    }
+    if (!translate) {
+      const q = xf.q, o = new Array(len);
+      for (let j = 0, m = 0; j < len; j += 2, m += 4) {
+        const px = (x0 + q[m]) + q[m + 1], py = (y0 - q[m + 2]) + q[m + 3];
         o[j] = px;
         o[j + 1] = py;
         if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
@@ -110,14 +148,14 @@
       }
       return o;
     }
-    for (let j = 0; j < pts.length; j += 2) {
-      const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
-      const px = x0 + x * c + y * s, py = y0 - x * s + y * c;
-      o[j] = px;
-      o[j + 1] = py;
-      if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
-      if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
+    const rel = xf.rel, o = new Array(len);
+    for (let j = 0; j < len; j += 2) {
+      o[j] = x0 + rel[j];
+      o[j + 1] = y0 + rel[j + 1];
     }
+    const rx0 = x0 + xf.bx0, ry0 = y0 + xf.by0, rx1 = x0 + xf.bx1, ry1 = y0 + xf.by1;
+    if (rx0 < BBX0) BBX0 = rx0; if (ry0 < BBY0) BBY0 = ry0;
+    if (rx1 > BBX1) BBX1 = rx1; if (ry1 > BBY1) BBY1 = ry1;
     return o;
   }
   // Total number of coordinates a symbol shape contributes (cached on the
@@ -333,7 +371,7 @@
     if (um) mm = /MM/i.test(um[1]) ? 1 : 25.4;
     const charge = n => { if (n > maxPts - pts) throw tooMany('points', maxPts); pts += n; };
     const put = op => { if (ops.length >= maxOps) throw tooMany('objects', maxOps); ops.push(op); };
-    const syms = [], ops = [], attrNames = [];
+    const syms = [], shapes = [], ops = [], attrNames = [];
     // Many features repeat the same attribute string; share one object per string.
     const attrCache = new Map();
     const attrsOf = s => {
@@ -348,10 +386,15 @@
     };
     const symUnit = mm === 1 ? 0.001 : 0.0254;
     const symbol = idx => {
+      // Most lines name the same few symbols: cache the resolved shape per
+      // symbol slot so the per-line lookup is an array read, not a key build
+      // and cache object lookup.
+      const hit = shapes[idx];
+      if (hit !== undefined) return hit;
       const s = syms[idx];
       if (!s) return null;
       const key = s.key;
-      if (key in cache) return cache[key];
+      if (key in cache) return (shapes[idx] = cache[key]);
       cache[key] = null; // guards recursive user symbols
       let shape = odbStdSymbol(s.name, s.k);
       if (!shape) {
@@ -361,7 +404,7 @@
           shape = { ops: parseOdbFeatures(t, symbolFeatures, cache, warn, { maxOps, maxPts, depth: depth + 1, units }), cap: 'round', d: 0 };
         } else warn('Unknown ODB++ symbol: ' + s.name);
       }
-      return (cache[key] = shape);
+      return (shapes[idx] = cache[key] = shape);
     };
     let surf = null, ring = null;
     // Bounding box of the surface being parsed, kept in locals so the hot
@@ -583,7 +626,7 @@
           if (surf && surf.rings.length) put({ neg: surf.neg, rings: surf.rings, holes: surf.holes, fi: surf.fi, rec: 'S', attrs: surf.attrs, bb: [sx0, sy0, sx1, sy1] });
           surf = null; ring = null; break;
         default:
-          if (f[0][0] === '$') { const n = +f[0].slice(1), name = f[1].toLowerCase(), k = f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit; syms[n] = { name, k, key: name + '|' + k }; }
+          if (f[0][0] === '$') { const n = +f[0].slice(1), name = f[1].toLowerCase(), k = f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit; syms[n] = { name, k, key: name + '|' + k }; shapes[n] = undefined; }
           else if (f[0][0] === '@') attrNames[+f[0].slice(1)] = f[1];
       }
     }
