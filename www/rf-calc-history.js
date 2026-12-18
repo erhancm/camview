@@ -24,6 +24,8 @@
     ms: 'Microstrip from width',
     embedded: 'Covered microstrip',
     sweep: 'Impedance sweep',
+    varsweep: 'Variable sweep',
+    solve: 'Constraint solver',
   };
   const KIND_ORDER = Object.keys(KINDS);
 

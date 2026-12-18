@@ -311,6 +311,11 @@ function stMarkup() {
         <button type="button" id="stCalcVarSweep" style="width:100%">Sweep variable</button>
         <div class="out st-sweep-out" id="stCalcVarSweepOut"></div>
         <div class="st-mini-note" id="stCalcVarSweepHint">Sweeps h, εr, W or f₀ through the microstrip model; other names sweep a variable from Variables through the W or f₀ field.</div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcSolveZ">Solve Z₀ target (Ω)</label><input id="stCalcSolveZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Target impedance for the solver, number or formula"></div>
+        <div class="st-row"><label for="stCalcSolveVar">Unknown</label><select id="stCalcSolveVar"><option value="w">W — trace width (mm)</option><option value="h">h — substrate height (mm)</option></select></div>
+        <button type="button" id="stCalcSolve" style="width:100%">Solve W/h for Z₀</button>
+        <div class="out" id="stCalcSolveOut"></div>
+        <div class="st-mini-note" id="stCalcSolveHint">Bracketed bisection on the microstrip model: W uses the layer's εr and h, h uses the layer's εr and the W field. Shows the bracket, iterations and final εeff/λg.</div>
       </div>
       <div class="st-rail-card" id="stCalcHistCard">
         <div class="st-hist-head">
@@ -1470,7 +1475,8 @@ function stCalcVarsState() {
 }
 const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
   'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
-  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN'];
+  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN',
+  'stCalcSolveZ'];
 // Re-validate every field against the current variables so inline errors
 // follow variable edits without discarding the last result.
 function stCalcValidateFields() {
@@ -1608,6 +1614,7 @@ const ST_CALC_RECALL = {
   embedded: () => stCalcEmb(),
   sweep: () => stCalcSweep(),
   varsweep: () => stCalcVarSweep(),
+  solve: () => stCalcSolve(),
 };
 function stCalcHistRecall(index) {
   const store = stCalcHistStore();
@@ -1927,6 +1934,40 @@ function stCalcVarSweep() {
   } catch (e) { out.textContent = 'Variable sweep failed: ' + (e.message || e); }
 }
 
+function stCalcSolve() {
+  const out = stEl('stCalcSolveOut');
+  if (!out) return;
+  if (typeof RfCalcSolve === 'undefined' || !RfCalcSolve.solveTarget) {
+    out.textContent = 'Constraint solver module not loaded.'; return;
+  }
+  let targetZ, widthMm, f0GHz;
+  try {
+    targetZ = stCalcVal('stCalcSolveZ', 50);
+    widthMm = stCalcVal('stCalcMsW', 1.112);
+    f0GHz = stCalcVal('stCalcMsF', 2.45);
+  } catch (e) { stCalcErr('stCalcSolveOut', 'Input', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `The solver needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  const variable = stEl('stCalcSolveVar') ? stEl('stCalcSolveVar').value : 'w';
+  let r;
+  try {
+    r = RfCalcSolve.solveTarget({ variable, targetZ0: targetZ, er: spec.er, hMm: spec.h, widthMm, f0GHz });
+  } catch (e) { out.textContent = 'Solve failed: ' + (e.message || e); return; }
+  const fixed = r.variable === 'w'
+    ? `h ${stF(spec.h, 3)} mm (L${layer})`
+    : `W ${stF(r.widthMm, 4)} mm`;
+  out.textContent = `${r.variable === 'w' ? 'W' : 'h'} = ${stF(r.value, 4)} mm → Z₀ ${stF(r.z0, 3)} Ω` +
+    ` (target ${stF(r.targetZ0, 2)} Ω, error ${stF(r.errorOhm, 4)} Ω)\n` +
+    `εeff ${stF(r.epsEff, 4)} · λg ${stF(r.lambdaGMm, 3)} mm · λg/4 ${stF(r.quarterMm, 3)} mm\n` +
+    `Bracket ${stF(r.bracket[0], 3)}–${stF(r.bracket[1], 3)} mm · ${r.iterations} iterations · ${r.converged ? 'converged' : 'not converged'}\n` +
+    `Fixed: ${fixed} · εr ${stF(spec.er, 2)} · f₀ ${stF(f0GHz, 3)} GHz`;
+  stCalcHistRecord('solve', ['stCalcSolveZ', 'stCalcSolveVar', 'stCalcMsW', 'stCalcMsF', 'stCalcLayer'],
+    `${r.variable === 'w' ? 'W' : 'h'} ${stF(r.value, 3)} mm · Z₀ ${stF(r.z0, 2)} Ω (${r.iterations} it)`);
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -2229,6 +2270,7 @@ function stWire() {
   $('stCalcEmb').addEventListener('click', stCalcEmb);
   $('stCalcSweep').addEventListener('click', stCalcSweep);
   $('stCalcVarSweep').addEventListener('click', stCalcVarSweep);
+  $('stCalcSolve').addEventListener('click', stCalcSolve);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
   $('stCalcHistClear').addEventListener('click', stCalcHistClear);
   $('stCalcHistList').addEventListener('click', e => {
