@@ -2,10 +2,19 @@
 // app-odb-copper.js — ODB++ copper deferred-item metadata, materialization and lazy hidden layers.
 // Classic script; loaded after app-odb-job.js (uses odbOpBB, odbOpMove, parseOdbFeatures).
 const ODB_CU_RE = /^r[\d.]+$/;
+// Round-pad symbol names repeat across tens of thousands of pads; cache the
+// name check instead of running the regex on every op.
+const ODB_CU_ROUND = new Map();
+function odbCuRound(sym) {
+  const key = sym || '';
+  let v = ODB_CU_ROUND.get(key);
+  if (v === undefined) ODB_CU_ROUND.set(key, v = ODB_CU_RE.test(key));
+  return v;
+}
 // items of one feature: round pads as circles, surfaces as one filled polygon per island (with its holes), lines/arcs stroked
 function odbOpItems(op, L) {
   if (op.rings) {
-    if (op.rec === 'P' && ODB_CU_RE.test(op.sym) && op.rings.length === 1) return [{ t: 'circ', L, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true }];
+    if (op.rec === 'P' && odbCuRound(op.sym) && op.rings.length === 1) return [{ t: 'circ', L, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true }];
     const out = [];
     op.rings.forEach((r, i) => { if (op.holes && op.holes[i] && out.length) out[out.length - 1].holes.push(r); else out.push({ t: 'poly', L, pts: r, closed: true, fill: true, w: 0, holes: [] }); });
     return out;
@@ -24,7 +33,7 @@ const ODB_CU_OT = [undefined, 'pad', 'trace', 'via', 'copper', 'copper'];
 function odbCuOpBox(op) {
   const rings = op.rings;
   if (!rings) { if (!op.bb) op.bb = odbOpBB(op); return 1; }
-  if (op.rec === 'P' && rings.length === 1 && ODB_CU_RE.test(op.sym || '')) {
+  if (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
     const r = op.size / 2;
     op.bb = [op.x - r, op.y - r, op.x + r, op.y + r];
     return 1;
@@ -114,7 +123,7 @@ function odbMaterializeCopper(model) {
         any = true;
         continue;
       }
-      if (op.rec === 'P' && rings.length === 1 && ODB_CU_RE.test(op.sym || '')) {
+      if (op.rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
         const it = { t: 'circ', L: num, cx: op.x, cy: op.y, r: op.size / 2, w: 0, fill: true, cls: c, net, bb: ob && ob.slice() };
         odbCuAddItem(items, byL, meta, it, op, i, cid, net, objType, tc);
         any = true;

@@ -91,6 +91,17 @@
   // Mirrored, scaled and rotated symbol outline (a pad's rings or a stroke path).
   function odbPadPts(pts, mir, k, c, s, x0, y0) {
     const o = new Array(pts.length);
+    if (c === 1 && s === 0) {
+      // Common case (orientation 0/4): translate only.
+      for (let j = 0; j < pts.length; j += 2) {
+        const px = x0 + (mir ? -pts[j] : pts[j]) * k, py = y0 + pts[j + 1] * k;
+        o[j] = px;
+        o[j + 1] = py;
+        if (px < BBX0) BBX0 = px; if (py < BBY0) BBY0 = py;
+        if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
+      }
+      return o;
+    }
     for (let j = 0; j < pts.length; j += 2) {
       const x = (mir ? -pts[j] : pts[j]) * k, y = pts[j + 1] * k;
       const px = x0 + x * c + y * s, py = y0 - x * s + y * c;
@@ -100,6 +111,19 @@
       if (px > BBX1) BBX1 = px; if (py > BBY1) BBY1 = py;
     }
     return o;
+  }
+  // Total number of coordinates a symbol shape contributes (cached on the
+  // shared shape so repeated pads skip recounting its rings).
+  function shapePts(sh) {
+    if (sh._n !== undefined) return sh._n;
+    let n = 0;
+    if (sh.rings) for (let j = 0; j < sh.rings.length; j++) n += sh.rings[j].length;
+    else if (sh.ops) for (let j = 0; j < sh.ops.length; j++) {
+      const op = sh.ops[j];
+      if (op.rings) for (let q = 0; q < op.rings.length; q++) n += op.rings[q].length;
+      else n += op.pts.length;
+    }
+    return (sh._n = n);
   }
   // Fast in-place line parsers for the hot `L` and `OB`/`OS` lines: scan the
   // line characters and parse decimal coordinates without slicing the line or
@@ -133,7 +157,9 @@
     if (!digits || digits > 15 || frac > 22) return undefined;
     if (i < end) {
       c = text.charCodeAt(i);
-      if (c !== 32 && c !== 9) return undefined;
+      // End-of-line also terminates a number so the tight surface loop can
+      // parse lines without first locating each newline.
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) return undefined;
     }
     NUM_POS = i;
     let v = n;
@@ -330,6 +356,9 @@
       return (cache[key] = shape);
     };
     let surf = null, ring = null;
+    // Bounding box of the surface being parsed, kept in locals so the hot
+    // OB/OS/OC loops do not reload and store surf._x0.._y1 on every point.
+    let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
     // Attributes are sliced out only for the lines that store them (L/A/P/S);
     // most lines of a large file carry none.
     const attrAt = (raw, semi) => semi < 0 ? EMPTY_ATTRS : attrsOf(raw.slice(semi + 1));
@@ -338,25 +367,31 @@
       if (!sh) return;
       const mir = orient >= 4 && orient <= 7 || orient === 9;
       const ang = (orient >= 8 ? angleDeg : (orient % 4) * 90) * Math.PI / 180;
-      const c = Math.cos(ang), s = Math.sin(ang), x0 = xRaw * mm, y0 = yRaw * mm, k = resize !== 1 && resize > 0 ? resize : 1;
-      const pad = { fi, rec: 'P', attrs, x: x0, y: y0, sym: syms[si].name, size: (sh.d || 0) * k };
+      const c = ang ? Math.cos(ang) : 1, s = ang ? Math.sin(ang) : 0, x0 = xRaw * mm, y0 = yRaw * mm, k = resize !== 1 && resize > 0 ? resize : 1;
+      const sym = syms[si].name, size = (sh.d || 0) * k;
       if (sh.rings) {
-        charge(sh.rings.reduce((n, r) => n + r.length, 0));
+        const n = shapePts(sh);
+        if (n > maxPts - pts) throw tooMany('points', maxPts);
+        pts += n;
         BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
         const rings = new Array(sh.rings.length);
         for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(sh.rings[j], mir, k, c, s, x0, y0);
-        put(Object.assign({ neg, rings, bb: [BBX0, BBY0, BBX1, BBY1] }, pad));
+        put({ neg, rings, bb: [BBX0, BBY0, BBX1, BBY1], fi, rec: 'P', attrs, x: x0, y: y0, sym, size });
       } else for (const op of sh.ops) {
-        charge(op.rings ? op.rings.reduce((n, r) => n + r.length, 0) : op.pts.length);
+        let n = 0;
+        if (op.rings) for (let j = 0; j < op.rings.length; j++) n += op.rings[j].length;
+        else n = op.pts.length;
+        if (n > maxPts - pts) throw tooMany('points', maxPts);
+        pts += n;
         if (op.rings) {
           BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
           const rings = new Array(op.rings.length);
           for (let j = 0; j < rings.length; j++) rings[j] = odbPadPts(op.rings[j], mir, k, c, s, x0, y0);
-          put(Object.assign({ neg: neg !== op.neg, rings, bb: [BBX0, BBY0, BBX1, BBY1] }, pad));
+          put({ neg: neg !== op.neg, rings, bb: [BBX0, BBY0, BBX1, BBY1], fi, rec: 'P', attrs, x: x0, y: y0, sym, size });
         } else {
           BBX0 = BBY0 = Infinity; BBX1 = BBY1 = -Infinity;
           const pts = odbPadPts(op.pts, mir, k, c, s, x0, y0), w = op.w * k, e = w / 2;
-          put(Object.assign({ neg: neg !== op.neg, pts, w, cap: op.cap, bb: [BBX0 - e, BBY0 - e, BBX1 + e, BBY1 + e] }, pad));
+          put({ neg: neg !== op.neg, pts, w, cap: op.cap, bb: [BBX0 - e, BBY0 - e, BBX1 + e, BBY1 + e], fi, rec: 'P', attrs, x: x0, y: y0, sym, size });
         }
       }
     };
@@ -371,7 +406,7 @@
       // generic split path below.
       let p = lineStart, c0 = 0;
       while (p < end && ((c0 = text.charCodeAt(p)) === 32 || c0 === 9)) p++;
-      if (p < end && (c0 === 76 || c0 === 79 || c0 === 80)) {
+      if (p < end && (c0 === 76 || c0 === 80)) {
         let semi = -1;
         for (let k = p; k < end; k++) if (text.charCodeAt(k) === 59) { semi = k; break; }
         let e = semi < 0 ? end : semi;
@@ -382,7 +417,8 @@
             fi++;
             const sh = symbol(FAST_OUT[4]);
             if (sh) {
-              charge(4);
+              if (4 > maxPts - pts) throw tooMany('points', maxPts);
+              pts += 4;
               const x1 = FAST_OUT[0] * mm, y1 = FAST_OUT[1] * mm, x2 = FAST_OUT[2] * mm, y2 = FAST_OUT[3] * mm, h = sh.d / 2;
               let x0 = Infinity, y0 = Infinity, x3 = -Infinity, y3 = -Infinity;
               if (x1 < x0) x0 = x1; if (y1 < y0) y0 = y1; if (x1 > x3) x3 = x1; if (y1 > y3) y3 = y1;
@@ -397,26 +433,57 @@
             putPad(fi, P_OUT[0], P_OUT[1], P_OUT[2], P_OUT[3], P_OUT[6] === 1, P_OUT[4], P_OUT[5], semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)));
             continue;
           }
-        } else if (c0 === 79 && e - p >= 2) {
+        }
+      } else if (p < end && c0 === 79) {
+        // Surface lines (OB/OS/OC/OE) carry no attributes, so they skip the
+        // semicolon scan; trailing spaces are still trimmed for the parsers.
+        let e = end;
+        while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
+        if (e - p >= 2) {
           const c1 = text.charCodeAt(p + 1);
           if (c1 === 66) {
             if (!surf) continue;
             if (parsePairFast(text, p, e, true)) {
-              charge(2);
+              if (2 > maxPts - pts) throw tooMany('points', maxPts);
+              pts += 2;
               const x = FAST_OUT[0] * mm, y = FAST_OUT[1] * mm;
               ring = [x, y]; surf.rings.push(ring); surf.holes.push(FAST_OUT[2] === 72);
-              if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
-              if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+              if (x < sx0) sx0 = x; if (y < sy0) sy0 = y;
+              if (x > sx1) sx1 = x; if (y > sy1) sy1 = y;
               continue;
             }
           } else if (c1 === 83) {
             if (!ring) continue;
             if (parsePairFast(text, p, e, false)) {
-              charge(2);
+              if (2 > maxPts - pts) throw tooMany('points', maxPts);
+              pts += 2;
               const x = FAST_OUT[0] * mm, y = FAST_OUT[1] * mm;
-              ring.push(x, y);
-              if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
-              if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+              let rl = ring.length;
+              ring[rl] = x; ring[rl + 1] = y;
+              if (x < sx0) sx0 = x; if (y < sy0) sy0 = y;
+              if (x > sx1) sx1 = x; if (y > sy1) sy1 = y;
+              // Consume a run of following `OS x y` lines without returning
+              // to the per-line dispatch (surfaces are mostly long OS runs).
+              let q = pos;
+              while (q < text.length) {
+                let j = q, ch = 0;
+                while (j < text.length && ((ch = text.charCodeAt(j)) === 32 || ch === 9)) j++;
+                if (text.charCodeAt(j) !== 79 || text.charCodeAt(j + 1) !== 83) break;
+                if (!parsePairFast(text, j, text.length, false)) break;
+                let k = NUM_POS;
+                while (k < text.length && ((ch = text.charCodeAt(k)) === 32 || ch === 9)) k++;
+                if (text.charCodeAt(k) === 13) k++;
+                if (text.charCodeAt(k) !== 10) break;
+                if (2 > maxPts - pts) throw tooMany('points', maxPts);
+                pts += 2;
+                const qx = FAST_OUT[0] * mm, qy = FAST_OUT[1] * mm;
+                rl = ring.length;
+                ring[rl] = qx; ring[rl + 1] = qy;
+                if (qx < sx0) sx0 = qx; if (qy < sy0) sy0 = qy;
+                if (qx > sx1) sx1 = qx; if (qy > sy1) sy1 = qy;
+                q = k + 1;
+              }
+              pos = q;
               continue;
             }
           } else if (c1 === 67) {
@@ -424,10 +491,12 @@
             const dir = parseOcFast(text, p, e);
             if (dir) {
               const n = ring.length;
-              BBX0 = surf._x0; BBY0 = surf._y0; BBX1 = surf._x1; BBY1 = surf._y1;
+              BBX0 = sx0; BBY0 = sy0; BBX1 = sx1; BBY1 = sy1;
               const arc = odbArc(ring[n - 2], ring[n - 1], FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm, dir === 89);
-              charge(arc.length); ring.push(...arc);
-              surf._x0 = BBX0; surf._y0 = BBY0; surf._x1 = BBX1; surf._y1 = BBY1;
+              const an = arc.length;
+              if (an > maxPts - pts) throw tooMany('points', maxPts);
+              pts += an; ring.push(...arc);
+              sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
               continue;
             }
           } else if (c1 === 69 && e - p === 2) {
@@ -478,31 +547,31 @@
           break;
         }
         case 'T': case 'B': fi++; break;
-        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrAt(raw, semi), _x0: Infinity, _y0: Infinity, _x1: -Infinity, _y1: -Infinity }; break;
+        case 'S': fi++; surf = { neg: f[1] === 'N', rings: [], holes: [], fi, rec: 'S', attrs: attrAt(raw, semi) }; sx0 = Infinity; sy0 = Infinity; sx1 = -Infinity; sy1 = -Infinity; break;
         case 'OB': if (surf) {
           charge(2);
           const x = +f[1] * mm, y = +f[2] * mm;
           ring = [x, y]; surf.rings.push(ring); surf.holes.push(f[3] === 'H');
-          if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
-          if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+          if (x < sx0) sx0 = x; if (y < sy0) sy0 = y;
+          if (x > sx1) sx1 = x; if (y > sy1) sy1 = y;
         } break;
         case 'OS': if (ring) {
           charge(2);
           const x = +f[1] * mm, y = +f[2] * mm;
           ring.push(x, y);
-          if (x < surf._x0) surf._x0 = x; if (y < surf._y0) surf._y0 = y;
-          if (x > surf._x1) surf._x1 = x; if (y > surf._y1) surf._y1 = y;
+          if (x < sx0) sx0 = x; if (y < sy0) sy0 = y;
+          if (x > sx1) sx1 = x; if (y > sy1) sy1 = y;
         } break;
         case 'OC': if (ring) {
           const n = ring.length;
-          BBX0 = surf._x0; BBY0 = surf._y0; BBX1 = surf._x1; BBY1 = surf._y1;
+          BBX0 = sx0; BBY0 = sy0; BBX1 = sx1; BBY1 = sy1;
           const arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y');
           charge(arc.length); ring.push(...arc);
-          surf._x0 = BBX0; surf._y0 = BBY0; surf._x1 = BBX1; surf._y1 = BBY1;
+          sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
         } break;
         case 'OE': ring = null; break;
         case 'SE':
-          if (surf && surf.rings.length) put({ neg: surf.neg, rings: surf.rings, holes: surf.holes, fi: surf.fi, rec: 'S', attrs: surf.attrs, bb: [surf._x0, surf._y0, surf._x1, surf._y1] });
+          if (surf && surf.rings.length) put({ neg: surf.neg, rings: surf.rings, holes: surf.holes, fi: surf.fi, rec: 'S', attrs: surf.attrs, bb: [sx0, sy0, sx1, sy1] });
           surf = null; ring = null; break;
         default:
           if (f[0][0] === '$') { const n = +f[0].slice(1), name = f[1].toLowerCase(), k = f[2] === 'M' ? 0.001 : f[2] === 'I' ? 0.0254 : symUnit; syms[n] = { name, k, key: name + '|' + k }; }

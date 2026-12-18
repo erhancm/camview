@@ -120,3 +120,30 @@ test('parseOdbFeatures fast path: P, OC/OE and precomputed bounding boxes', () =
   assert.ok(arc.pts.length > 4);
   assert.deepEqual(arc.bb, scanBB(arc));
 });
+
+test('parseOdbFeatures tight OS run handles CRLF, leading spaces and stops at OC/OE', () => {
+  const text = [
+    'UNITS=MM',
+    'S P 0',
+    'OB 0 0',
+    'OS 1 0',
+    'OS 1 1  ',
+    '  OS 0 1',
+    'OC 0 0 0.5 0.5 N',
+    'OS 0 0',
+    'OE',
+    'SE',
+  ].join('\r\n');
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 1);
+  const surf = ops[0];
+  assert.equal(surf.rec, 'S');
+  assert.equal(surf.rings.length, 1);
+  const r = surf.rings[0];
+  assert.deepEqual(r.slice(0, 6), [0, 0, 1, 0, 1, 1]);
+  // the OC arc adds points before the final OS 0 0
+  assert.ok(r.length > 10);
+  assert.deepEqual(r.slice(-2), [0, 0]);
+  assert.deepEqual(surf.holes, [false]);
+  assert.deepEqual(surf.bb, scanBB(surf));
+});
