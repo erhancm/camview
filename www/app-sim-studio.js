@@ -2009,18 +2009,104 @@ function stCalcField() {
   canvas.className = 'st-field-canvas';
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', caption.split('\n')[0] + ' field magnitude shading and surface-current arrows');
+  canvas.tabIndex = 0;
+  canvas.title = 'Hover to probe |E| and surface current; focus and use arrow keys (Shift = coarser step).';
   out.appendChild(canvas);
   if (typeof RfCalcFieldView !== 'undefined' && RfCalcFieldView.draw) {
     RfCalcFieldView.draw(canvas, view, { height: 258 });
   }
+  const tools = document.createElement('div');
+  tools.className = 'st-field-tools';
+  const pngBtn = document.createElement('button');
+  pngBtn.type = 'button'; pngBtn.id = 'stCalcFieldPng'; pngBtn.textContent = 'Export PNG';
+  pngBtn.title = 'Save the solved section, current arrows and caption as a PNG image';
+  tools.appendChild(pngBtn);
+  const toolNote = document.createElement('span');
+  toolNote.className = 'st-mini-note';
+  toolNote.textContent = 'Hover the section or focus it and use arrow keys to probe local |E| and Jz (Shift = coarser step).';
+  tools.appendChild(toolNote);
+  out.appendChild(tools);
+  const probeOut = document.createElement('div');
+  probeOut.className = 'st-field-probe';
+  probeOut.id = 'stCalcFieldProbe';
+  probeOut.setAttribute('aria-live', 'polite');
+  probeOut.textContent = 'Probe: hover the section or use arrow keys on the canvas.';
+  out.appendChild(probeOut);
   const cap = document.createElement('div');
   cap.className = 'st-field-cap';
   cap.textContent = caption;
   out.appendChild(cap);
+  stWireFieldProbe(view, canvas, probeOut, pngBtn, caption);
   const kindLabel = view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip';
   stCalcHistRecord('field',
     ['stCalcFieldType', 'stCalcMsW', 'stCalcMsF', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcLayer'],
     `${kindLabel} Z₀ ${stF(view.z0, 1)} Ω · εeff ${stF(view.epsEff, 2)} · field view`);
+}
+
+let stFieldProbeState = null;
+
+function stFieldProbeOpts(canvas) {
+  const w = Math.max(220, Math.round(canvas.clientWidth || 340));
+  return { width: w, height: 258 };
+}
+
+// Pointer + keyboard probing and PNG export for the field-view canvas.
+function stWireFieldProbe(view, canvas, probeOut, pngBtn, caption) {
+  if (typeof RfCalcFieldView === 'undefined' || !RfCalcFieldView.hit) return;
+  const state = { view: view, canvas: canvas, probe: null, caption: caption };
+  stFieldProbeState = state;
+  const b = view.geomBounds;
+  const opts = function () { return stFieldProbeOpts(canvas); };
+  const render = function () {
+    RfCalcFieldView.draw(canvas, view, Object.assign(opts(), { probe: state.probe }));
+  };
+  const apply = function (px, py) {
+    const o = opts();
+    const p = RfCalcFieldView.hit(view, o, px, py);
+    if (!p.inFace) return;
+    state.probe = { xMm: p.xMm, yMm: p.yMm };
+    probeOut.textContent = RfCalcField.probeText(p).replace(/\n/g, ' · ');
+    render();
+  };
+  const localPoint = function (ev) {
+    const r = canvas.getBoundingClientRect();
+    const sx = r.width ? opts().width / r.width : 1, sy = r.height ? 258 / r.height : 1;
+    return { x: (ev.clientX - r.left) * sx, y: (ev.clientY - r.top) * sy };
+  };
+  canvas.addEventListener('pointermove', function (ev) { const q = localPoint(ev); apply(q.x, q.y); });
+  canvas.addEventListener('pointerdown', function (ev) { const q = localPoint(ev); apply(q.x, q.y); });
+  canvas.addEventListener('keydown', function (ev) {
+    const key = ev.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Escape') return;
+    ev.preventDefault();
+    if (key === 'Escape') {
+      state.probe = null;
+      probeOut.textContent = 'Probe: hover the section or use arrow keys on the canvas.';
+      render();
+      return;
+    }
+    const step = Math.max(view.hMm / 12, 0.01) * (ev.shiftKey ? 3 : 1);
+    const cur = state.probe || { xMm: 0, yMm: view.hMm * 0.5 };
+    const clampMm = function (v, lo, hi) { return Math.min(hi, Math.max(lo, v)); };
+    const x = clampMm(cur.xMm + (key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0), b.x0, b.x1);
+    const y = clampMm(cur.yMm + (key === 'ArrowDown' ? -step : key === 'ArrowUp' ? step : 0), b.y0, b.y1);
+    const p = RfCalcFieldView.project(view, opts(), x, y);
+    apply(p.x, p.y);
+  });
+  pngBtn.addEventListener('click', function () {
+    if (!RfCalcFieldView.drawExport) return;
+    const o = opts();
+    const lines = [caption];
+    if (state.probe) {
+      const p = RfCalcField.probeAt(view, state.probe.xMm, state.probe.yMm);
+      lines.push(RfCalcField.probeText(p).replace(/\n/g, ' · '));
+    }
+    const ex = document.createElement('canvas');
+    RfCalcFieldView.drawExport(ex, view, { width: 760, height: 440, probe: state.probe }, lines);
+    const name = 'camview-field-' + view.lineType + '-' + view.widthMm.toFixed(3).replace('.', 'p') + 'mm.png';
+    const save = function (blob) { if (blob) stDownload(name, blob); };
+    if (ex.toBlob) ex.toBlob(save, 'image/png'); else if (ex.toDataURL) save(new Blob([ex.toDataURL('image/png')]));
+  });
 }
 
 // ---------- cut-out isolation ----------

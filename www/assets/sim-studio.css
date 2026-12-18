@@ -241,6 +241,10 @@
 #simStudio .st-calc .st-sweep-out { white-space: normal; }
 #simStudio .st-calc .st-field-out { white-space: normal; }
 #simStudio .st-field-canvas { width: 100%; height: 258px; display: block; border-radius: 8px; background: #0a0e14; }
+#simStudio .st-field-canvas:focus-visible { outline: 2px solid #63bfe0; outline-offset: 2px; }
+#simStudio .st-field-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+#simStudio .st-field-tools .st-mini-note { flex: 1 1 150px; margin: 0; }
+#simStudio .st-field-probe { margin-top: 4px; padding: 4px 6px; border: 1px solid #1f2939; border-radius: 6px; font: 10px/1.45 var(--st-mono); color: #d7e4f4; background: #0c131d; min-height: 1.45em; overflow-wrap: anywhere; }
 #simStudio .st-field-cap { margin-top: 4px; font: 10px/1.5 var(--st-mono); color: #9fb0c7; white-space: pre-wrap; overflow-wrap: anywhere; }
 #simStudio .st-sweep-table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font: 10px var(--st-mono); color: #cfe0f5; }
 #simStudio .st-sweep-table th { text-align: right; color: #9fb0c7; font-weight: 600; padding: 2px 3px; border-bottom: 1px solid #1f2939; }

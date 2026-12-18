@@ -120,6 +120,82 @@ test('canvas renderer lays out the slab and draws title, field and current arrow
   assert.ok(stub.calls.some(c => c[0] === 'lineTo'), 'arrows drawn');
 });
 
+test('probeAt interpolates |E|, identifies the region and current density', () => {
+  const v = F.computeView({ lineType: 'microstrip', widthMm: 2.95, hMm: 1.53, er: 4.4, f0GHz: 2.45, quality: 0.5 });
+  const centre = F.probeAt(v, 0, 0.05);
+  assert.ok(centre.inside && Number.isFinite(centre.e) && centre.e > 0, 'positive field above the strip');
+  assert.equal(centre.region, 'air');
+  assert.ok(centre.eLevel > 0 && centre.eLevel <= 1, 'display level 0..1');
+  near(centre.jzSignal, 1, 1e-9, 'centre strip current normalized to 1');
+  assert.ok(centre.jzGround > 0, 'ground return under the strip');
+
+  const edge = F.probeAt(v, v.widthMm / 2 * 0.98, 0.02);
+  assert.ok(edge.jzSignal > 2, 'strip edge current rises');
+
+  const sub = F.probeAt(v, 0, -v.hMm / 2);
+  assert.equal(sub.region, 'substrate');
+  assert.ok(Number.isFinite(sub.e) && sub.e > 0 && sub.e < v.fieldStats.peak, 'field inside the dielectric below peak');
+
+  const cu = F.probeAt(v, 0, v.thicknessMm / 2);
+  assert.equal(cu.region, 'signal copper');
+  const gnd = F.probeAt(v, 0, -v.hMm - 0.01);
+  assert.equal(gnd.region, 'ground copper');
+
+  const away = F.probeAt(v, v.widthMm, 0.3);
+  assert.ok(Number.isFinite(away.e) && away.e < centre.e, 'field falls off laterally');
+  assert.equal(away.jzSignal, null, 'no strip current outside the trace');
+
+  const text = F.probeText(centre);
+  assert.match(text, /x \+0\.000 · y \+0\.050 mm · air/);
+  assert.match(text, /\|E\| [\d.]+e?[-+]?\d* V\/mm \(shading \d+%\)/);
+  assert.match(text, /Jz sig 1\.00×/);
+  assert.match(F.probeText(F.probeAt(v, 0, 1e3)), /outside view/);
+  assert.throws(() => F.probeAt(null, 0, 0), /Field view/);
+});
+
+test('field view hit-testing maps pixels to millimetres and draws the probe marker', () => {
+  const v = F.computeView({ lineType: 'cpwg', widthMm: 0.5, hMm: 0.5, er: 4.4, gapMm: 0.2, gwMm: 1.2, f0GHz: 2.45, quality: 0.5 });
+  const o = { width: 340, height: 258 };
+  const lay = V.layout(v, o);
+  const centrePix = { x: lay.face.x + lay.face.w / 2, y: lay.face.y + lay.face.h / 2 };
+  const p = V.hit(v, o, centrePix.x, centrePix.y);
+  assert.ok(p.inFace, 'center of face is inside');
+  near(p.xMm, (v.geomBounds.x0 + v.geomBounds.x1) / 2, 1e-6, 'x mapping');
+  const back = V.project(v, o, p.xMm, p.yMm);
+  near(back.x, centrePix.x, 1e-6, 'x round trip');
+  near(back.y, centrePix.y, 1e-6, 'y round trip');
+  const edge = V.hit(v, o, lay.face.x - 5, lay.face.y - 5);
+  assert.equal(edge.inFace, false, 'outside the face is flagged');
+
+  const stub = stubCanvas();
+  V.draw(stub.canvas, v, { height: 258, probe: { xMm: 0, yMm: 0.1 } });
+  assert.ok(stub.calls.some(c => c[0] === 'arc'), 'probe ring drawn');
+  const before = stub.calls.length;
+  V.draw(stub.canvas, v, { height: 258 });
+  assert.ok(!stub.calls.slice(before).some(c => c[0] === 'arc'), 'no marker without a probe');
+});
+
+test('drawExport renders the field view with a caption footer onto a standalone canvas', () => {
+  const v = F.computeView({ lineType: 'microstrip', widthMm: 2.95, hMm: 1.53, er: 4.4, f0GHz: 2.45, quality: 0.4 });
+  const made = [];
+  const prevDoc = global.document;
+  global.document = { createElement: () => { const s = stubCanvas(); made.push(s); return s.canvas; } };
+  try {
+    const out = stubCanvas();
+    const res = V.drawExport(out.canvas, v, { width: 760, height: 440, probe: { xMm: 0, yMm: 0.2 } }, ['Microstrip Z0 50 ohm', 'probe line']);
+    assert.ok(res && res.height > 440, 'footer adds height');
+    assert.equal(out.canvas.width, 760);
+    assert.equal(made.length, 1, 'scratch canvas rendered');
+    assert.ok(out.calls.some(c => c[0] === 'drawImage'), 'field view copied in');
+    const texts = out.calls.filter(c => c[0] === 'fillText').map(c => c[1]);
+    assert.ok(texts.includes('Microstrip Z0 50 ohm') && texts.includes('probe line'), 'footer text drawn');
+    const plain = V.drawExport(out.canvas, v, { width: 400, height: 260 }, []);
+    assert.equal(plain.height, 260, 'no footer height without lines');
+  } finally {
+    if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
+  }
+});
+
 test('history label, load order and studio wiring are present', () => {
   assert.match(H.KINDS.field, /field/i);
   const html = read('index.html');
@@ -139,4 +215,7 @@ test('history label, load order and studio wiring are present', () => {
   assert.match(studio, /\$\('stCalcField'\)\.addEventListener\('click', stCalcField\)/);
   const css = read('assets/sim-studio.css');
   assert.ok(css.includes('.st-field-canvas') && css.includes('.st-field-cap'));
+  assert.match(studio, /stWireFieldProbe/);
+  assert.match(studio, /stCalcFieldPng/);
+  assert.ok(css.includes('.st-field-probe'), 'probe readout styled');
 });

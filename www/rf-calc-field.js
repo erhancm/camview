@@ -149,6 +149,99 @@
     return { peak: peak, mean: count ? sum / count : 0, finite: finite, points: count };
   }
 
+  // Fractional index of v in a monotonic (usually graded) axis, clamped.
+  function axisIndex(axis, v) {
+    const n = axis.length;
+    if (n < 2) return 0;
+    const asc = axis[n - 1] >= axis[0];
+    let lo = 0, hi = n - 1;
+    if ((asc && v <= axis[0]) || (!asc && v >= axis[0])) return 0;
+    if ((asc && v >= axis[n - 1]) || (!asc && v <= axis[n - 1])) return n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if ((asc ? axis[mid] <= v : axis[mid] >= v)) lo = mid; else hi = mid;
+    }
+    const span = axis[hi] - axis[lo];
+    return span ? lo + clamp((v - axis[lo]) / span, 0, 1) : lo;
+  }
+
+  function sampleGrid(grid, axis, v) {
+    if (!grid || !grid.length) return NaN;
+    const fi = axisIndex(axis, v);
+    const i0 = Math.min(grid.length - 1, Math.floor(fi));
+    const i1 = Math.min(grid.length - 1, i0 + 1);
+    const f = fi - i0;
+    const a = grid[i0], b = grid[i1];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+    return a + (b - a) * f;
+  }
+
+  // Bilinear interpolation of a solver field at (xMm, yMm); NaN outside.
+  function sampleField(sol, xMm, yMm) {
+    if (!sol || !sol.xs || !sol.ys || !sol.Emag || !sol.nx || !sol.ny) return NaN;
+    const xs = sol.xs, ys = sol.ys;
+    if (xMm < xs[0] || xMm > xs[xs.length - 1] || yMm < ys[0] || yMm > ys[ys.length - 1]) return NaN;
+    const column = function (row) { return sampleGrid(row, xs, xMm); };
+    const fiy = axisIndex(ys, yMm);
+    const j0 = Math.min(ys.length - 1, Math.floor(fiy));
+    const j1 = Math.min(ys.length - 1, j0 + 1);
+    const fy = fiy - j0;
+    const a = column(sol.Emag[j0] || []);
+    const b = column(sol.Emag[j1] || []);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+    return a + (b - a) * fy;
+  }
+
+  function regionAt(view, xMm, yMm) {
+    const cons = (view.geom && view.geom.conductors) || [];
+    for (let i = 0; i < cons.length; i++) {
+      const c = cons[i];
+      if (xMm >= c.x0 && xMm <= c.x1 && yMm >= c.y0 && yMm <= c.y1) {
+        return c.kind === 'signal' ? 'signal copper' : 'ground copper';
+      }
+    }
+    if (yMm > 0) return 'air';
+    if (yMm >= -view.hMm) return 'substrate';
+    return 'below ground';
+  }
+
+  // Probe the solved cross-section: local |E| (remembered solver units,
+  // 1 V excitation), its log-shading level and the surface-current density
+  // normalized to 1 at the strip centre.
+  function probeAt(view, xMm, yMm) {
+    if (!view || !view.sol) throw new Error('Field view is required.');
+    const x = num(xMm), y = num(yMm);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Probe position must be finite.');
+    const b = view.geomBounds || (view.geom && view.geom.bounds) || null;
+    const inside = !b || (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
+    const e = sampleField(view.sol, x, y);
+    const vmax = view.sol.vmax || 1;
+    const level = Number.isFinite(e) ? displayLevel(e, vmax, FIELD_GAIN) : 0;
+    let jzSignal = null, jzGround = null;
+    if (Math.abs(x) <= view.widthMm / 2) {
+      jzSignal = stripCurrentDensity(x / (view.widthMm / 2));
+    }
+    if (view.groundSpanMm > 0 && Math.abs(x) <= view.groundSpanMm / 2) {
+      jzGround = groundCurrentDensity(x, view.widthMm, view.hMm);
+    }
+    return {
+      xMm: x, yMm: y, inside: inside,
+      region: inside ? regionAt(view, x, y) : 'outside view',
+      e: e, eLevel: level, level: level,
+      jzSignal: jzSignal, jzGround: jzGround,
+    };
+  }
+
+  function probeText(p) {
+    if (!p) return '';
+    const f = function (v, d) { return v == null || !Number.isFinite(v) ? '—' : v.toFixed(d); };
+    const sign = function (v) { return (v >= 0 ? '+' : '') + v.toFixed(3); };
+    const line1 = `x ${sign(p.xMm)} · y ${sign(p.yMm)} mm · ${p.region}`;
+    if (!Number.isFinite(p.e)) return line1 + '\n|E| — (outside solver grid)';
+    const line2 = `|E| ${p.e.toPrecision(4)} V/mm (shading ${Math.round(p.eLevel * 100)}%) · Jz sig ${f(p.jzSignal, 2)}× · gnd ${f(p.jzGround, 2)}×`;
+    return line1 + '\n' + line2;
+  }
+
   function computeView(opts) {
     const o = opts || {};
     const g = buildGeometry(o);
@@ -218,6 +311,9 @@
     displayLevel: displayLevel,
     fieldColor: fieldColor,
     fieldStats: fieldStats,
+    sampleField: sampleField,
+    probeAt: probeAt,
+    probeText: probeText,
     computeView: computeView,
     caption: caption,
   };

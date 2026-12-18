@@ -62,6 +62,32 @@
     };
   }
 
+  function layoutFor(view, opts) {
+    const o = opts || {};
+    const W = Math.max(220, Math.round(Number(o.width) || 340));
+    const H = Math.max(190, Math.round(Number(o.height) || 258));
+    return layout(view, { width: W, height: H });
+  }
+
+  // Pixel (CSS px) -> cross-section millimetres and probe data.
+  function hit(view, opts, px, py) {
+    const lay = layoutFor(view, opts);
+    const b = lay.bounds;
+    const inFace = px >= lay.face.x && px <= lay.face.x + lay.face.w &&
+      py >= lay.face.y && py <= lay.face.y + lay.face.h;
+    const xMm = b.x0 + (px - lay.ox) / lay.scale;
+    const yMm = b.y1 - (py - lay.oy) / lay.scale;
+    const p = F.probeAt(view, xMm, yMm);
+    p.px = px; p.py = py; p.inFace = inFace;
+    return p;
+  }
+
+  function project(view, opts, xMm, yMm) {
+    const lay = layoutFor(view, opts);
+    const P = projector(lay);
+    return { x: P.x(xMm), y: P.y(yMm), layout: lay };
+  }
+
   function poly(ctx, pts, fill, stroke) {
     if (!pts.length) return;
     ctx.beginPath();
@@ -316,6 +342,37 @@
     }
   }
 
+  function drawProbe(ctx, view, lay, P, probe) {
+    if (!probe || !Number.isFinite(probe.xMm) || !Number.isFinite(probe.yMm)) return;
+    const f = lay.face;
+    const x = clamp(P.x(probe.xMm), f.x + 1, f.x + f.w - 1);
+    const y = clamp(P.y(probe.yMm), f.y + 1, f.y + f.h - 1);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(f.x, f.y, f.w, f.h);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(8,14,22,0.75)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(f.x, y); ctx.lineTo(f.x + f.w, y);
+    ctx.moveTo(x, f.y); ctx.lineTo(x, f.y + f.h);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(f.x, y); ctx.lineTo(f.x + f.w, y);
+    ctx.moveTo(x, f.y); ctx.lineTo(x, f.y + f.h);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(10,16,24,0.55)';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function draw(canvas, view, opts) {
     if (!canvas || typeof canvas.getContext !== 'function') return null;
     let ctx;
@@ -348,10 +405,62 @@
 
     drawSlab(ctx, view, lay, P);
     drawFront(ctx, view, lay, P);
+    drawProbe(ctx, view, lay, P, o.probe);
     drawCurrents(ctx, view, lay);
 
     return { width: lay.W, height: lay.H };
   }
 
-  return { layout: layout, displayBounds: displayBounds, draw: draw };
+  // Render a standalone PNG-ready canvas: field view at a larger size with a
+  // footer of caption lines, all drawn on the canvas (no DOM text).
+  function drawExport(canvas, view, opts, footerLines) {
+    if (!canvas || typeof document === 'undefined') return null;
+    const o = opts || {};
+    const raw = [];
+    for (const s of (footerLines || [])) {
+      for (const part of String(s).split(/\r?\n/)) raw.push(part);
+    }
+    const W = Math.max(320, Math.round(Number(o.width) || 760));
+    const H = Math.max(220, Math.round(Number(o.height) || 440));
+    const lineH = 14;
+    // Wrap footer lines to the canvas width (monospace 11px ≈ 6.6 px/char).
+    const maxChars = Math.max(24, Math.floor((W - 20) / 6.6));
+    const lines = [];
+    for (const text of raw) {
+      let rest = text;
+      if (!rest.length) { lines.push(''); continue; }
+      while (rest.length > maxChars) {
+        let cut = rest.lastIndexOf(' ', maxChars);
+        if (cut < maxChars * 0.6) cut = maxChars;
+        lines.push(rest.slice(0, cut));
+        rest = rest.slice(cut).replace(/^ /, '');
+      }
+      if (rest.length) lines.push(rest);
+    }
+    const footH = lines.length ? lines.length * lineH + 12 : 0;
+    const scratch = document.createElement('canvas');
+    draw(scratch, view, { width: W, height: H, probe: o.probe });
+    const dpr = clamp(typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1, 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round((H + footH) * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0a0e14';
+    ctx.fillRect(0, 0, W, H + footH);
+    ctx.drawImage(scratch, 0, 0, scratch.width, scratch.height, 0, 0, W, H);
+    if (lines.length) {
+      ctx.fillStyle = '#9fb0c7';
+      ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 10, H + 5 + i * lineH);
+    }
+    return { width: W, height: H + footH, pxWidth: canvas.width, pxHeight: canvas.height };
+  }
+
+  return {
+    layout: layout, displayBounds: displayBounds, draw: draw,
+    hit: hit, project: project, drawExport: drawExport,
+  };
 });
