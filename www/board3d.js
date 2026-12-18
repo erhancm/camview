@@ -783,7 +783,11 @@ function copyRects(snap, tex) {
 function chainWalls(chains, z0, z1, sm = 0) {
   let quads = 0, maxN = 0;
   for (const c of chains) { const n = c.pts.length / 2; quads += n - (c.closed ? 0 : 1); if (n > maxN) maxN = n; }
-  const pos = new Float32Array(quads * 18), nrm = new Float32Array(quads * 18), stepCh = new Float32Array(quads * 6);
+  // Four unique vertices per wall quad (bottom a, bottom b, top b, top a)
+  // and an index buffer selecting the two triangles: a fifth fewer vertex
+  // attributes to write and upload, same triangles in the same winding.
+  const pos = new Float32Array(quads * 12), nrm = new Float32Array(quads * 12), stepCh = new Float32Array(quads * 4);
+  const idx = new Uint32Array(quads * 6);
   // flat scratch reused by every chain: edge normals and lengths, then the
   // smoothed normal of each vertex (computed once; sharp corners keep their edge's)
   const enX = new Float64Array(maxN), enY = new Float64Array(maxN), el = new Float64Array(maxN);
@@ -793,8 +797,7 @@ function chainWalls(chains, z0, z1, sm = 0) {
   // out three times so both windows can wrap.
   const pLen = new Float64Array(maxN * 3 + 2);
   const cosSmooth = Math.cos(40 * Math.PI / 180), smMin = Math.max(sm, 1e-9);
-  let o = 0;
-  const put = (x, y, z, nx, ny, c) => { stepCh[o / 3] = c; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = 0; o += 3; };
+  let o = 0, ix = 0;
   for (const { pts: r, closed, ch } of chains) {
     const n = r.length / 2, ne = closed ? n : n - 1, chv = ch || 0;
     let cuts = 0, first = 0;
@@ -925,14 +928,26 @@ function chainWalls(chains, z0, z1, sm = 0) {
       const ax = r[2 * i], ay = r[2 * i + 1], bx = r[2 * j], by = r[2 * j + 1];
       const nax = vsm[i] ? vnX[i] : enX[i], nay = vsm[i] ? vnY[i] : enY[i];
       const nbx = vsm[j] ? vnX[j] : enX[i], nby = vsm[j] ? vnY[j] : enY[i];
-      put(ax, ay, z0, nax, nay, chv); put(bx, by, z0, nbx, nby, chv); put(bx, by, z1, nbx, nby, chv);
-      put(ax, ay, z0, nax, nay, chv); put(bx, by, z1, nbx, nby, chv); put(ax, ay, z1, nax, nay, chv);
+      const v = o / 3;
+      stepCh[v] = stepCh[v + 1] = stepCh[v + 2] = stepCh[v + 3] = chv;
+      pos[o] = ax; pos[o + 1] = ay; pos[o + 2] = z0;
+      pos[o + 3] = bx; pos[o + 4] = by; pos[o + 5] = z0;
+      pos[o + 6] = bx; pos[o + 7] = by; pos[o + 8] = z1;
+      pos[o + 9] = ax; pos[o + 10] = ay; pos[o + 11] = z1;
+      nrm[o] = nax; nrm[o + 1] = nay; nrm[o + 2] = 0;
+      nrm[o + 3] = nbx; nrm[o + 4] = nby; nrm[o + 5] = 0;
+      nrm[o + 6] = nbx; nrm[o + 7] = nby; nrm[o + 8] = 0;
+      nrm[o + 9] = nax; nrm[o + 10] = nay; nrm[o + 11] = 0;
+      idx[ix] = v; idx[ix + 1] = v + 1; idx[ix + 2] = v + 2;
+      idx[ix + 3] = v; idx[ix + 4] = v + 2; idx[ix + 5] = v + 3;
+      o += 12; ix += 6;
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, o), 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nrm.subarray(0, o), 3));
   g.setAttribute('pcbStep', new THREE.BufferAttribute(stepCh.subarray(0, o / 3), 1));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
   return g;
 }
 // Skirts along a rectangle (the close-up's border), points every `step` mm:
