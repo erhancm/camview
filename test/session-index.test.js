@@ -1,5 +1,5 @@
 'use strict';
-// Session store split (www/session-index.js + app-session.js save/load): a small
+// Session store split (www/session-index.js + session-save/boot/restore.js): a small
 // index under 'tabs' plus one record per tab, so boot reads only the active tab.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -128,7 +128,8 @@ function sessionContext(storeIdb) {
   });
   vm.runInContext(load('session-status.js'), ctx, { filename: 'session-status.js' });
   vm.runInContext(load('session-index.js'), ctx, { filename: 'session-index.js' });
-  vm.runInContext(load('app-session.js'), ctx, { filename: 'app-session.js' });
+  for (const f of ['session-save.js', 'session-boot.js', 'session-restore.js'])
+    vm.runInContext(load(f), ctx, { filename: f });
   return { ctx, idb, noticeBox, noticeText };
 }
 
@@ -430,4 +431,21 @@ test('a session that cannot be read names the read failure, not a save failure',
   assert.match(noticeText.textContent, /storage is unavailable/);
   vm.runInContext('setSessionStorageNotice(null)', ctx);
   assert.equal(noticeBox.hidden, true);
+});
+
+test('session save/boot/restore modules stay small and load in order', () => {
+  const html = load('index.html');
+  const order = ['session-save.js', 'session-boot.js', 'session-restore.js'];
+  let last = -1;
+  for (const f of order) {
+    const src = load(f);
+    assert.ok(!/['"]use strict['"]\s*;\s*['"]use strict['"]/.test(src), `${f} has one strict header`);
+    const at = html.indexOf('<script src="' + f);
+    assert.ok(at > 0, `${f} is loaded`);
+    assert.ok(at > last, `${f} is loaded after the previous module`);
+    last = at;
+  }
+  assert.ok(!html.includes('app-session.js'), 'old megafile script tag is gone');
+  for (const f of order) assert.ok(load(f).split('\n').length < 400, `${f} stays small`);
+  assert.ok(last < html.indexOf('<script src="app-boot.js'), 'modules load before boot');
 });
