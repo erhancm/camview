@@ -8,6 +8,7 @@ const path = require('node:path');
 const S = require('../www/rf-calc-steps.js');
 const P = require('../www/rf-calc-patch.js');
 const I = require('../www/rf-calc-ifa.js');
+const Q = require('../www/rf-calc-qwt.js');
 
 const byName = (steps, name) => steps.find(s => s.name === name);
 
@@ -110,16 +111,39 @@ test('guided-wavelength and width-solve steps match the displayed values', () =>
   assert.equal(byName(bad, 'Note').sub, 'targetZ too high for this stackup');
 });
 
+test('quarter-wave transformer steps match the displayed result and reference', () => {
+  const input = { zSource: 50, zLoad: 200, f0GHz: 2.45, er: 3.66, hMm: 0.508 };
+  const r = Q.quarterWave(input);
+  const st = S.qwtSteps({ ...input, result: r });
+  clean(st);
+  assert.equal(byName(st, 'Zt').out, '100 Ω');
+  assert.equal(byName(st, 'Γ₀ (pre-match)').out, '0.6');
+  assert.equal(byName(st, 'RL₀ (pre-match)').out, S.num(r.rl0Db) + ' dB');
+  assert.equal(byName(st, 'W1 (source)').out, S.num(r.wSourceMm) + ' mm');
+  assert.equal(byName(st, 'Wt (transformer)').out, S.num(r.wTransMm) + ' mm');
+  assert.equal(byName(st, 'W2 (load)').out, S.num(r.wLoadMm) + ' mm');
+  assert.equal(byName(st, 'εeff (Zt)').out, S.num(r.epsEff));
+  assert.equal(byName(st, 'λg').out, S.num(r.lambdaGMm) + ' mm');
+  assert.equal(byName(st, 'Section length').out, S.num(r.lengthMm) + ' mm');
+  assert.ok(byName(st, 'W1 (source)').sub.includes('3.66'), 'er substituted into widths');
+  const matched = Q.quarterWave({ ...input, zLoad: 50 });
+  const sm = S.qwtSteps({ ...input, zLoad: 50, result: matched });
+  clean(sm);
+  assert.equal(byName(sm, 'RL₀ (pre-match)').out, '∞ dB');
+  assert.deepEqual(S.qwtSteps({ ...input }), [], 'missing result gives no steps');
+});
+
 test('index.html loads the steps module before the studio and the studio renders details', () => {
   const www = path.join(__dirname, '..', 'www');
   const html = fs.readFileSync(path.join(www, 'index.html'), 'utf8');
   const studio = fs.readFileSync(path.join(www, 'app-sim-studio.js'), 'utf8');
   const iff = html.indexOf('<script src="rf-calc-ifa.js');
+  const qwt = html.indexOf('<script src="rf-calc-qwt.js');
   const steps = html.indexOf('<script src="rf-calc-steps.js');
   const st = html.indexOf('<script src="app-sim-studio.js');
-  assert.ok(iff > 0 && steps > iff && st > steps, 'rf-calc-steps.js loads after ifa and before app-sim-studio.js');
+  assert.ok(iff > 0 && qwt > iff && steps > qwt && st > steps, 'rf-calc-steps.js loads after qwt and before app-sim-studio.js');
   assert.ok(studio.includes("d.className = 'st-steps'"), 'details class present');
-  for (const k of ['vswrSteps', 'widthSteps', 'wavelengthSteps', 'patchSteps', 'ifaSteps']) {
+  for (const k of ['vswrSteps', 'widthSteps', 'wavelengthSteps', 'patchSteps', 'ifaSteps', 'qwtSteps']) {
     assert.match(studio, new RegExp(`stCalcSteps\\('${k}'`), `${k} wired in the studio`);
   }
 });

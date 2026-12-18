@@ -59,6 +59,15 @@ inverted-F antenna (item 173) are now implemented too.
 5. **Calculator transparency** — show the formula/steps under each result (RayRF does this);
    cheap UX win for trust.
 
+6. **Quarter-wave transformer calculator** — DONE in item 180. `www/rf-calc-qwt.js`:
+   geometric-mean Zt = √(Z1·Z2), pre-match Γ and return loss, Hammerstad-Jensen
+   closed-form microstrip widths for source/transformer/load, transformer-section
+   εeff, λg and λg/4 length; wired into the Sim Studio RF calculator card with
+   analytical steps. Verified against RayRF's 2.45 GHz 50→200 Ω reference on
+   0.508 mm Rogers 4350B (εr 3.66): Zt 100 Ω, W1 1.112 mm, Wt 0.278 mm,
+   W2 0.022 mm, εeff 2.616, λg 75.65 mm, length 18.912 mm.
+
 Source URLs: https://www.rayrf.com, https://www.rayrf.com/rf-calculators/patch-antenna-calculator,
 https://www.rayrf.com/rf-calculators/ifa-antenna-calculator,
+https://www.rayrf.com/rf-calculators/quarter-wave-transformer-calculator,
 https://www.rayrf.com/docs/editor/parametric.

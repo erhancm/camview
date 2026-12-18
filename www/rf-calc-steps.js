@@ -125,5 +125,30 @@
     return steps;
   }
 
-  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, num };
+  function qwtSteps(o) {
+    const r = o && o.result;
+    if (!r) return [];
+    const z1 = +o.zSource, z2 = +o.zLoad, f0 = +o.f0GHz;
+    const er = +o.er, h = +o.hMm;
+    const rl = Number.isFinite(r.rl0Db) ? num(r.rl0Db) + ' dB' : '∞ dB';
+    return [
+      st('Zt', '√(Z1·Z2)', `√(${num(z1)}·${num(z2)})`, num(r.zt) + ' Ω'),
+      st('Γ₀ (pre-match)', '(Z2 − Z1)/(Z2 + Z1)',
+        `(${num(z2)} − ${num(z1)})/(${num(z2)} + ${num(z1)})`, num(Math.abs(r.gamma0))),
+      st('RL₀ (pre-match)', '−20·log₁₀|Γ₀|', `−20·log₁₀(${num(Math.abs(r.gamma0))})`, rl),
+      st('W1 (source)', 'Hammerstad–Jensen W(Z1) on εr, h',
+        `Z1 = ${num(z1)} Ω, εr = ${num(er)}, h = ${num(h)} mm`, num(r.wSourceMm) + ' mm'),
+      st('Wt (transformer)', 'Hammerstad–Jensen W(Zt) on εr, h',
+        `Zt = ${num(r.zt)} Ω, εr = ${num(er)}, h = ${num(h)} mm`, num(r.wTransMm) + ' mm'),
+      st('W2 (load)', 'Hammerstad–Jensen W(Z2) on εr, h',
+        `Z2 = ${num(z2)} Ω, εr = ${num(er)}, h = ${num(h)} mm`, num(r.wLoadMm) + ' mm'),
+      st('εeff (Zt)', '(εr+1)/2 + (εr−1)/2·(1+10h/Wt)^(−a·b)',
+        `Wt = ${num(r.wTransMm)} mm, εr = ${num(er)}, h = ${num(h)} mm`, num(r.epsEff)),
+      st('λ₀', 'c / f₀', `${C0} / ${num(f0)}`, num(r.lambda0Mm) + ' mm'),
+      st('λg', 'λ₀/√εeff', `${num(r.lambda0Mm)}/√${num(r.epsEff)}`, num(r.lambdaGMm) + ' mm'),
+      st('Section length', 'λg/4', `${num(r.lambdaGMm)}/4`, num(r.lengthMm) + ' mm'),
+    ];
+  }
+
+  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, qwtSteps, num };
 });
