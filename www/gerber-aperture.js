@@ -31,13 +31,21 @@
     // Move a plain object (a stored block child) by dx/dy. Used when a block
     // aperture is flashed: its contents are stored once, at the definition
     // origin, and copied to every flash.
+    // Shift a point list by dx/dy without allocating a closure per coordinate.
+    function shiftPts(p, dx, dy) {
+      const n = p.length, q = new Array(n);
+      for (let i = 0; i < n; i += 2) { q[i] = p[i] + dx; q[i + 1] = p[i + 1] + dy; }
+      return q;
+    }
     function shiftItem(it, dx, dy) {
       const c = Object.assign({}, it);
       if (c.t === 'circ') { c.cx += dx; c.cy += dy; }
-      else if (c.pts) c.pts = c.pts.map((v, i) => v + (i % 2 ? dy : dx));
-      if (c.holes) c.holes = c.holes.map(h => h.map((v, i) => v + (i % 2 ? dy : dx)));
+      else if (c.pts) c.pts = shiftPts(c.pts, dx, dy);
+      if (c.holes) c.holes = c.holes.map(h => shiftPts(h, dx, dy));
       if (c.wx !== undefined) { c.wx += dx; c.wy += dy; }
-      if (c.bb) c.bb = bboxOf(c);
+      // A pure translation moves the bounding box too — no need to rescan the
+      // points. Base shapes carry a precomputed bb (see macroCache).
+      if (c.bb) c.bb = [it.bb[0] + dx, it.bb[1] + dy, it.bb[2] + dx, it.bb[3] + dy];
       return c;
     }
 
@@ -84,6 +92,9 @@
           let base = macroCache.get(ap);
           if (!base || base.k !== k) {
             base = { k, shapes: macroItems(ap.macro, ap.params, 0, 0) };
+            // Cache the origin bbox once per aperture so each flash only has
+            // to translate it instead of rescanning every vertex.
+            for (const sh of base.shapes) if (!sh.bb) sh.bb = bboxOf(sh);
             macroCache.set(ap, base);
           }
           return base.shapes.map(c => shiftItem(c, px, py));

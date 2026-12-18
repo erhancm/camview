@@ -51,20 +51,25 @@
     const setUnit = (u, why) => { unit = u; unitKnown = true; attrs.units ||= why; };
 
     function resetFmt() { fmt = null; }
+    const POW10 = [];
+    for (let i = 0; i <= 15; i++) POW10.push(Math.pow(10, i));
     const coord = (s, axis) => {
       if (s === undefined || s === null || s === '') return null;
       const c0 = s.charCodeAt(0);
       const sign = c0 === 45 ? -1 : 1;
       const raw = c0 === 45 || c0 === 43 ? s.slice(1) : s;
-      if (raw.indexOf('.') >= 0) return sign * parseFloat(raw) * scale();
-      if (!fmt) return sign * parseInt(raw, 10) * scale(); // last-resort; caller warns below
-      let d = raw;
-      const total = (fmt[axis + 'i'] || 0) + (fmt[axis + 'd'] || 0);
-      if (total > 0) {
-        if (fmt.zero === 'T') d = d.padEnd(total, '0');
-        else d = d.padStart(total, '0');
+      if (raw.indexOf('.') >= 0) return sign * parseFloat(raw) * unit;
+      if (!fmt) return sign * parseInt(raw, 10) * unit; // last-resort; caller warns below
+      // Leading-zero padding is a no-op for parseInt; trailing-zero padding is
+      // an exact power-of-ten multiply, so the pad string never needs building.
+      const ds = fmt[axis + 'd'] || 0;
+      let v = parseInt(raw, 10);
+      if (fmt.zero === 'T') {
+        const total = (fmt[axis + 'i'] || 0) + ds;
+        const miss = total - raw.length;
+        if (miss > 0) v *= miss <= 15 ? POW10[miss] : Math.pow(10, miss);
       }
-      return sign * parseInt(d || '0', 10) / Math.pow(10, fmt[axis + 'd'] || 0) * scale();
+      return sign * v / (ds <= 15 ? POW10[ds] : Math.pow(10, ds)) * unit;
     };
     const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
 
@@ -116,11 +121,14 @@
         }
       }
     }
-    function emit(it) {
+    // `keptBB` means the caller already shifted the bounding box by a pure
+    // translation (and no image/object transform applies), so bboxOf() can be
+    // skipped for high-count flashes.
+    function emit(it, keptBB) {
       if (items.length >= maxItems) throw tooMany();
       const m = imageXf();
       if (m) applyItem(it, m);
-      it.bb = bboxOf(it);
+      if (!keptBB || m || !it.bb) it.bb = bboxOf(it);
       // A coordinate such as "X.." parses to NaN. Such an object has no
       // position and would poison bounds and rendering; drop it and say so.
       if (!Number.isFinite(it.bb[0]) || !Number.isFinite(it.bb[2])) { warn('Object with non-finite coordinates ignored.'); return; }
@@ -251,6 +259,54 @@
       apertures[b.d] = { d: b.d, type: 'BLOCK', params: [], attrs: b.attrs, macro: null, children };
     }
 
+    // Flash the selected aperture at the current (x, y).
+    function flashAt() {
+      const om = objectMatrix(objXf, x, y);
+      // These are constant for every flash of the selected aperture.
+      const fn = current ? String(current.attrs.AperFunction || '') : '';
+      const via = /via/i.test(fn);
+      const compMain = /^ComponentMain/i.test(fn);
+      const isBlock = !!current && current.type === 'BLOCK';
+      const apSize = current ? apValue(current, 0) * scale() : 0;
+      for (const it of flashItems(current, x, y)) {
+        if (om) { applyItem(it, om); it.bb = null; }
+        // a block's children carry their own class/shape/size/position from
+        // the definition; plain apertures get theirs from the flash
+        it.cls = it.cls || (via ? 'via' : 'pad');
+        if (it.cls === 'via') it.via = it.via || current.type;
+        it.shape = it.shape || (current ? current.type : '');
+        it.size = it.size || apSize;
+        if (isBlock) { if (it.wx === undefined) { it.wx = x; it.wy = y; } }
+        else { it.wx = x; it.wy = y; }
+        if (fn) it.fn = fn; // aperture function (X2), e.g. FiducialPad,Local
+        // X3 component layer: the ComponentMain flash is the placement (refdes, rotation, value, footprint …)
+        if (compMain && obj.C) it.place = Object.assign({}, obj, { x, y });
+        emit(it, !om);
+      }
+    }
+
+    // Fast scanner for the most common line: `X<num>Y<num>D03*` with no G code,
+    // spaces, arc offsets or other fields. Fills FL and returns true when the
+    // whole body matches; anything else falls back to the general parser.
+    const FL = { xs: '', ys: '' };
+    function scanFlash(b) {
+      const n = b.length;
+      if (n < 7 || b.charCodeAt(0) !== 88) return false; // X
+      let i = 1, c = b.charCodeAt(i);
+      if (c === 43 || c === 45) i++;
+      const s0 = 1, d0 = i;
+      while (i < n) { c = b.charCodeAt(i); if ((c >= 48 && c <= 57) || c === 46) i++; else break; }
+      if (i === d0 || b.charCodeAt(i) !== 89) return false; // Y
+      FL.xs = b.slice(s0, i);
+      i++; c = b.charCodeAt(i);
+      if (c === 43 || c === 45) i++;
+      const s1 = i - (c === 43 || c === 45 ? 1 : 0), d1 = i;
+      while (i < n) { c = b.charCodeAt(i); if ((c >= 48 && c <= 57) || c === 46) i++; else break; }
+      if (i === d1) return false;
+      FL.ys = b.slice(s1, i);
+      return i + 3 === n && b.charCodeAt(i) === 68 && b.charCodeAt(i + 1) === 48 && b.charCodeAt(i + 2) === 51; // D03
+    }
+
     for (const tok of tokens(text)) {
       let body = tok.body.trim();
       if (!body) continue;
@@ -374,6 +430,16 @@
         continue;
       }
 
+      if (!tok.ext && scanFlash(body)) {
+        if (!unitKnown) { warn('Gerber has no unit statement; assuming inch.'); unit = MM_PER_INCH; unitKnown = true; }
+        if (!fmtKnown && FL.xs.indexOf('.') < 0 && FL.ys.indexOf('.') < 0) warn('Gerber has no FS format statement; assuming 2.4 inch / 3.3 mm.');
+        const nx = coord(FL.xs, 'x'), ny = coord(FL.ys, 'y');
+        if (absolute) { x = nx; y = ny; } else { x += nx; y += ny; }
+        op = 3;
+        flashAt();
+        continue;
+      }
+
       if (/^G04/.test(body)) {
         const c = body.replace(/^G04\s*/, '').replace(/^#@!\s*/, '');
         if (/^(TF\.|TA\.|TO\.|TD)/.test(c)) handleAttr(c);
@@ -463,24 +529,7 @@
           else warn('Arc with zero I/J or radius ignored.');
         }
       } else if (op === 3) {
-        const om = objectMatrix(objXf, x, y);
-        for (const it of flashItems(current, x, y)) {
-          if (om) applyItem(it, om);
-          const fn = current ? String(current.attrs.AperFunction || '') : '';
-          const isBlock = !!current && current.type === 'BLOCK';
-          // a block's children carry their own class/shape/size/position from
-          // the definition; plain apertures get theirs from the flash
-          it.cls = it.cls || (/via/i.test(fn) ? 'via' : 'pad');
-          if (it.cls === 'via') it.via = it.via || current.type;
-          it.shape = it.shape || (current ? current.type : '');
-          it.size = it.size || (current ? apValue(current, 0) * scale() : 0);
-          if (isBlock) { if (it.wx === undefined) { it.wx = x; it.wy = y; } }
-          else { it.wx = x; it.wy = y; }
-          if (fn) it.fn = fn; // aperture function (X2), e.g. FiducialPad,Local
-          // X3 component layer: the ComponentMain flash is the placement (refdes, rotation, value, footprint …)
-          if (/^ComponentMain/i.test(fn) && obj.C) it.place = Object.assign({}, obj, { x, y });
-          emit(it);
-        }
+        flashAt();
       }
     }
     if (region) finishRegion();
