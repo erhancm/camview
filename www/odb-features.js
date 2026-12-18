@@ -287,11 +287,11 @@
     P_OUT[2] = si; P_OUT[3] = resize; P_OUT[4] = orient; P_OUT[5] = angle; P_OUT[6] = neg ? 1 : 0;
     return true;
   }
-  // `OC xe ye xc yc Y|N`: five numbers and the direction char code (0 on fallback).
+  // `OC xe ye xc yc Y|N`: four coordinates and the direction char code (0 on fallback).
   function parseOcFast(text, p, end) {
     let i = p + 2, c = text.charCodeAt(i);
     if (c !== 32 && c !== 9) return 0;
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < 4; k++) {
       while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
       const v = scanFloat(text, i, end);
       if (v === undefined) return 0;
@@ -407,8 +407,8 @@
       let p = lineStart, c0 = 0;
       while (p < end && ((c0 = text.charCodeAt(p)) === 32 || c0 === 9)) p++;
       if (p < end && (c0 === 76 || c0 === 80)) {
-        let semi = -1;
-        for (let k = p; k < end; k++) if (text.charCodeAt(k) === 59) { semi = k; break; }
+        let semi = text.indexOf(';', p);
+        if (semi >= end) semi = -1;
         let e = semi < 0 ? end : semi;
         while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
         if (c0 === 76 && e > p) {
@@ -495,7 +495,9 @@
               const arc = odbArc(ring[n - 2], ring[n - 1], FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm, dir === 89);
               const an = arc.length;
               if (an > maxPts - pts) throw tooMany('points', maxPts);
-              pts += an; ring.push(...arc);
+              pts += an;
+              const rl = ring.length;
+              for (let q = 0; q < an; q++) ring[rl + q] = arc[q];
               sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
               continue;
             }
@@ -566,7 +568,9 @@
           const n = ring.length;
           BBX0 = sx0; BBY0 = sy0; BBX1 = sx1; BBY1 = sy1;
           const arc = odbArc(ring[n - 2], ring[n - 1], +f[1] * mm, +f[2] * mm, +f[3] * mm, +f[4] * mm, f[5] === 'Y');
-          charge(arc.length); ring.push(...arc);
+          charge(arc.length);
+          const rl = ring.length;
+          for (let q = 0; q < arc.length; q++) ring[rl + q] = arc[q];
           sx0 = BBX0; sy0 = BBY0; sx1 = BBX1; sy1 = BBY1;
         } break;
         case 'OE': ring = null; break;

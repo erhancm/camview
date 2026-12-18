@@ -147,3 +147,30 @@ test('parseOdbFeatures tight OS run handles CRLF, leading spaces and stops at OC
   assert.deepEqual(surf.holes, [false]);
   assert.deepEqual(surf.bb, scanBB(surf));
 });
+
+test('parseOdbFeatures OC fast path handles CRLF, trailing spaces and later semicolons', () => {
+  const text = [
+    'UNITS=MM',
+    '$0 r1000',
+    '@0 Name',
+    'S P 0',
+    'OB 0 0',
+    'OC -1 0 -0.5 0.5 N  ',
+    'OC 0 -1 0.5 -0.5 N\t',
+    'OE',
+    'SE',
+    'L 0 0 1 1 0 P',
+    'L 1 1 2 2 0 P ;0=x',
+  ].join('\r\n');
+  const ops = OF.parseOdbFeatures(text, () => undefined);
+  assert.equal(ops.length, 3);
+  const surf = ops[0];
+  assert.equal(surf.rec, 'S');
+  assert.equal(surf.rings.length, 1);
+  // two OC arcs tessellated in order (each ≥ 2 points) plus the OB start point
+  assert.ok(surf.rings[0].length > 10);
+  assert.deepEqual(surf.rings[0].slice(-2), [0, -1]);
+  assert.deepEqual(surf.bb, scanBB(surf));
+  assert.deepEqual(ops[1].attrs, {});
+  assert.deepEqual(ops[2].attrs, { Name: 'x' });
+});
