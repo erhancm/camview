@@ -8,6 +8,17 @@
 const SESSION_DB = 'camview', SESSION_STORE = 'session', SESSION_KEY = 'designs', SESSION_TABS_KEY = 'tabs', SESSION_VIEW_KEY = 'camview.sessionView.v1';
 const SESSION_TABS_VIEW_KEY = TAB_VIEW_KEY;
 let restoringSession = false, sessionCleared = false, sessionWrite = Promise.resolve();
+// Per-tab records (SessionIndex.PREFIX) are swept against the index on every save,
+// so closed tabs and records left by a crashed run do not linger.
+function sweepTabRecords(st, keep) {
+  const req = st.openCursor();
+  req.onsuccess = () => {
+    const cur = req.result;
+    if (!cur) return;
+    if (typeof cur.key === 'string' && cur.key.startsWith(SessionIndex.PREFIX) && !keep.has(cur.key)) cur.delete();
+    cur.continue();
+  };
+}
 function sessionTx(mode, fn) {
   return new Promise((ok, ko) => {
     const open = indexedDB.open(SESSION_DB, 1);
@@ -30,24 +41,53 @@ function tabDesignSource(tab, id) {
 function saveSession() {
   if (restoringSession || sessionCleared || typeof indexedDB === 'undefined' || !tabsReady) return;
   if (tabSet.active) captureTab(tabSet.active);
-  const tabs = tabSet.items.map(t => {
+  const payloads = [], entries = [], keys = new Set();
+  const add = (tab, payload) => {
+    const e = SessionIndex.summarize(tab);
+    payloads.push(payload); entries.push(e); keys.add(e.key);
+  };
+  for (const t of tabSet.items) {
     const waiting = t.restoreState === 'pending' || t.restoreState === 'loading';
+    if (waiting && t._saved && t._saved.key) {
+      // Its files have not been read back yet: keep the stored record and carry
+      // its small index entry over, so saving never has to clone its files.
+      entries.push(t._saved); keys.add(t._saved.key);
+      continue;
+    }
     const kept = waiting ? (t._saved || null) : null;
-    return {
+    add(t, {
       id: t.id, title: tabTitle(t),
       primary: tabDesignSource(t, 'primary') || (kept && kept.primary) || null,
       comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || (kept && kept.comparison) || null,
       panelDesigns: t.restoreState === 'ready'
         ? (t.panelDesigns || []).filter(d => d && d.source && d.model).map(d => ({ id: d.id, title: d.title, kind: d.kind || d.source.kind, files: d.files || {}, source: d.source }))
         : ((kept && kept.panelDesigns) || [])
-    };
-  });
+    });
+  }
   // Saved tabs that failed to reopen stay in the payload: a failed parse must not purge data.
-  for (const f of failedTabPayloads) if (!tabs.some(t => t.id === f.id)) tabs.push(f);
-  const payload = { v: 1, active: tabSet.activeId, tabs };
+  for (const f of failedTabPayloads) if (!entries.some(e => e.id === f.id)) add(f, f);
+  const index = SessionIndex.indexRecord(tabSet.activeId, entries);
   sessionWrite = sessionWrite
-    .then(() => sessionTx('readwrite', st => payload.tabs.length ? st.put(payload, SESSION_TABS_KEY) : st.delete(SESSION_TABS_KEY)))
+    .then(() => writeSession(index, payloads, keys))
     .catch(e => console.warn('Could not keep the session in this browser:', e));
+}
+function writeSession(index, payloads, keys) {
+  return sessionTx('readwrite', st => {
+    for (const t of payloads) st.put(t, SessionIndex.payloadKey(t.id));
+    sweepTabRecords(st, keys);
+    return index.tabs.length ? st.put(index, SESSION_TABS_KEY) : st.delete(SESSION_TABS_KEY);
+  });
+}
+// "Close all": forget the index and every per-tab file record.
+async function clearSession() {
+  try {
+    await sessionWrite;
+    await sessionTx('readwrite', st => {
+      sweepTabRecords(st, new Set());
+      st.delete(SESSION_KEY);
+      return st.delete(SESSION_TABS_KEY);
+    });
+  } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
 function saveSessionView() {
   if (restoringSession || sessionCleared || !tabsReady) return;
@@ -381,12 +421,33 @@ async function buildPanelDesigns(list, rep) {
   }
   return out;
 }
+// Read a tab's file text back from its own record (sessions saved by item 150+).
+// Tabs from earlier sessions carry their files inline in the index record and
+// have no `key`, so this returns immediately for them.
+async function loadSavedPayload(rec) {
+  const d = rec._saved;
+  if (!d || !d.key) return d;
+  if (!rec._savedLoad) rec._savedLoad = sessionTx('readonly', st => st.get(d.key)).then(full => {
+    if (!full) throw new Error('The saved files for this tab are missing from this browser.');
+    rec._saved = full;
+    return full;
+  });
+  return rec._savedLoad;
+}
 async function restoreRecordLive(rec, vp) {
-  const data = rec._saved;
-  const hasDesign = !!(data && data.primary);
   const rep = restoreReporter(rec);
   tabSet.activate(rec.id);
   swapWorkspace(rec); // an empty workspace for the loaders to fill
+  try { await loadSavedPayload(rec); }
+  catch (e) {
+    console.warn('Could not read a saved tab:', e);
+    if (tabSet.get(rec.id)) tabSet.remove(rec.id);
+    bootComplete(rec, false);
+    updateTabBar();
+    return false;
+  }
+  const data = rec._saved;
+  const hasDesign = !!(data && data.primary);
   try {
     if (hasDesign) {
       await loadTabDesign(data.primary, 'primary', rep, { deferNets: true });
@@ -422,7 +483,6 @@ async function restoreRecordLive(rec, vp) {
 // for the same build instead of starting a second one.
 function startRecordRestore(rec) {
   if (rec._restorePromise) return rec._restorePromise;
-  const data = rec._saved;
   const vp = rec._savedView || null;
   rec._restorePromise = (async () => {
     if (rec.restoreState !== 'pending' || !tabSet.get(rec.id)) {
@@ -435,6 +495,8 @@ function startRecordRestore(rec) {
     updateTabBar();
     const rep = restoreReporter(rec);
     try {
+      let data = rec._saved;
+      if (data && data.key) data = await loadSavedPayload(rec);
       if (!data || !data.primary) {
         // an empty tab is a tab too
         rec.primary = emptyVariant(); rec.comparison = emptyVariant();
@@ -464,7 +526,9 @@ function startRecordRestore(rec) {
     } catch (e) {
       console.error('Could not restore a kept design:', e);
       if (tabSet.get(rec.id)) {
-        failedTabPayloads.push({ id: rec.id, title: rec.title || 'Saved design', primary: data.primary, comparison: data.comparison || null });
+        // Never push a summary (still unread) as a payload: only a loaded tab's files are kept.
+        const keep = rec._saved && !rec._saved.key ? rec._saved : null;
+        if (keep) failedTabPayloads.push({ id: rec.id, title: rec.title || 'Saved design', primary: keep.primary, comparison: keep.comparison || null });
         tabSet.remove(rec.id);
         if (!tabSet.length) initEmptyTab();
       }
@@ -553,6 +617,10 @@ async function restoreSession() {
       .then(() => sessionTx('readwrite', st => st.delete(SESSION_KEY)))
       .catch(e => console.warn('Could not remove the old single-design session:', e));
     try { localStorage.removeItem(SESSION_VIEW_KEY); } catch (e) { /* storage unavailable */ }
+  } else if (saved.v !== SessionIndex.VERSION) {
+    // One big record of every tab's files: rewrite it as an index plus per-tab
+    // records so the next reload only reads the tab it restores first.
+    saveSession();
   }
   // Everything that was not the active tab is built in the background. The page
   // stays usable; a click on one of those tabs waits for its own build.
