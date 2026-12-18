@@ -1,5 +1,6 @@
 /* CAMView — sim-run-panel: pure HTML builders for the RF studio's Runs tab
- * (stored 2D run list, A/B metric comparison and overlay chart data). */
+ * (stored 2D / 3D full-wave run list, A/B metric comparison, 2D-vs-3D
+ * cross-check and overlay chart data). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.SimRunPanel = factory();
@@ -28,22 +29,27 @@
   function listHtml(entries, sel) {
     const list = Array.isArray(entries) ? entries : [];
     if (!list.length) {
-      return '<div class="st-empty"><b>No stored runs</b>Press Run analysis — each solved 2D result is kept here (last 8) for side-by-side comparison.</div>';
+      return '<div class="st-empty"><b>No stored runs</b>Press Run analysis — each solved 2D result, and each 3D full-wave solve, is kept here (last 8) for side-by-side comparison.</div>';
     }
     const s = sel || {};
     const rows = list.map(e => {
       const id = esc(e.id);
       const isA = s.a === e.id, isB = s.b === e.id;
+      const is3d = e.kind === '3d';
       const badge = e.verdict === 'review'
         ? `<span class="badge warn">REVIEW</span>` : `<span class="badge pass">PASS</span>`;
-      const meta = [e.lineName, e.stack].filter(Boolean).join(' · ');
+      const meta = [is3d ? '3D full-wave' : '2D', e.lineName, e.stack].filter(Boolean).join(' · ');
+      const zVal = is3d ? e.zinRe : e.z0;
+      const sweepSub = is3d
+        ? (Number.isFinite(+e.cells) ? e.cells + ' cells' : '—')
+        : (e.points == null ? '—' : e.points + ' pts');
       return `<tr>
         <td><input type="radio" name="stRunA" value="${id}" data-run-a ${isA ? 'checked' : ''} aria-label="Baseline A: ${esc(e.label)}"></td>
         <td><input type="radio" name="stRunB" value="${id}" data-run-b ${isB ? 'checked' : ''} aria-label="Candidate B: ${esc(e.label)}"></td>
         <td>${esc(timeLabel(e.at))}</td>
         <td><b>${esc(e.label)}</b>${meta ? `<small style="display:block;color:#8c98ab">${esc(meta)}</small>` : ''}</td>
-        <td>${num(e.fmin / 1e6, 2)}–${num(e.fmax / 1e9, 2)} GHz<small style="display:block;color:#8c98ab">${e.points == null ? '—' : e.points + ' pts'}</small></td>
-        <td>${num(e.z0, 2)}</td>
+        <td>${num(e.fmin / 1e6, 2)}–${num(e.fmax / 1e9, 2)} GHz<small style="display:block;color:#8c98ab">${sweepSub}</small></td>
+        <td>${num(zVal, 2)}</td>
         <td>${num(e.ilDb, 2)}</td>
         <td>${num(e.rlDb, 1)}</td>
         <td>${badge}</td>
@@ -51,8 +57,25 @@
       </tr>`;
     }).join('');
     return `<div class="st-table-wrap"><table class="st-table">
-      <thead><tr><th>A</th><th>B</th><th>When</th><th>Target / line</th><th>Sweep</th><th>Z₀ Ω</th><th>IL dB</th><th>RL dB</th><th>Verdict</th><th></th></tr></thead>
+      <thead><tr><th>A</th><th>B</th><th>When</th><th>Target / line</th><th>Sweep</th><th>Z Ω</th><th>IL dB</th><th>RL dB</th><th>Verdict</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
+  }
+
+  function crossHtml(cross) {
+    if (!cross || !cross.rows || !cross.rows.length) return '';
+    const twoLabel = esc(cross.two.label), threeLabel = esc(cross.three.label);
+    const body = cross.rows.map(r => `<tr>
+        <td>${esc(r.label)}</td>
+        <td>${num(r.two, r.digits)}${r.unit ? ' ' + esc(r.unit) : ''}</td>
+        <td>${num(r.three, r.digits)}${r.unit ? ' ' + esc(r.unit) : ''}</td>
+        <td>${signed(r.delta, r.digits, r.unit)}</td>
+        <td>${r.pct == null ? '—' : signed(r.pct, 2, '%')}</td>
+      </tr>`).join('');
+    return `<h4>2D vs 3D cross-check</h4>
+      <p class="st-note"><b>2D:</b> ${twoLabel} · <b>3D:</b> ${threeLabel} — the quasi-TEM prediction against the full-wave solve of the same line (Δ = 3D − 2D).</p>
+      <div class="st-table-wrap"><table class="st-table">
+        <thead><tr><th>Metric</th><th>2D</th><th>3D</th><th>Δ (3D − 2D)</th><th>Δ %</th></tr></thead>
+        <tbody>${body}</tbody></table></div>`;
   }
 
   function compareHtml(cmp, a, b, diff) {
@@ -72,7 +95,8 @@
         <td class="${cls}">${pct}</td>
       </tr>`;
     }).join('');
-    const aLabel = esc(a.label), bLabel = esc(b.label);
+    const aLabel = esc(a.label) + (a.kind === '3d' ? ' (3D)' : ' (2D)');
+    const bLabel = esc(b.label) + (b.kind === '3d' ? ' (3D)' : ' (2D)');
     let diffHtml = '';
     if (diff) {
       const part = (name, d) => d
@@ -84,7 +108,10 @@
       ${diffHtml}
       <div class="st-table-wrap"><table class="st-table">
         <thead><tr><th>Metric</th><th>A</th><th>B</th><th>Δ (B − A)</th><th>Δ %</th></tr></thead>
-        <tbody>${body}</tbody></table></div>`;
+        <tbody>${body}</tbody></table></div>
+      ${crossHtml(cmp && cmp.cross ? Object.assign({}, cmp.cross, {
+        rows: cmp.cross.rows.filter(r => !rows.some(m => m.key === r.key)),
+      }) : null)}`;
   }
 
   function overlayChart(ov, a, b) {
@@ -105,5 +132,5 @@
     return `S-parameter overlay of run A ${a ? a.label : ''} and run B ${b ? b.label : ''} from ${lo.toFixed(3)} to ${hi.toFixed(2)} GHz`;
   }
 
-  return { listHtml, compareHtml, overlayChart, overlayAlt, timeLabel };
+  return { listHtml, compareHtml, crossHtml, overlayChart, overlayAlt, timeLabel };
 });

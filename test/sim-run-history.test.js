@@ -41,6 +41,26 @@ function mkResult(over) {
   }, over || {});
 }
 
+function mk3d(over) {
+  const n = 40;
+  const fGHz = logFreq(n).map(f => f / 1e9);
+  const s11re = fGHz.map(() => 0.05), s11im = fGHz.map(() => 0.02);
+  const s21re = fGHz.map(f => 0.985 - 0.001 * f), s21im = fGHz.map(() => 0.02);
+  const s22re = fGHz.map(() => 0.1), s22im = fGHz.map(() => 0);
+  const s12re = s21re.slice(), s12im = s21im.slice();
+  return Object.assign({
+    projectName: 'N1 3D', solver: 'WebGPU (FDTD)', z0: [50], portIds: ['p1', 'p2'],
+    grid: { nx: 100, ny: 50, nz: 20 }, solveMs: 2345,
+    accuracy: { mode: 'off', checks: [{ name: 'energy', passed: true }] },
+    runs: [{ spectrum: { fGHz, zRe: fGHz.map(() => 52.5), zIm: fGHz.map(() => -3.25) } }],
+    s: {
+      fGHz,
+      re: [[s11re, s12re], [s21re, s22re]],
+      im: [[s11im, s12im], [s21im, s22im]],
+    },
+  }, over || {});
+}
+
 test('snapshot compact record maps metrics, sweep and verdict', () => {
   const rec = H.snapshot(mkResult(), { label: 'N1', lineName: 'Microstrip', at: 1700000000000 });
   assert.ok(rec);
@@ -187,4 +207,119 @@ test('studio wires the Runs tab and modules load before the studio', () => {
   }
   assert.ok(studio.includes("if (name === 'runs') stRenderRuns()"), 'tab switch renders runs');
   assert.ok(studio.includes("savePrefSetting(ST_RUNS_KEY"), 'runs persist');
+});
+
+test('snapshot3d records a 3D full-wave run: S-params, Zin, mesh cells and solver', () => {
+  const rec = H.snapshot3d(mk3d(), { label: 'N1', stack: 'JLCPCB 4-layer', at: 5000 });
+  assert.ok(rec);
+  assert.equal(rec.kind, '3d');
+  assert.equal(rec.label, 'N1');
+  assert.equal(rec.stack, 'JLCPCB 4-layer');
+  assert.equal(rec.solver, 'WebGPU (FDTD)');
+  assert.equal(rec.nports, 2);
+  assert.equal(rec.cells, 100 * 50 * 20);
+  assert.ok(Math.abs(rec.solveS - 2.345) < 1e-9);
+  assert.equal(rec.fmin, 1e6);
+  assert.equal(rec.fmax, 3e9);
+  assert.equal(rec.points, 40);
+  assert.ok(Math.abs(rec.rlDb - (-20 * Math.log10(Math.hypot(0.05, 0.02)))) < 1e-6);
+  assert.ok(rec.ilDb > 0 && rec.ilDb < 1);
+  assert.equal(rec.zinRe, 52.5);
+  assert.equal(rec.zinIm, -3.25);
+  assert.equal(rec.z0, null, '2D-only metric stays empty');
+  assert.equal(rec.verdict, 'pass');
+  assert.ok(rec.sweep.freq.length <= H.MAX_SWEEP && rec.sweep.freq.length >= 2);
+  assert.equal(rec.sweep.s21.length, rec.sweep.freq.length);
+  assert.equal(rec.sweep.s11.length, rec.sweep.freq.length);
+  assert.ok(rec.id.startsWith('run-'));
+  assert.equal(H.snapshot3d(null), null);
+  assert.equal(H.snapshot3d({ s: { fGHz: [1] } }), null, 'needs at least 2 points');
+});
+
+test('snapshot3d derives Zin from S11 when the solver spectrum is absent and flags failing checks', () => {
+  const r = mk3d({
+    runs: [],
+    accuracy: { checks: [{ name: 'mesh', passed: false, detail: 'coarse' }] },
+  });
+  const rec = H.snapshot3d(r, { at: 6000 });
+  const den = Math.pow(1 - 0.05, 2) + Math.pow(0.02, 2);
+  assert.ok(Math.abs(rec.zinRe - 50 * (1 - 0.05 * 0.05 - 0.02 * 0.02) / den) < 1e-9);
+  assert.ok(Math.abs(rec.zinIm - 50 * (2 * 0.02) / den) < 1e-9);
+  assert.equal(rec.verdict, 'review');
+  assert.equal(rec.warns, 1);
+});
+
+test('3D entries survive normalize, dedupe apart from 2D runs and keep kind', () => {
+  const r3 = H.snapshot3d(mk3d(), { at: 1000, label: 'N1' });
+  const r2 = H.snapshot(mkResult({ net: 'N1' }), { at: 1000, label: 'N1' });
+  const list = H.add(H.add([], r2), r3);
+  assert.equal(list.length, 2, 'same target and time but different kinds stay separate');
+  const again = H.snapshot3d(mk3d(), { at: 2000, label: 'N1' });
+  const list2 = H.add(list, again);
+  assert.equal(list2.length, 2, 'identical 3D run replaced in place');
+  assert.equal(list2[0].kind, '3d');
+  assert.equal(list2[0].at, 2000);
+  assert.notEqual(H.signature(r2), H.signature(r3));
+  const norm = H.normalize(list2);
+  assert.equal(norm.length, 2);
+  assert.deepEqual(norm.map(e => e.kind).sort(), ['2d', '3d']);
+  const n3 = norm.find(e => e.kind === '3d');
+  assert.equal(n3.cells, r3.cells);
+  assert.equal(n3.solver, 'WebGPU (FDTD)');
+  assert.ok(n3.sweep && n3.sweep.s21.length >= 2);
+});
+
+test('compare is kind-aware and adds a 2D-vs-3D cross-check', () => {
+  const r3a = H.snapshot3d(mk3d(), { at: 1000, label: 'A3' });
+  const r3b = H.snapshot3d(mk3d({ solveMs: 3000 }), { at: 2000, label: 'B3' });
+  const same = H.compare(r3a, r3b);
+  assert.ok(same.rows.some(r => r.key === 'zinRe'));
+  assert.ok(same.rows.some(r => r.key === 'cells'));
+  assert.ok(!same.rows.some(r => r.key === 'z0'));
+  assert.equal(same.cross, null, 'no cross-check between two 3D runs');
+  const r2 = H.snapshot(mkResult({ insertionLossDb: 0.4, returnLossDb: 26 }), { at: 3000, label: 'N1' });
+  const cmp = H.compare(r2, r3a);
+  const keys = cmp.rows.map(r => r.key).sort();
+  assert.deepEqual(keys, ['ilDb', 'rlDb'], 'only metrics defined for both kinds are compared');
+  assert.ok(cmp.cross && cmp.cross.rows.length === 3);
+  const zin = cmp.cross.rows.find(r => r.key === 'zinRe');
+  assert.equal(zin.two, 49.2, '2D Z0 on the two side');
+  assert.equal(zin.three, 52.5, '3D Re Zin on the three side');
+  assert.ok(Math.abs(zin.delta - 3.3) < 1e-9);
+  const il = cmp.cross.rows.find(r => r.key === 'ilDb');
+  assert.equal(il.two, 0.4);
+  assert.ok(Math.abs(il.three - r3a.ilDb) < 1e-12);
+  const rev = H.compare(r3a, r2);
+  assert.equal(rev.cross.rows.find(r => r.key === 'zinRe').two, 49.2, 'order-independent cross-check');
+});
+
+test('2D-vs-3D overlay and sweep difference work on the shared band', () => {
+  const r2 = H.snapshot(mkResult(), { at: 1000 });
+  const r3 = H.snapshot3d(mk3d(), { at: 2000 });
+  const ov = H.overlay(r2, r3);
+  assert.ok(ov && ov.freqHz.length >= 2);
+  assert.ok(ov.a.s21.some(Number.isFinite));
+  assert.ok(ov.b.s21.some(Number.isFinite));
+  const diff = H.sweepDiff(r2, r3);
+  assert.ok(diff && diff.s21 && diff.s21.maxAbsDb >= 0);
+});
+
+test('panel shows 3D rows and the cross-check section, and 3D solves are wired', () => {
+  const r2 = H.snapshot(mkResult(), { at: 1000, label: 'N1' });
+  const r3 = H.snapshot3d(mk3d(), { at: 2000, label: 'N1 3D', stack: 'JLCPCB 4-layer' });
+  const list = P.listHtml([r3, r2], { a: r2.id, b: r3.id });
+  assert.ok(list.includes('3D full-wave'));
+  assert.ok(list.includes('100000 cells'));
+  const html = P.compareHtml(H.compare(r2, r3), r2, r3, H.sweepDiff(r2, r3));
+  assert.ok(html.includes('2D vs 3D cross-check'));
+  assert.ok(html.includes('Z₀ vs Re Zin'));
+  assert.ok(html.includes('(2D)') && html.includes('(3D)'));
+  const html3 = P.compareHtml(H.compare(r3, r3), r3, r3, null);
+  assert.ok(html3.includes('Re Zin @ fmax'));
+  assert.ok(!html3.includes('2D vs 3D cross-check'));
+  assert.ok(read('app-sim-3d.js').includes('window.stRunHistoryAdd3d(result)'));
+  const studio = read('app-sim-studio.js');
+  assert.ok(studio.includes('function stRunHistoryAdd3d('));
+  assert.ok(studio.includes('SimRunHistory.snapshot3d('));
+  assert.ok(studio.includes('window.stRunHistoryAdd3d = stRunHistoryAdd3d'));
 });

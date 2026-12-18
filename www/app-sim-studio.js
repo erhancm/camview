@@ -285,7 +285,7 @@ function stMarkup() {
         </section>
         <section class="st-sec" data-st-sec="runs" id="stSecRuns">
           <h3>Run history <small>compare stored analyses</small></h3>
-          <p class="st-sub">Every completed 2D analysis is saved here (last 8). Pick A and B to compare metrics and overlay their S-parameters.</p>
+          <p class="st-sub">Every completed 2D analysis and 3D full-wave solve is saved here (last 8). Pick A and B to compare metrics, overlay their S-parameters, and cross-check a 2D prediction against a 3D solve.</p>
           <div id="stRunsList"></div>
           <figure class="st-chart-box" style="margin-top:10px"><canvas id="stRunsBode" class="st-chart wide" role="img" aria-label="No stored runs selected to overlay"></canvas></figure>
           <div id="stRunsCompare"></div>
@@ -1365,6 +1365,22 @@ function stRunHistoryAdd(r, t) {
   savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
   if (stSettings.tab === 'runs') stRenderRuns();
 }
+function stRunHistoryAdd3d(r) {
+  if (typeof SimRunHistory === 'undefined' || typeof SimRunPanel === 'undefined' || !r) return;
+  const st = typeof stSelectedStack === 'function' ? stSelectedStack() : null;
+  const rec = SimRunHistory.snapshot3d(r, {
+    label: r.projectName || '3D solve',
+    stack: st && st.name ? st.name : '',
+    at: Date.now(),
+  });
+  if (!rec) return;
+  stRuns = SimRunHistory.add(stRuns, rec);
+  const other = stRuns.find(e => e.id !== rec.id);
+  stRunSel = { a: other ? other.id : rec.id, b: rec.id };
+  savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
+  if (stSettings.tab === 'runs') stRenderRuns();
+}
+window.stRunHistoryAdd3d = stRunHistoryAdd3d;
 function stRenderTables() {
   const r = stLast, box = stEl('stTables');
   if (!box) return;

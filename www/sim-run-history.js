@@ -1,8 +1,9 @@
-/* CAMView — sim-run-history: stored RF 2D analysis runs and comparison helpers.
+/* CAMView — sim-run-history: stored RF 2D and 3D full-wave runs and comparison helpers.
  *
- * Pure (no DOM): snapshot a solved 2D result into a compact, persistable record,
- * keep the last few runs (deduplicating identical ones), and compare two runs
- * (metric deltas, shared-band sweep overlay and max S-parameter deviation).
+ * Pure (no DOM): snapshot a solved 2D or 3D full-wave result into a compact,
+ * persistable record, keep the last few runs (deduplicating identical ones),
+ * and compare two runs (metric deltas, 2D-vs-3D cross-check, shared-band sweep
+ * overlay and max S-parameter deviation).
  * The UI wiring lives in app-sim-studio.js and sim-run-panel.js.
  */
 (function (root, factory) {
@@ -16,13 +17,17 @@
   const MAX_ID = 80;
 
   const METRICS = [
-    { key: 'z0', label: 'Z₀ (first section)', unit: 'Ω', digits: 2 },
-    { key: 'epsEff', label: 'εeff', unit: '', digits: 3 },
-    { key: 'lengthMm', label: 'Routed length', unit: 'mm', digits: 2 },
-    { key: 'ilDb', label: 'Insertion loss @ fmax', unit: 'dB', digits: 2, lowerBetter: true },
-    { key: 'rlDb', label: 'Return loss @ fmax', unit: 'dB', digits: 1, higherBetter: true },
-    { key: 'delayPs', label: 'Ideal delay', unit: 'ps', digits: 1 },
-    { key: 'zDiff', label: 'Differential Z', unit: 'Ω', digits: 1 },
+    { key: 'z0', label: 'Z₀ (first section)', unit: 'Ω', digits: 2, kinds: ['2d'] },
+    { key: 'epsEff', label: 'εeff', unit: '', digits: 3, kinds: ['2d'] },
+    { key: 'lengthMm', label: 'Routed length', unit: 'mm', digits: 2, kinds: ['2d'] },
+    { key: 'ilDb', label: 'Insertion loss @ fmax', unit: 'dB', digits: 2, lowerBetter: true, kinds: ['2d', '3d'] },
+    { key: 'rlDb', label: 'Return loss @ fmax', unit: 'dB', digits: 1, higherBetter: true, kinds: ['2d', '3d'] },
+    { key: 'delayPs', label: 'Ideal delay', unit: 'ps', digits: 1, kinds: ['2d'] },
+    { key: 'zDiff', label: 'Differential Z', unit: 'Ω', digits: 1, kinds: ['2d'] },
+    { key: 'zinRe', label: 'Re Zin @ fmax', unit: 'Ω', digits: 2, kinds: ['3d'] },
+    { key: 'zinIm', label: 'Im Zin @ fmax', unit: 'Ω', digits: 2, kinds: ['3d'] },
+    { key: 'cells', label: 'Mesh cells', unit: '', digits: 0, kinds: ['3d'] },
+    { key: 'solveS', label: 'Solve time', unit: 's', digits: 1, lowerBetter: true, kinds: ['3d'] },
   ];
 
   function num(v) { return Number.isFinite(+v) ? +v : null; }
@@ -45,9 +50,10 @@
   function signature(entry) {
     if (!entry) return '';
     const metrics = METRICS.map(m => m.key + '=' + r6(entry[m.key])).join(',');
-    return [entry.label || '', entry.lineName || '', entry.stack || '',
+    return [entry.kind || '2d', entry.label || '', entry.lineName || '', entry.stack || '',
       r6(entry.fmin), r6(entry.fmax), r6(entry.points), r6(entry.portZ),
-      r6(entry.roughUm), r6(entry.tempC), metrics, entry.verdict || ''].join('|');
+      r6(entry.roughUm), r6(entry.tempC), metrics, entry.solver || '', r6(entry.nports),
+      entry.verdict || ''].join('|');
   }
 
   function downsampleIndices(n, max) {
@@ -101,15 +107,18 @@
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const at = num(raw.at);
     if (at == null || at <= 0) return null;
+    const kind = raw.kind === '3d' ? '3d' : '2d';
     const entry = {
       id: typeof raw.id === 'string' && raw.id && raw.id.length <= MAX_ID ? raw.id : '',
       at,
-      kind: '2d',
+      kind,
       label: String(raw.label == null ? '' : raw.label).replace(/\s+/g, ' ').trim().slice(0, 80) || 'trace',
       lineName: String(raw.lineName == null ? '' : raw.lineName).slice(0, 60),
       stack: String(raw.stack == null ? '' : raw.stack).slice(0, 80),
       fmin: num(raw.fmin), fmax: num(raw.fmax), points: num(raw.points),
       portZ: num(raw.portZ), roughUm: num(raw.roughUm), tempC: num(raw.tempC),
+      solver: kind === '3d' ? String(raw.solver == null ? '' : raw.solver).slice(0, 40) : '',
+      nports: kind === '3d' ? num(raw.nports) : null,
       verdict: raw.verdict === 'review' ? 'review' : 'pass',
       warns: Number.isFinite(+raw.warns) && +raw.warns > 0 ? Math.floor(+raw.warns) : 0,
       sweep: sanitizeSweep(raw.sweep),
@@ -163,6 +172,102 @@
     return sanitizeEntry(rec);
   }
 
+  // Complex S(p,q) magnitude in dB from the 3D result's nested [port][port][freq] arrays.
+  function sDb(s, i, j, m) {
+    const re = s.re && s.re[i] && s.re[i][j] && s.re[i][j][m];
+    const im = s.im && s.im[i] && s.im[i][j] && s.im[i][j][m];
+    return dbOf(re == null ? 0 : re, im == null ? 0 : im);
+  }
+
+  function compactSweepDb(freqHz, s21, s11) {
+    const idx = downsampleIndices(freqHz.length, MAX_SWEEP);
+    const pick = arr => arr ? idx.map(i => num(arr[i])) : null;
+    const freq = pick(freqHz);
+    if (freq.some(v => v == null)) return null;
+    return { freq, s21: pick(s21), s11: pick(s11) };
+  }
+
+  // Input impedance at the top of the band: prefer the solver's Zin spectrum
+  // (the same curve the 3D Zin chart draws), else derive it from S11 and port Z0.
+  function zinAtTop(r) {
+    const spec = r.runs && r.runs[0] && r.runs[0].spectrum;
+    const s = r.s;
+    const fghz = Array.from(s.fGHz, v => num(v));
+    const topHz = fghz[fghz.length - 1] * 1e9;
+    if (spec && spec.fGHz && spec.zRe && spec.zIm) {
+      const fs = Array.from(spec.fGHz, v => num(v));
+      let best = -1, dist = Infinity;
+      for (let i = 0; i < fs.length; i++) {
+        if (fs[i] == null) continue;
+        const d = Math.abs(fs[i] * 1e9 - topHz);
+        if (d < dist) { dist = d; best = i; }
+      }
+      if (best >= 0) {
+        const re = num(spec.zRe[best]), im = num(spec.zIm[best]);
+        if (re != null || im != null) return { re: re == null ? 0 : re, im: im == null ? 0 : im };
+      }
+    }
+    const m = fghz.length - 1;
+    const z0 = Array.isArray(r.z0) && Number.isFinite(+r.z0[0]) ? +r.z0[0] : 50;
+    const sr = num(s.re[0] && s.re[0][0] && s.re[0][0][m]) || 0;
+    const si = num(s.im[0] && s.im[0][0] && s.im[0][0][m]) || 0;
+    const den = (1 - sr) * (1 - sr) + si * si;
+    if (!(den > 1e-12)) return { re: null, im: null };
+    return { re: z0 * (1 - sr * sr - si * si) / den, im: z0 * (2 * si) / den };
+  }
+
+  function lastNum(arr) {
+    if (!Array.isArray(arr)) return null;
+    for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null && Number.isFinite(arr[i])) return arr[i];
+    return null;
+  }
+
+  function snapshot3d(r, meta) {
+    if (!r || typeof r !== 'object') return null;
+    const s = r.s;
+    if (!s || !s.fGHz || !s.re) return null;
+    const fghz = Array.from(s.fGHz, v => num(v));
+    if (fghz.length < 2 || fghz.some(v => v == null || v < 0)) return null;
+    const freq = fghz.map(v => v * 1e9);
+    const n = (Array.isArray(r.portIds) && r.portIds.length) || (Array.isArray(s.re) ? s.re.length : 1);
+    const s11 = fghz.map((_, m) => sDb(s, 0, 0, m));
+    const s21 = n >= 2 ? fghz.map((_, m) => sDb(s, 1, 0, m)) : null;
+    const sweep = compactSweepDb(freq, s21, s11);
+    const zref = Array.isArray(r.z0) && Number.isFinite(+r.z0[0]) ? +r.z0[0] : 50;
+    const zin = zinAtTop(r);
+    const g = r.grid || {};
+    const cells = Number.isFinite(+g.nx) && Number.isFinite(+g.ny) && Number.isFinite(+g.nz)
+      ? Math.max(0, (+g.nx) * (+g.ny) * (+g.nz)) : null;
+    const checks = (r.accuracy && r.accuracy.checks) || [];
+    const warns = checks.filter(c => c && !(c.passed && !c.marginal)).length;
+    const s21Top = lastNum(s21), s11Top = lastNum(s11);
+    const m = meta || {};
+    const at = Number.isFinite(+m.at) && +m.at > 0 ? +m.at : Date.now();
+    const solveMs = +r.solveMs;
+    const rec = {
+      id: '',
+      at,
+      kind: '3d',
+      label: String(m.label || r.projectName || '3D solve').replace(/\s+/g, ' ').trim().slice(0, 80) || '3D solve',
+      lineName: String(m.lineName || r.solver || '').slice(0, 60),
+      stack: String(m.stack || '').slice(0, 80),
+      fmin: freq[0], fmax: freq[freq.length - 1], points: freq.length,
+      portZ: zref, roughUm: null, tempC: null,
+      solver: String(r.solver || '').slice(0, 40),
+      nports: n,
+      cells,
+      solveS: Number.isFinite(solveMs) && solveMs > 0 ? +((solveMs / 1000).toFixed(3)) : null,
+      ilDb: s21Top == null ? null : -s21Top,
+      rlDb: s11Top == null ? null : -s11Top,
+      zinRe: zin.re, zinIm: zin.im,
+      verdict: warns ? 'review' : 'pass',
+      warns,
+      sweep,
+    };
+    rec.id = 'run-' + at.toString(36) + '-' + hash(signature(rec) + '|' + at);
+    return sanitizeEntry(rec);
+  }
+
   function add(entries, entry) {
     const list = Array.isArray(entries) ? entries.slice() : [];
     const clean = sanitizeEntry(entry);
@@ -179,9 +284,10 @@
   }
 
   function compare(a, b) {
-    if (!a || !b) return { rows: [] };
+    if (!a || !b) return { rows: [], cross: null };
     const rows = [];
     for (const m of METRICS) {
+      if (m.kinds && (!m.kinds.includes(a.kind || '2d') || !m.kinds.includes(b.kind || '2d'))) continue;
       const av = num(a[m.key]), bv = num(b[m.key]);
       if (av == null || bv == null) continue;
       const delta = bv - av;
@@ -193,7 +299,34 @@
       }
       rows.push({ key: m.key, label: m.label, unit: m.unit, digits: m.digits, a: av, b: bv, delta, pct, better });
     }
-    return { rows };
+    return { rows, cross: crossCheck(a, b) };
+  }
+
+  // Compare the 2D transmission-line prediction with a 3D full-wave solve of the
+  // same geometry: insertion/return loss at fmax and Z0 vs Re Zin.
+  function crossCheck(a, b) {
+    if (!a || !b) return null;
+    const ka = a.kind || '2d', kb = b.kind || '2d';
+    if (ka === kb) return null;
+    const two = ka === '3d' ? b : a;
+    const three = ka === '3d' ? a : b;
+    const rows = [];
+    const add = (key, label, unit, digits, tv, fv, lowerBetter, higherBetter) => {
+      if (tv == null || fv == null) return;
+      const delta = fv - tv;
+      const pct = tv !== 0 ? delta / Math.abs(tv) * 100 : null;
+      let better = null;
+      if (Math.abs(delta) > 1e-9) {
+        if (lowerBetter) better = delta < 0;
+        else if (higherBetter) better = delta > 0;
+      }
+      rows.push({ key, label, unit, digits, two: tv, three: fv, delta, pct, better });
+    };
+    add('ilDb', 'Insertion loss @ fmax', 'dB', 2, num(two.ilDb), num(three.ilDb), true, false);
+    add('rlDb', 'Return loss @ fmax', 'dB', 1, num(two.rlDb), num(three.rlDb), false, true);
+    add('zinRe', 'Z₀ vs Re Zin @ fmax', 'Ω', 2, num(two.z0), num(three.zinRe), null, null);
+    if (!rows.length) return null;
+    return { two, three, rows };
   }
 
   function sweepBounds(sw) {
@@ -267,7 +400,7 @@
 
   return {
     MAX_RUNS, MAX_SWEEP, METRICS,
-    signature, snapshot, add, remove, normalize, compare, overlay, sweepDiff,
+    signature, snapshot, snapshot3d, add, remove, normalize, compare, crossCheck, overlay, sweepDiff,
     interpSeries, sanitizeEntry,
   };
 });

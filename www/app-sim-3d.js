@@ -140,6 +140,10 @@
       result = m.result;
       farFieldIndex = 0;
       running = null; progress = null; startInfo = null; error = '';
+      // Store the full-wave result in the RF studio run history (same list as 2D runs).
+      if (typeof window.stRunHistoryAdd3d === 'function') {
+        try { window.stRunHistoryAdd3d(result); } catch (e) { /* history is optional */ }
+      }
       renderResult();
       renderProgress();
       setRunningUI(false);
