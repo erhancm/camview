@@ -8,7 +8,13 @@ function syncPanelUI() {
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile);
   const setIf = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
   setIf('pnProfile', s.profile); setIf('pnFrame', s.frame); setIf('pnRot', String(s.rot));
-  setIf('pnCols', s.cols); setIf('pnRows', s.rows);
+  setIf('pnCols', panelExprRaw('cols', s.cols)); setIf('pnRows', panelExprRaw('rows', s.rows));
+  for (const [id, key] of [['pnCols', 'cols'], ['pnRows', 'rows']]) {
+    const el = $(id); if (!el) continue;
+    const er = panelFieldErrors[key] || '';
+    el.setAttribute('aria-invalid', er ? 'true' : 'false');
+    el.title = er || (Object.prototype.hasOwnProperty.call(panelFieldExprs, key) ? '= ' + s[key] : 'Columns in the grid: a number or expression');
+  }
   $('pnVcut').classList.toggle('on', s.method === 'vcut'); $('pnVcut').setAttribute('aria-pressed', String(s.method === 'vcut'));
   $('pnMill').classList.toggle('on', s.method === 'milling'); $('pnMill').setAttribute('aria-pressed', String(s.method === 'milling'));
   $('pnSummary').innerHTML = `<b>${fmtMM(P.w)} × ${fmtMM(P.h)} mm</b> · ${P.boards.length} board${P.boards.length === 1 ? '' : 's'} ${s.members.length ? `(${P.members.length} board type${P.members.length === 1 ? '' : 's'})` : `(${s.cols} × ${s.rows})`}<br>` +
@@ -46,6 +52,9 @@ function syncPanelUI() {
       ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (P.holes && P.holes.length ? ` · ${P.holes.length} round hole${P.holes.length === 1 ? '' : 's'} drilled (${P.circleTools.map(t => 'Ø' + fmtMM(t.d)).join(', ')}${P.circleTools.every(t => !t.plated) ? ', non-plated' : ''})` : '') +
       (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click (or a long press) removes it.</span>' : '');
   }
+  if (panelVarsError) $('pnSummary').innerHTML += `<br><b class="bad">Variables: ${escHtml(panelVarsError)}</b>`;
+  { const errs = [...new Set(Object.keys(panelFieldErrors).map(k => panelFieldErrors[k]))];
+    if (errs.length) $('pnSummary').innerHTML += `<br><b class="bad">${escHtml(errs.join('; '))}</b>`; }
   $('pnFindings').innerHTML = findingsHtml(P.findings);
   {
     const st = panelExportState();
@@ -81,8 +90,9 @@ function renderPanelDialog() {
   const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
   const numIn = (id, f) => on(id, 'change', e => f(e.target.value === '' ? null : +e.target.value));
   on('dpProfile', 'change', e => setPanelSetting({ profile: e.target.value }));
-  on('dpCols', 'change', e => setPanelSetting({ cols: +e.target.value }));
-  on('dpRows', 'change', e => setPanelSetting({ rows: +e.target.value }));
+  on('dpVars', 'change', e => setPanelVars(e.target.value));
+  on('dpCols', 'change', e => setPanelExprField('cols', e.target.value));
+  on('dpRows', 'change', e => setPanelExprField('rows', e.target.value));
   on('dpRot', 'change', e => setPanelSetting({ rot: +e.target.value }));
   on('dpPattern', 'change', e => setPanelSetting({ pattern: e.target.value }));
   for (const el of body.querySelectorAll('[data-turn]')) {
@@ -91,8 +101,8 @@ function renderPanelDialog() {
     else el.addEventListener('click', e => { state.selInst = +el.dataset.i; setPanelTurn(kind, at, (panelSettings.cellRot[at] || 0) + (e.shiftKey ? 270 : 90)); });
   }
   on('dpTurnReset', 'click', () => setPanelTurn('reset'));
-  numIn('dpGapX', v => setPanelSetting({ gapX: v }));
-  numIn('dpGapY', v => setPanelSetting({ gapY: v }));
+  on('dpGapX', 'change', e => setPanelExprField('gapX', e.target.value));
+  on('dpGapY', 'change', e => setPanelExprField('gapY', e.target.value));
   on('dpFill', 'click', panelFill);
   on('dpFrame', 'change', e => setPanelSetting({ frame: e.target.value }));
   for (const k of ['t', 'b', 'l', 'r']) numIn('dpRail' + k, v => setPanelSetting({ rail: { [k]: v } }));

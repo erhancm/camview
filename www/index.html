@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261218a">
+<link rel="stylesheet" href="assets/styles.css?v=20261218pe1">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261218a">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261218ss5">
 </head>
@@ -290,8 +290,8 @@
       </div></div><div class="rb-glabel">Separation</div></div>
       <div class="rb-group"><div class="rb-items">
         <div class="rb-grid2">
-          <label for="pnCols" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Columns</label><input type="number" id="pnCols" min="1" max="100" step="1">
-          <label for="pnRows" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Rows</label><input type="number" id="pnRows" min="1" max="100" step="1">
+          <label for="pnCols" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Columns</label><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="pnCols" title="Columns in the grid: a number or expression">
+          <label for="pnRows" data-help="grid"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg>Rows</label><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="pnRows" title="Rows in the grid: a number or expression">
           <label for="pnRot" data-help="rotation"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-rotateCcw"/></svg>Rotation</label><select id="pnRot" title="Turn every copy counter-clockwise"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
         </div>
         <div class="rb-col">
@@ -843,6 +843,7 @@
 <script src="trace-sim-waveguide.js?v=20261214st2"></script>
 <script src="stackup-designer.js?v=20261214st2"></script>
 <script src="expr-eval.js?v=20261218a"></script>
+<script src="panel-expr.js?v=20261218pe1"></script>
 <script src="rf-calc-patch.js?v=20261218a"></script>
 <script src="rf-calc-ifa.js?v=20261218c"></script>
 <script src="rf-calc-steps.js?v=20261218a"></script>
@@ -854,7 +855,7 @@
 <script src="archive.js?v=20261210c"></script>
 <script src="panel-profiles.js?v=20261208m"></script>
 <script src="panel-mill.js?v=20261208m"></script>
-<script src="panel-geom.js?v=20261217mp1"></script>
+<script src="panel-geom.js?v=20261218pe1"></script>
 <script src="panel-vcut.js?v=20261217mb3"></script>
 <script src="panel-members.js?v=20261217mb3"></script>
 <script src="panel-tabs.js?v=20261217mb3"></script>
@@ -863,7 +864,7 @@
 <script src="panel-balance-ribs.js?v=20261217i1"></script>
 <script src="panel-balance.js?v=20261217i1"></script>
 <script src="panel-auto.js?v=20261218aa2"></script>
-<script src="panel.js?v=20261218aa1"></script>
+<script src="panel.js?v=20261218pe1"></script>
 <script src="odb-features.js?v=20261211pc"></script>
 <script src="panel-export-read.js?v=20261210c"></script>
 <script src="panel-clip.js?v=20261211pc"></script>
@@ -926,13 +927,13 @@
 <script src="session-restore.js?v=20261218si4"></script>
 <script src="app-3d.js?v=20261217mx1"></script>
 <script src="panel-findings.js?v=20261216pf1"></script>
-<script src="app-panel.js?v=20261218b"></script>
+<script src="app-panel.js?v=20261218pe1"></script>
 <script src="app-panel-export-state.js?v=20261218sp1"></script>
-<script src="app-panel-dialog-parts.js?v=20261218sp1"></script>
-<script src="app-panel-dialog-html.js?v=20261218sp1"></script>
+<script src="app-panel-dialog-parts.js?v=20261218pe1"></script>
+<script src="app-panel-dialog-html.js?v=20261218pe1"></script>
 <script src="app-panel-auto-ui.js?v=20261218sp1"></script>
-<script src="app-panel-boards-ui.js?v=20261218sp1"></script>
-<script src="app-panel-ui.js?v=20261218sp1"></script>
+<script src="app-panel-boards-ui.js?v=20261218pe1"></script>
+<script src="app-panel-ui.js?v=20261218pe1"></script>
 <script src="app-export.js?v=20261218b"></script>
 <script src="app-help.js?v=20261218a"></script>
 <script src="app-ribbon.js?v=20261218c"></script>

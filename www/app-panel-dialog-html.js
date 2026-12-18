@@ -20,14 +20,28 @@ if (s.members.length) {
   h += '</tbody></table>';
 } else if (panelTabShown === 'layout') {
   const dGap = s.method === 'vcut' ? P.rules.vcutGap : P.rules.millGap;
+  const fld = (key, val, dfltText) => {
+    const has = Object.prototype.hasOwnProperty.call(panelFieldExprs, key);
+    const raw = has ? panelFieldExprs[key] : (val == null ? '' : String(val));
+    const err = panelFieldErrors[key] || '';
+    const gap = key.startsWith('gap');
+    let hint = '';
+    if (!err) {
+      if (has && raw.trim() !== '' && val != null && raw.trim() !== String(val)) hint = '= ' + (gap ? fmtMM(val) + ' mm' : String(val));
+      else hint = val == null ? (dfltText || '') : (gap ? 'mm' : '');
+    }
+    return { raw, err, hint };
+  };
   h += '<div class="grid">';
-  h += `<label for="dpCols">Columns</label><input type="number" id="dpCols" min="1" max="100" step="1" value="${s.cols}"><span></span>`;
-  h += `<label for="dpRows">Rows</label><input type="number" id="dpRows" min="1" max="100" step="1" value="${s.rows}"><span></span>`;
+  h += `<label for="dpVars" title="Named values for the fields: n=3; gap=n*0.5">Variables</label><input type="text" id="dpVars" value="${escHtml(panelVarsText)}" placeholder="e.g. n=3; gap=n*0.5" autocomplete="off" spellcheck="false" aria-describedby="dpVarsErr"${panelVarsError ? ' aria-invalid="true"' : ''}><span class="dflt${panelVarsError ? ' exprerr' : ''}" id="dpVarsErr" role="status">${escHtml(panelVarsError || '')}</span>`;
+  { const v = fld('cols', s.cols); h += exprRow('dpCols', 'Columns', v.raw, '', v.hint, 'Columns in the grid: a number or expression, 1 to ' + Panel.GRID_MAX, v.err); }
+  { const v = fld('rows', s.rows); h += exprRow('dpRows', 'Rows', v.raw, '', v.hint, 'Rows in the grid: a number or expression, 1 to ' + Panel.GRID_MAX, v.err); }
   h += `<label for="dpRot">Rotation</label><select id="dpRot">${Panel.ROTATIONS.map(r => `<option value="${r}"${r === s.rot ? ' selected' : ''}>${r}°</option>`).join('')}</select><span class="dflt">counter-clockwise</span>`;
   h += `<label for="dpPattern">Pattern</label><select id="dpPattern" title="Turn alternate copies 180° more">${Object.entries(Panel.PATTERNS).map(([k, v]) => `<option value="${k}"${k === s.pattern ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select><span class="dflt">added to the rotation</span>`;
-  h += numRow('dpGapX', 'Gap between columns', s.gapX, dGap, 'mm', 'Space between boards side by side. Empty: the profile value for the separation method');
-  h += numRow('dpGapY', 'Gap between rows', s.gapY, dGap, 'mm', 'Space between boards above each other. Empty: the profile value for the separation method');
+  { const v = fld('gapX', s.gapX, 'from profile'); h += exprRow('dpGapX', 'Gap between columns', v.raw, fmtMM(dGap), v.hint, 'Space between boards side by side: number or expression in mm. Empty: the profile value for the separation method', v.err); }
+  { const v = fld('gapY', s.gapY, 'from profile'); h += exprRow('dpGapY', 'Gap between rows', v.raw, fmtMM(dGap), v.hint, 'Space between boards above each other: number or expression in mm. Empty: the profile value for the separation method', v.err); }
   h += '</div>';
+  h += '<p class="note">Columns, rows, gaps and copies accept arithmetic: <code>2*3</code>, <code>sqrt(2)*0.8</code>, or variables from the Variables box (<code>n=3; gap=n*0.5</code>). A bad formula keeps the previous value and shows why.</p>';
   h += panelTurnsHtml(s, P);
   h += `<p class="note">Panel ${fmtMM(P.w)} × ${fmtMM(P.h)} mm with ${P.boards.length} boards. Board outline ${fmtMM(P.board.w)} × ${fmtMM(P.board.h)} mm.</p>`;
   h += '<p><button id="dpFill" title="As many copies as the profile\'s largest panel takes, either orientation">Fill the largest panel</button></p>';

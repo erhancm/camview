@@ -602,6 +602,9 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #dlgPanel .grid { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; }
 #dlgPanel .grid > label { color: #bbb; }
 #dlgPanel .grid .unit, #dlgPanel .grid .dflt { color: #999; font-size: 12px; }
+#dlgPanel .grid .dflt.exprerr, #dlgPanel .exprerr, #pnBoards .exprerr { color: #ff8a80; }
+#dlgPanel .grid input[aria-invalid="true"], #ribbon input[aria-invalid="true"] { border-color: #d9504a; box-shadow: 0 0 0 1px rgba(217, 80, 74, .35); }
+#dlgPanel code { font-size: 11px; color: #b8d4ff; }
 #dlgPanel p.note { color: #aaa; margin: 10px 0 0; line-height: 1.45; }
 #dlgPanel p.note.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 #dlgPanel a.more { font-size: 12px; text-decoration: none; }

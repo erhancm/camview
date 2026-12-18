@@ -6,6 +6,10 @@
 // design itself is never changed; it is drawn once per copy (instsOf).
 const PANEL_KEY = 'camview.panel.v1';
 let panelSettings = null, tabBeforePanel = 'parts', panelTabShown = 'profile';
+// Expression fields: raw text typed in the panel grid/copy/gap boxes, named
+// variables and inline errors. Kept in memory; the resolved numbers live in
+// panelSettings, so saved settings and exports stay plain numbers.
+let panelFieldExprs = {}, panelFieldErrors = {}, panelVarsText = '', panelVarsError = '';
 state.selInst = 0;
 // Multi-board panel design store for the active tab: extra designs added from
 // a file or another open tab. The primary design is referred to as 'primary';
@@ -144,6 +148,7 @@ function panelDesignKey() {
 }
 let panelSettingsKey = null;
 function loadPanelSettings() {
+  panelFieldExprs = {}; panelFieldErrors = {}; panelVarsText = ''; panelVarsError = '';
   const st = panelStore(), key = panelDesignKey(), own = st.designs && st.designs[key];
   panelSettingsKey = key;
   return own ? Panel.normalize(own) : Panel.carry(st.last || null);
@@ -676,6 +681,96 @@ function setPanelSetting(patch) {
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch, patch.rail ? { rail: Object.assign({}, panelSettings.rail, patch.rail) } : {}));
   relayoutPanel(false);
 }
+// ---- expressions in panel grid/copy/gap fields ----
+// Columns, rows, gaps and member copies take a number or an arithmetic
+// formula (panel-expr.js). Variables are defined in one text box; changing
+// them re-evaluates every formula field. Invalid input keeps the previous
+// numeric setting and shows the message beside the field.
+const PANEL_EXPR_DLG = { cols: 'dpCols', rows: 'dpRows', gapX: 'dpGapX', gapY: 'dpGapY' };
+function panelExprSpec(key) {
+  if (key === 'cols' || key === 'rows') return { label: key === 'cols' ? 'Columns' : 'Rows', integer: true, min: 1, max: Panel.GRID_MAX };
+  if (key === 'gapX' || key === 'gapY') return { label: key === 'gapX' ? 'Gap between columns' : 'Gap between rows', min: 0, unit: ' mm', blank: null };
+  if (key.startsWith('m:')) return { label: 'Copies', integer: true, min: 1, max: Panel.MAX_COPIES };
+  return null;
+}
+function panelExprRaw(key, value) {
+  return Object.prototype.hasOwnProperty.call(panelFieldExprs, key) ? panelFieldExprs[key] : (value == null ? '' : String(value));
+}
+function panelExprResolveVars() {
+  try { return { vars: PanelExpr.parseBindings(panelVarsText) }; }
+  catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+}
+function panelExprEval(key, raw, vars) {
+  const spec = panelExprSpec(key);
+  if (!spec) return { error: 'Unknown field' };
+  try { return { value: PanelExpr.evalField(raw, Object.assign({}, spec, { vars: vars || {} })) }; }
+  catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+}
+function updatePanelExprDom(key) {
+  const err = panelFieldErrors[key] || '';
+  const mark = (el, errEl) => {
+    if (!el) return;
+    if (err) { el.setAttribute('aria-invalid', 'true'); el.title = err; }
+    else { el.removeAttribute('aria-invalid'); if (errEl) el.title = ''; }
+    if (errEl) { errEl.textContent = err; errEl.classList.toggle('exprerr', !!err); }
+  };
+  const dlgId = PANEL_EXPR_DLG[key];
+  if (dlgId) {
+    const el = $(dlgId);
+    mark(el, el && $(dlgId + 'Err'));
+    const strip = $(key === 'cols' ? 'pnCols' : key === 'rows' ? 'pnRows' : '');
+    if (strip) {
+      if (err) { strip.setAttribute('aria-invalid', 'true'); strip.title = err; }
+      else { strip.removeAttribute('aria-invalid'); strip.title = ''; }
+    }
+  }
+  if (key.startsWith('m:')) {
+    const id = key.slice(2), esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id;
+    mark(document.querySelector('[data-mem-copies="' + esc + '"]'), document.querySelector('[data-mem-err="' + esc + '"]'));
+  }
+}
+function setPanelExprField(key, raw) {
+  panelFieldExprs[key] = raw;
+  const vr = panelExprResolveVars();
+  panelVarsError = vr.error || '';
+  if (vr.error) { panelFieldErrors[key] = 'Fix the variables first'; updatePanelExprDom(key); return; }
+  const r = panelExprEval(key, raw, vr.vars);
+  if (r.error) { panelFieldErrors[key] = r.error; updatePanelExprDom(key); return; }
+  delete panelFieldErrors[key];
+  if (key.startsWith('m:')) panelUpdateMember(key.slice(2), { copies: r.value });
+  else setPanelSetting({ [key]: r.value });
+}
+function setPanelVars(text) {
+  panelVarsText = text;
+  const vr = panelExprResolveVars();
+  panelVarsError = vr.error || '';
+  if (vr.error) {
+    const vb = $('dpVars'), ve = $('dpVarsErr');
+    if (vb) { vb.setAttribute('aria-invalid', 'true'); vb.title = vr.error; }
+    if (ve) { ve.textContent = vr.error; ve.classList.add('exprerr'); }
+    return;
+  }
+  const vals = {};
+  for (const key of Object.keys(panelFieldExprs)) {
+    const r = panelExprEval(key, panelFieldExprs[key], vr.vars);
+    if (r.error) panelFieldErrors[key] = r.error;
+    else { delete panelFieldErrors[key]; vals[key] = r.value; }
+  }
+  const patch = {};
+  for (const key of Object.keys(vals)) if (!key.startsWith('m:')) patch[key] = vals[key];
+  if (panelSettings.members.length) {
+    let changed = false;
+    const members = panelSettings.members.map(m => {
+      const k = 'm:' + m.id;
+      if (!Object.prototype.hasOwnProperty.call(vals, k) || vals[k] === m.copies) return m;
+      changed = true;
+      return Object.assign({}, m, { copies: vals[k] });
+    });
+    if (changed) patch.members = members;
+  }
+  if (Object.keys(patch).length) setPanelSetting(patch);
+  else syncPanelUI();
+}
 // The panel copy under a view point (design units), the point inside that
 // copy's own design frame and the design it belongs to.
 function panelLocate(wx, wy) {
@@ -1196,7 +1291,7 @@ $('pnFrame').onchange = e => setPanelSetting({ frame: e.target.value });
 $('pnRot').onchange = e => setPanelSetting({ rot: +e.target.value });
 $('pnVcut').onclick = () => setPanelSetting({ method: 'vcut' });
 $('pnMill').onclick = () => setPanelSetting({ method: 'milling' });
-for (const [id, key] of [['pnCols', 'cols'], ['pnRows', 'rows']]) $(id).oninput = e => { if (e.target.value !== '' && +e.target.value >= 1) setPanelSetting({ [key]: +e.target.value }); };
+for (const [id, key] of [['pnCols', 'cols'], ['pnRows', 'rows']]) $(id).addEventListener('change', e => setPanelExprField(key, e.target.value));
 function panelFill() {
   const f = Panel.fill(panelBoardMM(), panelSettings);
   if (f) { setPanelSetting({ rows: f.rows, cols: f.cols, rot: f.rot }); fit(); }

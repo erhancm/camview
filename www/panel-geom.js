@@ -557,7 +557,7 @@
   return {
     FID_SIDES, FRAMES, METHODS, PATTERNS, ROTATIONS, apply, carry, circleKey, circleOfLoop, copyDist,
     copySide, defaults, detectCircles, detectEdgeHoles, edgeOtherHalfSafe, editTurn, effective, fitCircle,
-    gridShape, hitKey, invert, loopDrilled, mapBB, MAX_COPIES, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
+    GRID_MAX, gridShape, hitKey, invert, loopDrilled, mapBB, MAX_COPIES, normalize, num, outlineLoops, pruneMembers, primDist, rotOf, sameCircle,
     transformOf
   };
 });

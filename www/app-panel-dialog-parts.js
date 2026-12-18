@@ -6,6 +6,14 @@ function numRow(id, label, value, dflt, unit, title, dfltText = 'from profile') 
     `<input type="number" id="${id}" min="0" step="0.1" value="${value ?? ''}" placeholder="${fmtMM(dflt)}" title="${escHtml(title || '')}">` +
     `<span class="dflt">${value == null ? dfltText : unit}</span>`;
 }
+// One numeric setting that also accepts an expression, with an inline
+// status/error span (the hint when valid, the error message when not).
+function exprRow(id, label, value, placeholder, hint, title, err) {
+  return `<label for="${id}" title="${escHtml(title || '')}">${escHtml(label)}</label>` +
+    `<input type="text" id="${id}" inputmode="decimal" autocomplete="off" spellcheck="false" value="${escHtml(value)}"` +
+    ` placeholder="${escHtml(placeholder || '')}" title="${escHtml(title || '')}" aria-describedby="${id}Err"${err ? ' aria-invalid="true"' : ''}>` +
+    `<span class="dflt${err ? ' exprerr' : ''}" id="${id}Err" role="status">${escHtml(err || hint || '')}</span>`;
+}
 // Extra turns per column (top), per row (left) and per copy (the grid,
 // arranged as on the panel: top row first). Each adds to the panel's rotation
 // and the pattern.
