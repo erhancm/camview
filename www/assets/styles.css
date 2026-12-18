@@ -164,6 +164,10 @@
   .ok { color: #6a9955; } .bad { color: #f48771; } .warn { color: #dcdcaa; }
   .grp { margin-top: 8px; color: #ccc; font-weight: bold; }
   #status { position: absolute; bottom: 0; left: 0; right: 0; height: 22px; background: #007acc; color: #fff; display: flex; gap: 18px; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden; }
+  #sessionNotice { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 10px; background: #3b1414; border: 1px solid #c42b1c; border-radius: 5px; box-shadow: 0 6px 22px rgba(0, 0, 0, .45); color: #ffd7d2; font-size: 13px; line-height: 1.45; }
+  #sessionNotice[hidden] { display: none; }
+  #sessionNoticeText { flex: 1; min-width: 0; }
+  #sessionNoticeX { flex: none; background: none; border: 0; color: inherit; font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; }
   #help { color: #cde; margin-left: auto; }
   /* display colors dialog */
   #dlgColors { position: fixed; top: 60px; left: 250px; z-index: 20; background: #2d2d30; border: 1px solid #666; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.6); max-height: calc(100% - 80px); display: flex; flex-direction: column; }
