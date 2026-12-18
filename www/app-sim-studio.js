@@ -25,6 +25,9 @@ stSettings.lineParams = stRaw.lineParams && typeof stRaw.lineParams === 'object'
 stSettings.calcVars = (typeof RfCalcVarTable !== 'undefined' && RfCalcVarTable.activeRows) ? RfCalcVarTable.activeRows(stRaw.calcVars) : [];
 stSettings.notices = (typeof SimNotices !== 'undefined' && SimNotices.normalizeDismissed) ? SimNotices.normalizeDismissed(stRaw.notices) : {};
 function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
+const ST_RUNS_KEY = 'camview.simRuns.v1';
+let stRuns = (typeof SimRunHistory !== 'undefined' ? SimRunHistory.normalize(loadPrefSetting(ST_RUNS_KEY, [])) : []);
+let stRunSel = { a: '', b: '' };
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
 let stCalcNotices = {};           // calculator notice per calculator group
@@ -194,6 +197,7 @@ function stMarkup() {
         <button type="button" class="st-tab" role="tab" data-st-tab="waveguide" aria-selected="false">Waveguide</button>
         <button type="button" class="st-tab" role="tab" data-st-tab="radiation" aria-selected="false">Radiation</button>
         <button type="button" class="st-tab" role="tab" data-st-tab="tables" aria-selected="false">Tables</button>
+        <button type="button" class="st-tab" role="tab" data-st-tab="runs" aria-selected="false">Runs</button>
         <button type="button" class="st-tab" role="tab" data-st-tab="fullwave" aria-selected="false">3D full-wave</button>
       </nav>
       <div class="st-content" id="stContent">
@@ -278,6 +282,13 @@ function stMarkup() {
         <section class="st-sec" data-st-sec="tables" id="stSecTables">
           <h3>Tables &amp; routed path</h3>
           <div id="stTables"></div>
+        </section>
+        <section class="st-sec" data-st-sec="runs" id="stSecRuns">
+          <h3>Run history <small>compare stored analyses</small></h3>
+          <p class="st-sub">Every completed 2D analysis is saved here (last 8). Pick A and B to compare metrics and overlay their S-parameters.</p>
+          <div id="stRunsList"></div>
+          <figure class="st-chart-box" style="margin-top:10px"><canvas id="stRunsBode" class="st-chart wide" role="img" aria-label="No stored runs selected to overlay"></canvas></figure>
+          <div id="stRunsCompare"></div>
         </section>
         <section class="st-sec" data-st-sec="fullwave" id="stSecFullwave">
           <div id="st3dHost"></div>
@@ -700,6 +711,7 @@ function stSelectTab(name, force) {
   if (name === 'waveguide') stRenderWaveguide();
   if (name === 'radiation') stRenderRadiation();
   if (name === 'tables') stRenderTables();
+  if (name === 'runs') stRenderRuns();
   if (name === 'fullwave') stMove3dPanel();
 }
 
@@ -1103,6 +1115,7 @@ async function stRun2D() {
     stLastKey = stKeyFor(t);
     stStatus('pass', `Solved in ${Math.round(performance.now() - t0)} ms`);
     stRenderAll();
+    stRunHistoryAdd(r, t);
     for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng']) { const b = stEl(id); if (b) b.disabled = false; }
   } catch (e) {
     console.error('Studio simulation failed:', e);
@@ -1319,6 +1332,38 @@ function stRenderLoss() {
     ? `Conductor and dielectric loss vs frequency. At 1 GHz conductor ${stF(r.lossAt1GHz.cuDb, 2)} dB and dielectric ${stF(r.lossAt1GHz.diDb, 2)} dB; at ${stF(r.fmax / 1e9, 2)} GHz ${stF(r.lossAtFmax.cuDb, 2)} dB and ${stF(r.lossAtFmax.diDb, 2)} dB.`
     : 'Conductor and dielectric loss vs frequency in dB.');
   stChartA11y(stEl('stGd'), gd.length ? `Group delay vs frequency from ${stF(gd[0], 1)} to ${stF(gd[gd.length - 1], 1)} ps, ranging ${stF(Math.min.apply(null, gd), 1)} to ${stF(Math.max.apply(null, gd), 1)} ps.` : 'Group delay vs frequency in picoseconds.');
+}
+function stRenderRuns() {
+  const list = stEl('stRunsList'); if (!list) return;
+  const ids = new Set(stRuns.map(e => e.id));
+  if (!ids.has(stRunSel.b)) stRunSel.b = stRuns[0] ? stRuns[0].id : '';
+  if (!ids.has(stRunSel.a)) stRunSel.a = stRuns[1] ? stRuns[1].id : stRunSel.b;
+  list.innerHTML = SimRunPanel.listHtml(stRuns, stRunSel);
+  const cmpEl = stEl('stRunsCompare');
+  const a = stRuns.find(e => e.id === stRunSel.a), b = stRuns.find(e => e.id === stRunSel.b);
+  if (cmpEl) cmpEl.innerHTML = SimRunPanel.compareHtml(SimRunHistory.compare(a, b), a, b, SimRunHistory.sweepDiff(a, b));
+  const cv = stEl('stRunsBode');
+  if (!cv) return;
+  const ov = SimRunHistory.overlay(a, b);
+  if (ov && typeof SimVizCharts !== 'undefined' && SimVizCharts.bode) {
+    SimVizCharts.bode(cv, SimRunPanel.overlayChart(ov, a, b), {});
+    cv.setAttribute('aria-label', SimRunPanel.overlayAlt(ov, a, b));
+  } else {
+    const ctx = cv.getContext && cv.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+    cv.setAttribute('aria-label', 'No stored runs selected to overlay');
+  }
+}
+function stRunHistoryAdd(r, t) {
+  if (typeof SimRunHistory === 'undefined' || typeof SimRunPanel === 'undefined') return;
+  const ty = stTypeById(stEffectiveLineType());
+  const rec = SimRunHistory.snapshot(r, { label: (t && t.label) || r.net || 'trace', lineName: ty ? ty.name : '', at: Date.now() });
+  if (!rec) return;
+  stRuns = SimRunHistory.add(stRuns, rec);
+  const other = stRuns.find(e => e.id !== rec.id);
+  stRunSel = { a: other ? other.id : rec.id, b: rec.id };
+  savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
+  if (stSettings.tab === 'runs') stRenderRuns();
 }
 function stRenderTables() {
   const r = stLast, box = stEl('stTables');
@@ -2375,6 +2420,23 @@ function stWire() {
   }
 
   // tabs
+  document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('click', () => stSelectTab(b.dataset.stTab)));
+  const runsSec = stEl('stSecRuns');
+  if (runsSec) {
+    runsSec.addEventListener('change', e => {
+      const t = e.target;
+      if (!t || !t.dataset) return;
+      if (t.dataset.runA !== undefined) { stRunSel.a = t.value; stRenderRuns(); }
+      else if (t.dataset.runB !== undefined) { stRunSel.b = t.value; stRenderRuns(); }
+    });
+    runsSec.addEventListener('click', e => {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-run-del]') : null;
+      if (!btn) return;
+      stRuns = SimRunHistory.remove(stRuns, btn.getAttribute('data-run-del'));
+      savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
+      stRenderRuns();
+    });
+  }
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('click', () => stSelectTab(b.dataset.stTab)));
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('keydown', e => {
     const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
