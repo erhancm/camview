@@ -32,6 +32,20 @@ test('traces join pads; plated holes join layers; unplated ones do not', () => {
   assert.deepEqual(M.nets['Net 1'].bb.map(v => +v.toFixed(2)), [-0.5, -0.5, 10.5, 10.5]);
 });
 
+test('derived nets share one empty pin set and never alias an item bounding box', () => {
+  const a = pad(1, 0, 0), b = pad(1, 0.5, 0);
+  const M = model([a, b]);
+  const a0 = a.bb.slice(), b0 = b.bb.slice();
+  G.deriveNets(M);
+  assert.equal(a.net, b.net);
+  const n = M.nets[a.net];
+  assert.deepEqual(n.bb, [-0.5, -0.5, 1, 0.5], 'the net box covers both pads');
+  assert.deepEqual(a.bb, a0, 'widening the net must not rewrite the first item box');
+  assert.deepEqual(b.bb, b0);
+  assert.ok(n.pins instanceof Set);
+  assert.equal(n.pins.size, 0);
+});
+
 test('clear polarity cuts copper apart; a gap wider than a scanline separates', () => {
   // a pour split down the middle by a clear strip, a pad on each half
   const pour = rect(1, 0, 0, 10, 10), cut = rect(1, 4.9, -1, 5.1, 11, true);
