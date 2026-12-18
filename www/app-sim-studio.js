@@ -271,6 +271,8 @@ function stMarkup() {
       <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="Stackup layer preview"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
       <div class="st-rail-card st-calc">
         <h4>RF calculator</h4>
+        <div class="st-row"><label for="stCalcVars">Variables</label><input id="stCalcVars" type="text" autocomplete="off" spellcheck="false" placeholder="f0=2.45; h=1.53; z2=4*z0" style="width:100%" title="Shared named variables usable in every RF calculator field, e.g. f0=2.45; h=1.53" aria-describedby="stCalcVarsErr"></div>
+        <div class="st-verr" id="stCalcVarsErr" role="status"></div>
         <div class="st-row"><label for="stCalcVswr">VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.5" style="width:80px" title="Number or formula, e.g. 1.5 or 10**(2/20)"></div>
         <div class="out" id="stCalcVswrOut"></div>
         <div class="st-row" style="margin-top:8px"><label for="stCalcZ">Width for Z₀ using stack</label><input id="stCalcZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Number or formula, e.g. 50 or 2*25"></div>
@@ -1446,6 +1448,40 @@ function stRenderStackMini() {
 }
 
 // ---------- calculator ----------
+// Shared named variables for the calculator fields ("f0=2.45; h=1.53").
+// Parse errors are shown inline under the variables box; a plain field still
+// evaluates while the box is mid-edit, only references fail as unknown names.
+function stCalcVarsState() {
+  const box = stEl('stCalcVars'), errBox = stEl('stCalcVarsErr');
+  let vars = {}, error = '';
+  if (typeof RfCalcVars !== 'undefined' && RfCalcVars.parse) {
+    const r = RfCalcVars.parse(box ? box.value : '');
+    vars = r.vars; error = r.error;
+  }
+  if (box) box.setAttribute('aria-invalid', error ? 'true' : 'false');
+  if (errBox) errBox.textContent = error;
+  return { vars, error };
+}
+const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
+  'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
+  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2'];
+// Re-validate every field against the current variables so inline errors
+// follow variable edits without discarding the last result.
+function stCalcValidateFields() {
+  const vars = stCalcVarsState().vars;
+  for (const id of ST_CALC_FIELD_IDS) {
+    const el = stEl(id);
+    if (!el) continue;
+    const src = String(el.value == null ? '' : el.value).trim();
+    if (!src) continue;
+    try {
+      if (typeof RfCalcVars !== 'undefined' && RfCalcVars.evalField) RfCalcVars.evalField(src, vars);
+      el.removeAttribute('aria-invalid'); el.title = '';
+    } catch (e) {
+      el.setAttribute('aria-invalid', 'true'); el.title = e.message || String(e);
+    }
+  }
+}
 // Evaluate a calculator field that may hold a number or a safe expression.
 function stCalcVal(id, fallback) {
   const el = stEl(id);
@@ -1453,7 +1489,10 @@ function stCalcVal(id, fallback) {
   const src = String(el.value == null ? '' : el.value).trim();
   try {
     if (!src) throw new Error('Empty expression');
-    const v = (typeof ExprEval !== 'undefined' && ExprEval.evaluate) ? ExprEval.evaluate(src, {}) : +src;
+    const vars = stCalcVarsState().vars;
+    const v = (typeof RfCalcVars !== 'undefined' && RfCalcVars.evalField)
+      ? RfCalcVars.evalField(src, vars)
+      : ((typeof ExprEval !== 'undefined' && ExprEval.evaluate) ? ExprEval.evaluate(src, {}) : +src);
     el.removeAttribute('aria-invalid'); el.title = '';
     return v;
   } catch (e) {
@@ -1516,7 +1555,11 @@ function stCalcHistRecord(kind, ids, summary) {
   if (stCalcReplaying) return;
   const store = stCalcHistStore();
   if (!store) return;
-  store.add({ kind, fields: stCalcHistFields(ids), summary });
+  const fields = stCalcHistFields(ids);
+  const varsEl = stEl('stCalcVars');
+  const varsText = varsEl ? String(varsEl.value == null ? '' : varsEl.value).trim() : '';
+  if (varsText) fields.stCalcVars = varsText;
+  store.add({ kind, fields, summary });
   stRenderCalcHist();
 }
 function stRenderCalcHist() {
@@ -2095,6 +2138,7 @@ function stWire() {
   });
 
   // calculator
+  $('stCalcVars').addEventListener('input', () => { stCalcValidateFields(); stUpdateCalc(); });
   $('stCalcVswr').addEventListener('input', () => stUpdateCalc());
   $('stCalcVswr').addEventListener('change', () => stUpdateCalc(true));
   $('stCalcWidth').addEventListener('click', stCalcWidth);
