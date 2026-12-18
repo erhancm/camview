@@ -13,13 +13,13 @@ const SIM_DEFAULTS = {
   customStacks: [], ports: {},
 };
 let simSettings = Object.assign({}, SIM_DEFAULTS);
-try {
-  const stored = JSON.parse(localStorage.getItem(SIM_KEY) || '{}') || {};
+{
+  const stored = (typeof loadPrefSetting === 'function' ? loadPrefSetting(SIM_KEY, {}) : {}) || {};
   simSettings = Object.assign({}, SIM_DEFAULTS, stored);
   simSettings.s3d = Object.assign({}, SIM_DEFAULTS.s3d, stored.s3d || {});
   simSettings.customStacks = Array.isArray(stored.customStacks) ? stored.customStacks : [];
   simSettings.ports = stored.ports && typeof stored.ports === 'object' ? stored.ports : {};
-} catch (e) { simSettings = Object.assign({}, SIM_DEFAULTS, { s3d: Object.assign({}, SIM_DEFAULTS.s3d) }); }
+}
 function simSaveSettings() { savePrefSetting(SIM_KEY, JSON.stringify(simSettings)); }
 
 let simLast = null, simBusy = false;

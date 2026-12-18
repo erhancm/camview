@@ -79,7 +79,7 @@ const defaults = { mask: 'green', finish: 'enig', silk: 'auto', quality: 'standa
   fab: 'jlcpcb', stackPref: {}, envFollow: true, explodeTo: 0.7, lightPreset: 'studio', light: Object.assign({}, LIGHTS.studio) };
 const settings = (() => {
   let s = {};
-  try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
+  s = (typeof loadPrefSetting === 'function' ? loadPrefSetting(SETTINGS_KEY, {}) : {}) || {};
   const o = Object.assign({}, defaults, s);
   if (o.spaceMouse === undefined) o.spaceMouse = true;
   o.light = Object.assign({}, LIGHTS.studio, s.light || {});

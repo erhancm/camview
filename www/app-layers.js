@@ -428,7 +428,7 @@ function applyColorConfig(cfg, model = D, globals = true) {
     if (s.oc && !l.pseudo) for (const t of OBJ_TYPES) if (t.k in s.oc) l.oc[t.k] = s.oc[t.k];
   }
 }
-function loadSavedColors(id = activeVariant) { try { return JSON.parse(localStorage.getItem(colorStorageKey(id)) || 'null'); } catch (e) { console.warn('Could not load saved ' + id + ' display colors:', e); return null; } }
+function loadSavedColors(id = activeVariant) { return typeof loadPrefSetting === 'function' ? loadPrefSetting(colorStorageKey(id), null) : null; }
 const dcMsg = m => { $('dcMsg').textContent = m; clearTimeout(dcMsg.t); dcMsg.t = setTimeout(() => $('dcMsg').textContent = '', 4000); };
 function openColors() {
   if (!D) return;
@@ -444,7 +444,7 @@ $('dcDefaults').onclick = () => {
   for (const l of Object.values(D.layers)) applyDefaultStyle(l);
   syncLayerChecks(); dcMsg('Defaults restored (not saved).');
 };
-$('dcSave').onclick = () => { try { localStorage.setItem(colorStorageKey(), JSON.stringify(colorConfig())); dcMsg('Saved - applied to ' + activeVariant + ' layouts you open.'); } catch (e) { dcMsg('Could not save: ' + e.message); } };
+$('dcSave').onclick = () => { try { localStorage.setItem(colorStorageKey(), JSON.stringify(colorConfig())); if (typeof clearPrefReadFailure === 'function') clearPrefReadFailure(colorStorageKey()); dcMsg('Saved - applied to ' + activeVariant + ' layouts you open.'); } catch (e) { dcMsg('Could not save: ' + e.message); } };
 $('dcLoad').onclick = () => { const s = loadSavedColors(); if (!s) return dcMsg('Nothing saved yet.'); applyColorConfig(s); syncLayerChecks(); dcMsg('Saved settings applied.'); };
 $('dcDelete').onclick = () => { localStorage.removeItem(colorStorageKey()); dcMsg('Saved settings deleted.'); };
 { // drag the dialog by its title bar

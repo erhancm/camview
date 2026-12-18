@@ -334,7 +334,7 @@ function toggleFlip() { setSide(view.side === 'bottom' ? 'top' : 'bottom'); }
 // the angle you locked at stays until Reset view or an explicit turn.
 const ROT_LOCK_KEY = 'camview.lockRotation.v1';
 let rotLocked = false;
-try { rotLocked = localStorage.getItem(ROT_LOCK_KEY) === '1'; } catch (e) { /* storage unavailable */ }
+rotLocked = typeof loadPrefSetting === 'function' ? loadPrefSetting(ROT_LOCK_KEY, false, v => v === '1') : false;
 function setRotLock(on) {
   rotLocked = !!on;
   savePrefSetting(ROT_LOCK_KEY, rotLocked ? '1' : '0');
@@ -343,7 +343,7 @@ function setRotLock(on) {
 }
 const ROT3D_LOCK_KEY = 'camview.lock3dRotation.v1';
 let rot3dLocked = false;
-try { rot3dLocked = localStorage.getItem(ROT3D_LOCK_KEY) === '1'; } catch (e) { /* storage unavailable */ }
+rot3dLocked = typeof loadPrefSetting === 'function' ? loadPrefSetting(ROT3D_LOCK_KEY, false, v => v === '1') : false;
 function apply3dRotLock() {
   const v = view3d && view3d.setRotLock ? view3d : window.CAMView3DView;
   if (v && v.setRotLock) v.setRotLock(rot3dLocked);
@@ -1038,7 +1038,7 @@ window.addEventListener('resize', resize);
 { // draggable side-panel splitters; widths are remembered in this browser
   const PANEL_KEY = 'padsAsciiViewer.panelWidths.v1', MIN = 150, MIN_CANVAS = 200;
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  saved = (typeof loadPrefSetting === 'function' ? loadPrefSetting(PANEL_KEY, {}) : {}) || {};
   const save = () => savePrefSetting(PANEL_KEY, JSON.stringify(saved));
   for (const [splitId, panelId, sign] of [['splitLeft', 'left', 1], ['splitRight', 'right', -1]]) {
     const panel = $(panelId), split = $(splitId);
@@ -1072,7 +1072,8 @@ if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
 // phone, and a gesture nobody knows about does not exist.
 const TOUCH_HINT_KEY = 'camview.touchHint.v1';
 function touchHintSeen() {
-  try { return !!localStorage.getItem(TOUCH_HINT_KEY); } catch (e) { return true; }
+  try { return !!localStorage.getItem(TOUCH_HINT_KEY); }
+  catch (e) { if (typeof notePrefReadFailure === 'function') notePrefReadFailure(TOUCH_HINT_KEY, e); return true; }
 }
 if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !touchHintSeen()) {
   const hint = $('touchHint');

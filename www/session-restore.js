@@ -311,10 +311,9 @@ async function restoreSession() {
     saved = { v: 0, active: null, tabs: [{ id: null, primary: legacy.primary, comparison: legacy.comparison || null }] };
   }
   if (variants.primary.model) { bootHide(); return; } // the user opened something while the session was being read
-  let kept = null;
-  try { kept = JSON.parse(localStorage.getItem(SESSION_TABS_VIEW_KEY) || 'null'); } catch (e) { kept = null; }
+  let kept = typeof loadPrefSetting === 'function' ? loadPrefSetting(SESSION_TABS_VIEW_KEY, null) : null;
   let oldView = null;
-  if (!kept) { try { oldView = JSON.parse(localStorage.getItem(SESSION_VIEW_KEY) || 'null'); } catch (e) { oldView = null; } }
+  if (!kept && typeof loadPrefSetting === 'function') oldView = loadPrefSetting(SESSION_VIEW_KEY, null);
   // Warnings were shown when the files were first opened; log them instead of
   // popping the same dialogs on every reload.
   const realAlert = window.alert;

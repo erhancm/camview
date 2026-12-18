@@ -118,8 +118,9 @@ function sessionContext(storeIdb) {
   };
   const storage = new Map();
   let failStorage = null;
+  let failRead = null;
   const localStorage = {
-    getItem: k => storage.has(k) ? storage.get(k) : null,
+    getItem(k) { if (failRead) { const e = failRead; failRead = null; throw e; } return storage.has(k) ? storage.get(k) : null; },
     setItem(k, v) { if (failStorage) { const e = failStorage; failStorage = null; throw e; } storage.set(k, String(v)); },
     removeItem: k => { storage.delete(k); },
   };
@@ -138,7 +139,7 @@ function sessionContext(storeIdb) {
   vm.runInContext(load('session-index.js'), ctx, { filename: 'session-index.js' });
   for (const f of ['session-save.js', 'session-boot.js', 'session-restore.js'])
     vm.runInContext(load(f), ctx, { filename: f });
-  return { ctx, idb, noticeBox, noticeText, storage, failStorageNext(err) { failStorage = err; } };
+  return { ctx, idb, noticeBox, noticeText, storage, failStorageNext(err) { failStorage = err; }, failReadNext(err) { failRead = err; } };
 }
 
 const gerberSource = (name, text) => ({ kind: 'gerber', name, entries: [{ name, text }] });
@@ -507,6 +508,40 @@ test('the design-save warning outranks a preference-save warning, then falls bac
   await vm.runInContext('sessionWrite', ctx);
   assert.equal(noticeBox.hidden, false);
   assert.match(noticeText.textContent, /Settings not saved in this browser/);
+  vm.runInContext('dismissSessionStorageNotice()', ctx);
+  assert.equal(noticeBox.hidden, true);
+});
+
+test('a damaged saved preference reports that settings could not be read', () => {
+  const { ctx, noticeBox, noticeText, storage } = sessionContext();
+  assert.equal(vm.runInContext("JSON.stringify(loadPrefSetting('camview.ribbon.v1', {}))", ctx), '{}', 'missing key uses defaults quietly');
+  assert.equal(noticeBox.hidden, true, 'nothing to warn about when nothing was saved');
+
+  storage.set('camview.ribbon.v1', '{oops');
+  assert.equal(vm.runInContext("JSON.stringify(loadPrefSetting('camview.ribbon.v1', {}))", ctx), '{}');
+  assert.equal(noticeBox.hidden, false);
+  assert.match(noticeText.textContent, /Saved settings could not be read from this browser/);
+  assert.match(noticeText.textContent, /the saved value is damaged/);
+  assert.match(noticeText.title, /fall back to defaults/);
+
+  // A good save of that key replaces the damaged value and clears the warning.
+  assert.equal(vm.runInContext("savePrefSetting('camview.ribbon.v1', '{\"tab\":\"tools\"}')", ctx), true);
+  assert.equal(noticeBox.hidden, true);
+});
+
+test('a blocked preference read reports storage unavailable and a design read outranks it', () => {
+  const { ctx, noticeBox, noticeText, failReadNext } = sessionContext();
+  const err = new Error('storage off'); err.name = 'SecurityError';
+  failReadNext(err);
+  vm.runInContext("loadPrefSetting('camview.3d.v2', {})", ctx);
+  assert.equal(noticeBox.hidden, false);
+  assert.match(noticeText.textContent, /Saved settings could not be read/);
+  assert.match(noticeText.textContent, /storage is unavailable/);
+
+  ctx.readErr = new Error('disk gone');
+  vm.runInContext("setSessionStorageNotice('read', readErr)", ctx);
+  assert.match(noticeText.textContent, /Saved designs could not be read/, 'design read failure is more urgent');
+
   vm.runInContext('dismissSessionStorageNotice()', ctx);
   assert.equal(noticeBox.hidden, true);
 });

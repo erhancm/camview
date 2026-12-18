@@ -4,12 +4,12 @@
 // commands, "Tell me", hover tips and the help keys. Feature texts: app-help.js.
 const ribbon = $('ribbon'), RB_KEY = 'camview.ribbon.v1';
 let rbPrefs = {};
-try { rbPrefs = JSON.parse(localStorage.getItem(RB_KEY) || '{}') || {}; } catch (e) { rbPrefs = {}; }
+rbPrefs = (typeof loadPrefSetting === 'function' ? loadPrefSetting(RB_KEY, {}) : {}) || {};
 const rbSave = () => savePrefSetting(RB_KEY, JSON.stringify(rbPrefs));
 const rbTabs = [...ribbon.querySelectorAll('.rb-tab')];
 
 // ---------- tabs, collapse ----------
-function ribbonSelectTab(name, peek = false) {
+function ribbonSelectTab(name, peek = false, save = true) {
   const tab = rbTabs.find(t => t.dataset.rtab === name);
   if (!tab || tab.hidden) return;
   for (const t of rbTabs) { const on = t === tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
@@ -17,7 +17,7 @@ function ribbonSelectTab(name, peek = false) {
   const list = ribbon.querySelector('.rb-tablist'), lr = list.getBoundingClientRect(), tr = tab.getBoundingClientRect();
   if (tr.left < lr.left) list.scrollLeft -= lr.left - tr.left + 4;
   else if (tr.right > lr.right) list.scrollLeft += tr.right - lr.right + 4;
-  if (name !== 'v3d' && name !== 'panel') { rbPrefs.tab = name; rbSave(); }
+  if (save && name !== 'v3d' && name !== 'panel') { rbPrefs.tab = name; rbSave(); }
   if (ribbon.classList.contains('collapsed') || (window.matchMedia && window.matchMedia('(max-width: 900px)').matches)) {
     ribbon.classList.toggle('peek', peek);
   }
@@ -343,6 +343,6 @@ if (rbPrefs.collapse_left) paneCollapse('left', true, false);
 if (rbPrefs.collapse_right) paneCollapse('right', true, false);
 $('rbPaneLeft').classList.toggle('on', !rbPrefs.hide_left);
 $('rbPaneRight').classList.toggle('on', !rbPrefs.hide_right);
-ribbonSelectTab(rbTabs.some(t => t.dataset.rtab === rbPrefs.tab && !t.hidden) ? rbPrefs.tab : 'home');
+ribbonSelectTab(rbTabs.some(t => t.dataset.rtab === rbPrefs.tab && !t.hidden) ? rbPrefs.tab : 'home', false, false);
 if (rbPrefs.collapsed) ribbonCollapse(true);
 syncProxies(); syncModes();

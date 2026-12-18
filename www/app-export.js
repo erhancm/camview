@@ -5,7 +5,7 @@
 const EXPORT_KEY = 'camview-export';
 let exportSettingsKey = null, expSet = null, expBusy = false, expMsg = '', expHover = null;
 
-function exportStore() { try { return JSON.parse(localStorage.getItem(EXPORT_KEY)) || {}; } catch (e) { return {}; } }
+function exportStore() { return (typeof loadPrefSetting === 'function' ? loadPrefSetting(EXPORT_KEY, {}) : {}) || {}; }
 function exportSettings() {
   const key = panelDesignKey();
   if (expSet && exportSettingsKey === key) return expSet;

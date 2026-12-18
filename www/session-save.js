@@ -146,6 +146,7 @@ function saveSessionView() {
       global: { typeVis: state.typeVis, bg: state.bg, selColor: state.selColor },
       views
     }));
+    if (typeof clearPrefReadFailure === 'function') { clearPrefReadFailure(SESSION_TABS_VIEW_KEY); clearPrefReadFailure(SESSION_VIEW_KEY); }
     if (sessionViewSaveFailed) {
       sessionViewSaveFailed = false;
       sessionViewSaveErr = null;

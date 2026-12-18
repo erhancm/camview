@@ -16,11 +16,9 @@ const ST_DEFAULTS = {
   custom: {},
 };
 let stSettings = JSON.parse(JSON.stringify(ST_DEFAULTS));
-try {
-  const raw = JSON.parse(localStorage.getItem(ST_KEY) || '{}') || {};
-  stSettings = Object.assign(stSettings, raw);
-  stSettings.lineParams = raw.lineParams && typeof raw.lineParams === 'object' ? raw.lineParams : {};
-} catch (e) { /* first run */ }
+const stRaw = (typeof loadPrefSetting === 'function' ? loadPrefSetting(ST_KEY, {}) : {}) || {};
+stSettings = Object.assign(stSettings, stRaw);
+stSettings.lineParams = stRaw.lineParams && typeof stRaw.lineParams === 'object' ? stRaw.lineParams : {};
 function stSave() { savePrefSetting(ST_KEY, JSON.stringify(stSettings)); }
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;

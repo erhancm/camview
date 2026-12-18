@@ -13,7 +13,7 @@ state.selInst = 0;
 let panelDesigns = [];
 let panelAutoLayoutNote = '';
 let panelInstsByModel = new Map();
-function panelStore() { try { return JSON.parse(localStorage.getItem(PANEL_KEY)) || {}; } catch (e) { return {}; } }
+function panelStore() { return (typeof loadPrefSetting === 'function' ? loadPrefSetting(PANEL_KEY, {}) : {}) || {}; }
 // The panel's own view layers, shown above the design's layers while Panelize
 // is on: the V-scores and the milling (router slots on a V-cut panel, the
 // routed contour and the mouse bites on a milled one), the panel's own drills
