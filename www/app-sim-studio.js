@@ -292,6 +292,10 @@ function stMarkup() {
         <div class="st-row"><label for="stCalcQwtF">QWT f₀ (GHz)</label><input id="stCalcQwtF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcQwt" style="width:100%">Design quarter-wave match on layer</button>
         <div class="out" id="stCalcQwtOut"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcMsW">Microstrip width W (mm)</label><input id="stCalcMsW" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.112" style="width:80px" title="Number or formula, e.g. 1.112 or 0.508*2"></div>
+        <div class="st-row"><label for="stCalcMsF">Microstrip f₀ (GHz)</label><input id="stCalcMsF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
+        <button type="button" id="stCalcMs" style="width:100%">Design microstrip from width</button>
+        <div class="out" id="stCalcMsOut"></div>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
@@ -1599,6 +1603,30 @@ function stCalcQwt() {
   } catch (e) { out.textContent = 'Quarter-wave solve failed: ' + (e.message || e); }
 }
 
+function stCalcMs() {
+  const out = stEl('stCalcMsOut');
+  if (!out) return;
+  if (typeof RfCalcMicrostrip === 'undefined' || !RfCalcMicrostrip.fromWidth) { out.textContent = 'Microstrip calculator module not loaded.'; return; }
+  let widthMm, f0GHz;
+  try {
+    widthMm = stCalcVal('stCalcMsW', 1.112);
+    f0GHz = stCalcVal('stCalcMsF', 2.45);
+  } catch (e) { stCalcErr('stCalcMsOut', 'Input', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `Microstrip design needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const r = RfCalcMicrostrip.fromWidth({ widthMm, f0GHz, er: spec.er, hMm: spec.h });
+    stCalcShow(out, `Z₀ ${stF(r.z0, 2)} Ω  εeff ${stF(r.epsEff, 3)}\n` +
+      `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGMm, 2)} mm\n` +
+      `λg/4 ${stF(r.quarterMm, 3)} mm (${stF(r.quarterMil, 1)} mil)\n` +
+      `w/h ${stF(r.uOverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`,
+      stCalcSteps('msSteps', { widthMm, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+  } catch (e) { out.textContent = 'Microstrip solve failed: ' + (e.message || e); }
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -1895,6 +1923,7 @@ function stWire() {
   $('stCalcPatch').addEventListener('click', stCalcPatch);
   $('stCalcIfa').addEventListener('click', stCalcIfa);
   $('stCalcQwt').addEventListener('click', stCalcQwt);
+  $('stCalcMs').addEventListener('click', stCalcMs);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
 
   // actions

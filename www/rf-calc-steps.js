@@ -150,5 +150,27 @@
     ];
   }
 
-  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, qwtSteps, num };
+  function msSteps(o) {
+    const r = o && o.result;
+    if (!r) return [];
+    const f0 = +o.f0GHz, er = +o.er, h = +o.hMm, w = +o.widthMm;
+    const u = w / h;
+    const zFormula = u <= 1
+      ? '60/√εeff·ln(8h/w + w/4h)'
+      : '120π / (√εeff·[w/h + 1.393 + 0.667·ln(w/h + 1.444)])';
+    const zSub = u <= 1
+      ? `u = ${num(u, 4)} ≤ 1: 60/√${num(r.epsEff)}·ln(8/${num(u, 4)} + ${num(u, 4)}/4)`
+      : `u = ${num(u, 4)} ≥ 1: 120π/(√${num(r.epsEff)}·(${num(u, 4)} + 1.393 + 0.667·ln(${num(u, 4)} + 1.444)))`;
+    return [
+      st('Width ratio', 'u = w / h', `${num(w)} / ${num(h)}`, num(r.uOverH, 4)),
+      st('εeff', '(εr+1)/2 + (εr−1)/2·(1+10/u)^(−a·b)',
+        `u = ${num(r.uOverH, 4)}, εr = ${num(er)}, h = ${num(h)} mm`, num(r.epsEff)),
+      st('Z₀', zFormula, zSub, num(r.z0) + ' Ω'),
+      st('λ₀', 'c / f₀', `${C0} / ${num(f0)}`, num(r.lambda0Mm) + ' mm'),
+      st('λg', 'λ₀/√εeff', `${num(r.lambda0Mm)}/√${num(r.epsEff)}`, num(r.lambdaGMm) + ' mm'),
+      st('λg/4', 'λg/4', `${num(r.lambdaGMm)}/4`, num(r.quarterMm) + ' mm'),
+    ];
+  }
+
+  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, qwtSteps, msSteps, num };
 });

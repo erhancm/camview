@@ -66,8 +66,14 @@ inverted-F antenna (item 173) are now implemented too.
    analytical steps. Verified against RayRF's 2.45 GHz 50→200 Ω reference on
    0.508 mm Rogers 4350B (εr 3.66): Zt 100 Ω, W1 1.112 mm, Wt 0.278 mm,
    W2 0.022 mm, εeff 2.616, λg 75.65 mm, length 18.912 mm.
+7. **Microstrip design from trace width** — DONE in item 181. `www/rf-calc-microstrip.js`
+   inverts the width solver: given w on the selected outer layer it returns Z0 and εeff
+   from the shared Hammerstad-Jensen zero-thickness closed forms plus λ0, λg and λg/4
+   at f0, with analytical steps. Round-trips `RfCalcQwt.widthForZ` within 1 % over
+   25–100 Ω, εr 1–10.2 and h 0.2–1.6 mm.
 
 Source URLs: https://www.rayrf.com, https://www.rayrf.com/rf-calculators/patch-antenna-calculator,
 https://www.rayrf.com/rf-calculators/ifa-antenna-calculator,
 https://www.rayrf.com/rf-calculators/quarter-wave-transformer-calculator,
+https://www.rayrf.com/rf-calculators/microstrip-calculator,
 https://www.rayrf.com/docs/editor/parametric.

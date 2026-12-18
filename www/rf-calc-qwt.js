@@ -46,6 +46,21 @@
     return (er + 1) / 2 + (er - 1) / 2 * Math.pow(1 + 10 / u, -a * b);
   }
 
+  // Zero-thickness Hammerstad-Jensen microstrip impedance at width wMm
+  // (Hammerstad 1975 / Pozar 3.197 forms, w/h split at 1).
+  function microstripZ0(wMm, hMm, er) {
+    if (!(wMm > 0)) throw new Error('Trace width must be greater than zero.');
+    if (!(hMm > 0)) throw new Error('Substrate height must be greater than zero.');
+    if (!(er >= 1)) throw new Error('Relative permittivity must be at least 1.');
+    const u = wMm / hMm;
+    const ee = microstripEpsEff(wMm, hMm, er);
+    if (u <= 1) {
+      return 60 / Math.sqrt(ee) * Math.log(8 / u + 0.25 * u);
+    }
+    return 120 * Math.PI /
+      (Math.sqrt(ee) * (u + 1.393 + 0.667 * Math.log(u + 1.444)));
+  }
+
   function quarterWave(opts) {
     const o = opts || {};
     const zSource = +o.zSource, zLoad = +o.zLoad, f0GHz = +o.f0GHz;
@@ -77,5 +92,5 @@
     };
   }
 
-  return { quarterWave, widthForZ, microstripEpsEff };
+  return { quarterWave, widthForZ, microstripEpsEff, microstripZ0 };
 });

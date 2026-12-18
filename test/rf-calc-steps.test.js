@@ -9,6 +9,7 @@ const S = require('../www/rf-calc-steps.js');
 const P = require('../www/rf-calc-patch.js');
 const I = require('../www/rf-calc-ifa.js');
 const Q = require('../www/rf-calc-qwt.js');
+const M = require('../www/rf-calc-microstrip.js');
 
 const byName = (steps, name) => steps.find(s => s.name === name);
 
@@ -133,17 +134,37 @@ test('quarter-wave transformer steps match the displayed result and reference', 
   assert.deepEqual(S.qwtSteps({ ...input }), [], 'missing result gives no steps');
 });
 
+test('microstrip-from-width steps match the displayed result', () => {
+  const input = { widthMm: 1.112, f0GHz: 2.45, er: 3.66, hMm: 0.508 };
+  const r = M.fromWidth(input);
+  const st = S.msSteps({ ...input, result: r });
+  clean(st);
+  assert.equal(byName(st, 'Width ratio').out, S.num(r.uOverH, 4));
+  assert.equal(byName(st, 'εeff').out, S.num(r.epsEff));
+  assert.equal(byName(st, 'Z₀').out, S.num(r.z0) + ' Ω');
+  assert.equal(byName(st, 'λ₀').out, S.num(r.lambda0Mm) + ' mm');
+  assert.equal(byName(st, 'λg').out, S.num(r.lambdaGMm) + ' mm');
+  assert.equal(byName(st, 'λg/4').out, S.num(r.quarterMm) + ' mm');
+  assert.ok(byName(st, 'Z₀').formula.includes('120π'), 'u > 1 branch uses the wide formula');
+  const narrow = M.fromWidth({ ...input, widthMm: 0.2 });
+  const sn = S.msSteps({ ...input, widthMm: 0.2, result: narrow });
+  clean(sn);
+  assert.ok(byName(sn, 'Z₀').formula.includes('ln(8h/w'), 'u <= 1 branch uses the log formula');
+  assert.deepEqual(S.msSteps({ ...input }), [], 'missing result gives no steps');
+});
+
 test('index.html loads the steps module before the studio and the studio renders details', () => {
   const www = path.join(__dirname, '..', 'www');
   const html = fs.readFileSync(path.join(www, 'index.html'), 'utf8');
   const studio = fs.readFileSync(path.join(www, 'app-sim-studio.js'), 'utf8');
   const iff = html.indexOf('<script src="rf-calc-ifa.js');
   const qwt = html.indexOf('<script src="rf-calc-qwt.js');
+  const ms = html.indexOf('<script src="rf-calc-microstrip.js');
   const steps = html.indexOf('<script src="rf-calc-steps.js');
   const st = html.indexOf('<script src="app-sim-studio.js');
-  assert.ok(iff > 0 && qwt > iff && steps > qwt && st > steps, 'rf-calc-steps.js loads after qwt and before app-sim-studio.js');
+  assert.ok(iff > 0 && qwt > iff && ms > qwt && steps > ms && st > steps, 'rf-calc-microstrip.js loads after qwt and rf-calc-steps.js before app-sim-studio.js');
   assert.ok(studio.includes("d.className = 'st-steps'"), 'details class present');
-  for (const k of ['vswrSteps', 'widthSteps', 'wavelengthSteps', 'patchSteps', 'ifaSteps', 'qwtSteps']) {
+  for (const k of ['vswrSteps', 'widthSteps', 'wavelengthSteps', 'patchSteps', 'ifaSteps', 'qwtSteps', 'msSteps']) {
     assert.match(studio, new RegExp(`stCalcSteps\\('${k}'`), `${k} wired in the studio`);
   }
 });
