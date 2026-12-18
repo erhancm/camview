@@ -183,13 +183,13 @@ function buildOdbDesign(files) {
     if (l.POLARITY === 'NEGATIVE') { warn(l.NAME + ': negative plane layer is shown as exported but its copper cannot be selected.'); return; }
     const moved = featuresOf(l);
     cuOps.set(l.NAME, moved);
-    let m = 0;
-    for (const op of moved) if (!op.neg) m++;
+    const m = moved.length;
     if (!m) return;
     const meta = { ops: new Array(m), cls: new Uint8Array(m), net: new Int32Array(m).fill(-1), nets: [], netMap: new Map(), drill: new Float32Array(m), pads: new Map(), count: 0 };
     const links = linksOfLayer(l);
     let idx = 0, curInst, curMap = null, curComp = null, curNets = null;
     let lastNet, lastNid = -1, lastNRec = null;
+    let allX0 = Infinity, allY0 = Infinity, allX1 = -Infinity, allY1 = -Infinity;
     for (const op of moved) {
       if (op.neg) continue;
       if (op.inst !== curInst) {
@@ -214,11 +214,12 @@ function buildOdbDesign(files) {
         }
         if (v) net = v;
       }
+      const rec = op.rec;
       let id;
       if (kind === 'TOP') id = 1;
       else if (kind === 'VIA') id = 3;
-      else if (op.rec === 'P') id = op.attrs['.pad_usage'] === '1' ? 3 : 1;
-      else if (op.rec === 'S') id = kind === 'PLN' ? 4 : 5;
+      else if (rec === 'P') id = op.attrs['.pad_usage'] === '1' ? 3 : 1;
+      else if (rec === 'S') id = kind === 'PLN' ? 4 : 5;
       else id = kind === 'PLN' ? 5 : 2;
       meta.ops[idx] = op;
       meta.cls[idx] = id;
@@ -229,8 +230,23 @@ function buildOdbDesign(files) {
         const r = viaDrill.get(Math.round(op.x * 1000));
         meta.drill[idx] = r ? r.get(Math.round(op.y * 1000)) || 0 : 0;
       }
-      meta.count += odbCuOpBox(op);
-      const bb = op.bb;
+      // Same bbox and item count as odbCuOpBox(), inline: most ops are
+      // strokes without rings and already carry their parsed bbox.
+      let bb = op.bb, cnt = 1;
+      const rings = op.rings;
+      if (!rings) { if (!bb) op.bb = bb = odbOpBB(op); }
+      else if (rec === 'P' && rings.length === 1 && odbCuRound(op.sym)) {
+        const rr = op.size / 2;
+        op.bb = bb = [op.x - rr, op.y - rr, op.x + rr, op.y + rr];
+      } else {
+        if (!bb) op.bb = bb = odbOpBB(op);
+        if (rings.length > 1) {
+          let n = 0; const holes = op.holes;
+          for (let k = 0; k < rings.length; k++) if (!(holes && holes[k] && n)) n++;
+          cnt = n;
+        }
+      }
+      meta.count += cnt;
       if (net !== undefined) {
         if (net !== lastNet) {
           let nid = meta.netMap.get(net);
@@ -238,14 +254,25 @@ function buildOdbDesign(files) {
           lastNet = net; lastNid = nid; lastNRec = netOf(net);
         }
         meta.net[idx] = lastNid;
-        lastNRec.bb = odbGrowBB(lastNRec.bb, bb);
+        const nb = lastNRec.bb;
+        if (!nb) lastNRec.bb = bb.slice();
+        else { if (bb[0] < nb[0]) nb[0] = bb[0]; if (bb[1] < nb[1]) nb[1] = bb[1]; if (bb[2] > nb[2]) nb[2] = bb[2]; if (bb[3] > nb[3]) nb[3] = bb[3]; }
       }
       if (part) part._cuBB = odbGrowBB(part._cuBB, bb);
-      const ab = M._cuAllBB;
-      if (ab) { if (bb[0] < ab[0]) ab[0] = bb[0]; if (bb[1] < ab[1]) ab[1] = bb[1]; if (bb[2] > ab[2]) ab[2] = bb[2]; if (bb[3] > ab[3]) ab[3] = bb[3]; }
-      else M._cuAllBB = bb.slice();
+      if (bb[0] < allX0) allX0 = bb[0]; if (bb[1] < allY0) allY0 = bb[1];
+      if (bb[2] > allX1) allX1 = bb[2]; if (bb[3] > allY1) allY1 = bb[3];
       idx++;
     }
+    if (!idx) return;
+    if (idx < m) {
+      meta.ops.length = idx;
+      meta.cls = meta.cls.subarray(0, idx);
+      meta.net = meta.net.subarray(0, idx);
+      meta.drill = meta.drill.subarray(0, idx);
+    }
+    const ab = M._cuAllBB;
+    if (!ab) M._cuAllBB = [allX0, allY0, allX1, allY1];
+    else { if (allX0 < ab[0]) ab[0] = allX0; if (allY0 < ab[1]) ab[1] = allY0; if (allX1 > ab[2]) ab[2] = allX1; if (allY1 > ab[3]) ab[3] = allY1; }
     M._odbCu[L] = meta;
   });
 

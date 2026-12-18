@@ -58,3 +58,28 @@ test('copper via pads match the drill layer within 1e-3 mm and keep their drill 
   assert.equal(via.via, 'r600');
   assert.ok(Math.abs(via.drill - 0.6) < 1e-6);
 });
+
+test('negative features are skipped and the copper metadata arrays are trimmed', () => {
+  const ctx = appOdb();
+  const f = new Map();
+  f.set('job/misc/info', 'UNITS=MM\n');
+  f.set('job/matrix/matrix', [
+    'LAYER {', ' NAME=top', ' TYPE=SIGNAL', ' CONTEXT=BOARD', ' ROW=1', ' POLARITY=POSITIVE', '}',
+    'LAYER {', ' NAME=bottom', ' TYPE=SIGNAL', ' CONTEXT=BOARD', ' ROW=2', ' POLARITY=POSITIVE', '}',
+  ].join('\n'));
+  f.set('job/steps/cad/layers/top/features', [
+    'UNITS=MM', '$0 r600', 'L 0 0 5 0 0 P', 'L 0 2 5 2 0 N', 'P 5 5 0 P 0 0 0 ~~',
+  ].join('\n'));
+  f.set('job/steps/cad/layers/bottom/features', 'UNITS=MM\n$0 r600\nL 0 0 5 0 0 N\nL 0 2 5 2 0 N\n');
+  const model = vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: f }));
+  const meta = model._odbCu[1];
+  assert.equal(meta.ops.length, 2, 'only the two positive features remain');
+  assert.equal(meta.cls.length, 2);
+  assert.equal(meta.net.length, 2);
+  assert.equal(meta.drill.length, 2);
+  assert.ok(meta.ops.every(op => !op.neg));
+  assert.equal(model._odbCu[2], undefined, 'a layer with only negative features keeps no copper metadata');
+  vm.runInContext('odbMaterializeCopper(__m)', Object.assign(ctx, { __m: model }));
+  assert.equal(model.items.length, 2);
+  assert.ok(model.items.every(it => !it.neg));
+});
