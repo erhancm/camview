@@ -87,6 +87,98 @@
     }
     return o;
   }
+  // Fast in-place line parsers for the hot `L` and `OB`/`OS` lines: scan the
+  // line characters and parse decimal coordinates without slicing the line or
+  // building a split() array. Anything unusual (extra whitespace kinds,
+  // exponent numbers, long digit strings) returns false and the caller falls
+  // back to the original split path, so behaviour stays identical.
+  const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
+  const FAST_OUT = [0, 0, 0, 0, 0];
+  let NUM_POS = 0;
+  function scanFloat(text, i, end) {
+    if (i >= end) return undefined;
+    let c = text.charCodeAt(i), neg = false;
+    if (c === 45) { neg = true; i++; } else if (c === 43) i++;
+    let n = 0, digits = 0, frac = 0;
+    while (i < end) {
+      c = text.charCodeAt(i);
+      if (c < 48 || c > 57) break;
+      n = n * 10 + (c - 48); digits++; i++;
+    }
+    if (i < end && text.charCodeAt(i) === 46) {
+      i++;
+      while (i < end) {
+        c = text.charCodeAt(i);
+        if (c < 48 || c > 57) break;
+        n = n * 10 + (c - 48); digits++; frac++; i++;
+      }
+    }
+    if (!digits || digits > 15 || frac > 22) return undefined;
+    if (i < end) {
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return undefined;
+    }
+    NUM_POS = i;
+    let v = n;
+    if (frac) v /= POW10[frac];
+    return neg ? -v : v;
+  }
+  // Returns the polarity char code ('P'/'N' or any single-char token), or 0 to
+  // fall back. Fills FAST_OUT[0..4] with x1, y1, x2, y2 and the symbol index.
+  function parseLFast(text, p, end) {
+    let i = p + 1;
+    let c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9) return 0;
+    for (let k = 0; k < 5; k++) {
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      const v = scanFloat(text, i, end);
+      if (v === undefined) return 0;
+      FAST_OUT[k] = v;
+      i = NUM_POS;
+      if (i >= end) return 0;
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return 0;
+    }
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    if (i >= end) return 0;
+    const pol = text.charCodeAt(i);
+    i++;
+    if (i < end) {
+      c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) return 0;
+    }
+    return pol;
+  }
+  // `OB x y [kind]` (kind checked for 'H') or `OS x y`; fills FAST_OUT[0..1]
+  // and FAST_OUT[2] with the kind char code (0 if the token is absent).
+  function parsePairFast(text, p, end, needKind) {
+    let i = p + 2, c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    let v = scanFloat(text, i, end);
+    if (v === undefined) return false;
+    FAST_OUT[0] = v; i = NUM_POS;
+    if (i >= end) return false;
+    while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+    v = scanFloat(text, i, end);
+    if (v === undefined) return false;
+    FAST_OUT[1] = v; i = NUM_POS;
+    if (!needKind) return true;
+    FAST_OUT[2] = 0;
+    if (i < end) {
+      while (i < end && ((c = text.charCodeAt(i)) === 32 || c === 9)) i++;
+      if (i < end) {
+        const k = text.charCodeAt(i);
+        i++;
+        if (i < end) {
+          c = text.charCodeAt(i);
+          if (c !== 32 && c !== 9) return false;
+        }
+        FAST_OUT[2] = k;
+      }
+    }
+    return true;
+  }
   // Parses one features file into ops: { neg, rings } (filled, even-odd) or { neg, pts, w, cap } (stroked). Coordinates in mm.
   // Each op also carries its feature: fi (index used by eda/data FID records), rec (L/A/P/S), attrs; pads add x, y, sym, size;
   // surfaces add holes (per ring: true for a hole of the preceding island).
@@ -141,8 +233,38 @@
       let nl = text.indexOf('\n', pos);
       if (nl < 0) nl = text.length;
       const end = nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
-      const raw = text.slice(pos, end);
+      const lineStart = pos;
       pos = nl + 1;
+      // Fast path for the common `L`, `OB` and `OS` lines (the bulk of large
+      // features files). Lines with an unusual layout fall through to the
+      // generic split path below.
+      let p = lineStart, c0 = 0;
+      while (p < end && ((c0 = text.charCodeAt(p)) === 32 || c0 === 9)) p++;
+      if (p < end && (c0 === 76 || c0 === 79)) {
+        let semi = -1;
+        for (let k = p; k < end; k++) if (text.charCodeAt(k) === 59) { semi = k; break; }
+        let e = semi < 0 ? end : semi;
+        while (e > p) { const c = text.charCodeAt(e - 1); if (c === 32 || c === 9) e--; else break; }
+        if (c0 === 76 && e > p) {
+          const pol = parseLFast(text, p, e);
+          if (pol) {
+            fi++;
+            const sh = symbol(FAST_OUT[4]);
+            if (sh) { charge(4); put({ neg: pol === 78, pts: [FAST_OUT[0] * mm, FAST_OUT[1] * mm, FAST_OUT[2] * mm, FAST_OUT[3] * mm], w: sh.d, cap: sh.cap, fi, rec: 'L', attrs: semi < 0 ? EMPTY_ATTRS : attrsOf(text.slice(semi + 1, end)) }); }
+            continue;
+          }
+        } else if (c0 === 79 && e - p >= 3) {
+          const c1 = text.charCodeAt(p + 1);
+          if (c1 === 66) {
+            if (!surf) continue;
+            if (parsePairFast(text, p, e, true)) { charge(2); ring = [FAST_OUT[0] * mm, FAST_OUT[1] * mm]; surf.rings.push(ring); surf.holes.push(FAST_OUT[2] === 72); continue; }
+          } else if (c1 === 83) {
+            if (!ring) continue;
+            if (parsePairFast(text, p, e, false)) { charge(2); ring.push(FAST_OUT[0] * mm, FAST_OUT[1] * mm); continue; }
+          }
+        }
+      }
+      const raw = text.slice(lineStart, end);
       const semi = raw.indexOf(';');
       const line = (semi < 0 ? raw : raw.slice(0, semi)).trim();
       if (!line || line[0] === '#') continue;
