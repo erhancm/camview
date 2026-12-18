@@ -79,6 +79,9 @@ function keepNets(key, delta) {
   });
 }
 
+function postNetsDelta(id, delta) {
+  self.postMessage({ id, netsDelta: delta }, NetsCache.deltaTransfer(delta));
+}
 self.onmessage = async e => {
   const { id, entries, deferNets } = e.data;
   let model;
@@ -91,34 +94,38 @@ self.onmessage = async e => {
     self.postMessage({ id, error: (err && err.message) || String(err) });
     return;
   }
-  let key = null;
-  if (model.connectivityPending) {
+  if (!model.connectivityPending) { self.postMessage({ id, model }); return; }
+  if (!deferNets) {
+    let key = null;
     try {
       key = await netsKey(entries);
       const delta = await cachedNets(key);
       if (delta) Gerber.applyNetsDelta(model, delta);
     } catch (err) { /* worked out below */ }
+    if (model.connectivityPending) {
+      try { Gerber.deriveNets(model); keepNets(key, Gerber.netsDelta(model)); }
+      catch (err) { (model.warnings || []).push('Could not work out the copper connectivity: ' + ((err && err.message) || err)); }
+      model.connectivityPending = false;
+    }
+    self.postMessage({ id, model });
+    return;
   }
-  if (model.connectivityPending && !deferNets) {
-    try { Gerber.deriveNets(model); keepNets(key, Gerber.netsDelta(model)); }
-    catch (err) { (model.warnings || []).push('Could not work out the copper connectivity: ' + ((err && err.message) || err)); }
-    model.connectivityPending = false;
-  }
+  // Session restore (deferNets): hand the board over before touching the cache.
+  // A cache hit still has to be read from IndexedDB, but its delta is applied
+  // on the page as compact typed arrays instead of cloning a model carrying a
+  // million net objects through structured clone first.
   self.postMessage({ id, model });
-  if (!model.connectivityPending) return;
-  // The board is on the page now; work out the copper connectivity here, off its
-  // thread, and send only the assignments. This is the expensive part on dense
-  // boards, so it must not hold the first paint back.
+  let key = null, cached = null;
+  try { key = await netsKey(entries); cached = await cachedNets(key); }
+  catch (err) { /* dealt with below */ }
+  if (cached) { postNetsDelta(id, cached); return; }
   try {
     self.postMessage({ id, netsStart: true });
     Gerber.deriveNets(model);
     const delta = Gerber.netsDelta(model);
     // the copy is kept: the buffers below are handed to the page and detached
     if (key) keepNets(key, structuredClone(delta));
-    const transfer = [delta.idx.buffer, delta.ids.buffer];
-    if (delta.bb && delta.bb.buffer) transfer.push(delta.bb.buffer);
-    for (const [, list] of delta.split) for (const [, , rects] of list) if (rects && rects.buffer) transfer.push(rects.buffer);
-    self.postMessage({ id, netsDelta: delta }, transfer);
+    postNetsDelta(id, delta);
   } catch (err) {
     self.postMessage({ id, netsError: (err && err.message) || String(err) });
   }
