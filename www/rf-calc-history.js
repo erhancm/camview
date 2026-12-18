@@ -26,6 +26,7 @@
     sweep: 'Impedance sweep',
     varsweep: 'Variable sweep',
     solve: 'Constraint solver',
+    field: 'Field view',
   };
   const KIND_ORDER = Object.keys(KINDS);
 

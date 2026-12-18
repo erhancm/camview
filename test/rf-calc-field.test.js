@@ -1,0 +1,142 @@
+'use strict';
+// RF calculator field view: solver-backed microstrip/CPWG cross-section view,
+// log field shading helpers, surface-current profiles and canvas renderer.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const F = require('../www/rf-calc-field.js');
+const V = require('../www/rf-calc-fieldview.js');
+const H = require('../www/rf-calc-history.js');
+const www = path.join(__dirname, '..', 'www');
+const read = f => fs.readFileSync(path.join(www, f), 'utf8');
+
+function near(actual, expected, tol, label) {
+  assert.ok(Math.abs(actual - expected) <= tol, `${label}: expected ${expected} ± ${tol}, got ${actual}`);
+}
+
+function stubCanvas() {
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get(o, p) {
+      if (p in o) return o[p];
+      if (p === 'createLinearGradient') return () => ({ addColorStop() {} });
+      o[p] = (...args) => { calls.push([p, ...args]); };
+      return o[p];
+    },
+    set(o, p, v) { o[p] = v; return true; },
+  });
+  return { canvas: { getContext: () => ctx, clientWidth: 340, clientHeight: 258 }, calls };
+}
+
+test('microstrip field view solves the cross-section and reports field/current data', () => {
+  const v = F.computeView({ lineType: 'microstrip', widthMm: 2.95, hMm: 1.53, er: 4.4, f0GHz: 2.45, quality: 0.6 });
+  assert.equal(v.lineType, 'microstrip');
+  assert.ok(v.geom && v.geom.conductors.length === 2, 'signal + ground conductors');
+  assert.ok(v.sol.nx > 50 && v.sol.ny > 50, 'solver grid');
+  assert.ok(v.z0 > 20 && v.z0 < 120, 'line impedance in range');
+  assert.ok(v.epsEff > 1 && v.epsEff < 4.4, 'epsEff between air and substrate');
+  near(v.modelZ0, 49.97, 0.2, 'closed-form reference');
+  assert.ok(Math.abs(v.z0 - v.modelZ0) / v.modelZ0 < 0.15, 'FD solver near closed form');
+  assert.ok(v.lambdaGMm > 0 && v.lambdaGMm < v.lambda0Mm, 'guided wavelength shorter than free space');
+  near(v.quarterMm, v.lambdaGMm / 4, 1e-12, 'quarter wavelength');
+  assert.ok(v.fieldStats.peak > 0 && v.fieldStats.points > 1000, 'field stats');
+  assert.ok(v.signalProfile.length >= 5 && v.groundProfile.length >= 5, 'current profiles');
+  assert.ok(F.caption(v).includes('Microstrip') && F.caption(v).includes('Ω'));
+});
+
+test('CPWG field view solves coplanar grounds and gap widens impedance', () => {
+  const a = F.computeView({ lineType: 'cpwg', widthMm: 0.5, hMm: 0.5, er: 4.4, gapMm: 0.1, gwMm: 1.2, f0GHz: 2.45, quality: 0.6 });
+  const b = F.computeView({ lineType: 'cpwg', widthMm: 0.5, hMm: 0.5, er: 4.4, gapMm: 0.5, gwMm: 1.2, f0GHz: 2.45, quality: 0.6 });
+  assert.equal(a.lineType, 'cpwg');
+  assert.equal(a.geom.conductors.length, 4, 'signal + bottom ground + two coplanar grounds');
+  assert.ok(a.z0 > 20 && a.z0 < 100, 'CPWG impedance in range');
+  assert.ok(a.epsEff > 1 && a.epsEff < 4.4, 'CPWG epsEff in range');
+  assert.ok(b.z0 > a.z0, 'wider gap raises CPWG impedance');
+  assert.equal(F.normalizeType('GCPW'), 'cpwg');
+  assert.equal(F.normalizeType('ms'), 'microstrip');
+  assert.equal(F.normalizeType('stripline'), '');
+});
+
+test('log field scaling and colour palette are monotonic and bounded', () => {
+  assert.equal(F.displayLevel(0, 2, 9), 0);
+  assert.equal(F.displayLevel(2, 2, 9), 1);
+  assert.ok(F.displayLevel(-1, 2, 9) === 0, 'negative clamps to zero');
+  let prev = -1;
+  for (let i = 0; i <= 20; i++) {
+    const t = F.displayLevel(i / 20 * 2, 2, 9);
+    assert.ok(t >= prev && t <= 1, 'monotonic 0..1');
+    prev = t;
+  }
+  assert.ok(F.displayLevel(0.25, 1, 9) > 0.25, 'log gain lifts weak fields');
+  const c0 = F.fieldColor(0), c1 = F.fieldColor(1), cm = F.fieldColor(0.5);
+  assert.match(c0, /^rgb\(\d+,\d+,\d+\)$/);
+  assert.notEqual(c0, c1);
+  assert.notEqual(cm, c0);
+});
+
+test('surface-current profiles show strip edge crowding and ground return spread', () => {
+  const sig = F.signalCurrentProfile(2, 9);
+  assert.equal(sig.length, 9);
+  assert.ok(sig[4].xMm === 0, 'centre sample');
+  near(sig[4].density, 1, 1e-9, 'centre normalized to 1');
+  assert.ok(sig[0].density > sig[3].density, 'edges carry more current than near-centre');
+  near(sig[0].density, sig[8].density, 1e-9, 'symmetric edges');
+  near(sig[2].density, sig[6].density, 1e-9, 'symmetric samples');
+
+  const g = F.groundCurrentProfile(1, 1, 17, 8);
+  near(g[8].density, 1, 1e-9, 'ground centre max');
+  near(g[2].density, g[14].density, 1e-9, 'ground symmetric');
+  assert.ok(g[0].density < g[4].density && g[4].density < g[8].density, 'decays away from strip');
+  assert.ok(F.groundCurrentDensity(1, 1, 2) > F.groundCurrentDensity(1, 1, 1), 'higher substrate spreads ground current');
+});
+
+test('rejects bad field-view inputs', () => {
+  const base = { lineType: 'microstrip', widthMm: 1, hMm: 1, er: 4.4, f0GHz: 2.45 };
+  assert.throws(() => F.computeView({ ...base, lineType: 'slotline' }), /Line type/);
+  assert.throws(() => F.computeView({ ...base, widthMm: 0 }), /Trace width/);
+  assert.throws(() => F.computeView({ ...base, hMm: -1 }), /Substrate height/);
+  assert.throws(() => F.computeView({ ...base, er: 0.5 }), /Relative permittivity/);
+  assert.throws(() => F.computeView({ ...base, f0GHz: 0 }), /Frequency/);
+  assert.throws(() => F.computeView({ ...base, lineType: 'cpwg', gapMm: 0 }), /CPWG gap/);
+  assert.throws(() => F.signalCurrentProfile(0), /Trace width/);
+});
+
+test('canvas renderer lays out the slab and draws title, field and current arrows', () => {
+  const v = F.computeView({ lineType: 'microstrip', widthMm: 2.95, hMm: 1.53, er: 4.4, f0GHz: 2.45, quality: 0.6 });
+  const lay = V.layout(v, { width: 340, height: 258 });
+  assert.ok(lay.face.w > 40 && lay.face.h > 40, 'face area');
+  assert.ok(lay.panel.y >= lay.face.y + lay.face.h, 'current panel below face');
+  assert.ok(lay.panel.y + lay.panel.h <= lay.H, 'panel fits inside canvas');
+  assert.ok(lay.face.x + lay.face.w + lay.ex <= lay.W, 'extrusion fits');
+  const stub = stubCanvas();
+  const out = V.draw(stub.canvas, v, { height: 258 });
+  assert.deepEqual(out, { width: 340, height: 258 });
+  const texts = stub.calls.filter(c => c[0] === 'fillText').map(c => c[1]).join(' | ');
+  assert.match(texts, /Microstrip field/);
+  assert.match(texts, /signal \+z/);
+  assert.match(texts, /ground −z/);
+  assert.ok(stub.calls.some(c => c[0] === 'fillRect'), 'heatmap/slab painted');
+  assert.ok(stub.calls.some(c => c[0] === 'lineTo'), 'arrows drawn');
+});
+
+test('history label, load order and studio wiring are present', () => {
+  assert.match(H.KINDS.field, /field/i);
+  const html = read('index.html');
+  const viz = html.indexOf('<script src="sim-viz-fields.js');
+  const field = html.indexOf('<script src="rf-calc-field.js');
+  const view = html.indexOf('<script src="rf-calc-fieldview.js');
+  const app = html.indexOf('<script src="app-sim-studio.js');
+  assert.ok(viz > 0 && field > viz && view > field && app > view, 'field modules load after solver and before studio');
+  const studio = read('app-sim-studio.js');
+  for (const id of ['stCalcField', 'stCalcFieldType', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcFieldOut']) {
+    assert.ok(studio.includes(`id="${id}"`), `control ${id} present`);
+  }
+  assert.match(studio, /function stCalcField\(\)/);
+  assert.match(studio, /field: \(\) => stCalcField\(\)/);
+  assert.match(studio, /RfCalcField\.computeView/);
+  assert.match(studio, /RfCalcFieldView\.draw/);
+  assert.match(studio, /\$\('stCalcField'\)\.addEventListener\('click', stCalcField\)/);
+  const css = read('assets/sim-studio.css');
+  assert.ok(css.includes('.st-field-canvas') && css.includes('.st-field-cap'));
+});

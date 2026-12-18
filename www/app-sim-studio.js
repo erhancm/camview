@@ -316,6 +316,11 @@ function stMarkup() {
         <button type="button" id="stCalcSolve" style="width:100%">Solve W/h for Z₀</button>
         <div class="out" id="stCalcSolveOut"></div>
         <div class="st-mini-note" id="stCalcSolveHint">Bracketed bisection on the microstrip model: W uses the layer's εr and h, h uses the layer's εr and the W field. Shows the bracket, iterations and final εeff/λg.</div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcFieldType">Field view</label><select id="stCalcFieldType"><option value="microstrip">Microstrip</option><option value="cpwg">CPWG</option></select></div>
+        <div class="st-row"><label for="stCalcFieldGap">CPWG gap / gnd (mm)</label><input id="stCalcFieldGap" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.2" style="width:42px" title="Gap between signal and coplanar ground (CPWG)"> <input id="stCalcFieldGw" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.2" style="width:42px" title="Coplanar ground strip width (CPWG)"></div>
+        <button type="button" id="stCalcField" style="width:100%">Show field view</button>
+        <div class="out st-field-out" id="stCalcFieldOut"></div>
+        <div class="st-mini-note" id="stCalcFieldHint">2D cross-section solved from W, f₀ and the selected outer layer: log-scaled |E| shading, E arrows and surface-current arrows (signal +z, ground −z). Gap / ground width apply to CPWG.</div>
       </div>
       <div class="st-rail-card" id="stCalcHistCard">
         <div class="st-hist-head">
@@ -1476,7 +1481,7 @@ function stCalcVarsState() {
 const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
   'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
   'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN',
-  'stCalcSolveZ'];
+  'stCalcSolveZ', 'stCalcFieldGap', 'stCalcFieldGw'];
 // Re-validate every field against the current variables so inline errors
 // follow variable edits without discarding the last result.
 function stCalcValidateFields() {
@@ -1615,6 +1620,7 @@ const ST_CALC_RECALL = {
   sweep: () => stCalcSweep(),
   varsweep: () => stCalcVarSweep(),
   solve: () => stCalcSolve(),
+  field: () => stCalcField(),
 };
 function stCalcHistRecall(index) {
   const store = stCalcHistStore();
@@ -1968,6 +1974,55 @@ function stCalcSolve() {
     `${r.variable === 'w' ? 'W' : 'h'} ${stF(r.value, 3)} mm · Z₀ ${stF(r.z0, 2)} Ω (${r.iterations} it)`);
 }
 
+function stCalcField() {
+  const out = stEl('stCalcFieldOut');
+  if (!out) return;
+  if (typeof RfCalcField === 'undefined' || !RfCalcField.computeView) {
+    out.textContent = 'Field view module not loaded.'; return;
+  }
+  let widthMm, f0GHz, gapMm, gwMm;
+  try {
+    widthMm = stCalcVal('stCalcMsW', 1.112);
+    f0GHz = stCalcVal('stCalcMsF', 2.45);
+    gapMm = stCalcVal('stCalcFieldGap', 0.2);
+    gwMm = stCalcVal('stCalcFieldGw', 1.2);
+  } catch (e) { stCalcErr('stCalcFieldOut', 'Input', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') {
+    out.textContent = `Field view needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return;
+  }
+  const lineType = stEl('stCalcFieldType') ? stEl('stCalcFieldType').value : 'microstrip';
+  const thicknessMm = (Number.isFinite(+spec.t) && +spec.t > 0) ? +spec.t : 0.035;
+  let view;
+  try {
+    view = RfCalcField.computeView({
+      lineType, widthMm, hMm: spec.h, er: spec.er, f0GHz,
+      gapMm, gwMm, thicknessMm, quality: 0.6,
+    });
+  } catch (e) { out.textContent = 'Field view failed: ' + (e.message || e); return; }
+  out.textContent = '';
+  const caption = RfCalcField.caption(view);
+  const canvas = document.createElement('canvas');
+  canvas.className = 'st-field-canvas';
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', caption.split('\n')[0] + ' field magnitude shading and surface-current arrows');
+  out.appendChild(canvas);
+  if (typeof RfCalcFieldView !== 'undefined' && RfCalcFieldView.draw) {
+    RfCalcFieldView.draw(canvas, view, { height: 258 });
+  }
+  const cap = document.createElement('div');
+  cap.className = 'st-field-cap';
+  cap.textContent = caption;
+  out.appendChild(cap);
+  const kindLabel = view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip';
+  stCalcHistRecord('field',
+    ['stCalcFieldType', 'stCalcMsW', 'stCalcMsF', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcLayer'],
+    `${kindLabel} Z₀ ${stF(view.z0, 1)} Ω · εeff ${stF(view.epsEff, 2)} · field view`);
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -2271,6 +2326,7 @@ function stWire() {
   $('stCalcSweep').addEventListener('click', stCalcSweep);
   $('stCalcVarSweep').addEventListener('click', stCalcVarSweep);
   $('stCalcSolve').addEventListener('click', stCalcSolve);
+  $('stCalcField').addEventListener('click', stCalcField);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
   $('stCalcHistClear').addEventListener('click', stCalcHistClear);
   $('stCalcHistList').addEventListener('click', e => {

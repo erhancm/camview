@@ -1,0 +1,357 @@
+/* CAMView — rf-calc-fieldview: canvas renderer for the RF calculator field view.
+ *
+ * Draws the solved cross-section as a shallow 3D slab: field-magnitude
+ * shading (log-scaled) with equipotential lines and E-direction arrows on the
+ * front face, plus a surface-current panel below with arrows whose length is
+ * proportional to the strip / ground return current density across the width.
+ * Browser canvas (window.RfCalcFieldView); require() in Node with a stub ctx.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./rf-calc-field.js'), require('./sim-viz-fields.js'));
+  } else {
+    root.RfCalcFieldView = factory(root.RfCalcField, root.SimVizFields);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (F, SF) {
+  'use strict';
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  function displayBounds(view) {
+    const b = view.geomBounds;
+    const h = view.hMm, w = view.widthMm, t = view.thicknessMm;
+    let half = Math.max(w / 2 + 2.2 * h, 1.8 * h);
+    if (view.lineType === 'cpwg') {
+      half = Math.max(half, w / 2 + view.gapMm + view.gwMm + 1.3 * h);
+    }
+    half = Math.min(half, b.x1);
+    const yTop = Math.min(b.y1, Math.max(t + 0.95 * h, 0.85 * h));
+    return { x0: -half, x1: half, y0: b.y0, y1: yTop };
+  }
+
+  function layout(view, opts) {
+    const o = opts || {};
+    const W = Math.max(220, Math.round(o.width || 340));
+    const H = Math.max(190, Math.round(o.height || 258));
+    const ex = clamp(Math.round(W * 0.075), 16, 30);
+    const ey = clamp(Math.round(H * 0.075), 12, 22);
+    const padL = 10, padR = 10, padB = 8;
+    const titleH = 18;
+    const panelH = clamp(Math.round(H * 0.23), 48, 64);
+    const panelGap = 8;
+    const face = {
+      x: padL,
+      y: titleH + ey + 3,
+      w: Math.max(40, W - padL - padR - ex),
+      h: Math.max(40, H - (titleH + ey + 3) - panelGap - panelH - padB),
+    };
+    const panel = { x: padL, y: face.y + face.h + panelGap, w: W - padL - padR, h: panelH };
+    const b = displayBounds(view);
+    const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const scale = Math.min(face.w / bw, face.h / bh);
+    const ox = face.x + (face.w - bw * scale) / 2;
+    const oy = face.y + (face.h - bh * scale) / 2;
+    return { W: W, H: H, ex: ex, ey: ey, face: face, panel: panel, bounds: b, scale: scale, ox: ox, oy: oy };
+  }
+
+  function projector(lay) {
+    const b = lay.bounds, s = lay.scale, ox = lay.ox, oy = lay.oy;
+    return {
+      x: function (mx) { return ox + (mx - b.x0) * s; },
+      y: function (my) { return oy + (b.y1 - my) * s; },
+    };
+  }
+
+  function poly(ctx, pts, fill, stroke) {
+    if (!pts.length) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+
+  function arrow(ctx, x1, y1, x2, y2, color, alpha, width) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0.5)) return;
+    const ux = dx / len, uy = dy / len;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width || 1;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    const head = clamp(len * 0.38, 2.2, 4.5);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - ux * head - uy * head * 0.55, y2 - uy * head + ux * head * 0.55);
+    ctx.lineTo(x2 - ux * head + uy * head * 0.55, y2 - uy * head - ux * head * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHeat(ctx, view, lay, P) {
+    const sol = view.sol;
+    if (!sol || !sol.xs || !sol.ys || !sol.Emag) return;
+    const b = lay.bounds, f = lay.face;
+    const vmax = sol.vmax || 1;
+    const gain = (F && F.FIELD_GAIN) || 9;
+    const xs = sol.xs, ys = sol.ys;
+    for (let j = 0; j < sol.ny - 1; j++) {
+      const ya = ys[j], yb = ys[j + 1];
+      if (yb < b.y0 || ya > b.y1) continue;
+      const y0 = P.y(Math.min(ya, b.y1)), y1 = P.y(Math.max(yb, b.y0));
+      const row = sol.Emag[j] || [];
+      for (let i = 0; i < sol.nx - 1; i++) {
+        const xa = xs[i], xb = xs[i + 1];
+        if (xb < b.x0 || xa > b.x1) continue;
+        const val = row[i];
+        const t = F ? F.displayLevel(val, vmax, gain) : clamp(Math.abs(val) / vmax, 0, 1);
+        if (t < 0.012) continue;
+        const x0 = Math.max(f.x, P.x(Math.max(xa, b.x0)));
+        const x1 = Math.min(f.x + f.w, P.x(Math.min(xb, b.x1)));
+        const yy0 = Math.max(f.y, y0), yy1 = Math.min(f.y + f.h, y1);
+        if (!(x1 > x0) || !(yy1 > yy0)) continue;
+        ctx.fillStyle = F.fieldColor(t);
+        ctx.fillRect(x0, yy0, Math.max(0.5, x1 - x0 + 0.35), Math.max(0.5, yy1 - yy0 + 0.35));
+      }
+    }
+  }
+
+  function drawVectors(ctx, view, lay, P) {
+    const sol = view.sol;
+    if (!sol || !sol.Ex || !sol.Ey || !sol.Emag) return;
+    const b = lay.bounds, f = lay.face;
+    const vmax = sol.vmax || 1;
+    const si = Math.max(4, Math.round(sol.nx / 13));
+    const sj = Math.max(3, Math.round(sol.ny / 9));
+    ctx.save();
+    for (let j = 1; j < sol.ny - 1; j += sj) {
+      const y = sol.ys[j];
+      if (y < b.y0 || y > b.y1) continue;
+      for (let i = 1; i < sol.nx - 1; i += si) {
+        const x = sol.xs[i];
+        if (x < b.x0 || x > b.x1) continue;
+        const ex = sol.Ex[j][i], ey = sol.Ey[j][i];
+        const m = Math.hypot(ex, ey);
+        if (!(m > vmax * 0.055)) continue;
+        const ux = ex / m, uy = -ey / m;
+        const len = 4.4 * clamp(m / vmax, 0.3, 1);
+        const x0 = P.x(x), y0 = P.y(y);
+        if (x0 < f.x + 2 || x0 > f.x + f.w - 2 || y0 < f.y + 2 || y0 > f.y + f.h - 2) continue;
+        arrow(ctx, x0, y0, x0 + ux * len, y0 + uy * len, '#eaf4ff', 0.5, 0.7);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSlab(ctx, view, lay, P) {
+    const b = lay.bounds, ex = lay.ex, ey = lay.ey;
+    const xL = P.x(b.x0), xR = P.x(b.x1);
+    const ySubTop = P.y(0);
+    const yGnd = P.y(-view.hMm);
+    // right side face of the substrate slab
+    poly(ctx,
+      [[xR, yGnd], [xR, ySubTop], [xR + ex, ySubTop - ey], [xR + ex, yGnd - ey]],
+      '#0d2a22', 'rgba(120,190,165,0.35)');
+    // substrate top face
+    poly(ctx,
+      [[xL, ySubTop], [xR, ySubTop], [xR + ex, ySubTop - ey], [xL + ex, ySubTop - ey]],
+      '#143a30', 'rgba(120,200,170,0.35)');
+    // top faces of conductors sitting on the substrate surface
+    for (const c of view.geom.conductors) {
+      if (c.y1 < -0.001) continue;
+      const xa = P.x(Math.max(c.x0, b.x0)), xb = P.x(Math.min(c.x1, b.x1));
+      if (!(xb > xa)) continue;
+      const yt = P.y(c.y1);
+      const fill = c.kind === 'signal' ? 'rgba(226,183,96,0.72)' : 'rgba(165,178,197,0.55)';
+      const stroke = c.kind === 'signal' ? 'rgba(255,228,160,0.8)' : 'rgba(205,218,235,0.6)';
+      poly(ctx,
+        [[xa, yt], [xb, yt], [xb + ex, yt - ey], [xa + ex, yt - ey]],
+        fill, stroke);
+    }
+  }
+
+  function drawFront(ctx, view, lay, P) {
+    const f = lay.face, b = lay.bounds;
+    const x0 = f.x, y0 = f.y, w = f.w, h = f.h;
+    ctx.fillStyle = '#071019';
+    ctx.fillRect(x0, y0, w, h);
+    drawHeat(ctx, view, lay, P);
+
+    // substrate tint and dielectric interface
+    const subTop = P.y(0), subBot = P.y(-view.hMm);
+    const subXa = Math.max(x0, P.x(Math.max(-view.geom.bounds.x1, b.x0)));
+    const subXb = Math.min(x0 + w, P.x(Math.min(view.geom.bounds.x1, b.x1)));
+    if (subXb > subXa && subBot > subTop) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#135a44';
+      ctx.fillRect(subXa, subTop, subXb - subXa, subBot - subTop);
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(150,225,190,0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x0, subTop); ctx.lineTo(x0 + w, subTop);
+      ctx.moveTo(x0, subBot); ctx.lineTo(x0 + w, subBot);
+      ctx.stroke();
+    }
+
+    // equipotential contours
+    if (SF && SF.equipotentials) {
+      try {
+        const segs = SF.equipotentials(view.sol, 7);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(235,245,255,0.20)';
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        for (let s = 0; s < segs.length; s++) {
+          const g = segs[s];
+          if (g[0] < b.x0 || g[0] > b.x1 || g[2] < b.x0 || g[2] > b.x1) continue;
+          if (g[1] < b.y0 || g[1] > b.y1 || g[3] < b.y0 || g[3] > b.y1) continue;
+          ctx.moveTo(P.x(g[0]), P.y(g[1]));
+          ctx.lineTo(P.x(g[2]), P.y(g[3]));
+        }
+        ctx.stroke();
+        ctx.restore();
+      } catch (e) { /* contours are optional decoration */ }
+    }
+    drawVectors(ctx, view, lay, P);
+
+    // conductors on the front face
+    for (const c of view.geom.conductors) {
+      const xa = P.x(Math.max(c.x0, b.x0)), xb = P.x(Math.min(c.x1, b.x1));
+      const ya = P.y(Math.min(c.y1, b.y1)), yb = P.y(Math.max(c.y0, b.y0));
+      if (!(xb > xa) || !(yb > ya)) continue;
+      ctx.fillStyle = c.kind === 'signal' ? '#e9bd62' : '#98a6ba';
+      ctx.fillRect(xa, ya, Math.max(1, xb - xa), Math.max(1, yb - ya));
+      ctx.strokeStyle = c.kind === 'signal' ? 'rgba(255,238,190,0.9)' : 'rgba(220,230,245,0.7)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(xa + 0.4, ya + 0.4, Math.max(0.5, xb - xa - 0.8), Math.max(0.5, yb - ya - 0.8));
+    }
+
+    // frame
+    ctx.strokeStyle = 'rgba(120,140,170,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+
+    // labels
+    ctx.save();
+    ctx.font = '500 8.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(190,215,240,0.85)';
+    ctx.fillText('Air', x0 + 5, y0 + 4);
+    ctx.fillStyle = 'rgba(180,230,205,0.92)';
+    ctx.fillText('εr=' + view.er.toFixed(2), x0 + 5, Math.max(y0 + 12, subTop + 4));
+    ctx.fillStyle = 'rgba(205,215,230,0.9)';
+    ctx.textAlign = 'right';
+    ctx.fillText('W=' + view.widthMm.toFixed(3) + ' mm', x0 + w - 5, y0 + 4);
+    ctx.fillStyle = 'rgba(175,200,225,0.75)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('h=' + view.hMm.toFixed(3) + ' mm', x0 + 5, y0 + h - 4);
+    ctx.restore();
+  }
+
+  function drawCurrents(ctx, view, lay) {
+    const p = lay.panel;
+    ctx.fillStyle = '#0b111a';
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.strokeStyle = 'rgba(120,140,170,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
+
+    ctx.save();
+    ctx.font = '500 8px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(160,185,210,0.9)';
+    ctx.fillText('Surface current Jz · arrows ∝ density', p.x + 6, p.y + 4);
+
+    const areaX = p.x + 3, areaW = p.w - 6;
+    const rowSignal = p.y + 27, rowGround = p.y + p.h - 11;
+    const maxLen = Math.min(24, areaW * 0.2);
+
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 8px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(240,190,105,0.95)';
+    ctx.fillText('signal +z', p.x + 6, rowSignal);
+    ctx.fillStyle = 'rgba(120,205,235,0.95)';
+    ctx.fillText('ground −z', p.x + 6, rowGround);
+    ctx.restore();
+
+    const sig = view.signalProfile || [];
+    let maxSig = 0;
+    for (const s of sig) maxSig = Math.max(maxSig, s.density);
+    if (maxSig > 0 && sig.length) {
+      const ax0 = p.x + 52, ax1 = p.x + p.w - 10;
+      for (const s of sig) {
+        const u = sig.length > 1 ? (s.xMm / (view.widthMm / 2) + 1) / 2 : 0.5;
+        const xx = ax0 + clamp(u, 0, 1) * (ax1 - ax0);
+        const norm = Math.pow(s.density / maxSig, 0.75);
+        const len = 3 + maxLen * norm;
+        arrow(ctx, xx, rowSignal, xx + len, rowSignal, '#f2c46c', 0.35 + 0.65 * norm, 1.1);
+      }
+    }
+
+    const gnd = view.groundProfile || [];
+    let maxGnd = 0;
+    for (const g of gnd) maxGnd = Math.max(maxGnd, g.density);
+    if (maxGnd > 0 && gnd.length) {
+      const ax0 = p.x + 52, ax1 = p.x + p.w - 10;
+      for (const g of gnd) {
+        const u = (g.xMm / view.groundSpanMm + 0.5);
+        const xx = ax0 + clamp(u, 0, 1) * (ax1 - ax0);
+        const norm = Math.pow(g.density / maxGnd, 0.8);
+        const len = 2.5 + maxLen * norm;
+        arrow(ctx, xx, rowGround, xx - len, rowGround, '#63bfe0', 0.25 + 0.7 * norm, 0.9);
+      }
+    }
+  }
+
+  function draw(canvas, view, opts) {
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    let ctx;
+    try { ctx = canvas.getContext('2d'); } catch (e) { return null; }
+    if (!ctx) return null;
+    const o = opts || {};
+    if (!view) return null;
+
+    const baseW = Number(o.width) || Number(canvas.clientWidth) || 340;
+    const baseH = Number(o.height) || Number(canvas.clientHeight) || 258;
+    const dpr = clamp(typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1, 1, 2);
+    if (typeof canvas.width === 'number') canvas.width = Math.max(1, Math.round(baseW * dpr));
+    if (typeof canvas.height === 'number') canvas.height = Math.max(1, Math.round(baseH * dpr));
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const lay = layout(view, { width: baseW, height: baseH });
+    const P = projector(lay);
+
+    ctx.fillStyle = '#0a0e14';
+    ctx.fillRect(0, 0, lay.W, lay.H);
+
+    // title
+    ctx.save();
+    ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#e8e3d8';
+    ctx.fillText((view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip') + ' field · |E| log-scale', 10, 3);
+    ctx.restore();
+
+    drawSlab(ctx, view, lay, P);
+    drawFront(ctx, view, lay, P);
+    drawCurrents(ctx, view, lay);
+
+    return { width: lay.W, height: lay.H };
+  }
+
+  return { layout: layout, displayBounds: displayBounds, draw: draw };
+});
