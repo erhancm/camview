@@ -393,3 +393,40 @@ test('an uncompressed ODB++ features file wins over its .Z copy', () => {
   assert.equal(m.get('a/features'), 'PLAIN');
   assert.ok(!m.has('a/features.z'));
 });
+test('nested archives share one unpacked-size cap instead of each getting a fresh one', async () => {
+  const body = GBR + 'x'.repeat(800);
+  const inner = await zip([['top.gtl', body]]);
+  const outer = await zip([['a.zip', inner, { method: 0 }], ['b.zip', inner, { method: 0 }]]);
+  // Each inner archive fits under 1.4 KB on its own; their sum does not.
+  await assert.rejects(A.read(outer, 'set.zip', { limit: 1400 }), /more than 1\.4 KiB/);
+  const ok = await A.read(outer, 'set.zip', { limit: 2000 });
+  assert.deepEqual([...ok.keys()].sort(), ['a.zip/top.gtl', 'b.zip/top.gtl']);
+  // The same holds when the two archives sit two levels down.
+  const deep = await zip([['bundle.zip', outer, { method: 0 }]]);
+  await assert.rejects(A.read(deep, 'set.zip', { limit: 1400 }), /more than 1\.4 KiB/);
+  assert.equal([...(await A.read(deep, 'set.zip', { limit: 2000 })).keys()].length, 2);
+});
+test('an inner archive over the cap refuses the whole archive, not skipped as damage', async () => {
+  const big = await zip([['top.gtl', 'x'.repeat(9000)]]);
+  const small = await zip([['top.gtl', GBR]]);
+  const cover = await zip([['big.zip', big, { method: 0 }], ['small.zip', small, { method: 0 }]]);
+  const skips = [];
+  await assert.rejects(A.read(cover, 'set.zip', { limit: 2000, onSkip: p => skips.push(p) }), /more than 2\.0 KiB/);
+  assert.deepEqual(skips, []);
+});
+test('the archive cap counts plain files as well as .Z output in asText', () => {
+  const z = new Uint8Array(Buffer.from(Z_FIXTURE, 'base64'));
+  const files = new Map([['job/a.art', enc('x'.repeat(2000))], ['job/b.art.z', z]]);
+  assert.throws(() => A.asText(files, 3000), /more than 2\.9 KiB/);
+  const ok = A.asText(files, 5000);
+  assert.equal(ok.get('job/a.art').length, 2000);
+  assert.equal(ok.get('job/b.art'), Z_TEXT);
+});
+test('a .Z stream is held to a limit below its first buffer', () => {
+  // "aaaa": literal 'a', then the table entry pair for "aa", then literal 'a'.
+  const v = 97 | (256 << 9) | (97 << 18);
+  const z = new Uint8Array([0x1f, 0x9d, 0x10, v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+  assert.equal(Buffer.from(A.uncompressZ(z)).toString('latin1'), 'aaaa');
+  assert.equal(Buffer.from(A.uncompressZ(z, 4)).toString('latin1'), 'aaaa');
+  assert.throws(() => A.uncompressZ(z, 2), /more than 2 bytes/);
+});
