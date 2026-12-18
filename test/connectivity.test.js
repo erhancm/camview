@@ -183,6 +183,39 @@ test('nets delta carries non-sequential net names and drops unknown ones', () =>
   assert.deepEqual(fresh.nets.GND.bb, [0, 0, 1, 1]);
 });
 
+test('nets delta packs sequential names and bboxes compactly, and legacy deltas still apply', () => {
+  const mk = () => model([pad(1, 0, 0), pad(1, 5, 0), pad(1, 20, 20)]);
+  const solved = mk();
+  G.deriveNets(solved);
+  const names = Object.keys(solved.nets);
+  const d = G.netsDelta(solved);
+  assert.equal(d.v, 2);
+  assert.equal(d.seq, names.length, 'sequential names are counted, not stored');
+  assert.equal(d.names, undefined);
+  assert.ok(d.bb instanceof Float64Array && d.bb.length === names.length * 4, 'one flat bbox buffer');
+  const clone = structuredClone(d);
+  assert.ok(clone.bb instanceof Float64Array, 'a structured clone keeps the typed buffer');
+  const fresh = mk();
+  fresh.connectivityPending = true;
+  G.applyNetsDelta(fresh, clone);
+  assert.equal(fresh.connectivityPending, false);
+  assert.deepEqual(Object.keys(fresh.nets), names);
+  for (const n of names) assert.deepEqual(fresh.nets[n].bb, solved.nets[n].bb);
+  assert.deepEqual(fresh.items.map(it => it.net), solved.items.map(it => it.net));
+
+  // A v1 delta (explicit name strings and per-net bbox arrays) is still read.
+  const legacy = {
+    names, netBB: names.map(n => solved.nets[n].bb),
+    idx: d.idx, ids: d.ids, split: [], derivedNets: solved.derivedNets,
+  };
+  const old = mk();
+  old.connectivityPending = true;
+  G.applyNetsDelta(old, structuredClone(legacy));
+  assert.deepEqual(Object.keys(old.nets), names);
+  for (const n of names) assert.deepEqual(old.nets[n].bb, solved.nets[n].bb);
+  assert.deepEqual(old.items.map(it => it.net), solved.items.map(it => it.net));
+});
+
 test('paint order across polarity batches: dark after a clear fills it back; hatched strokes join as one plane', () => {
   // a pour cut in two by a clear strip, then a dark bridge drawn over the strip
   const pour = rect(1, 0, 0, 10, 10), cut = rect(1, 4.9, -1, 5.1, 11, true), bridge = trace(1, 4, 5, 6, 5);

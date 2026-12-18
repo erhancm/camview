@@ -550,18 +550,31 @@
 
   function netsDelta(model) {
     const nets = model.nets || {};
-    const names = [], netBB = [];
     let seq = true, n = 0;
     for (const name in nets) {
       // Derived nets are named Net 1..Net N in insertion order, so their id
       // is the name itself; a board with other net names falls back to a Map.
       if (seq && derivedNetIndex(name, n + 1) !== n) seq = false;
-      names.push(name);
-      netBB.push(nets[name].bb || null);
       n++;
     }
+    // Compact payload (v2): sequential names are implied by their index (no
+    // names array), and bounding boxes go in one flat Float64Array (NaN marks
+    // none) instead of n small arrays. This is what gets cloned to the page
+    // and stored in IndexedDB, so on a million-net board it is the difference
+    // between cloning/storing a million strings and boxes and one buffer.
+    const names = seq ? null : new Array(n);
+    const bb = new Float64Array(n * 4).fill(NaN);
+    let k = 0;
+    for (const name in nets) {
+      if (names) names[k] = name;
+      const q = nets[name].bb, o = k * 4;
+      if (q && q.length === 4 && Number.isFinite(q[0]) && Number.isFinite(q[1]) && Number.isFinite(q[2]) && Number.isFinite(q[3])) {
+        bb[o] = q[0]; bb[o + 1] = q[1]; bb[o + 2] = q[2]; bb[o + 3] = q[3];
+      }
+      k++;
+    }
     const lookup = seq
-      ? name => derivedNetIndex(name, names.length)
+      ? name => derivedNetIndex(name, n)
       : (() => {
           const ids = new Map();
           for (let i = 0; i < names.length; i++) ids.set(names[i], i);
@@ -573,11 +586,13 @@
       if (id >= 0) { idx.push(i); netId.push(id); }
       if (it.islands) split.push([i, it.islands.map(isl => [lookup(isl.net), isl.bb, isl.rects])]);
     }
-    return {
-      names, netBB,
+    const d = {
+      v: 2, seq: seq ? n : 0, bb,
       idx: Int32Array.from(idx), ids: Int32Array.from(netId),
-      split, derivedNets: model.derivedNets || names.length,
+      split, derivedNets: model.derivedNets || n,
     };
+    if (names) d.names = names;
+    return d;
   }
   function applyNetsDelta(model, d) {
     let nets = model.nets;
@@ -587,8 +602,22 @@
       // noticeably faster without prototype checks.
       nets = model.nets = Object.create(null);
     }
-    for (let i = 0; i < d.names.length; i++) {
-      const name = d.names[i], bb = d.netBB[i];
+    // v1 deltas carried an explicit names array and per-net bbox arrays; v2
+    // implies "Net i+1" names from seq and packs the boxes in one flat buffer.
+    const count = d.names ? d.names.length : (d.seq | 0);
+    let names = d.names;
+    if (!names) {
+      names = new Array(count);
+      for (let i = 0; i < count; i++) names[i] = 'Net ' + (i + 1);
+    }
+    const flat = d.bb, boxArray = d.netBB;
+    for (let i = 0; i < count; i++) {
+      const name = names[i];
+      let bb;
+      if (flat) {
+        const o = i * 4;
+        if (!(Number.isNaN(flat[o]) && Number.isNaN(flat[o + 1]) && Number.isNaN(flat[o + 2]) && Number.isNaN(flat[o + 3]))) bb = [flat[o], flat[o + 1], flat[o + 2], flat[o + 3]];
+      } else if (boxArray) bb = boxArray[i];
       let n = nets[name];
       if (!n) n = nets[name] = { name, pins: EMPTY_PINS, bb: null, derived: true };
       if (bb) {
@@ -602,12 +631,12 @@
     }
     for (let k = 0; k < d.idx.length; k++) {
       const it = model.items[d.idx[k]];
-      if (it) it.net = d.names[d.ids[k]];
+      if (it) it.net = names[d.ids[k]];
     }
     for (const [i, list] of d.split || []) {
       const it = model.items[i];
       if (!it) continue;
-      it.islands = list.map(([id, bb, rects]) => ({ net: id >= 0 ? d.names[id] : undefined, bb, rects }));
+      it.islands = list.map(([id, bb, rects]) => ({ net: id >= 0 ? names[id] : undefined, bb, rects }));
     }
     model.derivedNets = d.derivedNets;
     model.connectivityPending = false;

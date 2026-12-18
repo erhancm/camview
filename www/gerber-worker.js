@@ -102,6 +102,7 @@ self.onmessage = async e => {
     // the copy is kept: the buffers below are handed to the page and detached
     if (key) keepNets(key, structuredClone(delta));
     const transfer = [delta.idx.buffer, delta.ids.buffer];
+    if (delta.bb && delta.bb.buffer) transfer.push(delta.bb.buffer);
     for (const [, list] of delta.split) for (const [, , rects] of list) if (rects && rects.buffer) transfer.push(rects.buffer);
     self.postMessage({ id, netsDelta: delta }, transfer);
   } catch (err) {
