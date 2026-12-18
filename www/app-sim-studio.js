@@ -305,6 +305,12 @@ function stMarkup() {
         <div class="out" id="stCalcEmbOut"></div>
         <div class="st-row" style="margin-top:8px"><label>Sweep widths 25–150 Ω</label><button type="button" id="stCalcSweep" style="flex:1">Sweep on layer</button></div>
         <div class="out st-sweep-out" id="stCalcSweepOut"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcVarSweepName">Sweep variable</label><input id="stCalcVarSweepName" type="text" autocomplete="off" spellcheck="false" value="h" style="width:56px" title="h substrate height (mm), er permittivity, w trace width (mm), f0 GHz, or a variable from Variables used by a calculator field" aria-describedby="stCalcVarSweepHint"></div>
+        <div class="st-row"><label for="stCalcVarSweepMin">From → to</label><input id="stCalcVarSweepMin" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.8" style="width:48px" title="Range start (number or formula)"> <input id="stCalcVarSweepMax" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.0" style="width:48px" title="Range end (number or formula)"></div>
+        <div class="st-row"><label for="stCalcVarSweepN">Points</label><input id="stCalcVarSweepN" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="13" style="width:48px" title="Number of sample points (2–101)"></div>
+        <button type="button" id="stCalcVarSweep" style="width:100%">Sweep variable</button>
+        <div class="out st-sweep-out" id="stCalcVarSweepOut"></div>
+        <div class="st-mini-note" id="stCalcVarSweepHint">Sweeps h, εr, W or f₀ through the microstrip model; other names sweep a variable from Variables through the W or f₀ field.</div>
       </div>
       <div class="st-rail-card" id="stCalcHistCard">
         <div class="st-hist-head">
@@ -1464,7 +1470,7 @@ function stCalcVarsState() {
 }
 const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF', 'stCalcIfaWt',
   'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
-  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2'];
+  'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN'];
 // Re-validate every field against the current variables so inline errors
 // follow variable edits without discarding the last result.
 function stCalcValidateFields() {
@@ -1601,6 +1607,7 @@ const ST_CALC_RECALL = {
   ms: () => stCalcMs(),
   embedded: () => stCalcEmb(),
   sweep: () => stCalcSweep(),
+  varsweep: () => stCalcVarSweep(),
 };
 function stCalcHistRecall(index) {
   const store = stCalcHistStore();
@@ -1846,6 +1853,78 @@ function stCalcSweep() {
     out.appendChild(note);
     stCalcHistRecord('sweep', ['stCalcMsF', 'stCalcLayer'], `${rows.length} targets ${rows[0].targetZ}–${rows[rows.length - 1].targetZ} Ω @ ${stF(f0GHz, 3)} GHz`);
   } catch (e) { out.textContent = 'Width sweep failed: ' + (e.message || e); }
+}
+
+function stCalcVarSweep() {
+  const out = stEl('stCalcVarSweepOut');
+  if (!out) return;
+  if (typeof RfCalcVarSweep === 'undefined' || !RfCalcVarSweep.sweepVariation) {
+    out.textContent = 'Variable sweep module not loaded.'; return;
+  }
+  out.textContent = '';
+  const nameEl = stEl('stCalcVarSweepName');
+  const rawName = String(nameEl ? nameEl.value == null ? '' : nameEl.value : '').trim();
+  let from, to, n, widthMm, f0GHz;
+  try {
+    from = stCalcVal('stCalcVarSweepMin', 0.8);
+    to = stCalcVal('stCalcVarSweepMax', 2.0);
+    n = stCalcVal('stCalcVarSweepN', 13);
+    widthMm = stCalcVal('stCalcMsW', 1.112);
+    f0GHz = stCalcVal('stCalcMsF', 2.45);
+  } catch (e) { stCalcErr('stCalcVarSweepOut', 'Input', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `Variable sweep needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const canon = RfCalcVarSweep.normalizeName(rawName);
+    let rows;
+    if (canon) {
+      rows = RfCalcVarSweep.sweepVariation({ name: canon, from, to, n, er: spec.er, hMm: spec.h, widthMm, f0GHz });
+    } else {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName)) throw new Error('Enter a variable name such as h, er, w, f0, or a name from Variables.');
+      const vars = stCalcVarsState().vars;
+      const wEl = stEl('stCalcMsW'), fEl = stEl('stCalcMsF');
+      const wSrc = String(wEl && wEl.value != null ? wEl.value : '').trim();
+      const fSrc = String(fEl && fEl.value != null ? fEl.value : '').trim();
+      const ref = new RegExp('(^|[^A-Za-z0-9_])' + rawName + '([^A-Za-z0-9_]|$)');
+      const used = Object.prototype.hasOwnProperty.call(vars, rawName) || ref.test(wSrc) || ref.test(fSrc);
+      if (!used) throw new Error(`Variable "${rawName}" is not used by the W or f₀ field, nor defined in Variables.`);
+      if (!wSrc || !fSrc) throw new Error('The microstrip width and frequency fields must both hold values.');
+      const values = RfCalcVarSweep.sampleValues(from, to, n);
+      rows = values.map(v => {
+        const vv = Object.assign({}, vars); vv[rawName] = v;
+        const w = RfCalcVars.evalField(wSrc, vv);
+        const f = RfCalcVars.evalField(fSrc, vv);
+        return RfCalcVarSweep.rowFor({ value: v, widthMm: w, f0GHz: f, er: spec.er, hMm: spec.h });
+      });
+    }
+    const label = canon ? RfCalcVarSweep.labelFor(canon) : rawName;
+    const tbl = document.createElement('table');
+    tbl.className = 'st-sweep-table';
+    const head = tbl.insertRow();
+    for (const h of [label, 'W mm', 'Z₀ Ω', 'εeff', 'λg mm', 'λg/4 mm']) {
+      const th = document.createElement('th'); th.textContent = h; head.appendChild(th);
+    }
+    for (const r of rows) {
+      const tr = tbl.insertRow();
+      const cells = [r.value.toFixed(canon === 'er' ? 2 : 3), r.widthMm.toFixed(3), r.z0.toFixed(2),
+        r.epsEff.toFixed(3), r.lambdaGMm.toFixed(2), r.quarterMm.toFixed(2)];
+      for (const v of cells) tr.insertCell().textContent = v;
+    }
+    out.appendChild(tbl);
+    const chart = document.createElement('div');
+    chart.innerHTML = RfCalcVarSweep.chartSvg({ rows, name: canon || rawName, label });
+    out.appendChild(chart);
+    const note = document.createElement('div');
+    note.className = 'st-mini-note';
+    note.textContent = `Swept ${label} from ${stF(from, 2)} to ${stF(to, 2)} in ${rows.length} points · εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm, W ${stF(widthMm, 3)} mm, f₀ ${stF(f0GHz, 3)} GHz (L${layer})`;
+    out.appendChild(note);
+    const zs = rows.map(r => r.z0);
+    stCalcHistRecord('varsweep', ['stCalcVarSweepName', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN', 'stCalcMsW', 'stCalcMsF', 'stCalcLayer'],
+      `${label} ${stF(from, 2)}–${stF(to, 2)} · Z₀ ${stF(Math.min(...zs), 1)}–${stF(Math.max(...zs), 1)} Ω`);
+  } catch (e) { out.textContent = 'Variable sweep failed: ' + (e.message || e); }
 }
 
 // ---------- cut-out isolation ----------
@@ -2149,6 +2228,7 @@ function stWire() {
   $('stCalcMs').addEventListener('click', stCalcMs);
   $('stCalcEmb').addEventListener('click', stCalcEmb);
   $('stCalcSweep').addEventListener('click', stCalcSweep);
+  $('stCalcVarSweep').addEventListener('click', stCalcVarSweep);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
   $('stCalcHistClear').addEventListener('click', stCalcHistClear);
   $('stCalcHistList').addEventListener('click', e => {
