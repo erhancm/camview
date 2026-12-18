@@ -20,6 +20,9 @@ function setSessionStorageNotice(kind, err) {
   if (kind === 'read') {
     text.textContent = `Saved designs could not be read from this browser (${why}).`;
     text.title = 'They stay in this browser unless the browser cleared its storage.';
+  } else if (kind === 'view') {
+    text.textContent = `View settings not saved in this browser: ${why}. A reload will restore the designs but not zoom, layer visibility or colours.`;
+    text.title = 'Zoom, pan, layer visibility and colours could not be kept in this browser, so reloading the page will reset the view.';
   } else {
     text.textContent = `Designs not saved in this browser: ${why}. A reload will not restore them — export the board to keep a copy.`;
     text.title = 'The open designs could not be kept in this browser, so reloading or closing the tab would lose them. Export the board to keep a copy.';

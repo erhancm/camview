@@ -116,9 +116,17 @@ function sessionContext(storeIdb) {
     textContent: '', title: '',
     removeAttribute(k) { if (k === 'title') delete this.title; },
   };
+  const storage = new Map();
+  let failStorage = null;
+  const localStorage = {
+    getItem: k => storage.has(k) ? storage.get(k) : null,
+    setItem(k, v) { if (failStorage) { const e = failStorage; failStorage = null; throw e; } storage.set(k, String(v)); },
+    removeItem: k => { storage.delete(k); },
+  };
   const ctx = vm.createContext({
-    indexedDB: idb, queueMicrotask, setTimeout, clearTimeout, console, Set, Map, Promise,
+    indexedDB: idb, localStorage, queueMicrotask, setTimeout, clearTimeout, console, Set, Map, Promise,
     TAB_VIEW_KEY: 'camview.tabsView.v1',
+    state: { typeVis: { refdes: true }, bg: '#101010', selColor: '#ffcc00' },
     document: {
       getElementById: id => id === 'sessionNotice' ? noticeBox : id === 'sessionNoticeText' ? noticeText : null,
     },
@@ -130,7 +138,7 @@ function sessionContext(storeIdb) {
   vm.runInContext(load('session-index.js'), ctx, { filename: 'session-index.js' });
   for (const f of ['session-save.js', 'session-boot.js', 'session-restore.js'])
     vm.runInContext(load(f), ctx, { filename: f });
-  return { ctx, idb, noticeBox, noticeText };
+  return { ctx, idb, noticeBox, noticeText, storage, failStorageNext(err) { failStorage = err; } };
 }
 
 const gerberSource = (name, text) => ({ kind: 'gerber', name, entries: [{ name, text }] });
@@ -401,6 +409,32 @@ test('a refused session save shows the storage warning, and a later success clea
   assert.equal(noticeText.textContent, '');
   assert.equal(noticeText.title, undefined);
   assert.equal(idb.stores.get('session').get('tab:a').primary.source.entries[0].text, 'G04 second*');
+});
+
+test('a refused view-settings save shows the storage warning, and a later success clears it', async () => {
+  const { ctx, idb, noticeBox, noticeText, storage, failStorageNext } = sessionContext();
+  ctx.tabSet.items = [{ id: 'a', title: 'a.gbr', viewCfg: { zoom: 2, side: 'top' } }];
+  const err = new Error('The quota has been exceeded.');
+  err.name = 'QuotaExceededError';
+  failStorageNext(err);
+  vm.runInContext('saveSessionView()', ctx);
+  assert.equal(noticeBox.hidden, false, 'warning is shown');
+  assert.match(noticeText.textContent, /View settings not saved in this browser: storage is full/);
+  assert.match(noticeText.textContent, /reload will restore the designs but not zoom, layer visibility or colours/);
+  assert.match(noticeText.title, /reloading the page will reset the view/);
+  assert.equal(storage.has('camview.tabsView.v1'), false, 'nothing partially written');
+
+  // A successful design save must not hide the still-failing view-setting warning.
+  ctx.tabSet.items = [Object.assign(readyTab('a', 'G04 ok*'), { viewCfg: { zoom: 2, side: 'top' } })];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(noticeBox.hidden, false, 'design save success keeps the view warning');
+  assert.match(noticeText.textContent, /View settings not saved/);
+
+  vm.runInContext('saveSessionView()', ctx);
+  assert.equal(noticeBox.hidden, true, 'warning cleared after the views are kept');
+  assert.equal(noticeText.textContent, '');
+  assert.match(storage.get('camview.tabsView.v1'), /"zoom":2/);
 });
 
 test('a failed session save is retried on the next change', async () => {

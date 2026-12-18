@@ -18,6 +18,8 @@ let sessionIndexSig = null;
 // Set when the last write was refused (usually the browser's storage quota) so
 // the banner can warn that a reload would not restore the open designs.
 let sessionSaveFailed = false;
+// Same for the small per-tab view record in localStorage (zoom, layer colours).
+let sessionViewSaveFailed = false, sessionViewSaveErr = null;
 // Per-tab records (SessionIndex.PREFIX) are swept against the index on every save,
 // so closed tabs and records left by a crashed run do not linger.
 function sweepTabRecords(st, keep) {
@@ -82,7 +84,10 @@ function saveSession() {
     .then(() => {
       if (!sessionSaveFailed) return;
       sessionSaveFailed = false;
-      if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
+      if (typeof setSessionStorageNotice === 'function') {
+        if (sessionViewSaveFailed) setSessionStorageNotice('view', sessionViewSaveErr);
+        else setSessionStorageNotice(null);
+      }
     })
     .catch(e => {
       sessionSaveFailed = true;
@@ -125,6 +130,8 @@ async function clearSession() {
     sessionWritten.clear();
     sessionIndexSig = null;
     sessionSaveFailed = false;
+    sessionViewSaveFailed = false;
+    sessionViewSaveErr = null;
     if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
   } catch (e) { console.warn('Could not clear the kept session:', e); }
 }
@@ -134,13 +141,23 @@ function saveSessionView() {
     if (tabSet.active) captureTab(tabSet.active);
     const views = {};
     for (const t of tabSet.items) if (t.viewCfg) views[t.id] = t.viewCfg;
-    if (!Object.keys(views).length) { localStorage.removeItem(SESSION_TABS_VIEW_KEY); return; }
-    localStorage.setItem(SESSION_TABS_VIEW_KEY, JSON.stringify({
+    if (!Object.keys(views).length) localStorage.removeItem(SESSION_TABS_VIEW_KEY);
+    else localStorage.setItem(SESSION_TABS_VIEW_KEY, JSON.stringify({
       v: 1, active: tabSet.activeId,
       global: { typeVis: state.typeVis, bg: state.bg, selColor: state.selColor },
       views
     }));
-  } catch (e) { console.warn('Could not keep the views in this browser:', e); }
+    if (sessionViewSaveFailed) {
+      sessionViewSaveFailed = false;
+      sessionViewSaveErr = null;
+      if (!sessionSaveFailed && typeof setSessionStorageNotice === 'function') setSessionStorageNotice(null);
+    }
+  } catch (e) {
+    sessionViewSaveFailed = true;
+    sessionViewSaveErr = e;
+    if (typeof setSessionStorageNotice === 'function') setSessionStorageNotice('view', e);
+    console.warn('Could not keep the views in this browser:', e);
+  }
 }
 // Display preferences shared by every tab (object-type visibility, background).
 function applySavedGlobals(g) {
