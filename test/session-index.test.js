@@ -176,3 +176,66 @@ test('clearSession deletes the index, the v0 copy and every per-tab record', asy
   await vm.runInContext('clearSession()', ctx);
   assert.deepEqual([...idb.stores.get('session').keys()], []);
 });
+
+test('signature fingerprints content without copying it and notices edits', () => {
+  const full = text => ({ id: 't', title: 't', primary: { source: gerberSource('t.gbr', text), sch: null }, comparison: null, panelDesigns: [] });
+  const big = full('G04 ' + 'X'.repeat(200000) + '*');
+  const s = SI.signature(big);
+  assert.equal(SI.signature(full('G04 ' + 'X'.repeat(200000) + '*')), s, 'same payload, same signature');
+  assert.ok(s.length < 600, 'signature is tiny, not a copy of the 200 KB of text');
+  assert.ok(!s.includes('XXXX'), 'no file text inside the signature');
+  assert.notEqual(SI.signature(full('G04 ' + 'X'.repeat(199999) + '*')), s, 'text length change noticed');
+  assert.notEqual(SI.signature(full('Z' + 'X'.repeat(200000) + '*')), s, 'sampled character change noticed');
+  // structural changes: new comparison, new panel board, renamed file
+  const withCmp = { ...big, comparison: { source: { kind: 'gerber', name: 'c.gbr', entries: [] }, sch: null } };
+  assert.notEqual(SI.signature(withCmp), s);
+  const withPanel = { ...big, panelDesigns: [{ id: 'd1', source: { kind: 'gerber', name: 'p.gbr', entries: [] } }] };
+  assert.notEqual(SI.signature(withPanel), s);
+  const renamed = { ...big, primary: { source: gerberSource('other.gbr', 'G04 ' + 'X'.repeat(200000) + '*'), sch: null } };
+  assert.notEqual(SI.signature(renamed), s);
+  // an ODB++ copper job attached to a PADS layout (a new source object carries it)
+  const pads = { id: 'p', primary: { source: { kind: 'pads', name: 'b.asc', text: '{}' }, sch: null } };
+  const withOdb = { id: 'p', primary: { source: { ...pads.primary.source, odb: { name: 'job.tgz', files: { 'a': 'Z'.repeat(500) } } }, sch: null } };
+  assert.notEqual(SI.signature(withOdb), SI.signature(pads));
+});
+
+test('saveSession writes only the tab whose files changed', async () => {
+  const { ctx, idb } = sessionContext();
+  ctx.tabSet.items = [readyTab('a', 'A'.repeat(40000)), readyTab('b', 'B'.repeat(80000))];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  let store = idb.stores.get('session');
+  const a0 = store.get('tab:a'), b0 = store.get('tab:b');
+  assert.ok(a0 && b0);
+
+  // an unchanged save puts neither record again
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(store.get('tab:a'), a0, 'unchanged tab a not rewritten');
+  assert.equal(store.get('tab:b'), b0, 'unchanged tab b not rewritten');
+
+  // editing tab a rewrites a only; tab b's 80 KB record stays the very same object
+  ctx.tabSet.items[0].primary.source.entries[0].text = 'A'.repeat(40001);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(store.get('tab:b'), b0, 'other tab with unchanged files left untouched');
+  assert.notEqual(store.get('tab:a'), a0, 'changed tab rewritten');
+  assert.equal(store.get('tab:a').primary.source.entries[0].text.length, 40001);
+  const index = store.get('tabs');
+  assert.deepEqual([...index.tabs].map(e => e.key), ['tab:a', 'tab:b']);
+
+  // closing a tab sweeps its record, and its signature is forgotten so the id can be reused
+  ctx.tabSet.items = [ctx.tabSet.items[0]];
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(store.has('tab:b'), false);
+  assert.equal(vm.runInContext('sessionWritten.size', ctx), 1);
+
+  // clearSession empties the signatures: the next save writes the record again
+  ctx.sessionWrite = Promise.resolve();
+  await vm.runInContext('clearSession()', ctx);
+  assert.equal(vm.runInContext('sessionWritten.size', ctx), 0);
+  vm.runInContext('saveSession()', ctx);
+  await vm.runInContext('sessionWrite', ctx);
+  assert.equal(store.has('tab:a'), true, 'record written again after clearing');
+});

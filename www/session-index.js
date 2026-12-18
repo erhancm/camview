@@ -48,6 +48,36 @@
     return { v: VERSION, active: active || null, tabs: entries };
   }
 
+  // Cheap content fingerprint of a stored tab payload: names, sizes and a few
+  // sampled characters of every long string, never a copy of the text. Saves
+  // compare it with the record already in the browser so a tab whose files did
+  // not change is left alone instead of being cloned and rewritten.
+  function sampleHash(s) {
+    let h = 2166136261;
+    const n = s.length, step = n > 64 ? Math.ceil(n / 48) : 1;
+    for (let i = 0; i < n; i += step) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  }
+  function digest(v, depth) {
+    if (v === null || v === undefined) return '-';
+    const t = typeof v;
+    if (t === 'string') return 's' + v.length + '.' + sampleHash(v);
+    if (t === 'number' || t === 'boolean') return t[0] + String(v);
+    if (depth > 5) return 'x';
+    if (Array.isArray(v)) {
+      let out = 'a' + v.length + ':';
+      for (const item of v) out += digest(item, depth + 1) + ',';
+      return out;
+    }
+    if (t === 'object') {
+      let out = '{';
+      for (const k of Object.keys(v).sort()) out += k + '=' + digest(v[k], depth + 1) + ';';
+      return out + '}';
+    }
+    return '?';
+  }
+  function signature(payload) { return digest(payload, 0); }
+
   // Keys the index points at: records a save must keep.
   function referencedKeys(entries) {
     const keys = new Set();
@@ -55,5 +85,5 @@
     return keys;
   }
 
-  return { VERSION, PREFIX, payloadKey, summarize, isIndex, indexRecord, referencedKeys };
+  return { VERSION, PREFIX, payloadKey, summarize, signature, isIndex, indexRecord, referencedKeys };
 });
