@@ -532,18 +532,46 @@
   // indices are stable: the same files built by the same code give the same
   // items in the same order, so a delta can be carried to the page's copy of
   // the model or kept and reapplied the next time those files are opened.
-  function netsDelta(model) {
-    const names = [], ids = new Map(), netBB = [];
-    for (const [name, net] of Object.entries(model.nets || {})) {
-      ids.set(name, names.length);
-      names.push(name);
-      netBB.push(net.bb || null);
+  // Index of a derived net name "Net <n>" (1-based in the name), or -1 when
+  // the name is not one or n is past max. Parsed without allocating: on a
+  // million-net board this replaces a million-entry name->id Map.
+  function derivedNetIndex(name, max) {
+    if (typeof name !== 'string' || name.length < 5 || name.length > 12) return -1;
+    if (name.charCodeAt(0) !== 78 || name.charCodeAt(1) !== 101 || name.charCodeAt(2) !== 116 || name.charCodeAt(3) !== 32 || name.charCodeAt(4) === 48) return -1;
+    let v = 0;
+    for (let i = 4; i < name.length; i++) {
+      const c = name.charCodeAt(i);
+      if (c < 48 || c > 57) return -1;
+      v = v * 10 + (c - 48);
+      if (v > max) return -1;
     }
+    return v >= 1 ? v - 1 : -1;
+  }
+
+  function netsDelta(model) {
+    const nets = model.nets || {};
+    const names = [], netBB = [];
+    let seq = true, n = 0;
+    for (const name in nets) {
+      // Derived nets are named Net 1..Net N in insertion order, so their id
+      // is the name itself; a board with other net names falls back to a Map.
+      if (seq && derivedNetIndex(name, n + 1) !== n) seq = false;
+      names.push(name);
+      netBB.push(nets[name].bb || null);
+      n++;
+    }
+    const lookup = seq
+      ? name => derivedNetIndex(name, names.length)
+      : (() => {
+          const ids = new Map();
+          for (let i = 0; i < names.length; i++) ids.set(names[i], i);
+          return name => { const id = ids.get(name); return id === undefined ? -1 : id; };
+        })();
     const idx = [], netId = [], split = [];
     for (let i = 0; i < model.items.length; i++) {
-      const it = model.items[i], id = it.net === undefined ? undefined : ids.get(it.net);
-      if (id !== undefined) { idx.push(i); netId.push(id); }
-      if (it.islands) split.push([i, it.islands.map(isl => [ids.has(isl.net) ? ids.get(isl.net) : -1, isl.bb, isl.rects])]);
+      const it = model.items[i], id = it.net === undefined ? -1 : lookup(it.net);
+      if (id >= 0) { idx.push(i); netId.push(id); }
+      if (it.islands) split.push([i, it.islands.map(isl => [lookup(isl.net), isl.bb, isl.rects])]);
     }
     return {
       names, netBB,
@@ -552,10 +580,25 @@
     };
   }
   function applyNetsDelta(model, d) {
-    const nets = model.nets || (model.nets = {});
+    let nets = model.nets;
+    if (!nets) nets = model.nets = {};
+    else if (Object.keys(nets).length === 0 && Object.getPrototypeOf(nets) !== null) {
+      // Same null-prototype map deriveNets() uses: storing a million keys is
+      // noticeably faster without prototype checks.
+      nets = model.nets = Object.create(null);
+    }
     for (let i = 0; i < d.names.length; i++) {
-      const name = d.names[i], n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
-      if (d.netBB[i]) n.bb = unionBB([n.bb, d.netBB[i]]);
+      const name = d.names[i], bb = d.netBB[i];
+      let n = nets[name];
+      if (!n) n = nets[name] = { name, pins: EMPTY_PINS, bb: null, derived: true };
+      if (bb) {
+        const b = n.bb;
+        if (bb.length === 4 && Number.isFinite(bb[0]) && Number.isFinite(bb[1]) && Number.isFinite(bb[2]) && Number.isFinite(bb[3])) {
+          if (b && b.length === 4 && Number.isFinite(b[0]) && Number.isFinite(b[1]) && Number.isFinite(b[2]) && Number.isFinite(b[3])) {
+            n.bb = [Math.min(b[0], bb[0]), Math.min(b[1], bb[1]), Math.max(b[2], bb[2]), Math.max(b[3], bb[3])];
+          } else n.bb = [bb[0], bb[1], bb[2], bb[3]];
+        } else n.bb = unionBB([b, bb]);
+      }
     }
     for (let k = 0; k < d.idx.length; k++) {
       const it = model.items[d.idx[k]];
