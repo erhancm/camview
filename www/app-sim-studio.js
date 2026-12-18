@@ -282,6 +282,11 @@ function stMarkup() {
         <div class="st-row" style="margin-top:8px"><label for="stCalcPatchF">Patch antenna f₀ (GHz)</label><input id="stCalcPatchF" type="number" step="0.01" min="0.01" value="2.45" style="width:80px"></div>
         <button type="button" id="stCalcPatch" style="width:100%">Design patch on layer</button>
         <div class="out" id="stCalcPatchOut"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcIfaF">IFA f₀ (GHz)</label><input id="stCalcIfaF" type="number" step="0.01" min="0.01" value="2.45" style="width:80px"></div>
+        <div class="st-row"><label for="stCalcIfaWt">IFA trace width Wt (mm)</label><input id="stCalcIfaWt" type="number" step="0.1" min="0.01" value="1" style="width:80px"></div>
+        <div class="st-row"><label for="stCalcIfaH">IFA gap to ground H (mm)</label><input id="stCalcIfaH" type="number" step="0.1" min="0.01" value="3" style="width:80px"></div>
+        <button type="button" id="stCalcIfa" style="width:100%">Design IFA on layer</button>
+        <div class="out" id="stCalcIfaOut"></div>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
@@ -1478,6 +1483,29 @@ function stCalcPatch() {
   } catch (e) { out.textContent = 'Patch solve failed: ' + (e.message || e); }
 }
 
+function stCalcIfa() {
+  const out = stEl('stCalcIfaOut');
+  if (!out) return;
+  if (typeof RfCalcIfa === 'undefined' || !RfCalcIfa.ifaAntenna) { out.textContent = 'IFA calculator module not loaded.'; return; }
+  const f0GHz = +(stEl('stCalcIfaF') ? stEl('stCalcIfaF').value : 2.45);
+  const traceWidthMm = +(stEl('stCalcIfaWt') ? stEl('stCalcIfaWt').value : 1);
+  const heightMm = +(stEl('stCalcIfaH') ? stEl('stCalcIfaH').value : 3);
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `IFA needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const r = RfCalcIfa.ifaAntenna({ f0GHz, er: spec.er, hSubMm: spec.h, heightMm, traceWidthMm });
+    out.textContent = `L ${stF(r.Lmm, 3)}  feed ${stF(r.feedOffsetMm, 3)} mm\n` +
+      `εeff ${stF(r.epsEff, 3)}  radiating ${stF(r.radiatingMm, 3)} mm\n` +
+      `cutout ${stF(r.cutoutLengthMm, 2)} × ${stF(r.cutoutWidthMm, 2)} mm\n` +
+      `ground ≥ ${stF(r.minGroundMm, 2)} (λ0/2 ${stF(r.recGroundMm, 2)}) mm\n` +
+      `λ0 ${stF(r.lambda0Mm, 2)}  H/λ0 ${stF(r.heightOverLambda, 4)}\n` +
+      `εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer})`;
+  } catch (e) { out.textContent = 'IFA solve failed: ' + (e.message || e); }
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -1772,6 +1800,7 @@ function stWire() {
   $('stCalcWidth').addEventListener('click', stCalcWidth);
   $('stCalcLambda').addEventListener('click', stCalcLambda);
   $('stCalcPatch').addEventListener('click', stCalcPatch);
+  $('stCalcIfa').addEventListener('click', stCalcIfa);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
 
   // actions

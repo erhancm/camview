@@ -36,8 +36,8 @@ microstrip, free-space wavelength, wavelength in dielectric, quarter-wave transf
 chart. Each page shows inputs, results and an "Analytical calculation" breakdown with references.
 
 CAMView already covers microstrip/stripline/CPW/GCPW/differential pair/width solving/wavelength
-and Smith chart in the RF workbench and Stackup Studio. Missing: **patch antenna** and
-**inverted-F antenna** calculators.
+and Smith chart in the RF workbench and Stackup Studio. Patch antenna (item 172) and
+inverted-F antenna (item 173) are now implemented too.
 
 ## Browser-feasible plan (for STATE.md backlog)
 
@@ -46,8 +46,11 @@ and Smith chart in the RF workbench and Stackup Studio. Missing: **patch antenna
    integrals G1/G12 (Simpson), Hammerstad VSWR<2 bandwidth, λ0/λg. Verified against RayRF's
    published reference numbers (2.45 GHz RO4350B: W 40.082, L 31.578, εeff 3.432, ΔL 0.724,
    Rin 292.6 Ω, BW 1.18 %).
-2. **Inverted-F antenna calculator** — PCB IFA arm length/feed tap/shorting-stub geometry from
-   closed-form formulas; add after validating formulas against published references.
+2. **Inverted-F antenna calculator** — DONE in item 173. `www/rf-calc-ifa.js`: finite-substrate
+   CPW effective permittivity (Simons 2001 Sec. 4.2, exact K(k)/K(k') via AGM), L =
+   λ0/(4√εeff), feed tap W = L/6 (Taga 1992), radiating section, 1.5 mm cutout margin, ground
+   extents λ0/4 and λ0/2. Verified against RayRF's published 2.45 GHz reference (er 4.4,
+   h 1.6, H 3, Wt 1: L 20.726, W 3.454, εeff 2.178, λ0 122.364, cutout 23.726 × 7.000 mm).
 3. **Expression fields in Stackup Studio / RF calculator** — small safe expression parser
    (variables, degree trig, math funcs), binding numeric inputs with cycle/NaN errors shown
    inline. No geometry solver at first; high value for tuning widths/gaps.
@@ -57,4 +60,5 @@ and Smith chart in the RF workbench and Stackup Studio. Missing: **patch antenna
    cheap UX win for trust.
 
 Source URLs: https://www.rayrf.com, https://www.rayrf.com/rf-calculators/patch-antenna-calculator,
+https://www.rayrf.com/rf-calculators/ifa-antenna-calculator,
 https://www.rayrf.com/docs/editor/parametric.
