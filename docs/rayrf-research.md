@@ -118,9 +118,10 @@ Remaining UI gaps (backlog, largest first):
 
 1. Calculator picker — DONE in item 199: the rail's Calculator select shows one
    group at a time (`www/rf-calc-groups.js`); variables and history stay shared.
-2. Variable Studio table: RayRF has per-variable Name/Value/Min/Max rows and an
-   Add variable button; CAMView uses one expression line (`f0=2.45; h=1.53`).
-   Min/max columns would also feed the sweep ranges.
+2. Variable Studio table — DONE in item 201: per-variable Name/Value/Min/Max
+   rows with Add/remove buttons (`www/rf-calc-vartable.js`, `stCalcVar*` in
+   `app-sim-studio.js`); Min/Max validate values and fill sweep From/To; rows
+   persist in studio settings and history recall restores expressions.
 3. Notices panel with warning dismissals keyed to the value that triggered the
    warning; CAMView lists findings but does not remember dismissals.
 4. Run history comparison and RayRF's LIVE re-run mode (bigger, FDTD-specific).
