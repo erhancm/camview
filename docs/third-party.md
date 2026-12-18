@@ -28,7 +28,7 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-18 22:37 UTC** (item 226 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-18 23:27 UTC** (item 231 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
@@ -38,11 +38,12 @@ camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-work
 dotfiles and directory listings return 403, unknown paths and root-only names (`/README.md`)
 fall back to `index.html` (no repo file exposure); POST/PUT/PATCH/DELETE/OPTIONS return 403,
 cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18. Secret scan 4/4,
-vendor integrity 12/12 (16/16 checks), full suite 1160/1160 pass. Newest code since the last
-pass (items 221–225: `app-odb.js`, `app-odb-build.js`, `app-odb-eda.js`,
-`app-odb-copper.js`, `odb-features.js`, `odb-features-fast.js`) was reviewed: no
-`innerHTML`/DOM sinks, no `eval`/`new Function`, no dynamic `RegExp`; the fast line parsers
-and attribute scanner bound every loop by input length and return plain data.
+vendor integrity 12/12 (16/16 checks), full suite 1182/1182 pass. Newest code since the last
+pass (items 227–230: `sim-notices.js`, `sim-calc-cards.js`, `sim-run-history.js`,
+`sim-run-panel.js`, `app-sim-studio.js`, `app-sim-3d.js`) was reviewed: stored runs are
+sanitised to bounded numbers/strings on load, the Runs-tab HTML builders escape every
+interpolated label/id (`esc`), the remaining outputs are DOM `textContent`/`setAttribute`
+calls, and there is no `eval`, `new Function`, `document.write` or dynamic `RegExp`.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
