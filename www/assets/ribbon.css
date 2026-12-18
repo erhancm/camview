@@ -90,6 +90,9 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 .rb-search .ic { color: #9ad9ff; }
 .rb-search input { width: 210px; height: 26px; }
 .rb-note { color: var(--rb-fg2); font-size: 11px; padding: 3px 4px; max-width: 260px; white-space: normal; }
+.rb-note.wide { max-width: 280px; }
+@media (min-width: 1200px) { .rb-note.wide { max-width: 360px; } }
+.rb-group:has(#measHint:empty) { display: none; }
 .rb-findcol { justify-content: flex-start; }
 #ribbon .split { display: flex; }
 #ribbon .split > .rb-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; flex: 1; }
@@ -228,7 +231,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   /* the command area becomes a peek panel opened by its tab */
   #ribbon .rb-body { display: none; }
   #ribbon.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: 44px; z-index: 30; height: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
-  #ribbon.peek .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 6px; }
+  #ribbon.peek .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 6px; align-items: flex-start; }
   #ribbon.peek .rb-panel.on .rb-group { height: auto; max-width: 100%; }
   /* wide rows (3D look selects, the simulate buttons) wrap inside the peek
      panel instead of running past its right edge */
