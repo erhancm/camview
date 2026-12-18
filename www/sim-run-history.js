@@ -103,6 +103,149 @@
     };
   }
 
+
+  // ----- replay recipes -----
+  // A stored run keeps the inputs needed to solve it again (target, solver
+  // options, stackup and 2D line type or 3D solver settings). The board
+  // geometry itself is not copied: a re-run rebuilds it from the open design.
+  // Every field is schema-checked and bounded so tampered localStorage cannot
+  // smuggle arbitrary data into the solver.
+  function rstr(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max || 60); }
+
+  function sanitizeLineParams(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    let n = 0;
+    for (const k of Object.keys(raw)) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,15}$/.test(k)) continue;
+      if (k === 'constructor' || k === 'prototype') continue;
+      const v = num(raw[k]);
+      if (v == null) continue;
+      out[k] = v;
+      if (++n >= 16) break;
+    }
+    return out;
+  }
+
+  function sanitizeTarget(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (raw.type === 'net') {
+      const net = rstr(raw.net, 60);
+      return net ? { type: 'net', net } : null;
+    }
+    if (raw.type === 'region') {
+      const r = raw.region && typeof raw.region === 'object' ? raw.region : null;
+      if (!r) return null;
+      const x0 = num(r.x0), y0 = num(r.y0), x1 = num(r.x1), y1 = num(r.y1);
+      if (x0 == null || y0 == null || x1 == null || y1 == null) return null;
+      return { type: 'region', region: { x0, y0, x1, y1 } };
+    }
+    if (raw.type === 'item') {
+      const it = raw.item && typeof raw.item === 'object' ? raw.item : null;
+      if (!it) return null;
+      const layer = num(it.layer), w = num(it.w), n = num(it.n);
+      if (layer == null || w == null || n == null || n < 2 || n > 20000) return null;
+      return {
+        type: 'item',
+        item: {
+          net: rstr(it.net, 60), layer, w, n: Math.floor(n),
+          x0: num(it.x0), y0: num(it.y0), x1: num(it.x1), y1: num(it.y1),
+        },
+      };
+    }
+    return null;
+  }
+
+  function sanitizeOpts2d(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const o = {
+      portZ: num(raw.portZ), targetZ: num(raw.targetZ), tolPct: num(raw.tolPct),
+      fmin: num(raw.fmin), fmax: num(raw.fmax), points: num(raw.points),
+      roughUm: num(raw.roughUm), tempC: num(raw.tempC), coupleGapMm: num(raw.coupleGapMm),
+      deembedMm: num(raw.deembedMm),
+      dispersion: !!raw.dispersion, sweepLog: !!raw.sweepLog,
+    };
+    if (!(o.fmin > 0) || !(o.fmax > o.fmin) || !(o.points >= 2) || o.points > 2000) return null;
+    if (!(o.portZ > 0) || o.portZ > 1000) o.portZ = 50;
+    if (o.targetZ == null) o.targetZ = o.portZ;
+    if (o.tolPct == null) o.tolPct = 10;
+    if (o.roughUm == null) o.roughUm = 0;
+    if (o.tempC == null) o.tempC = 20;
+    if (o.coupleGapMm == null) o.coupleGapMm = 0;
+    if (o.deembedMm == null) o.deembedMm = 0;
+    o.points = Math.round(o.points);
+    return o;
+  }
+
+  function sanitizeOpts3d(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const o = {
+      portZ: num(raw.portZ), fmin: num(raw.fmin), fmax: num(raw.fmax),
+      points: num(raw.points), deembedMm: num(raw.deembedMm),
+    };
+    if (!(o.fmin > 0) || !(o.fmax > o.fmin) || !(o.points >= 2) || o.points > 2000) return null;
+    if (!(o.portZ > 0) || o.portZ > 1000) o.portZ = 50;
+    if (o.deembedMm == null) o.deembedMm = 0;
+    o.points = Math.round(o.points);
+    return o;
+  }
+
+  function sanitizeS3d(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const cell = num(raw.cellMm), airXy = num(raw.airXy), airB = num(raw.airBelow), airA = num(raw.airAbove);
+    if (!(cell > 0 && cell <= 5)) return null;
+    for (const [v, lo, hi] of [[airXy, 1, 200], [airB, 1, 200], [airA, 1, 200]]) {
+      if (!(v >= lo && v <= hi)) return null;
+    }
+    const dec = num(raw.energyDecayDb), maxSteps = num(raw.maxSteps);
+    const acc = ['off', 'check', 'refine'];
+    return {
+      solver: ['auto', 'cpu'].includes(raw.solver) ? raw.solver : 'auto',
+      cellMm: cell,
+      airXy: Math.round(airXy), airBelow: Math.round(airB), airAbove: Math.round(airA),
+      accuracy: acc.includes(raw.accuracy) ? raw.accuracy : 'off',
+      excite: raw.excite === 'p1' ? 'p1' : 'all',
+      energyDecayDb: dec >= 5 && dec <= 80 ? Math.round(dec) : 40,
+      maxSteps: maxSteps >= 100 && maxSteps <= 2000000 ? Math.round(maxSteps) : 20000,
+      cuts: !!raw.cuts, farField: !!raw.farField,
+      farFieldGHz: num(raw.farFieldGHz) > 0 ? num(raw.farFieldGHz) : null,
+    };
+  }
+
+  function sanitizePort(p) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+    const out = {
+      x: num(p.x), y: num(p.y), z: num(p.z), layer: num(p.layer), ref: num(p.ref),
+      enabled: p.enabled !== false, auto: !!p.auto,
+    };
+    if (out.x == null || out.y == null || out.layer == null || out.ref == null) return null;
+    if (out.z == null) out.z = 50;
+    return out;
+  }
+
+  function sanitizeRecipe(kind, raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (+raw.v !== 1) return null;
+    const target = sanitizeTarget(raw.target);
+    if (!target) return null;
+    const fab = rstr(raw.fab, 20) || 'generic';
+    const stackId = rstr(raw.stackId, 80), stackName = rstr(raw.stackName, 80);
+    const isolate = !!raw.isolate;
+    const cutSig = rstr(raw.cutSig, 200);
+    if (kind === '3d') {
+      const s3d = sanitizeS3d(raw.s3d), opts = sanitizeOpts3d(raw.opts);
+      if (!s3d || !opts) return null;
+      const ports = Array.isArray(raw.ports) ? raw.ports.slice(0, 2).map(sanitizePort).filter(Boolean) : null;
+      return { v: 1, target, s3d, opts, ports, fab, stackId, stackName, isolate, cutSig };
+    }
+    const opts = sanitizeOpts2d(raw.opts);
+    if (!opts) return null;
+    return {
+      v: 1, target, lineType: rstr(raw.lineType, 40), lineParams: sanitizeLineParams(raw.lineParams),
+      opts, fab, stackId, stackName, isolate, cutSig,
+    };
+  }
+
   function sanitizeEntry(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const at = num(raw.at);
@@ -123,6 +266,10 @@
       warns: Number.isFinite(+raw.warns) && +raw.warns > 0 ? Math.floor(+raw.warns) : 0,
       sweep: sanitizeSweep(raw.sweep),
     };
+    if (raw.recipe) {
+      const recipe = sanitizeRecipe(kind, raw.recipe);
+      if (recipe) entry.recipe = recipe;
+    }
     for (const m of METRICS) entry[m.key] = num(raw[m.key]);
     if (!entry.id) entry.id = 'run-' + at.toString(36) + '-' + hash(signature(entry) + '|' + at);
     return entry;
@@ -168,6 +315,10 @@
       warns,
       sweep: compactSweep(r),
     };
+    if (m.recipe) {
+      const recipe = sanitizeRecipe('2d', m.recipe);
+      if (recipe) rec.recipe = recipe;
+    }
     rec.id = 'run-' + at.toString(36) + '-' + hash(signature(rec) + '|' + at);
     return sanitizeEntry(rec);
   }
@@ -264,6 +415,10 @@
       warns,
       sweep,
     };
+    if (m.recipe) {
+      const recipe = sanitizeRecipe('3d', m.recipe);
+      if (recipe) rec.recipe = recipe;
+    }
     rec.id = 'run-' + at.toString(36) + '-' + hash(signature(rec) + '|' + at);
     return sanitizeEntry(rec);
   }
@@ -401,6 +556,6 @@
   return {
     MAX_RUNS, MAX_SWEEP, METRICS,
     signature, snapshot, snapshot3d, add, remove, normalize, compare, crossCheck, overlay, sweepDiff,
-    interpSeries, sanitizeEntry,
+    interpSeries, sanitizeEntry, sanitizeRecipe,
   };
 });

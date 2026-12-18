@@ -285,7 +285,11 @@ function stMarkup() {
         </section>
         <section class="st-sec" data-st-sec="runs" id="stSecRuns">
           <h3>Run history <small>compare stored analyses</small></h3>
-          <p class="st-sub">Every completed 2D analysis and 3D full-wave solve is saved here (last 8). Pick A and B to compare metrics, overlay their S-parameters, and cross-check a 2D prediction against a 3D solve.</p>
+          <p class="st-sub">Every completed 2D analysis and 3D full-wave solve is saved here (last 8). Pick A and B to compare metrics, overlay their S-parameters, and cross-check a 2D prediction against a 3D solve. ↻ re-solves a stored run with its saved inputs.</p>
+          <div id="stRerunBar" hidden role="status" aria-live="polite" style="display:flex;gap:8px;align-items:center;margin:6px 0;font-size:12px;color:#a9b7cb">
+            <span id="stRerunText"></span>
+            <button type="button" id="stRerunCancel" class="st-mini" hidden>Cancel</button>
+          </div>
           <div id="stRunsList"></div>
           <figure class="st-chart-box" style="margin-top:10px"><canvas id="stRunsBode" class="st-chart wide" role="img" aria-label="No stored runs selected to overlay"></canvas></figure>
           <div id="stRunsCompare"></div>
@@ -1063,6 +1067,175 @@ function stSimCancel() {
   err.simCancelled = true;
   stSimDropWorker(err);
 }
+function stItemSig(it) {
+  const pts = it && Array.isArray(it.pts) ? it.pts : [];
+  const n = pts.length;
+  return {
+    net: String((it && it.net) || ''), layer: +(it && it.L), w: +(it && it.w), n,
+    x0: n ? +pts[0] : null, y0: n ? +pts[1] : null,
+    x1: n ? +pts[n - 2] : null, y1: n ? +pts[n - 1] : null,
+  };
+}
+function stItemMatches(it, sig) {
+  if (!it || !sig) return false;
+  const s = stItemSig(it);
+  return s.net === sig.net && s.layer === sig.layer && s.w === sig.w && s.n === sig.n
+    && s.x0 === sig.x0 && s.y0 === sig.y0 && s.x1 === sig.x1 && s.y1 === sig.y1;
+}
+function stRecipe2d(args, t) {
+  const fab = stEl('stFab') ? stEl('stFab').value : (simSettings.fab || 'generic');
+  const stack = args.stackup || stSelectedStack();
+  const target = t.type === 'net' ? { type: 'net', net: t.net } : { type: 'item', item: stItemSig(t.item) };
+  return {
+    v: 1, target,
+    lineType: args.lineType, lineParams: args.lineParams,
+    opts: {
+      portZ: args.portZ, targetZ: args.targetZ, tolPct: args.tolerancePct,
+      fmin: args.fmin, fmax: args.fmax, points: args.points, roughUm: args.roughUm,
+      tempC: args.tempC, coupleGapMm: args.coupleGapMm, deembedMm: args.deembedMm,
+      dispersion: args.dispersion, sweepLog: args.sweepLog,
+    },
+    fab, stackId: stack.id, stackName: stack.name,
+    isolate: !!(stSettings.isolate && stCutout),
+    cutSig: typeof window.stStudioCutoutSig === 'function' ? window.stStudioCutoutSig() : 'no-cut',
+  };
+}
+function stRerunBar(show, text, canCancel) {
+  const bar = stEl('stRerunBar'), txt = stEl('stRerunText'), btn = stEl('stRerunCancel');
+  if (bar) bar.hidden = !show;
+  if (txt) txt.textContent = text || '';
+  if (btn) btn.hidden = !canCancel;
+}
+// Apply a stored run's inputs to the studio so the controls match what will be solved.
+function stApplyRecipe(recipe) {
+  if (!recipe) throw new Error('No saved inputs for this run.');
+  if (recipe.isolate) {
+    if (!stCutout || !stCutout.model) throw new Error('This run used an isolated cut-out model; create that cut-out again first.');
+    if (recipe.cutSig && recipe.cutSig !== 'no-cut' && window.stStudioCutoutSig() !== recipe.cutSig) {
+      throw new Error('This run used a different cut-out area; recreate or clear it first.');
+    }
+  }
+  const fab = Board3DStackup.FABS[recipe.fab] ? recipe.fab : (simSettings.fab || 'generic');
+  const stack = simStackList(fab).find(s => s.id === recipe.stackId);
+  if (!stack) throw new Error('The stackup saved with this run is no longer available.');
+  if (stEl('stFab')) stEl('stFab').value = fab;
+  simSettings.fab = fab; simSaveSettings();
+  stFillStacks(fab, stack.id);
+  stUpdateStackInfo();
+  const tg = recipe.target || {};
+  let idx = -1;
+  if (tg.type === 'net') idx = simTargets.findIndex(t => t.type === 'net' && t.net === tg.net);
+  else if (tg.type === 'item') idx = simTargets.findIndex(t => t.type === 'item' && stItemMatches(t.item, tg.item));
+  else if (tg.type === 'region' && tg.region) idx = simTargets.findIndex(t => t.type === 'region' && t.region && ['x0', 'y0', 'x1', 'y1'].every(k => Math.abs(+t.region[k] - +tg.region[k]) < 1e-6));
+  if (idx < 0) throw new Error('The target saved with this run is not in the current design.');
+  if (stEl('stTarget')) stEl('stTarget').value = String(idx);
+  if (stEl('simTarget')) stEl('simTarget').value = String(idx);
+  const o = recipe.opts || {};
+  const set = (id, v) => { const el = stEl(id); if (el && v != null && Number.isFinite(+v)) el.value = v; };
+  set('stPortZ', o.portZ); set('stTargetZ', o.targetZ); set('stTol', o.tolPct);
+  if (o.fmin != null) set('stFmin', +(o.fmin / 1e6).toPrecision(8));
+  if (o.fmax != null) set('stFmax', +(o.fmax / 1e9).toPrecision(8));
+  set('stPoints', o.points); set('stRough', o.roughUm); set('stTemp', o.tempC);
+  set('stDeembed', o.deembedMm); set('stGap', o.coupleGapMm);
+  const chk = (id, v) => { const el = stEl(id); if (el) el.checked = !!v; };
+  chk('stCouple', o.coupleGapMm > 0); chk('stSweepLog', o.sweepLog); chk('stDispersion', o.dispersion);
+  if (stEl('stGap')) stEl('stGap').disabled = !(o.coupleGapMm > 0);
+  stSaveOpts(stReadOpts());
+  stSettings.isolate = !!recipe.isolate; chk('stIsolate', recipe.isolate); stSave();
+  if (recipe.s3d) {
+    if (recipe.ports && typeof simPorts !== 'undefined' && simPorts) {
+      for (let i = 0; i < 2; i++) {
+        const src = recipe.ports[i], id = i === 0 ? 'p1' : 'p2';
+        if (!src || !simPorts[id]) continue;
+        Object.assign(simPorts[id], { x: src.x, y: src.y, z: src.z, layer: src.layer, ref: src.ref, auto: !!src.auto });
+        if (id === 'p2') simPorts.p2.enabled = src.enabled !== false;
+      }
+      if (simSettings.ports) simSettings.ports[simPorts.key] = { p1: simPorts.p1, p2: simPorts.p2 };
+      simSaveSettings();
+    }
+  } else {
+    stSettings.lineAuto = false;
+    stSettings.lineType = recipe.lineType || stSettings.lineType;
+    stSettings.lineParams = Object.assign({}, recipe.lineParams || {});
+    if (stEl('stLineAuto')) stEl('stLineAuto').checked = false;
+    stSave();
+  }
+  stUpdateTargetCard();
+  if (typeof simUpdateTargetInfo === 'function') simUpdateTargetInfo();
+  if (recipe.s3d && recipe.ports) stSyncPortsFromState(true);
+  stLast = null;
+  stDetectLine();
+  stFieldCompute(true);
+  stRenderOverviewPlaceholder();
+  return stCurrentTarget();
+}
+let stRerunBusy = false;
+async function stRerunRun(id) {
+  const entry = stRuns.find(e => e.id === id);
+  if (!entry) return;
+  if (stRerunBusy || stBusy) { stRerunBar(true, 'A solve is already running.', false); return; }
+  if (!entry.recipe) { stRerunBar(true, 'This stored run has no saved inputs to re-run.', false); return; }
+  let t = null;
+  try { t = stApplyRecipe(entry.recipe); }
+  catch (e) { stRerunBar(true, 'Cannot re-run: ' + (e && e.message ? e.message : e), false); return; }
+  if (entry.kind === '3d') {
+    if (typeof window.sim3dStart !== 'function') { stRerunBar(true, 'The 3D solver module is not loaded.', false); return; }
+    if (typeof window.sim3dIsRunning === 'function' && window.sim3dIsRunning()) { stRerunBar(true, 'A 3D solve is already running.', false); return; }
+    if (typeof window.sim3dApplySettings === 'function') window.sim3dApplySettings(entry.recipe.s3d);
+    stSync3dFromOld();
+    stSelectTab('fullwave');
+    stRerunBar(false);
+    await window.sim3dStart();
+    if (typeof window.sim3dIsRunning === 'function' && window.sim3dIsRunning()) {
+      stStatus('busy', '3D re-run started — progress and Stop are on the Full-wave tab');
+    } else {
+      const err = typeof window.sim3dError === 'function' ? window.sim3dError() : '';
+      stStatus('err', '3D re-run did not start' + (err ? ': ' + err : ''));
+    }
+    return;
+  }
+  stRerunBusy = true;
+  stRerunBar(true, 'Re-solving ' + entry.label + '…', true);
+  const model = stActiveModel();
+  const stack = stSelectedStack();
+  const o = entry.recipe.opts;
+  const args = {
+    model, stackup: stack, portZ: o.portZ, targetZ: o.targetZ, tolerancePct: o.tolPct,
+    fmin: o.fmin, fmax: o.fmax, points: o.points, roughUm: o.roughUm, tempC: o.tempC,
+    coupleGapMm: o.coupleGapMm, deembedMm: o.deembedMm, dispersion: o.dispersion, sweepLog: o.sweepLog,
+    lineType: entry.recipe.lineType, lineParams: entry.recipe.lineParams,
+  };
+  if (t.type === 'net') args.net = t.net; else { args.item = t.item; args.onlyItem = true; }
+  const t0 = performance.now();
+  const tick = () => stRerunBar(true, `Re-solving ${entry.label}… ${Math.round((performance.now() - t0) / 1000)} s`, true);
+  try {
+    const job = stSimStart(args, tick);
+    let r = null;
+    if (job) {
+      try { r = await job; }
+      catch (e) {
+        if (e && e.simCancelled) { stRerunBar(true, 'Re-run cancelled.', false); return; }
+        if (!(e && e.simWorker)) throw e;
+        console.warn('Simulation worker failed, solving on the page:', e);
+      }
+    }
+    if (!r) r = TraceSim.simulate(args);
+    stLast = r;
+    try { simLast = r; } catch (e) { /* shared var */ }
+    const ms = Math.round(performance.now() - t0);
+    stStatus('pass', `Re-solved ${entry.label} in ${ms} ms`);
+    stRenderAll();
+    stRunHistoryAdd(r, t, stRecipe2d(args, t));
+    stRerunBar(true, `Re-solved ${entry.label} in ${ms} ms — new run added to history.`, false);
+  } catch (e) {
+    console.error('Re-run failed:', e);
+    const msg = e && e.message ? e.message : String(e);
+    stStatus('err', 'Re-run failed: ' + msg);
+    stRerunBar(true, 'Re-run failed: ' + msg, false);
+  } finally {
+    stRerunBusy = false;
+  }
+}
 async function stRun2D() {
   if (stBusy) return;
   const t = stCurrentTarget();
@@ -1092,6 +1265,7 @@ async function stRun2D() {
   args.lineType = rl.type;
   args.lineParams = rl.params;
   if (t.type === 'net') args.net = t.net; else { args.item = t.item; args.onlyItem = true; }
+  const recipe = stRecipe2d(args, t);
   stBusy = true;
   stStatus('busy', 'Solving…');
   const btn = stEl('stRun'); if (btn) btn.disabled = true;
@@ -1115,7 +1289,7 @@ async function stRun2D() {
     stLastKey = stKeyFor(t);
     stStatus('pass', `Solved in ${Math.round(performance.now() - t0)} ms`);
     stRenderAll();
-    stRunHistoryAdd(r, t);
+    stRunHistoryAdd(r, t, recipe);
     for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng']) { const b = stEl(id); if (b) b.disabled = false; }
   } catch (e) {
     console.error('Studio simulation failed:', e);
@@ -1354,10 +1528,10 @@ function stRenderRuns() {
     cv.setAttribute('aria-label', 'No stored runs selected to overlay');
   }
 }
-function stRunHistoryAdd(r, t) {
+function stRunHistoryAdd(r, t, recipe) {
   if (typeof SimRunHistory === 'undefined' || typeof SimRunPanel === 'undefined') return;
   const ty = stTypeById(stEffectiveLineType());
-  const rec = SimRunHistory.snapshot(r, { label: (t && t.label) || r.net || 'trace', lineName: ty ? ty.name : '', at: Date.now() });
+  const rec = SimRunHistory.snapshot(r, { label: (t && t.label) || r.net || 'trace', lineName: ty ? ty.name : '', at: Date.now(), recipe });
   if (!rec) return;
   stRuns = SimRunHistory.add(stRuns, rec);
   const other = stRuns.find(e => e.id !== rec.id);
@@ -1365,13 +1539,14 @@ function stRunHistoryAdd(r, t) {
   savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
   if (stSettings.tab === 'runs') stRenderRuns();
 }
-function stRunHistoryAdd3d(r) {
+function stRunHistoryAdd3d(r, recipe) {
   if (typeof SimRunHistory === 'undefined' || typeof SimRunPanel === 'undefined' || !r) return;
   const st = typeof stSelectedStack === 'function' ? stSelectedStack() : null;
   const rec = SimRunHistory.snapshot3d(r, {
     label: r.projectName || '3D solve',
     stack: st && st.name ? st.name : '',
     at: Date.now(),
+    recipe,
   });
   if (!rec) return;
   stRuns = SimRunHistory.add(stRuns, rec);
@@ -2446,12 +2621,17 @@ function stWire() {
       else if (t.dataset.runB !== undefined) { stRunSel.b = t.value; stRenderRuns(); }
     });
     runsSec.addEventListener('click', e => {
-      const btn = e.target && e.target.closest ? e.target.closest('[data-run-del]') : null;
+      if (!e.target || !e.target.closest) return;
+      const rr = e.target.closest('[data-run-rerun]');
+      if (rr) { stRerunRun(rr.getAttribute('data-run-rerun')); return; }
+      const btn = e.target.closest('[data-run-del]');
       if (!btn) return;
       stRuns = SimRunHistory.remove(stRuns, btn.getAttribute('data-run-del'));
       savePrefSetting(ST_RUNS_KEY, JSON.stringify(stRuns));
       stRenderRuns();
     });
+    const rerunCancel = stEl('stRerunCancel');
+    if (rerunCancel) rerunCancel.addEventListener('click', () => { if (stSimPending) stSimCancel(); });
   }
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('click', () => stSelectTab(b.dataset.stTab)));
   document.querySelectorAll('#simStudio .st-tab').forEach(b => b.addEventListener('keydown', e => {

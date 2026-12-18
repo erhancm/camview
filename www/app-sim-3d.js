@@ -20,7 +20,7 @@
   if (typeof simSettings !== 'undefined' && simSettings) simSettings.s3d = s3d;
 
   let frame = null, readyPromise = null;
-  let requestId = 0, running = null;
+  let requestId = 0, running = null, runningRecipe = null;
   let result = null, error = '', progress = null, startInfo = null, building = false;
   let builtWarnings = [];
   let measured = null; // { name, data, cmp } loaded Touchstone for filter comparison
@@ -139,22 +139,23 @@
     } else if (m.type === 'done') {
       result = m.result;
       farFieldIndex = 0;
-      running = null; progress = null; startInfo = null; error = '';
+      const rec = runningRecipe;
+      running = null; runningRecipe = null; progress = null; startInfo = null; error = '';
       // Store the full-wave result in the RF studio run history (same list as 2D runs).
       if (typeof window.stRunHistoryAdd3d === 'function') {
-        try { window.stRunHistoryAdd3d(result); } catch (e) { /* history is optional */ }
+        try { window.stRunHistoryAdd3d(result, rec); } catch (e) { /* history is optional */ }
       }
       renderResult();
       renderProgress();
       setRunningUI(false);
     } else if (m.type === 'error') {
       error = m.message || 'The 3D solve failed.';
-      running = null; progress = null; startInfo = null;
+      running = null; runningRecipe = null; progress = null; startInfo = null;
       renderResult();
       renderProgress();
       setRunningUI(false);
     } else if (m.type === 'cancelled') {
-      running = null; progress = null; startInfo = null;
+      running = null; runningRecipe = null; progress = null; startInfo = null;
       error = '';
       renderResult();
       renderProgress();
@@ -330,11 +331,54 @@
   window.sim3dUpdateNote = updateMeshNote;
   window.sim3dClearCache = clearProjectCache;
 
+  // ----- replay recipe -----
+  // Compact record of the inputs of a 3D solve, kept with the stored run so
+  // the Runs tab can apply them again and re-solve. Board geometry, stackup
+  // layers and ports are restored from the live design/session state.
+  function itemSig(it) {
+    const pts = it && Array.isArray(it.pts) ? it.pts : [];
+    const n = pts.length;
+    return {
+      net: String((it && it.net) || ''), layer: +(it && it.L), w: +(it && it.w), n,
+      x0: n ? +pts[0] : null, y0: n ? +pts[1] : null, x1: n ? +pts[n - 2] : null, y1: n ? +pts[n - 1] : null,
+    };
+  }
+  function targetRecipe(t) {
+    if (t.type === 'region' && t.region) {
+      return { type: 'region', region: { x0: +t.region.x0, y0: +t.region.y0, x1: +t.region.x1, y1: +t.region.y1 } };
+    }
+    if (t.type === 'item' && t.item) return { type: 'item', item: itemSig(t.item) };
+    return { type: 'net', net: t.net };
+  }
+  function replayRecipe(t, o) {
+    let stack = null;
+    try { stack = activeStack(); } catch (e) { stack = null; }
+    const fabEl = $3('stFab') || $3('simFab');
+    let ports = null;
+    try { ports = typeof simPortsForBuild === 'function' ? simPortsForBuild() : null; } catch (e) { ports = null; }
+    const iso = !!(typeof stSettings !== 'undefined' && stSettings && stSettings.isolate && typeof window.stStudioModel === 'function' && window.stStudioModel());
+    return {
+      v: 1, target: targetRecipe(t),
+      s3d: {
+        solver: s3d.solver, cellMm: s3d.cellMm, airXy: s3d.airXy, airBelow: s3d.airBelow, airAbove: s3d.airAbove,
+        accuracy: s3d.accuracy, excite: s3d.excite, energyDecayDb: s3d.energyDecayDb, maxSteps: s3d.maxSteps,
+        cuts: s3d.cuts, farField: s3d.farField, farFieldGHz: s3d.farFieldGHz,
+      },
+      opts: { portZ: o.portZ, deembedMm: o.deembedMm, fmin: o.fminMHz * 1e6, fmax: o.fmaxGHz * 1e9, points: o.points },
+      ports,
+      fab: fabEl && fabEl.value ? fabEl.value : 'generic',
+      stackId: stack ? stack.id : '', stackName: stack ? stack.name : '',
+      isolate: iso,
+      cutSig: typeof window.stStudioCutoutSig === 'function' ? window.stStudioCutoutSig() : 'no-cut',
+    };
+  }
+
   async function start() {
     if (running || building) return;
     const t = currentTarget();
     if (!t) { error = 'Select a trace, net or RF area first.'; renderResult(); return; }
     readSettings();
+    const recipe = replayRecipe(t, sweepOptions());
     result = null; error = ''; progress = null; startInfo = null; builtWarnings = [];
     building = true;
     renderResult();
@@ -363,6 +407,7 @@
       }
       const id = ++requestId;
       running = id;
+      runningRecipe = recipe;
       solvedProject = def.project;
       const method = 'fdtd';
       const choice = s3d.solver === 'cpu' ? 'cpu' : 'auto';
@@ -1172,6 +1217,16 @@
   window.sim3dTouchstoneExt = sim3dTouchstoneExt;
   window.sim3dGetResult = () => result;
   window.sim3dDrawFarField = sim3dDrawFarField;
+  window.sim3dStart = start;
+  window.sim3dIsRunning = () => !!running;
+  window.sim3dError = () => error || '';
+  window.sim3dApplySettings = function (settings) {
+    Object.assign(s3d, DEFAULTS, settings || {});
+    save();
+    syncSettings();
+    clearProjectCache();
+    updateMeshNote();
+  };
 
   // ---------- settings wiring ----------
   for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dExcite', 'sim3dDecay', 'sim3dMaxSteps', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {

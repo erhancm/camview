@@ -43,6 +43,9 @@
       const sweepSub = is3d
         ? (Number.isFinite(+e.cells) ? e.cells + ' cells' : '—')
         : (e.points == null ? '—' : e.points + ' pts');
+      const rerun = e.recipe
+        ? `<button type="button" class="st-mini" data-run-rerun="${id}" aria-label="Re-run ${is3d ? '3D solve' : '2D analysis'} ${esc(e.label)}" title="Re-solve with the saved inputs">↻</button>`
+        : `<button type="button" class="st-mini" disabled aria-label="Re-run unavailable for ${esc(e.label)}" title="Stored before re-run inputs were saved">↻</button>`;
       return `<tr>
         <td><input type="radio" name="stRunA" value="${id}" data-run-a ${isA ? 'checked' : ''} aria-label="Baseline A: ${esc(e.label)}"></td>
         <td><input type="radio" name="stRunB" value="${id}" data-run-b ${isB ? 'checked' : ''} aria-label="Candidate B: ${esc(e.label)}"></td>
@@ -53,7 +56,7 @@
         <td>${num(e.ilDb, 2)}</td>
         <td>${num(e.rlDb, 1)}</td>
         <td>${badge}</td>
-        <td><button type="button" class="st-mini" data-run-del="${id}" aria-label="Remove stored run ${esc(e.label)}">×</button></td>
+        <td style="white-space:nowrap">${rerun} <button type="button" class="st-mini" data-run-del="${id}" aria-label="Remove stored run ${esc(e.label)}">×</button></td>
       </tr>`;
     }).join('');
     return `<div class="st-table-wrap"><table class="st-table">

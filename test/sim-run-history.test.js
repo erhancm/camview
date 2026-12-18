@@ -200,7 +200,7 @@ test('studio wires the Runs tab and modules load before the studio', () => {
   const panelAt = html.indexOf('<script src="sim-run-panel.js');
   const appAt = html.indexOf('<script src="app-sim-studio.js');
   assert.ok(histAt > 0 && panelAt > histAt && appAt > panelAt, 'run modules load before the studio');
-  for (const marker of ['data-st-tab="runs"', 'id="stSecRuns"', 'stRunHistoryAdd(r, t)', 'stRenderRuns()',
+  for (const marker of ['data-st-tab="runs"', 'id="stSecRuns"', 'stRunHistoryAdd(r, t, recipe)', 'stRenderRuns()',
     'SimRunHistory.snapshot', 'SimRunPanel.listHtml', "stSelectTab('runs')"]) {
     if (marker === "stSelectTab('runs')") continue;
     assert.ok(studio.includes(marker), 'studio has ' + marker);
@@ -317,9 +317,87 @@ test('panel shows 3D rows and the cross-check section, and 3D solves are wired',
   const html3 = P.compareHtml(H.compare(r3, r3), r3, r3, null);
   assert.ok(html3.includes('Re Zin @ fmax'));
   assert.ok(!html3.includes('2D vs 3D cross-check'));
-  assert.ok(read('app-sim-3d.js').includes('window.stRunHistoryAdd3d(result)'));
+  assert.ok(read('app-sim-3d.js').includes('window.stRunHistoryAdd3d(result, rec)'));
   const studio = read('app-sim-studio.js');
   assert.ok(studio.includes('function stRunHistoryAdd3d('));
   assert.ok(studio.includes('SimRunHistory.snapshot3d('));
   assert.ok(studio.includes('window.stRunHistoryAdd3d = stRunHistoryAdd3d'));
+});
+
+test('snapshot stores a sanitized 2D replay recipe and normalize keeps it', () => {
+  const recipe = {
+    v: 1,
+    target: { type: 'net', net: 'N1' },
+    lineType: 'microstrip',
+    lineParams: { w: 0.2, er: 4.3, junk: 'x', '__proto__': 1, gap: 0.15 },
+    opts: { portZ: 50, targetZ: 50, tolPct: 10, fmin: 1e6, fmax: 3e9, points: 200, roughUm: 1, tempC: 20, coupleGapMm: 0, deembedMm: 0, dispersion: false, sweepLog: true },
+    fab: 'generic', stackId: 's1', stackName: 'Test stack', isolate: false, cutSig: 'no-cut',
+    extra: { evil: 'ignored' },
+  };
+  const e = H.snapshot(mkResult({}), { recipe });
+  assert.ok(e.recipe);
+  assert.equal(e.recipe.target.net, 'N1');
+  assert.equal(e.recipe.lineType, 'microstrip');
+  assert.deepEqual(e.recipe.lineParams, { w: 0.2, er: 4.3, gap: 0.15 });
+  assert.equal(e.recipe.opts.fmax, 3e9);
+  assert.equal(e.recipe.opts.sweepLog, true);
+  assert.equal('extra' in e.recipe, false);
+  const back = H.normalize(JSON.parse(JSON.stringify([e])))[0];
+  assert.deepEqual(back.recipe, e.recipe);
+});
+
+test('sanitizeRecipe rejects malformed or unbounded replay inputs and strips bad targets', () => {
+  const goodOpts = { fmin: 1e6, fmax: 3e9, points: 200, portZ: 50 };
+  assert.equal(H.sanitizeRecipe('2d', { v: 1, target: { type: 'net', net: 'N1' }, opts: { ...goodOpts, points: 1 } }), null);
+  assert.equal(H.sanitizeRecipe('2d', { v: 1, target: { type: 'net', net: 'N1' }, opts: { ...goodOpts, fmin: 4e9 } }), null);
+  assert.equal(H.sanitizeRecipe('2d', { v: 2, target: { type: 'net', net: 'N1' }, opts: goodOpts }), null);
+  assert.equal(H.sanitizeRecipe('2d', { v: 1, target: { type: 'wat' }, opts: goodOpts }), null);
+  assert.equal(H.sanitizeRecipe('2d', { v: 1, target: { type: 'net', net: '' }, opts: goodOpts }), null);
+  const item = H.sanitizeRecipe('2d', { v: 1, target: { type: 'item', item: { net: 'N1', layer: 1, w: 0.2, n: 4, x0: 0, y0: 0, x1: 5, y1: 0 } }, opts: goodOpts });
+  assert.equal(item.target.type, 'item');
+  assert.equal(item.target.item.x1, 5);
+  assert.equal(H.sanitizeRecipe('2d', { v: 1, target: { type: 'item', item: { layer: 1, w: 0.2, n: 1 } }, opts: goodOpts }), null);
+  const e = H.sanitizeEntry({ id: 'r1', at: 1, kind: '2d', label: 'x', sweep: null, recipe: { v: 1, target: { type: 'net', net: 'N1' }, opts: badOpts() } });
+  assert.equal('recipe' in e, false);
+});
+
+function badOpts() { return { fmin: -1, fmax: 3e9, points: 200 }; }
+
+test('snapshot3d stores a sanitized 3D replay recipe with solver settings and ports', () => {
+  const rec = {
+    v: 1, target: { type: 'region', region: { x0: 0, y0: 0, x1: 10, y1: 10 } },
+    s3d: { solver: 'cpu', cellMm: 0.25, airXy: 6, airBelow: 12, airAbove: 20, accuracy: 'check', excite: 'p1', energyDecayDb: 35, maxSteps: 50000, cuts: true, farField: true, farFieldGHz: 2.4 },
+    opts: { portZ: 50, deembedMm: 0, fmin: 1e9, fmax: 3e9, points: 41 },
+    ports: [{ x: 1, y: 2, z: 50, layer: 1, ref: 2, enabled: true, auto: false }, { x: 5, y: 2, z: 50, layer: 1, ref: 2, enabled: false, auto: true }],
+    fab: 'rf', stackId: 'rf1', stackName: 'RF', isolate: true, cutSig: '{"x0":-5}',
+  };
+  const e = H.snapshot3d(mk3d({}), { recipe: rec });
+  assert.ok(e.recipe);
+  assert.equal(e.recipe.s3d.cellMm, 0.25);
+  assert.equal(e.recipe.s3d.accuracy, 'check');
+  assert.equal(e.recipe.s3d.maxSteps, 50000);
+  assert.equal(e.recipe.opts.fmax, 3e9);
+  assert.equal(e.recipe.ports.length, 2);
+  assert.equal(e.recipe.ports[1].enabled, false);
+  assert.equal(e.recipe.isolate, true);
+  const raw = JSON.parse(JSON.stringify(e));
+  const back = H.normalize([raw])[0];
+  assert.deepEqual(back.recipe, e.recipe);
+  // a 3D recipe without solver settings is dropped
+  const bad = H.snapshot3d(mk3d({}), { recipe: { v: 1, target: { type: 'net', net: 'N1' }, opts: rec.opts } });
+  assert.equal('recipe' in bad, false);
+});
+
+test('panel shows a re-run button only for runs with saved inputs', () => {
+  const e1 = H.snapshot(mkResult({}), { recipe: { v: 1, target: { type: 'net', net: 'N1' }, opts: { fmin: 1e6, fmax: 3e9, points: 200, portZ: 50 } } });
+  const e2 = H.snapshot(mkResult({ net: 'N2' }), {});
+  const html = P.listHtml([e1, e2], { a: e1.id, b: e2.id });
+  assert.match(html, new RegExp('data-run-rerun="' + e1.id + '"'));
+  assert.doesNotMatch(html, new RegExp('data-run-rerun="' + e2.id + '"'));
+  assert.match(html, /Re-run unavailable/);
+  const src = read('app-sim-studio.js');
+  assert.match(src, /data-run-rerun/);
+  assert.match(src, /stRerunRun/);
+  assert.match(src, /sim3dStart/);
+  assert.match(src, /stRecipe2d\(args, t\)/);
 });
