@@ -36,6 +36,29 @@
 
   function canKeep(bytes, budget = NETS_BUDGET) { return bytes <= budget; }
 
+  // A cache hit bumps a tiny side record instead of rewriting the whole delta
+  // (up to ~40 MB) just to update its age. Main records are hex hashes, so the
+  // prefix cannot collide with a board key.
+  const TOUCH_PREFIX = 't:';
+  const touchKey = key => TOUCH_PREFIX + key;
+  const isTouchKey = k => typeof k === 'string' && k.startsWith(TOUCH_PREFIX);
+
+  // records: [{ key, value }] read from the store cursor. Returns the delta
+  // records with their newest timestamp (touch record wins over the stored t).
+  function entriesFromRecords(records) {
+    const touches = new Map();
+    for (const r of records) {
+      if (isTouchKey(r.key)) touches.set(r.key.slice(TOUCH_PREFIX.length), (r.value && r.value.t) || 0);
+    }
+    const out = [];
+    for (const r of records) {
+      if (isTouchKey(r.key)) continue;
+      const v = r.value || {};
+      out.push({ key: r.key, t: Math.max(touches.get(r.key) || 0, v.t || 0), bytes: v.bytes, delta: v.delta });
+    }
+    return out;
+  }
+
   // entries: [{ key, t, bytes? }] currently in the store (including the new
   // key). Keeps the newest entries that fit in both limits; returns the keys
   // to delete. The entry being saved is always kept here (canKeep guards it).
@@ -52,5 +75,5 @@
     return del;
   }
 
-  return { NETS_BUDGET, NETS_KEEP, deltaBytes, evictKeys, canKeep };
+  return { NETS_BUDGET, NETS_KEEP, deltaBytes, evictKeys, canKeep, touchKey, isTouchKey, entriesFromRecords };
 });
