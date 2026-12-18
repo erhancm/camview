@@ -40,11 +40,12 @@ function simTraceLike(it) {
 function updateSimRibbonNote() {
   const el = $('simTargetNote');
   if (!el) return;
-  if (!D) { el.textContent = 'Open a design first.'; return; }
+  if (!D) { el.textContent = 'Open a design first.'; simUpdateStackNote(); return; }
   const spec = simTargetSpec();
   if (spec && spec.net && D.nets && D.nets[spec.net]) el.textContent = 'Target: net ' + spec.net;
   else if (spec && spec.item && simTraceLike(spec.item)) el.textContent = 'Target: selected ' + (D.layers[spec.item.L] ? D.layers[spec.item.L].name : 'L' + spec.item.L) + ' trace, ' + fmt(spec.item.w * unitMM(D.units), 3) + ' mm';
   else el.textContent = 'Select a trace or net, then click Simulate…';
+  simUpdateStackNote();
 }
 function updateSimOptsNote() {
   const el = $('simOptsNote');
@@ -64,9 +65,11 @@ function simUpdateStackNote() {
   if (!el) return;
   if (!D) { el.textContent = ''; return; }
   try {
-    const stack = simSelectedStack();
-    const fab = Board3DStackup.FABS[simSettings.fab] || Board3DStackup.FABS[stack.fab] || null;
-    el.textContent = (fab ? fab.name : simSettings.fab) + ' · ' + stack.name + (stack.verified ? '' : ' (nominal)');
+    let stack = null, fabId = simSettings.fab || 'jlcpcb';
+    if ($('simFab') && $('simStack')) { try { stack = simSelectedStack(); fabId = $('simFab').value || fabId; } catch (e) { stack = null; } }
+    if (!stack) stack = Board3DStackup.pick(fabId, simCopperCount());
+    const fab = Board3DStackup.FABS[fabId] || Board3DStackup.FABS.generic;
+    el.textContent = (fab ? fab.name : fabId) + ' · ' + stack.name + (stack.verified ? '' : ' (nominal)');
   } catch (e) { el.textContent = ''; }
 }
 
