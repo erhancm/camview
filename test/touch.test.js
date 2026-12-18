@@ -50,6 +50,20 @@ test('phone-width ribbon panels wrap instead of overflowing the peek panel', () 
   assert.match(ribbonCss, /#ribbon\.peek \.rb-panel\.on \.rb-group \{[^}]*max-width: 100%/);
 });
 
+test('phone-width ribbon tabs wrap so the contextual 3D / Panel tabs stay reachable', () => {
+  const block = ribbonCss.slice(ribbonCss.indexOf('@media (max-width: 900px) {\n  /* Wrap the tabs'));
+  assert.match(block, /\.rb-tabs \{[^}]*flex-wrap: wrap/);
+  assert.match(block, /\.rb-tablist \{[^}]*flex-wrap: wrap/);
+  assert.match(block, /#ribbon\.peek \.rb-body \{[^}]*top: var\(--rbTabsH, 44px\)/);
+  const ribbonJs = fs.readFileSync(path.join(WWW, 'app-ribbon.js'), 'utf8');
+  assert.match(ribbonJs, /ribbon\.style\.setProperty\('--rbTabsH', tabs\.offsetHeight \+ 'px'\)/);
+});
+
+test('visible file inputs use the dark dialog button style and fit the status hints', () => {
+  assert.match(css, /input\[type=file\]::file-selector-button \{[^}]*background: #3c3c3c/);
+  assert.match(css, /#help, #help3d \{[^}]*text-overflow: ellipsis/);
+});
+
 test('the feature guide stacks its topic list above the text on a phone', () => {
   assert.match(ribbonCss, /@media \(max-width: 700px\) \{\s*\.hd-main \{ flex-direction: column; \}/);
   assert.match(ribbonCss, /\.hd-nav \{[^}]*max-height: 34%/);

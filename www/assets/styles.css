@@ -169,6 +169,13 @@
   #sessionNoticeText { flex: 1; min-width: 0; }
   #sessionNoticeX { flex: none; background: none; border: 0; color: inherit; font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; }
   #help { color: #cde; margin-left: auto; }
+  /* long shortcut hints shrink with an ellipsis instead of being cut mid-word */
+  #help, #help3d { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* visible file inputs: match the dark dialog buttons instead of the browser default */
+  input[type=file] { color: #ddd; font: inherit; max-width: 100%; }
+  input[type=file]::file-selector-button { height: 26px; margin-right: 8px; padding: 0 10px; background: #3c3c3c; color: #ddd; border: 1px solid #666; border-radius: 3px; font: inherit; cursor: pointer; }
+  input[type=file]::file-selector-button:hover { background: #505050; }
+  input[type=file]:focus-visible { outline: 2px solid #3794ff; outline-offset: 1px; }
   /* display colors dialog */
   #dlgColors { position: fixed; top: 60px; left: 250px; z-index: 20; background: #2d2d30; border: 1px solid #666; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.6); max-height: calc(100% - 80px); display: flex; flex-direction: column; }
   #dlgColors[hidden] { display: none; }
@@ -837,6 +844,7 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
   #loadDialog button, #importDialog button, .welcomeImport, .demoOpen {
     min-height: 34px; padding: 6px 12px; font-size: 13px;
   }
+  input[type=file]::file-selector-button { min-height: 34px; padding: 6px 12px; font-size: 13px; }
   #tabs button { min-height: 34px; }
   .dtab { min-height: 40px; padding: 0 10px; font-size: 14px; max-width: 60vw; }
   .dtabClose { visibility: visible; width: 24px; height: 24px; line-height: 24px; font-size: 17px; }

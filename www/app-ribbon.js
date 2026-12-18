@@ -27,6 +27,8 @@ function ribbonSelectTab(name, peek = false, save = true) {
 // (same wrapping the narrow peek panel uses) instead of clipping the last groups.
 function ribbonFit() {
   const p = ribbon.querySelector('.rb-panel.on');
+  const tabs = ribbon.querySelector('.rb-tabs');
+  if (tabs) ribbon.style.setProperty('--rbTabsH', tabs.offsetHeight + 'px');
   const narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
   let need = false;
   if (p && !narrow && !ribbon.classList.contains('collapsed') && !ribbon.classList.contains('peek')) {

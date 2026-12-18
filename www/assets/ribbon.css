@@ -230,15 +230,17 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .rb-panel { -webkit-overflow-scrolling: touch; }
 }
 @media (max-width: 900px) {
-  .rb-tabs { height: 44px; padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .rb-tabs::-webkit-scrollbar { display: none; }
-  .rb-tablist { flex: 0 0 auto; }
-  .rb-tab { padding: 0 10px; font-size: 13px; margin: 4px 0; }
-  .rb-brand { font-size: 0; gap: 0; padding-right: 0; }
+  /* Wrap the tabs onto extra rows instead of hiding the right-hand ones
+     (RF simulation, Thermal, Help, and the contextual 3D View / Panel tabs)
+     behind a scrollbar that is not visible on a phone. */
+  .rb-tabs { height: auto; min-height: 44px; padding: 2px 6px; gap: 4px; flex-wrap: wrap; align-items: center; overflow: visible; }
+  .rb-tablist { flex: 1 1 0; min-width: 0; height: auto; flex-wrap: wrap; align-items: center; row-gap: 2px; overflow: visible; }
+  .rb-tab { height: 36px; padding: 0 10px; font-size: 13px; margin: 0; }
+  .rb-brand { font-size: 0; gap: 0; padding-right: 0; align-self: flex-start; padding-top: 10px; }
   #fileNames, #tellBox, #rbCollapse { display: none; }
   /* the command area becomes a peek panel opened by its tab */
   #ribbon .rb-body { display: none; }
-  #ribbon.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: 44px; z-index: 30; height: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
+  #ribbon.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: var(--rbTabsH, 44px); z-index: 30; height: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
   #ribbon.peek .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 6px; align-items: flex-start; }
   #ribbon.peek .rb-panel.on .rb-group { height: auto; max-width: 100%; }
   /* wide rows (3D look selects, the simulate buttons) wrap inside the peek
