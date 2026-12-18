@@ -11,7 +11,7 @@ const read = f => fs.readFileSync(path.join(WWW, f), 'utf8');
 const MODULES = {
   'app-panel-export-state.js': ['panelExportState', 'panelPartsOf', 'panelMixedParts', 'panelMixedDesignNames'],
   'app-panel-boards-ui.js': ['renderPanelBoards', 'panelAddFromTab', 'panelOpenTabPicker', 'panelImportFromFile'],
-  'app-panel-auto-ui.js': ['panelAutoArrange'],
+  'app-panel-auto-ui.js': ['panelAutoArrange', 'panelAutoFill'],
   'app-panel-dialog-parts.js': ['numRow', 'panelChecksHtml', 'panelCheckBadge', 'panelClampNotes', 'panelBalanceHtml'],
   'app-panel-dialog-html.js': ['panelDialogBodyHtml'],
   'app-panel-ui.js': ['syncPanelUI', 'renderPanelDialog'],

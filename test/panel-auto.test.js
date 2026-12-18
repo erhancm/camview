@@ -175,3 +175,66 @@ test('auto-arrange clears edge overhang before accepting a quarter-turn', () => 
     }
   }
 });
+
+test('fill chooses copies per member to fill the fab profile maximum panel', () => {
+  const members = [
+    { id: 'a', rot: 0, bb: [0, 0, 30, 20], copies: 1 },
+    { id: 'b', rot: 0, bb: [0, 0, 20, 20], copies: 1 },
+  ];
+  const opt = { gapX: 2, gapY: 2, padL: 5, padB: 5, padR: 5, padT: 5, frame: 'tb' };
+  const input = { members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut', panelMin: [70, 70], panelMax: [130, 130], options: [opt] };
+  const plan = PanelAuto.fill(input);
+  assert.ok(plan, 'fill returns a plan');
+  assert.deepStrictEqual(plan.copies.map(c => c.id), ['a', 'b']);
+  assert.ok(plan.copies.every(c => c.copies >= 1 && c.copies <= 100));
+  assert.ok(plan.copies.some(c => c.copies > 1), 'more than one copy per member');
+  assert.ok(plan.metrics.w <= 130 + 1e-6 && plan.metrics.h <= 130 + 1e-6, `panel ${plan.metrics.w} × ${plan.metrics.h}`);
+  const area = plan.copies.reduce((a, c, i) => a + c.copies * (members[i].bb[2] - members[i].bb[0]) * (members[i].bb[3] - members[i].bb[1]), 0);
+  near(plan.totalArea, area, 'total board area');
+  assert.ok(plan.copyLabel.includes(`${plan.copies[0].copies} × a`), plan.copyLabel);
+  // No single extra copy of either member can be packed within the same maximum.
+  for (let i = 0; i < members.length; i++) {
+    const counts = plan.copies.map(c => c.copies);
+    counts[i]++;
+    const p2 = PanelAuto.arrange(Object.assign({}, input, { members: members.map((m, j) => Object.assign({}, m, { copies: counts[j] })) }));
+    const long = Math.max(p2.metrics.w, p2.metrics.h), short = Math.min(p2.metrics.w, p2.metrics.h);
+    assert.ok(long > 130 + 1e-6 || short > 130 + 1e-6, `adding a copy of member ${i} still fits: ${p2.metrics.w} × ${p2.metrics.h}`);
+  }
+});
+
+test('fill plan lays out cleanly in Panel.layout within the fab maximum', () => {
+  const AB = { tall: [0, 0, 60, 55], short: [0, 0, 45, 60] };
+  const settings = {
+    profile: 'generic', method: 'vcut', frame: 'frame', gapX: 2, gapY: 2, fid: { sides: 'none' }, rail: { t: 5, b: 5, l: 5, r: 5 },
+    members: [
+      { id: 'm0', design: 'tall', copies: 1, rot: 0 },
+      { id: 'm1', design: 'short', copies: 1, rot: 0 },
+    ],
+  };
+  const base = Panel.layout(AB, settings);
+  assert.ok(!base.findings.some(f => f.level === 'error'));
+  const g = base.gaps, ox = g.rail.l + 5, oy = g.rail.b + 5;
+  const padX = ox + 5 + g.rail.r, padY = oy + 5 + g.rail.t;
+  const members = base.settings.members.map(m => ({ id: m.id, rot: m.rot, bb: AB[m.design], copies: m.copies }));
+  const opt = { gapX: 0, gapY: 0, padL: ox, padR: 5 + g.rail.r, padB: oy, padT: 5 + g.rail.t, frame: 'frame' };
+  const plan = PanelAuto.fill({ members, gapX: g.gapX, gapY: g.gapY, padX, padY, method: 'vcut', options: [opt], panelMin: base.rules.panelMin, panelMax: [180, 180] });
+  assert.ok(plan, 'fill found a layout');
+  const by = new Map(plan.placements.map(p => [p.id, p]));
+  const copies = new Map(plan.copies.map(c => [c.id, c.copies]));
+  const s2 = Object.assign({}, base.settings, {
+    gapX: plan.option.gapX, gapY: plan.option.gapY,
+    members: base.settings.members.map(m => Object.assign({}, m, { copies: copies.get(m.id), at: { x: by.get(m.id).x, y: by.get(m.id).y }, rot: by.get(m.id).rot })),
+  });
+  const P = Panel.layout(AB, s2);
+  assert.ok(!P.findings.some(f => f.level === 'error'), P.findings.filter(f => f.level === 'error').map(f => f.text).join('; '));
+  assert.ok(P.w <= 180 + 1e-6 && P.h <= 180 + 1e-6, `panel ${P.w} × ${P.h}`);
+  const total = base.settings.members.reduce((a, m) => a + (copies.get(m.id) || 0), 0);
+  assert.ok(total > 2, 'more than one copy per member');
+  assert.strictEqual(P.boards.length, copies.get('m0') + copies.get('m1'));
+});
+
+test('fill returns null without a maximum or when one copy already exceeds it', () => {
+  const members = [{ id: 'a', rot: 0, bb: [0, 0, 100, 100], copies: 1 }];
+  assert.strictEqual(PanelAuto.fill({ members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut' }), null);
+  assert.strictEqual(PanelAuto.fill({ members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut', panelMax: [80, 80] }), null);
+});
