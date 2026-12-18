@@ -249,6 +249,20 @@
     return Math.max(0, aspect - 2) * 0.12 + Math.max(0, aspect - 3) * 0.45;
   }
 
+  // Fab profile panel size limits, in the same long/short form as
+  // Panel.layout: panelMin/panelMax are [width, height] in either orientation.
+  function fitsPanel(m, pmin, pmax) {
+    const long = Math.max(m.w, m.h), short = Math.min(m.w, m.h);
+    if (pmin && (long < Math.max(...pmin) - EPS || short < Math.min(...pmin) - EPS)) return false;
+    if (pmax && (long > Math.max(...pmax) + EPS || short > Math.min(...pmax) + EPS)) return false;
+    return true;
+  }
+
+  function fitsMax(m, pmax) {
+    const long = Math.max(m.w, m.h), short = Math.min(m.w, m.h);
+    return long <= Math.max(...pmax) + EPS && short <= Math.min(...pmax) + EPS;
+  }
+
   // Plan an arrangement. Input:
   // { members: [{ id, w, h, rot?, variants?: [{ rot, w, h }], bb?, copies?,
   //              overhang?: { l, b, r, t } }],
@@ -310,6 +324,8 @@
       (a, b) => b.h - a.h || a.idx - b.idx,
       (a, b) => a.h - b.h || a.idx - b.idx,
     ];
+    const quick = input._quick === true;
+    const useKeys = quick ? keys.slice(0, 4) : keys;
 
     const optionData = opts.map((opt, oi) => {
       const variants = getVariants(opt.ctx), gapX = opt.ctx.gapX;
@@ -348,15 +364,17 @@
       for (let i = 0; i < n; i++) firstRot[members[i].id] = variants[i][0].rot;
       for (const combo of combos) {
         const baseItems = members.map((m, i) => Object.assign({ id: m.id, idx: i }, combo.pick[i]));
-        for (const key of keys) {
+        for (const key of useKeys) {
           const order = baseItems.slice().sort(key);
           const totalA = order.reduce((a, it) => a + it.w * it.h, 0);
           const totalW = order.reduce((a, it) => a + it.w + ctx.gapX, -ctx.gapX);
           const maxW = Math.max(...order.map(it => it.w));
-          const widths = uniq([
-            maxW, totalW, maxW + ctx.gapX,
-            ...[0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3].map(r => Math.sqrt(totalA * r)),
-          ].filter(w => w > 0));
+          const widths = uniq((quick
+            ? [maxW, totalW, Math.sqrt(totalA * 1.5), Math.sqrt(totalA * 2)]
+            : [
+              maxW, totalW, maxW + ctx.gapX,
+              ...[0.5, 0.66, 0.75, 1, 1.25, 1.5, 2, 3].map(r => Math.sqrt(totalA * r)),
+            ]).filter(w => w > 0));
           for (const W of widths) {
             const placed = skylinePack(order, W, ctx.gapX, ctx.gapY);
             if (!placed) continue;
@@ -382,12 +400,7 @@
     // too-narrow or too-tall packing is useless if a compliant one exists.
     const pmin = Array.isArray(input.panelMin) && input.panelMin.length === 2 ? input.panelMin.map(Number) : null;
     const pmax = Array.isArray(input.panelMax) && input.panelMax.length === 2 ? input.panelMax.map(Number) : null;
-    const inRange = c => {
-      const long = Math.max(c.metrics.w, c.metrics.h), short = Math.min(c.metrics.w, c.metrics.h);
-      if (pmin && (long < Math.max(...pmin) - EPS || short < Math.min(...pmin) - EPS)) return false;
-      if (pmax && (long > Math.max(...pmax) + EPS || short > Math.min(...pmax) + EPS)) return false;
-      return true;
-    };
+    const inRange = c => fitsPanel(c.metrics, pmin, pmax);
     const valid = uniqC.filter(inRange);
     const ranged = valid.length ? valid : uniqC;
 
@@ -450,5 +463,79 @@
     };
   }
 
-  return { EPS, memberBlock, skylinePack, metrics, arrange };
+  // Fill the fab profile's largest panel with mixed members: pick how many
+  // copies of each member to include. Starts at one copy per member and adds
+  // the copy whose arrangement packs the most board area, while staying
+  // inside panelMax, then re-runs arrange for the chosen counts so orders,
+  // quarter-turns, gaps, cutting and balance are scored as usual.
+  // Returns null when even one of each does not fit panelMax.
+  function fill(input) {
+    const pmax = Array.isArray(input.panelMax) && input.panelMax.length === 2 ? input.panelMax.map(Number) : null;
+    const pmin = Array.isArray(input.panelMin) && input.panelMin.length === 2 ? input.panelMin.map(Number) : null;
+    if (!pmax) return null;
+    const members = [];
+    for (const m of input.members || []) {
+      if (!m) continue;
+      let bb = Array.isArray(m.bb) && m.bb.length === 4 && m.bb[2] > m.bb[0] && m.bb[3] > m.bb[1] ? m.bb.slice() : null;
+      if (!bb && m.w > 0 && m.h > 0) bb = [0, 0, +m.w, +m.h];
+      if (bb) members.push(Object.assign({}, m, { bb }));
+    }
+    if (!members.length) return null;
+    const boardArea = m => (m.bb[2] - m.bb[0]) * (m.bb[3] - m.bb[1]);
+    const MAX = 100;
+
+    const evalCounts = counts => {
+      const ms = members.map((m, i) => Object.assign({}, m, { copies: counts[i], variants: undefined }));
+      let plan;
+      try { plan = arrange(Object.assign({}, input, { members: ms, panelMin: pmin, panelMax: pmax, _quick: true })); } catch (e) { return null; }
+      if (!plan || !fitsMax(plan.metrics, pmax)) return null;
+      const area = counts.reduce((a, c, i) => a + c * boardArea(members[i]), 0);
+      const copies = counts.reduce((a, c) => a + c, 0);
+      return { counts: counts.slice(), plan, area, copies };
+    };
+    const better = (a, b) => {
+      if (!b) return true;
+      if (Math.abs(a.area - b.area) > EPS) return a.area > b.area;
+      if (a.plan.overhang.total !== b.plan.overhang.total) return a.plan.overhang.total < b.plan.overhang.total;
+      if (a.copies !== b.copies) return a.copies > b.copies;
+      if (Math.abs(a.plan.metrics.area - b.plan.metrics.area) > EPS) return a.plan.metrics.area < b.plan.metrics.area;
+      if (Math.abs(a.plan.metrics.cutLen - b.plan.metrics.cutLen) > EPS) return a.plan.metrics.cutLen < b.plan.metrics.cutLen;
+      if (Math.abs(a.plan.metrics.warp - b.plan.metrics.warp) > EPS) return a.plan.metrics.warp < b.plan.metrics.warp;
+      return a.plan.aspectPenalty < b.plan.aspectPenalty;
+    };
+
+    let state = evalCounts(members.map(() => 1));
+    if (!state) return null;
+    for (let step = 0; step < 80; step++) {
+      let next = null;
+      for (let i = 0; i < members.length; i++) {
+        if (state.counts[i] >= MAX) continue;
+        const counts = state.counts.slice();
+        counts[i]++;
+        const c = evalCounts(counts);
+        if (c && better(c, next)) next = c;
+      }
+      if (!next) break;
+      state = next;
+    }
+    if (!fitsPanel(state.plan.metrics, pmin, pmax)) return null;
+    // Re-run the full search for the chosen counts (the light pass above only
+    // compares copy counts) so the final placements are the best scoring ones.
+    let full = null;
+    try {
+      full = arrange(Object.assign({}, input, {
+        members: members.map((m, i) => Object.assign({}, m, { copies: state.counts[i], variants: undefined })),
+        panelMin: pmin, panelMax: pmax, _quick: false,
+      }));
+    } catch (e) { full = null; }
+    if (!full || !fitsPanel(full.metrics, pmin, pmax)) return null;
+    const plan = Object.assign({}, full, {
+      copies: members.map((m, i) => ({ id: m.id, copies: state.counts[i] })),
+      totalArea: state.area,
+    });
+    plan.copyLabel = members.map((m, i) => `${state.counts[i]} × ${m.id}`).join(' + ');
+    return plan;
+  }
+
+  return { EPS, memberBlock, skylinePack, metrics, arrange, fill };
 });
