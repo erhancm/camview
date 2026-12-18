@@ -12,7 +12,10 @@ const ROOT = path.join(__dirname, '..');
 const VENDOR = path.join(ROOT, 'www', 'vendor');
 const manifest = JSON.parse(fs.readFileSync(path.join(VENDOR, 'manifest.json'), 'utf8'));
 const doc = fs.readFileSync(path.join(ROOT, 'docs', 'third-party.md'), 'utf8');
-const nginx = fs.readFileSync(path.join(ROOT, 'deploy', 'nginx.conf'), 'utf8');
+const nginxRaw = fs.readFileSync(path.join(ROOT, 'deploy', 'nginx.conf'), 'utf8');
+const headerSnippet = fs.readFileSync(path.join(ROOT, 'deploy', 'nginx-security-headers.conf'), 'utf8');
+// Resolve the shared security-headers include so block checks see its add_header lines.
+const nginx = nginxRaw.replaceAll('include /etc/nginx/conf.d/security-headers.inc;', 'include /etc/nginx/conf.d/security-headers.inc;\n' + headerSnippet);
 
 const walk = (dir, base = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
   if (e.name.startsWith('.')) return [];
@@ -161,6 +164,27 @@ test('every location that sets headers repeats nosniff, Referrer-Policy and CORP
     assert.ok(/add_header X-Frame-Options "DENY" always;/.test(b.body), `${b.head} drops X-Frame-Options`);
     assert.ok(/add_header Cross-Origin-Resource-Policy "same-origin" always;/.test(b.body), `${b.head} drops CORP`);
   }
+});
+
+test('every location with add_header gets the full baseline via the shared snippet', () => {
+  const baseline = [
+    'X-Content-Type-Options "nosniff"', 'Referrer-Policy "no-referrer"', 'X-Frame-Options "DENY"',
+    'Strict-Transport-Security "max-age=31536000; includeSubDomains"',
+    'X-Permitted-Cross-Domain-Policies "none"', 'X-DNS-Prefetch-Control "off"', 'X-XSS-Protection "0"',
+    'Permissions-Policy "', 'Cross-Origin-Opener-Policy "same-origin"', 'Cross-Origin-Resource-Policy "same-origin"',
+  ];
+  for (const h of baseline) assert.ok(headerSnippet.includes(`add_header ${h}`), `snippet missing ${h}`);
+  for (const b of blocks) {
+    if (!/^\s*add_header\s/m.test(b.body)) continue;
+    assert.ok(/include \/etc\/nginx\/conf\.d\/security-headers\.inc;/.test(b.body),
+      `${b.head} sets add_header but does not include the shared security-headers snippet`);
+    for (const h of baseline) assert.ok(b.body.includes(`add_header ${h}`), `${b.head} drops ${h}`);
+  }
+  const nginxDocker = fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8');
+  assert.ok(nginxDocker.includes('COPY deploy/nginx-security-headers.conf /etc/nginx/conf.d/security-headers.inc'),
+    'Dockerfile must install the header snippet at the included path');
+  const txtLoc = blockOf('= /.well-known/security.txt');
+  assert.ok(txtLoc && !/^\s*add_header\s/m.test(txtLoc.body), 'security.txt must inherit headers, not override them');
 });
 
 test('noburf keeps its own narrower policy and the COEP pair SharedArrayBuffer needs', () => {

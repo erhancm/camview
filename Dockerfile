@@ -20,6 +20,7 @@ FROM nginxinc/nginx-unprivileged:alpine
 # The base image runs as uid 101; the deploy step normalizes source permissions
 # (see .gitea/workflows/deploy.yml) so COPY lands with modes nginx can read.
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/nginx-security-headers.conf /etc/nginx/conf.d/security-headers.inc
 COPY www/ /usr/share/nginx/html/
 COPY --from=noburf /out/ /usr/share/nginx/html/noburf/
 # AGPL-3.0: ship the solver's licence and written offer/source pointer with it.
