@@ -20,13 +20,40 @@
   function displayBounds(view) {
     const b = view.geomBounds;
     const h = view.hMm, w = view.widthMm, t = view.thicknessMm;
-    let half = Math.max(w / 2 + 2.2 * h, 1.8 * h);
+    let hRef = h, yTop;
+    if (view.lineType === 'stripline') {
+      hRef = h / 2;
+      yTop = b.y1;
+    } else if (view.lineType === 'covered-microstrip') {
+      yTop = Math.min(b.y1, Math.max(t + (view.coverMm || 0) + 0.9 * h, 0.85 * h));
+    } else {
+      yTop = Math.min(b.y1, Math.max(t + 0.95 * h, 0.85 * h));
+    }
+    let half = Math.max(w / 2 + 2.2 * hRef, 1.8 * hRef);
     if (view.lineType === 'cpwg') {
       half = Math.max(half, w / 2 + view.gapMm + view.gwMm + 1.3 * h);
     }
     half = Math.min(half, b.x1);
-    const yTop = Math.min(b.y1, Math.max(t + 0.95 * h, 0.85 * h));
     return { x0: -half, x1: half, y0: b.y0, y1: yTop };
+  }
+
+  function typeLabel(view) {
+    if (view.lineType === 'cpwg') return 'CPWG';
+    if (view.lineType === 'covered-microstrip') return 'Covered microstrip';
+    if (view.lineType === 'stripline') return 'Stripline';
+    return 'Microstrip';
+  }
+
+  function substrateSpan(view) {
+    let top = -Infinity, bot = Infinity;
+    const layers = (view.geom && view.geom.layers) || [];
+    for (let i = 0; i < layers.length; i++) {
+      if (layers[i].kind !== 'substrate') continue;
+      top = Math.max(top, layers[i].y1);
+      bot = Math.min(bot, layers[i].y0);
+    }
+    if (!Number.isFinite(top) || !Number.isFinite(bot)) return { top: 0, bot: -view.hMm };
+    return { top: top, bot: bot };
   }
 
   function layout(view, opts) {
@@ -37,7 +64,8 @@
     const ey = clamp(Math.round(H * 0.075), 12, 22);
     const padL = 10, padR = 10, padB = 8;
     const titleH = 18;
-    const panelH = clamp(Math.round(H * 0.23), 48, 64);
+    const twoGnd = !!(view.groundPlanes && view.groundPlanes.length > 1);
+    const panelH = twoGnd ? clamp(Math.round(H * 0.34), 76, 96) : clamp(Math.round(H * 0.23), 48, 64);
     const panelGap = 8;
     const face = {
       x: padL,
@@ -180,11 +208,12 @@
   function drawSlab(ctx, view, lay, P) {
     const b = lay.bounds, ex = lay.ex, ey = lay.ey;
     const xL = P.x(b.x0), xR = P.x(b.x1);
-    const ySubTop = P.y(0);
-    const yGnd = P.y(-view.hMm);
+    const span = substrateSpan(view);
+    const ySubTop = P.y(span.top);
+    const ySubBot = P.y(span.bot);
     // right side face of the substrate slab
     poly(ctx,
-      [[xR, yGnd], [xR, ySubTop], [xR + ex, ySubTop - ey], [xR + ex, yGnd - ey]],
+      [[xR, ySubBot], [xR, ySubTop], [xR + ex, ySubTop - ey], [xR + ex, ySubBot - ey]],
       '#0d2a22', 'rgba(120,190,165,0.35)');
     // substrate top face
     poly(ctx,
@@ -192,7 +221,7 @@
       '#143a30', 'rgba(120,200,170,0.35)');
     // top faces of conductors sitting on the substrate surface
     for (const c of view.geom.conductors) {
-      if (c.y1 < -0.001) continue;
+      if (c.y0 < span.top - 1e-6) continue;
       const xa = P.x(Math.max(c.x0, b.x0)), xb = P.x(Math.min(c.x1, b.x1));
       if (!(xb > xa)) continue;
       const yt = P.y(c.y1);
@@ -201,6 +230,16 @@
       poly(ctx,
         [[xa, yt], [xb, yt], [xb + ex, yt - ey], [xa + ex, yt - ey]],
         fill, stroke);
+    }
+    // cover / mask slab above the substrate
+    for (const L of view.geom.layers) {
+      if (L.kind !== 'mask') continue;
+      const xa = P.x(Math.max(L.x0, b.x0)), xb = P.x(Math.min(L.x1, b.x1));
+      if (!(xb > xa)) continue;
+      const yt = P.y(L.y1);
+      poly(ctx,
+        [[xa, yt], [xb, yt], [xb + ex, yt - ey], [xa + ex, yt - ey]],
+        'rgba(120,150,175,0.32)', 'rgba(180,210,235,0.4)');
     }
   }
 
@@ -211,21 +250,24 @@
     ctx.fillRect(x0, y0, w, h);
     drawHeat(ctx, view, lay, P);
 
-    // substrate tint and dielectric interface
-    const subTop = P.y(0), subBot = P.y(-view.hMm);
-    const subXa = Math.max(x0, P.x(Math.max(-view.geom.bounds.x1, b.x0)));
-    const subXb = Math.min(x0 + w, P.x(Math.min(view.geom.bounds.x1, b.x1)));
-    if (subXb > subXa && subBot > subTop) {
+    // dielectric layers (substrate and cover/mask tint and interfaces)
+    for (const L of view.geom.layers) {
+      if (L.kind !== 'substrate' && L.kind !== 'mask') continue;
+      const xa = clamp(P.x(Math.max(L.x0, b.x0)), x0, x0 + w);
+      const xb = clamp(P.x(Math.min(L.x1, b.x1)), x0, x0 + w);
+      const ya = clamp(P.y(Math.min(L.y1, b.y1)), y0, y0 + h);
+      const yb = clamp(P.y(Math.max(L.y0, b.y0)), y0, y0 + h);
+      if (!(xb > xa) || !(yb > ya)) continue;
       ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.fillStyle = '#135a44';
-      ctx.fillRect(subXa, subTop, subXb - subXa, subBot - subTop);
+      ctx.globalAlpha = L.kind === 'mask' ? 0.18 : 0.22;
+      ctx.fillStyle = L.kind === 'mask' ? '#7c9cb5' : '#135a44';
+      ctx.fillRect(xa, ya, xb - xa, yb - ya);
       ctx.restore();
-      ctx.strokeStyle = 'rgba(150,225,190,0.35)';
+      ctx.strokeStyle = L.kind === 'mask' ? 'rgba(185,215,240,0.35)' : 'rgba(150,225,190,0.35)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.moveTo(x0, subTop); ctx.lineTo(x0 + w, subTop);
-      ctx.moveTo(x0, subBot); ctx.lineTo(x0 + w, subBot);
+      ctx.moveTo(x0, ya); ctx.lineTo(x0 + w, ya);
+      ctx.moveTo(x0, yb); ctx.lineTo(x0 + w, yb);
       ctx.stroke();
     }
 
@@ -268,21 +310,33 @@
     ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
 
     // labels
+    const span = substrateSpan(view);
+    const subTop = P.y(span.top);
+    let hasAir = false, maskLayer = null;
+    for (const L of view.geom.layers) {
+      if (L.kind === 'air') hasAir = true;
+      if (L.kind === 'mask') maskLayer = L;
+    }
     ctx.save();
     ctx.font = '500 8.5px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = 'rgba(190,215,240,0.85)';
-    ctx.fillText('Air', x0 + 5, y0 + 4);
+    ctx.fillText(hasAir ? 'Air' : 'GND', x0 + 5, y0 + 4);
     ctx.fillStyle = 'rgba(180,230,205,0.92)';
-    ctx.fillText('εr=' + view.er.toFixed(2), x0 + 5, Math.max(y0 + 12, subTop + 4));
+    ctx.fillText('εr=' + view.er.toFixed(2), x0 + 5, clamp(Math.max(y0 + 12, subTop + 4), y0 + 12, y0 + h - 12));
+    if (maskLayer) {
+      ctx.fillStyle = 'rgba(200,225,245,0.9)';
+      const my = clamp(P.y(maskLayer.y1) - 10, y0 + 12, y0 + h - 12);
+      ctx.fillText('mask εr=' + view.coverEr.toFixed(2), x0 + 5, my);
+    }
     ctx.fillStyle = 'rgba(205,215,230,0.9)';
     ctx.textAlign = 'right';
     ctx.fillText('W=' + view.widthMm.toFixed(3) + ' mm', x0 + w - 5, y0 + 4);
     ctx.fillStyle = 'rgba(175,200,225,0.75)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('h=' + view.hMm.toFixed(3) + ' mm', x0 + 5, y0 + h - 4);
+    ctx.fillText((view.lineType === 'stripline' ? 'H=' : 'h=') + view.hMm.toFixed(3) + ' mm', x0 + 5, y0 + h - 4);
     ctx.restore();
   }
 
@@ -301,16 +355,26 @@
     ctx.fillStyle = 'rgba(160,185,210,0.9)';
     ctx.fillText('Surface current Jz · arrows ∝ density', p.x + 6, p.y + 4);
 
+    const two = !!(view.groundPlanes && view.groundPlanes.length > 1);
     const areaX = p.x + 3, areaW = p.w - 6;
-    const rowSignal = p.y + 27, rowGround = p.y + p.h - 11;
-    const maxLen = Math.min(24, areaW * 0.2);
+    const rowSignal = p.y + Math.round(p.h * (two ? 0.30 : 0.42));
+    const rowTop = p.y + Math.round(p.h * 0.56), rowBot = p.y + Math.round(p.h * 0.82);
+    const rowGround = p.y + p.h - 11;
+    const maxLen = Math.min(two ? 22 : 24, areaW * 0.2);
 
     ctx.textBaseline = 'middle';
     ctx.font = '600 8px ui-sans-serif, system-ui, sans-serif';
     ctx.fillStyle = 'rgba(240,190,105,0.95)';
     ctx.fillText('signal +z', p.x + 6, rowSignal);
-    ctx.fillStyle = 'rgba(120,205,235,0.95)';
-    ctx.fillText('ground −z', p.x + 6, rowGround);
+    if (two) {
+      ctx.fillStyle = 'rgba(150,215,240,0.95)';
+      ctx.fillText('ground top −z', p.x + 6, rowTop);
+      ctx.fillStyle = 'rgba(95,185,220,0.95)';
+      ctx.fillText('ground bot −z', p.x + 6, rowBot);
+    } else {
+      ctx.fillStyle = 'rgba(120,205,235,0.95)';
+      ctx.fillText('ground −z', p.x + 6, rowGround);
+    }
     ctx.restore();
 
     const sig = view.signalProfile || [];
@@ -327,17 +391,34 @@
       }
     }
 
-    const gnd = view.groundProfile || [];
-    let maxGnd = 0;
-    for (const g of gnd) maxGnd = Math.max(maxGnd, g.density);
-    if (maxGnd > 0 && gnd.length) {
-      const ax0 = p.x + 52, ax1 = p.x + p.w - 10;
-      for (const g of gnd) {
+    const ax0 = p.x + (two ? 64 : 52), ax1 = p.x + p.w - 10;
+    const drawProfile = function (prof, row, color) {
+      if (!prof || !prof.length) return;
+      for (const g of prof) {
         const u = (g.xMm / view.groundSpanMm + 0.5);
         const xx = ax0 + clamp(u, 0, 1) * (ax1 - ax0);
-        const norm = Math.pow(g.density / maxGnd, 0.8);
+        const norm = Math.pow(clamp(g.density, 0, 1), 0.8);
         const len = 2.5 + maxLen * norm;
-        arrow(ctx, xx, rowGround, xx - len, rowGround, '#63bfe0', 0.25 + 0.7 * norm, 0.9);
+        arrow(ctx, xx, row, xx - len, row, color, 0.25 + 0.7 * norm, 0.9);
+      }
+    };
+    if (two) {
+      const planes = view.groundPlanes;
+      const topProf = planes[0].profile, botProf = planes[1].profile;
+      drawProfile(topProf, rowTop, '#96d7f0');
+      drawProfile(botProf, rowBot, '#5fb9dc');
+    } else {
+      const gnd = view.groundProfile || [];
+      let maxGnd = 0;
+      for (const g of gnd) maxGnd = Math.max(maxGnd, g.density);
+      if (maxGnd > 0) {
+        for (const g of gnd) {
+          const u = (g.xMm / view.groundSpanMm + 0.5);
+          const xx = ax0 + clamp(u, 0, 1) * (ax1 - ax0);
+          const norm = Math.pow(g.density / maxGnd, 0.8);
+          const len = 2.5 + maxLen * norm;
+          arrow(ctx, xx, rowGround, xx - len, rowGround, '#63bfe0', 0.25 + 0.7 * norm, 0.9);
+        }
       }
     }
   }
@@ -396,11 +477,11 @@
 
     // title
     ctx.save();
-    ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = '600 ' + (lay.W < 300 ? 9.5 : 10.5) + 'px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#e8e3d8';
-    ctx.fillText((view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip') + ' field · |E| log-scale', 10, 3);
+    ctx.fillText(typeLabel(view) + ' field · |E| log-scale', 10, 3);
     ctx.restore();
 
     drawSlab(ctx, view, lay, P);

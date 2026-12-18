@@ -17,7 +17,7 @@
   'use strict';
 
   const C0_MM_GHZ = 299.792458;
-  const TYPES = ['microstrip', 'cpwg'];
+  const TYPES = ['microstrip', 'cpwg', 'covered-microstrip', 'stripline'];
   const FIELD_GAIN = 9;
   const STOPS = [
     [0.00, [8, 24, 68]],
@@ -34,13 +34,15 @@
     const s = String(value == null ? '' : value).trim().toLowerCase();
     if (s === 'cpwg' || s === 'grounded-cpw' || s === 'grounded-cpw' || s === 'gcpw' || s === 'cpw-g') return 'cpwg';
     if (s === 'microstrip' || s === 'ms' || s === 'microstrip-line') return 'microstrip';
+    if (s === 'covered-microstrip' || s === 'covered' || s === 'coated-microstrip' || s === 'coated' || s === 'embedded-microstrip') return 'covered-microstrip';
+    if (s === 'stripline' || s === 'inner-stripline' || s === 'sl') return 'stripline';
     return '';
   }
 
   function buildGeometry(opts) {
     const o = opts || {};
     const type = normalizeType(o.lineType || o.type || 'microstrip');
-    if (!type) throw new Error('Line type must be microstrip or cpwg.');
+    if (!type) throw new Error('Line type must be microstrip, cpwg, covered-microstrip or stripline.');
     const w = num(o.widthMm), h = num(o.hMm), er = num(o.er), f0 = num(o.f0GHz);
     if (!(w > 0)) throw new Error('Trace width must be greater than zero.');
     if (!(h > 0)) throw new Error('Substrate height must be greater than zero.');
@@ -59,8 +61,33 @@
     }
     const hAbove = o.hAboveMm == null ? Math.max(3 * h, 0.5) : num(o.hAboveMm);
     if (!(hAbove > 0)) throw new Error('Air height above the trace must be greater than zero.');
-    const params = { w: w, h: h, er: er, t: t, gap: gap, gw: gw, hAbove: hAbove };
-    const geom = SF.buildSection(type, params, {});
+    if (type === 'stripline') {
+      let hTop = h / 2, hBot = h / 2, H = h;
+      if (o.hAboveMm != null || o.hBelowMm != null) {
+        hTop = num(o.hAboveMm); hBot = num(o.hBelowMm);
+        if (!(hTop > 0) || !(hBot > 0)) throw new Error('Stripline heights above and below must be greater than zero.');
+        H = hTop + hBot;
+      }
+      const erAbove = o.erAbove == null ? er : num(o.erAbove);
+      const erBelow = o.erBelow == null ? er : num(o.erBelow);
+      if (!(erAbove >= 1) || !(erBelow >= 1)) throw new Error('Relative permittivity must be at least 1.');
+      const asym = Math.abs(hTop - hBot) > 1e-9;
+      const params = { w: w, h: H, er: er, t: t, gap: gap, gw: gw, hAbove: hTop, hBelow: hBot, erAbove: erAbove, erBelow: erBelow };
+      const geom = SF.buildSection(asym ? 'asymmetric-stripline' : 'stripline',
+        { w: w, h: H, t: t, er: er, hAbove: hTop, hBelow: hBot, erAbove: erAbove, erBelow: erBelow }, {});
+      return { type: type, params: params, geom: geom };
+    }
+    let coverMm = 0, coverEr = 1;
+    if (type === 'covered-microstrip') {
+      coverMm = o.coverMm != null ? num(o.coverMm) : (o.maskThickMm != null ? num(o.maskThickMm) : 0.04);
+      coverEr = o.coverEr != null ? num(o.coverEr) : (o.maskEr != null ? num(o.maskEr) : 3.5);
+      if (!(coverMm >= 0)) throw new Error('Cover thickness cannot be negative.');
+      if (!(coverEr >= 1)) throw new Error('Cover permittivity must be at least 1.');
+    }
+    const params = { w: w, h: h, er: er, t: t, gap: gap, gw: gw, hAbove: hAbove, coverMm: coverMm, coverEr: coverEr };
+    const geom = type === 'covered-microstrip'
+      ? SF.buildSection('coated-microstrip', { w: w, h: h, er: er, t: t, maskThick: coverMm, maskEr: coverEr, hAbove: hAbove }, {})
+      : SF.buildSection(type, params, {});
     return { type: type, params: params, geom: geom };
   }
 
@@ -200,9 +227,17 @@
         return c.kind === 'signal' ? 'signal copper' : 'ground copper';
       }
     }
-    if (yMm > 0) return 'air';
-    if (yMm >= -view.hMm) return 'substrate';
-    return 'below ground';
+    const layers = (view.geom && view.geom.layers) || [];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const L = layers[i];
+      if (xMm >= L.x0 && xMm <= L.x1 && yMm >= L.y0 && yMm <= L.y1) {
+        if (L.kind === 'mask') return 'mask';
+        if (L.kind === 'substrate') return 'substrate';
+        if (L.kind === 'air') return 'air';
+        return L.kind || 'outside';
+      }
+    }
+    return 'outside';
   }
 
   // Probe the solved cross-section: local |E| (remembered solver units,
@@ -217,18 +252,26 @@
     const e = sampleField(view.sol, x, y);
     const vmax = view.sol.vmax || 1;
     const level = Number.isFinite(e) ? displayLevel(e, vmax, FIELD_GAIN) : 0;
-    let jzSignal = null, jzGround = null;
+    let jzSignal = null, jzGround = null, jzGroundTop = null, jzGroundBottom = null;
     if (Math.abs(x) <= view.widthMm / 2) {
       jzSignal = stripCurrentDensity(x / (view.widthMm / 2));
     }
     if (view.groundSpanMm > 0 && Math.abs(x) <= view.groundSpanMm / 2) {
-      jzGround = groundCurrentDensity(x, view.widthMm, view.hMm);
+      if (view.groundPlanes && view.groundPlanes.length > 1) {
+        const a = view.groundPlanes[0], b = view.groundPlanes[1];
+        const da = a.weight * groundCurrentDensity(x, view.widthMm, a.hMm);
+        const db = b.weight * groundCurrentDensity(x, view.widthMm, b.hMm);
+        jzGroundTop = da; jzGroundBottom = db; jzGround = da + db;
+      } else {
+        jzGround = groundCurrentDensity(x, view.widthMm, view.hMm);
+      }
     }
     return {
       xMm: x, yMm: y, inside: inside,
       region: inside ? regionAt(view, x, y) : 'outside view',
       e: e, eLevel: level, level: level,
       jzSignal: jzSignal, jzGround: jzGround,
+      jzGroundTop: jzGroundTop, jzGroundBottom: jzGroundBottom,
     };
   }
 
@@ -238,7 +281,10 @@
     const sign = function (v) { return (v >= 0 ? '+' : '') + v.toFixed(3); };
     const line1 = `x ${sign(p.xMm)} · y ${sign(p.yMm)} mm · ${p.region}`;
     if (!Number.isFinite(p.e)) return line1 + '\n|E| — (outside solver grid)';
-    const line2 = `|E| ${p.e.toPrecision(4)} V/mm (shading ${Math.round(p.eLevel * 100)}%) · Jz sig ${f(p.jzSignal, 2)}× · gnd ${f(p.jzGround, 2)}×`;
+    const gnd = p.jzGroundTop != null
+      ? `gnd top ${f(p.jzGroundTop, 2)}× / bot ${f(p.jzGroundBottom, 2)}×`
+      : `gnd ${f(p.jzGround, 2)}×`;
+    const line2 = `|E| ${p.e.toPrecision(4)} V/mm (shading ${Math.round(p.eLevel * 100)}%) · Jz sig ${f(p.jzSignal, 2)}× · ${gnd}`;
     return line1 + '\n' + line2;
   }
 
@@ -256,9 +302,33 @@
     const lambda0 = C0_MM_GHZ / f0;
     const lambdaG = lambda0 / Math.sqrt(epsEff);
     const w = g.params.w, h = g.params.h;
-    const groundSpan = o.groundSpanMm == null ? Math.max(w + 4 * h, 2 * h) : num(o.groundSpanMm);
+    let groundSpan, groundProfile, groundPlanes = null;
+    if (g.type === 'stripline') {
+      const H = g.params.h, hT = g.params.hAbove, hB = g.params.hBelow;
+      groundSpan = o.groundSpanMm == null ? Math.max(w + 2.4 * H, 1.8 * H) : num(o.groundSpanMm);
+      if (!(groundSpan > 0)) throw new Error('Ground span must be greater than zero.');
+      const invT = 1 / hT, invB = 1 / hB, invSum = invT + invB;
+      const wT = invT / invSum, wB = invB / invSum;
+      const m = Math.max(3, Math.min(81, Math.floor(num(o.groundSamples) || 17)));
+      const mkPlane = function (label, yMm, hMm, weight) {
+        const profile = [];
+        for (let i = 0; i < m; i++) {
+          const x = -groundSpan / 2 + groundSpan * i / (m - 1);
+          profile.push({ xMm: x, density: weight * groundCurrentDensity(x, w, hMm) });
+        }
+        return { label: label, yMm: yMm, hMm: hMm, weight: weight, profile: profile };
+      };
+      const top = mkPlane('top', hT, hT, wT);
+      const bot = mkPlane('bottom', -hB, hB, wB);
+      groundPlanes = [top, bot];
+      groundProfile = top.profile.map(function (p, i) {
+        return { xMm: p.xMm, density: p.density + bot.profile[i].density };
+      });
+    } else {
+      groundSpan = o.groundSpanMm == null ? Math.max(w + 4 * h, 2 * h) : num(o.groundSpanMm);
+      groundProfile = groundCurrentProfile(w, h, o.groundSamples || 17, groundSpan);
+    }
     const signalProfile = signalCurrentProfile(w, o.signalSamples || 9);
-    const groundProfile = groundCurrentProfile(w, h, o.groundSamples || 17, groundSpan);
     let model = null;
     if (g.type === 'microstrip' && MS && MS.fromWidth) {
       try {
@@ -278,21 +348,35 @@
       fieldStats: fieldStats(sol),
       signalProfile: signalProfile,
       groundProfile: groundProfile,
+      groundPlanes: groundPlanes,
       groundSpanMm: groundSpan,
+      coverMm: g.params.coverMm, coverEr: g.params.coverEr,
+      hAboveMm: g.params.hAbove, hBelowMm: g.params.hBelow,
+      erAbove: g.params.erAbove, erBelow: g.params.erBelow,
       geomBounds: g.geom.bounds,
     };
   }
 
   function caption(view) {
     if (!view) return '';
-    const kind = view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip';
+    const kind = view.lineType === 'cpwg' ? 'CPWG'
+      : view.lineType === 'covered-microstrip' ? 'Covered microstrip'
+        : view.lineType === 'stripline' ? 'Stripline' : 'Microstrip';
     const lines = [];
     lines.push(`${kind} · Z₀ ${view.z0.toFixed(2)} Ω · εeff ${view.epsEff.toFixed(3)} · λg ${view.lambdaGMm.toFixed(2)} mm`);
-    let dims = `W ${view.widthMm.toFixed(3)} · h ${view.hMm.toFixed(3)} mm · εr ${view.er.toFixed(2)} · f₀ ${view.f0GHz.toFixed(3)} GHz · t ${view.thicknessMm.toFixed(3)} mm`;
+    let dims = `W ${view.widthMm.toFixed(3)} · ${view.lineType === 'stripline' ? 'H' : 'h'} ${view.hMm.toFixed(3)} mm · εr ${view.er.toFixed(2)} · f₀ ${view.f0GHz.toFixed(3)} GHz · t ${view.thicknessMm.toFixed(3)} mm`;
     if (view.lineType === 'cpwg') dims += ` · gap ${view.gapMm.toFixed(3)} · gnd ${view.gwMm.toFixed(3)} mm`;
+    if (view.lineType === 'covered-microstrip') dims += ` · cover ${view.coverMm.toFixed(3)} mm εr ${view.coverEr.toFixed(2)}`;
+    if (view.lineType === 'stripline' && Math.abs(view.hAboveMm - view.hBelowMm) > 1e-9) {
+      dims += ` · hTop ${view.hAboveMm.toFixed(3)} · hBot ${view.hBelowMm.toFixed(3)} mm`;
+    }
     lines.push(dims);
     const peak = view.fieldStats && view.fieldStats.peak ? view.fieldStats.peak.toPrecision(3) : '—';
     lines.push(`Peak |E| ${peak} V/mm (1 V) · shading log-scaled · arrows ∝ surface current Jz`);
+    if (view.groundPlanes && view.groundPlanes.length > 1) {
+      const t = view.groundPlanes[0].weight, b = view.groundPlanes[1].weight;
+      lines.push(`Return current split top ${Math.round(t * 100)}% / bottom ${Math.round(b * 100)}% · buried trace between two ground planes`);
+    }
     if (Number.isFinite(view.modelZ0)) {
       lines.push(`Microstrip closed form: Z₀ ${view.modelZ0.toFixed(2)} Ω · εeff ${view.modelEpsEff.toFixed(3)}`);
     }

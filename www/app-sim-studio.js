@@ -316,11 +316,11 @@ function stMarkup() {
         <button type="button" id="stCalcSolve" style="width:100%">Solve W/h for Z₀</button>
         <div class="out" id="stCalcSolveOut"></div>
         <div class="st-mini-note" id="stCalcSolveHint">Bracketed bisection on the microstrip model: W uses the layer's εr and h, h uses the layer's εr and the W field. Shows the bracket, iterations and final εeff/λg.</div>
-        <div class="st-row" style="margin-top:8px"><label for="stCalcFieldType">Field view</label><select id="stCalcFieldType"><option value="microstrip">Microstrip</option><option value="cpwg">CPWG</option></select></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcFieldType">Field view</label><select id="stCalcFieldType"><option value="microstrip">Microstrip</option><option value="cpwg">CPWG</option><option value="covered-microstrip">Covered microstrip</option><option value="stripline">Stripline</option></select></div>
         <div class="st-row"><label for="stCalcFieldGap">CPWG gap / gnd (mm)</label><input id="stCalcFieldGap" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.2" style="width:42px" title="Gap between signal and coplanar ground (CPWG)"> <input id="stCalcFieldGw" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.2" style="width:42px" title="Coplanar ground strip width (CPWG)"></div>
         <button type="button" id="stCalcField" style="width:100%">Show field view</button>
         <div class="out st-field-out" id="stCalcFieldOut"></div>
-        <div class="st-mini-note" id="stCalcFieldHint">2D cross-section solved from W, f₀ and the selected outer layer: log-scaled |E| shading, E arrows and surface-current arrows (signal +z, ground −z). Gap / ground width apply to CPWG.</div>
+        <div class="st-mini-note" id="stCalcFieldHint">2D cross-section solved from W, f₀ and the selected layer: log-scaled |E| shading, E arrows and surface-current arrows (signal +z, ground −z). Gap / ground width apply to CPWG; covered microstrip uses the layer mask (or the cover fields above) and stripline needs an inner layer between two ground planes.</div>
       </div>
       <div class="st-rail-card" id="stCalcHistCard">
         <div class="st-hist-head">
@@ -1991,17 +1991,39 @@ function stCalcField() {
   let spec;
   try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
   catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
-  if (spec.type !== 'microstrip') {
-    out.textContent = `Field view needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return;
-  }
   const lineType = stEl('stCalcFieldType') ? stEl('stCalcFieldType').value : 'microstrip';
   const thicknessMm = (Number.isFinite(+spec.t) && +spec.t > 0) ? +spec.t : 0.035;
+  const viewOpts = { lineType, widthMm, f0GHz, gapMm, gwMm, thicknessMm, quality: 0.6 };
+  if (lineType === 'stripline') {
+    if (spec.type !== 'stripline') {
+      out.textContent = `Stripline field view needs an inner layer between two reference planes; layer ${layer} is an outer layer.`; return;
+    }
+    viewOpts.hMm = spec.hAbove + spec.hBelow;
+    viewOpts.hAboveMm = spec.hAbove;
+    viewOpts.hBelowMm = spec.hBelow;
+    viewOpts.er = spec.er;
+    viewOpts.erAbove = spec.erAbove;
+    viewOpts.erBelow = spec.erBelow;
+  } else {
+    if (spec.type !== 'microstrip') {
+      out.textContent = `${lineType === 'covered-microstrip' ? 'Covered microstrip' : 'Field view'} needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return;
+    }
+    viewOpts.hMm = spec.h;
+    viewOpts.er = spec.er;
+    if (lineType === 'covered-microstrip') {
+      try {
+        if (spec.mask && spec.mask.t > 0) {
+          viewOpts.coverMm = spec.mask.t; viewOpts.coverEr = spec.mask.er;
+        } else {
+          viewOpts.coverMm = stCalcVal('stCalcEmbH2', 0.05);
+          viewOpts.coverEr = stCalcVal('stCalcEmbEr2', 3.4);
+        }
+      } catch (e) { stCalcErr('stCalcFieldOut', 'Cover', e); return; }
+    }
+  }
   let view;
   try {
-    view = RfCalcField.computeView({
-      lineType, widthMm, hMm: spec.h, er: spec.er, f0GHz,
-      gapMm, gwMm, thicknessMm, quality: 0.6,
-    });
+    view = RfCalcField.computeView(viewOpts);
   } catch (e) { out.textContent = 'Field view failed: ' + (e.message || e); return; }
   out.textContent = '';
   const caption = RfCalcField.caption(view);
@@ -2037,9 +2059,11 @@ function stCalcField() {
   cap.textContent = caption;
   out.appendChild(cap);
   stWireFieldProbe(view, canvas, probeOut, pngBtn, caption);
-  const kindLabel = view.lineType === 'cpwg' ? 'CPWG' : 'Microstrip';
+  const kindLabel = view.lineType === 'cpwg' ? 'CPWG'
+    : view.lineType === 'covered-microstrip' ? 'Covered microstrip'
+      : view.lineType === 'stripline' ? 'Stripline' : 'Microstrip';
   stCalcHistRecord('field',
-    ['stCalcFieldType', 'stCalcMsW', 'stCalcMsF', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcLayer'],
+    ['stCalcFieldType', 'stCalcMsW', 'stCalcMsF', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcLayer'],
     `${kindLabel} Z₀ ${stF(view.z0, 1)} Ω · εeff ${stF(view.epsEff, 2)} · field view`);
 }
 

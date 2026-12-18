@@ -55,7 +55,74 @@ test('CPWG field view solves coplanar grounds and gap widens impedance', () => {
   assert.ok(b.z0 > a.z0, 'wider gap raises CPWG impedance');
   assert.equal(F.normalizeType('GCPW'), 'cpwg');
   assert.equal(F.normalizeType('ms'), 'microstrip');
-  assert.equal(F.normalizeType('stripline'), '');
+  assert.equal(F.normalizeType('stripline'), 'stripline');
+  assert.equal(F.normalizeType('coated-microstrip'), 'covered-microstrip');
+  assert.equal(F.normalizeType('slotline'), '');
+});
+
+test('covered microstrip field view adds the cover dielectric and lowers Z0', () => {
+  const open = F.computeView({ lineType: 'microstrip', widthMm: 0.5, hMm: 0.5, er: 4.4, f0GHz: 2.45, quality: 0.6 });
+  const cov = F.computeView({ lineType: 'covered-microstrip', widthMm: 0.5, hMm: 0.5, er: 4.4, coverMm: 0.05, coverEr: 3.4, f0GHz: 2.45, quality: 0.6 });
+  assert.equal(cov.lineType, 'covered-microstrip');
+  assert.ok(cov.geom.layers.some(l => l.kind === 'mask'), 'cover/mask layer present');
+  assert.equal(cov.coverMm, 0.05);
+  assert.equal(cov.coverEr, 3.4);
+  near(cov.epsEff, 3.246, 0.02, 'cover raises effective permittivity');
+  assert.ok(cov.epsEff > open.epsEff, 'covered epsEff above open microstrip');
+  assert.ok(cov.z0 < open.z0, 'cover lowers impedance');
+  const maskProbe = F.probeAt(cov, 0, 0.05);
+  assert.equal(maskProbe.region, 'mask');
+  assert.ok(Number.isFinite(maskProbe.e) && maskProbe.e > 0);
+  const sub = F.probeAt(cov, 0, -0.25);
+  assert.equal(sub.region, 'substrate');
+  assert.match(F.caption(cov), /Covered microstrip/);
+  assert.match(F.caption(cov), /cover 0\.050 mm/);
+  assert.ok(!Number.isFinite(cov.modelZ0), 'open-line closed form not applied to covered line');
+});
+
+test('stripline field view solves a buried trace between two ground planes', () => {
+  const st = F.computeView({ lineType: 'stripline', widthMm: 0.2, hMm: 0.4, er: 4.4, f0GHz: 2.45, quality: 0.6 });
+  assert.equal(st.lineType, 'stripline');
+  assert.equal(st.geom.conductors.length, 3, 'signal + two ground planes');
+  assert.equal(st.groundPlanes.length, 2, 'two return planes');
+  near(st.epsEff, 4.4, 0.02, 'all-dielectric effective permittivity');
+  assert.ok(st.z0 > 25 && st.z0 < 70, 'stripline impedance in range');
+  const top = F.probeAt(st, 0, 0.05);
+  assert.equal(top.region, 'substrate');
+  assert.ok(Number.isFinite(top.e) && top.e > 0);
+  near(top.jzGroundTop + top.jzGroundBottom, top.jzGround, 1e-9, 'plane currents sum to total');
+  near(top.jzGround, 1, 1e-9, 'total return current normalized to 1 at centre');
+  const gnd = F.probeAt(st, 0, st.hMm / 2 + 0.005);
+  assert.equal(gnd.region, 'ground copper');
+  assert.match(F.probeText(top), /gnd top 0\.50× \/ bot 0\.50×/);
+  assert.match(F.caption(st), /Stripline · Z₀/);
+  assert.match(F.caption(st), /split top 50% \/ bottom 50%/);
+
+  const asym = F.computeView({ lineType: 'stripline', widthMm: 0.2, hMm: 0.3, hAboveMm: 0.2, hBelowMm: 0.1, er: 4.4, f0GHz: 2.45, quality: 0.6 });
+  assert.ok(asym.groundPlanes[1].weight > asym.groundPlanes[0].weight, 'closer plane carries more return current');
+  assert.throws(() => F.computeView({ lineType: 'stripline', widthMm: 0.2, hMm: 0, er: 4.4, f0GHz: 2.45 }), /Substrate height/);
+  assert.throws(() => F.computeView({ lineType: 'covered-microstrip', widthMm: 0.5, hMm: 0.5, er: 4.4, f0GHz: 2.45, coverEr: 0.5 }), /Cover permittivity/);
+});
+
+test('canvas renderer labels covered and stripline cross-sections', () => {
+  const cov = F.computeView({ lineType: 'covered-microstrip', widthMm: 0.5, hMm: 0.5, er: 4.4, coverMm: 0.05, coverEr: 3.4, f0GHz: 2.45, quality: 0.5 });
+  const c1 = stubCanvas();
+  V.draw(c1.canvas, cov, { width: 340, height: 258 });
+  const t1 = c1.calls.filter(c => c[0] === 'fillText').map(c => c[1]).join(' | ');
+  assert.match(t1, /Covered microstrip field/);
+  assert.match(t1, /mask εr=3\.40/);
+  const st = F.computeView({ lineType: 'stripline', widthMm: 0.2, hMm: 0.4, er: 4.4, f0GHz: 2.45, quality: 0.5 });
+  const c2 = stubCanvas();
+  V.draw(c2.canvas, st, { width: 340, height: 258 });
+  const t2 = c2.calls.filter(c => c[0] === 'fillText').map(c => c[1]).join(' | ');
+  assert.match(t2, /Stripline field/);
+  assert.match(t2, /ground top −z/);
+  assert.match(t2, /ground bot −z/);
+  assert.match(t2, /H=0\.400 mm/);
+  const lay2 = V.layout(st, { width: 340, height: 258 });
+  assert.ok(lay2.face.h > 40 && lay2.panel.h >= 76, 'taller current panel for two return planes');
+  const p = V.hit(st, { width: 340, height: 258 }, lay2.face.x + lay2.face.w / 2, lay2.face.y + lay2.face.h / 2);
+  assert.ok(p.inFace && Number.isFinite(p.e), 'stripline probe inside face');
 });
 
 test('log field scaling and colour palette are monotonic and bounded', () => {
@@ -208,6 +275,9 @@ test('history label, load order and studio wiring are present', () => {
   for (const id of ['stCalcField', 'stCalcFieldType', 'stCalcFieldGap', 'stCalcFieldGw', 'stCalcFieldOut']) {
     assert.ok(studio.includes(`id="${id}"`), `control ${id} present`);
   }
+  assert.match(studio, /<option value="covered-microstrip">Covered microstrip<\/option>/);
+  assert.match(studio, /<option value="stripline">Stripline<\/option>/);
+  assert.match(studio, /Stripline field view needs an inner layer/);
   assert.match(studio, /function stCalcField\(\)/);
   assert.match(studio, /field: \(\) => stCalcField\(\)/);
   assert.match(studio, /RfCalcField\.computeView/);
