@@ -116,8 +116,8 @@ as `role="img"` with an aria-label.
 
 Remaining UI gaps (backlog, largest first):
 
-1. Calculator picker: RayRF opens one calculator card at a time; CAMView's rail
-   stacks all eleven calculators in one tall column.
+1. Calculator picker — DONE in item 199: the rail's Calculator select shows one
+   group at a time (`www/rf-calc-groups.js`); variables and history stay shared.
 2. Variable Studio table: RayRF has per-variable Name/Value/Min/Max rows and an
    Add variable button; CAMView uses one expression line (`f0=2.45; h=1.53`).
    Min/max columns would also feed the sweep ranges.
