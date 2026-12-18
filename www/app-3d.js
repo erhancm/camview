@@ -194,6 +194,21 @@ function pickMixed3d(F, p, at) {
   requestDraw();
   return true;
 }
+// A project tab's saved 3D section: put it back once the 3D scene has been
+// rebuilt for that tab (a build resets the section when the model changes).
+let sectionApplyToken = 0, sectionApplyTries = 0;
+function restore3dSection(sec) {
+  const token = ++sectionApplyToken;
+  sectionApplyTries = 0;
+  const api = window.CAMView3DView;
+  if (!sec || !view3d || !api || !api.setSection) return;
+  const tick = () => {
+    if (token !== sectionApplyToken || !mode3d || !view3d) return;
+    if (!api.ready || api.ready()) { api.setSection(sec); return; }
+    if (++sectionApplyTries < 300) setTimeout(tick, 100);
+  };
+  setTimeout(tick, 0);
+}
 function notify3D() {
   if (panelOn) {
     if (!variants.primary.model) setPanel(false);

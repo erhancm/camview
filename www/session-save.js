@@ -49,6 +49,19 @@ function tabDesignSource(tab, id) {
   if (!v || !v.model || !v.source) return null;
   return { source: v.source, sch: v.schSource || null };
 }
+// One tab's saved payload (the shape the restore path and .camview projects read).
+function sessionTabPayload(t) {
+  const waiting = t.restoreState === 'pending' || t.restoreState === 'loading';
+  const kept = waiting ? (t._saved || null) : null;
+  return {
+    id: t.id, title: tabTitle(t),
+    primary: tabDesignSource(t, 'primary') || (kept && kept.primary) || null,
+    comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || (kept && kept.comparison) || null,
+    panelDesigns: t.restoreState === 'ready'
+      ? (t.panelDesigns || []).filter(d => d && d.source && d.model).map(d => ({ id: d.id, title: d.title, kind: d.kind || d.source.kind, files: d.files || {}, source: d.source }))
+      : ((kept && kept.panelDesigns) || [])
+  };
+}
 // Called after every change to the loaded files; writes are queued in order.
 function saveSession() {
   if (restoringSession || sessionCleared || typeof indexedDB === 'undefined' || !tabsReady) return;
@@ -66,15 +79,7 @@ function saveSession() {
       entries.push(t._saved); keys.add(t._saved.key);
       continue;
     }
-    const kept = waiting ? (t._saved || null) : null;
-    add(t, {
-      id: t.id, title: tabTitle(t),
-      primary: tabDesignSource(t, 'primary') || (kept && kept.primary) || null,
-      comparison: tabDesignSource(t, 'comparison') || t.pendingComparison || (kept && kept.comparison) || null,
-      panelDesigns: t.restoreState === 'ready'
-        ? (t.panelDesigns || []).filter(d => d && d.source && d.model).map(d => ({ id: d.id, title: d.title, kind: d.kind || d.source.kind, files: d.files || {}, source: d.source }))
-        : ((kept && kept.panelDesigns) || [])
-    });
+    add(t, sessionTabPayload(t));
   }
   // Saved tabs that failed to reopen stay in the payload: a failed parse must not purge data.
   for (const f of failedTabPayloads) if (!entries.some(e => e.id === f.id)) add(f, f);

@@ -33,7 +33,7 @@ function makeTabRecord(id) {
     id: id || TabsCore.newId(), title: 'New design',
     primary: emptyVariant(), comparison: emptyVariant(), activeVariant: 'primary',
     viewCfg: null, st: null, measKept: [], search: '',
-    mode3d: false, panelOn: false, panelDesigns: [],
+    mode3d: false, panelOn: false, panelDesigns: [], section: null, panelSettings: null,
     // 'pending' / 'loading' while a kept tab is being restored in the background;
     // _saved holds its payload (and _savedView its kept zoom/side) until then.
     restoreState: 'ready', _saved: null, _savedView: null, _restorePromise: null, _bootCounted: false
@@ -100,6 +100,13 @@ function captureTab(tab = tabSet.active) {
   tab.search = $('search').value;
   tab.mode3d = mode3d; tab.panelOn = panelOn;
   tab.panelDesigns = panelDesigns;
+  // 3D section and panel settings travel with the tab to a project file.
+  const v3api = window.CAMView3DView;
+  if (view3d && v3api && v3api.section) {
+    const built = v3api.builtModel ? v3api.builtModel() : null;
+    if (built && (built === variants.primary.model || panelOn)) tab.section = v3api.section() || null;
+  }
+  if (panelOn && panelSettings) tab.panelSettings = panelSettings;
   tab.title = tabTitle(tab);
 }
 // Make a tab record the live workspace. The models are kept by reference; only
@@ -168,9 +175,21 @@ async function applyTabWorkspace(tab) {
     if (tab.viewCfg.visible && id in tab.viewCfg.visible) v.visible = !!tab.viewCfg.visible[id];
     if (tab.viewCfg.layers && tab.viewCfg.layers[id]) applyStyleConfig(v.model, tab.viewCfg.layers[id]);
   }
+  // A project tab saved with its panel settings: keep them under this design's
+  // key so turning Panelize on uses the project's layout and members.
+  if (tab.panelSettings && typeof panelDesignKey === 'function') {
+    try {
+      const st = panelStore(), key = panelDesignKey();
+      st.designs = st.designs || {};
+      st.designs[key] = Panel.normalize(tab.panelSettings);
+      savePrefSetting(PANEL_KEY, JSON.stringify(st));
+    } catch (e) { console.warn('Could not apply the saved panel settings:', e); }
+    tab.panelSettings = null;
+  }
   refreshTabUI();
   if (tab.panelOn && tab.primary.model) await setPanel(true);
   if (tab.mode3d && tab.primary.model) { await set3D(true); notify3D(); }
+  if (mode3d && tab.section && typeof restore3dSection === 'function') restore3dSection(tab.section);
   state.selInst = (tab.st && tab.st.selInst) || 0; // setPanel(true) resets the copy; put the tab's back
   restoreTabSelection(tab);
   applyTabView(tab);
