@@ -9,6 +9,62 @@
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const f3 = v => Number.isFinite(+v) ? (+v).toFixed(3) : '–';
 
+  // Numeric fields accept plain numbers or expressions (ExprEval). Raw text is
+  // kept per field so a re-render shows the formula, not just its result.
+  function clearExprs() { if (st) { st.exprs = {}; st.errors = {}; } }
+  function parseVarText(text) {
+    const out = {};
+    for (const part of String(text || '').split(/[;,\n]+/)) {
+      const s = part.trim(); if (!s) continue;
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(s);
+      if (!m) throw Object.assign(new Error('Expected name=expression ("' + s + '")'), { name: 'ExprError' });
+      if (Object.prototype.hasOwnProperty.call(out, m[1])) throw Object.assign(new Error('Duplicate variable "' + m[1] + '"'), { name: 'ExprError' });
+      out[m[1]] = m[2].trim();
+    }
+    return out;
+  }
+  function evalFieldValue(f, raw, vars) {
+    if (typeof ExprEval === 'undefined' || !ExprEval.evaluate) throw new Error('Expression module not loaded.');
+    if (!String(raw).trim()) throw Object.assign(new Error('Empty expression'), { name: 'ExprError' });
+    const v = ExprEval.evaluate(String(raw), vars || {});
+    if (f === 't') return Math.max(0.0005, v);
+    return v;
+  }
+  // Re-evaluate variables and every expression field; inline errors per cell.
+  function recalcExprs() {
+    const varsBox = $('sssVars'), varsErrBox = $('sssVarsErr');
+    let vars = {};
+    let varsError = '';
+    try {
+      vars = ExprEval.resolveBindings(parseVarText(varsBox ? varsBox.value : ''));
+    } catch (e) { varsError = e.message || String(e); }
+    if (varsBox) varsBox.setAttribute('aria-invalid', varsError ? 'true' : 'false');
+    if (varsErrBox) varsErrBox.textContent = varsError;
+    for (const key of Object.keys(st.exprs)) {
+      const sp = key.indexOf(':');
+      const i = +key.slice(0, sp), f = key.slice(sp + 1);
+      const layer = st.stack && st.stack.layers ? st.stack.layers[i] : null;
+      try {
+        if (!layer) throw new Error('Layer no longer exists');
+        const v = evalFieldValue(f, st.exprs[key], vars);
+        layer[f] = v;
+        delete st.errors[key];
+        const inp = $('sssTable') && $('sssTable').querySelector('[data-sss-idx="' + i + '"][data-f="' + f + '"]');
+        if (inp) {
+          inp.removeAttribute('aria-invalid');
+          inp.title = '= ' + (Number.isFinite(v) ? ''.concat(+v.toFixed(6)) : v);
+        }
+      } catch (e) {
+        st.errors[key] = e.message || String(e);
+        const inp = $('sssTable') && $('sssTable').querySelector('[data-sss-idx="' + i + '"][data-f="' + f + '"]');
+        if (inp) { inp.setAttribute('aria-invalid', 'true'); inp.title = st.errors[key]; }
+      }
+      const errBox = $('sssTable') && $('sssTable').querySelector('[data-sss-err="' + key + '"]');
+      if (errBox) errBox.textContent = st.errors[key] || '';
+    }
+    return !varsError && !Object.keys(st.errors).length;
+  }
+
   function norm(stack) {
     const s = JSON.parse(JSON.stringify(stack || {}));
     s.layers = Array.isArray(s.layers) ? s.layers : [];
@@ -150,15 +206,20 @@
             <button type="button" id="sssExport">Export</button>
             <input id="sssFile" type="file" accept=".json,application/json" hidden>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
             <span style="color:#8c98ab;font-size:11px">Name</span>
             <input id="sssName" type="text" style="flex:1;min-width:180px">
             <span id="sssBadge" style="font-size:10.5px;color:#8c98ab"></span>
           </div>
+          <div class="sss-varsbar">
+            <span class="sss-varslabel" title="Named values usable in thickness, Dk and Df fields, e.g. h=0.2">Variables</span>
+            <input id="sssVars" type="text" placeholder="e.g. h=0.2; core=h/2" aria-label="Expression variables" aria-describedby="sssVarsErr" autocomplete="off" spellcheck="false">
+            <span class="sss-verr" id="sssVarsErr" role="status"></span>
+          </div>
           <div class="sss-table-wrap">
             <table class="sss-table" id="sssTable"></table>
           </div>
-          <p class="sss-note">Thickness, material, Dk and Df are per layer. Click a dielectric row to select it, then pick a material from the library. Edits apply to the 2D field solver and the 3D model.</p>
+          <p class="sss-note">Thickness, Dk and Df accept numbers or formulas (e.g. <code>h/2</code>, <code>sqrt(2)*1.6</code>; trig in degrees) with optional Variables above. Click a dielectric row to select it, then pick a material from the library. Edits apply to the 2D field solver and the 3D model.</p>
         </section>
         <aside class="sss-pane" aria-label="Stackup summary and impedance">
           <h3>Stackup</h3>
@@ -188,6 +249,9 @@
     if (!base && typeof simSettings !== 'undefined' && window.Board3DStackup) base = Board3DStackup.pick(simSettings.fab || 'jlcpcb', typeof simCopperCount === 'function' ? simCopperCount() : 4);
     st.stack = norm(base || { layers: [] });
     st.selected = -1;
+    clearExprs();
+    if ($('sssVars')) $('sssVars').value = '';
+    if ($('sssVarsErr')) $('sssVarsErr').textContent = '';
     st.matId = (PCBMaterials && PCBMaterials.MATERIALS[0] ? PCBMaterials.MATERIALS[0].id : '');
     fillFamilies();
     if (!dlg.open) {
@@ -204,7 +268,7 @@
       dlg = wrap.firstElementChild;
       document.body.appendChild(dlg);
     }
-    st = { stack: null, selected: -1, matQuery: '', matFamily: 'all', matId: '' };
+    st = { stack: null, selected: -1, matQuery: '', matFamily: 'all', matId: '', exprs: {}, errors: {} };
     $('sssClose').addEventListener('click', () => dlg.close());
     dlg.addEventListener('cancel', e => { e.preventDefault(); dlg.close(); });
     // return keyboard focus to whatever opened the dialog (the studio's Stackup button)
@@ -229,6 +293,8 @@
         if (idx >= 0 && st.stack.layers[idx] && st.stack.layers[idx].kind !== 'copper') {
           const l = st.stack.layers[idx];
           l.material = mat.name; l.er = mat.er; l.tand = mat.tand;
+          delete st.exprs[idx + ':er']; delete st.exprs[idx + ':tand'];
+          delete st.errors[idx + ':er']; delete st.errors[idx + ':tand'];
           st.stack = norm(st.stack);
           renderTable(); renderSummary(); renderPreview(); renderMaterials();
           const hint = $('sssMatHint'); if (hint) hint.textContent = `Applied ${mat.name} to ${l.name || 'dielectric'} (Dk ${mat.er}, Df ${mat.tand}).`;
@@ -246,15 +312,15 @@
     $('sssBuild').addEventListener('click', () => {
       const n = +$('sssBuildCu').value || 4, t = +$('sssBuildT').value || 1.6;
       const built = fromMaterial(st.matId, n, t);
-      if (built) { st.stack = built; st.selected = -1; renderAll(); }
+      if (built) { st.stack = built; st.selected = -1; clearExprs(); renderAll(); }
     });
     $('sssAddDiel').addEventListener('click', () => {
       let idx = st.selected;
       if (idx < 0) { idx = Math.max(0, st.stack.layers.length - 2); }
-      st.stack = ops(st.stack, 'addDiel', idx); st.selected = Math.min(idx + 1, st.stack.layers.length - 1); renderAll();
+      st.stack = ops(st.stack, 'addDiel', idx); st.selected = Math.min(idx + 1, st.stack.layers.length - 1); clearExprs(); renderAll();
     });
-    $('sssAddCu').addEventListener('click', () => { st.stack = ops(st.stack, 'addCu', 0); renderAll(); });
-    $('sssSym').addEventListener('click', () => { st.stack = makeSymmetric(st.stack); renderAll(); });
+    $('sssAddCu').addEventListener('click', () => { st.stack = ops(st.stack, 'addCu', 0); clearExprs(); renderAll(); });
+    $('sssSym').addEventListener('click', () => { st.stack = makeSymmetric(st.stack); clearExprs(); renderAll(); });
     $('sssImport').addEventListener('click', () => $('sssFile').click());
     $('sssFile').addEventListener('change', e => {
       const f = e.target.files && e.target.files[0]; if (!f) return;
@@ -264,7 +330,7 @@
           const obj = JSON.parse(String(rd.result));
           const s = obj.stackup || obj.stack || obj;
           if (!s || !Array.isArray(s.layers)) throw new Error('Not a stackup JSON file');
-          st.stack = norm(s); st.selected = -1; renderAll();
+          st.stack = norm(s); st.selected = -1; clearExprs(); renderAll();
         } catch (err) { alert('Could not import: ' + (err.message || err)); }
       };
       rd.readAsText(f); e.target.value = '';
@@ -287,14 +353,14 @@
         const mat = materialList().find(m => m.name === t.value) || matById(t.value);
         st.stack.layers[i].material = t.value;
         if (mat) { st.stack.layers[i].er = mat.er; st.stack.layers[i].tand = mat.tand; }
+        delete st.exprs[i + ':er']; delete st.exprs[i + ':tand'];
+        delete st.errors[i + ':er']; delete st.errors[i + ':tand'];
         renderTable(); renderPreview(); renderSummary();
         return;
       }
-      const v = +t.value;
-      if (!Number.isFinite(v)) return;
-      if (f === 't') st.stack.layers[i].t = Math.max(0.0005, v);
-      else if (f === 'er') st.stack.layers[i].er = v;
-      else if (f === 'tand') st.stack.layers[i].tand = v;
+      if (f !== 't' && f !== 'er' && f !== 'tand') return;
+      st.exprs[i + ':' + f] = t.value;
+      recalcExprs();
       renderSummary(); renderPreview();
     });
     $('sssTable').addEventListener('change', e => {
@@ -305,6 +371,7 @@
         const map = { '0.5 oz': 0.0175, '1 oz': 0.035, '2 oz': 0.07, '3 oz': 0.105 };
         if (map[t.value] != null) st.stack.layers[i].t = map[t.value];
         st.stack.layers[i].weight = t.value;
+        delete st.exprs[i + ':t']; delete st.errors[i + ':t'];
         renderTable(); renderSummary(); renderPreview();
       }
     });
@@ -321,6 +388,7 @@
       if (op) {
         const i = +op.dataset.sssOp;
         st.stack = ops(st.stack, op.dataset.sssOp2 || op.dataset.op, i);
+        clearExprs();
         renderAll(); return;
       }
       const row = e.target.closest('tr[data-sss-row]');
@@ -328,6 +396,7 @@
         st.selected = +row.dataset.sssRow; renderTable(); renderSummary();
       }
     });
+    $('sssVars').addEventListener('input', () => { recalcExprs(); renderSummary(); renderPreview(); });
     $('sssApply').addEventListener('click', applyToStudio);
     $('sssZSolve').addEventListener('click', solveWidth);
     $('sssZLayer').addEventListener('change', () => { solveWidth(); });
@@ -376,15 +445,20 @@
              ${mats.map(m => `<option value="${esc(m.name)}"${m.name === l.material ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
              ${mats.some(m => m.name === l.material) ? '' : `<option value="${esc(l.material || '')}" selected>${esc(l.material || 'custom')}</option>`}
            </select>`;
-      const num = (f, v, step, extra = '') => `<input type="number" data-sss-idx="${i}" data-f="${f}" value="${v}" step="${step}" min="0" ${extra}>`;
+      const num = (f, v) => {
+        const key = i + ':' + f;
+        const raw = Object.prototype.hasOwnProperty.call(st.exprs, key) ? st.exprs[key] : v;
+        const err = st.errors[key] || '';
+        return `<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-sss-idx="${i}" data-f="${f}" value="${esc(raw)}"${err ? ' aria-invalid="true" title="' + esc(err) + '"' : ''}><div class="sss-err" data-sss-err="${key}" role="status">${esc(err)}</div>`;
+      };
       const weightSel = cu ? `<select data-sss-idx="${i}" data-f="weight">${['0.5 oz', '1 oz', '2 oz', '3 oz'].map(w => `<option${w === l.weight ? ' selected' : ''}>${w}</option>`).join('')}</select>` : '–';
       return `<tr data-sss-row="${i}" class="${cu ? 'cu' : (sel ? 'sel' : '')}" style="${sel ? 'background:#122438' : ''}">
         ${nameCell}
         <td>${esc(l.kind)}</td>
         <td>${matCell}</td>
-        <td>${num('t', (+l.t).toFixed(4), cu ? '0.0005' : '0.005')}</td>
-        <td>${cu ? '–' : num('er', l.er ?? 4.4, '0.01')}</td>
-        <td>${cu ? '–' : num('tand', l.tand ?? 0.02, '0.001')}</td>
+        <td>${num('t', (+l.t).toFixed(4))}</td>
+        <td>${cu ? '–' : num('er', l.er ?? 4.4)}</td>
+        <td>${cu ? '–' : num('tand', l.tand ?? 0.02)}</td>
         <td>${weightSel}</td>
         <td class="ops">
           <button type="button" data-sss-op="${i}" data-op="up" title="Move up" aria-label="Move layer ${i + 1} up">↑</button>

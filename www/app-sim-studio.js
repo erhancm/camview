@@ -271,20 +271,20 @@ function stMarkup() {
       <div class="st-rail-card"><h4>Stackup preview</h4><canvas id="stStackMini" class="st-canvas" style="height:190px" role="img" aria-label="Stackup layer preview"></canvas><div class="st-mini-note" id="stStackMiniNote"></div></div>
       <div class="st-rail-card st-calc">
         <h4>RF calculator</h4>
-        <div class="st-row"><label for="stCalcVswr">VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="number" step="0.01" value="1.5" style="width:80px"></div>
+        <div class="st-row"><label for="stCalcVswr">VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.5" style="width:80px" title="Number or formula, e.g. 1.5 or 10**(2/20)"></div>
         <div class="out" id="stCalcVswrOut"></div>
-        <div class="st-row" style="margin-top:8px"><label for="stCalcZ">Width for Z₀ using stack</label><input id="stCalcZ" type="number" step="1" value="50" style="width:80px"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcZ">Width for Z₀ using stack</label><input id="stCalcZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Number or formula, e.g. 50 or 2*25"></div>
         <div class="st-row"><label for="stCalcLayer">Layer</label><select id="stCalcLayer"></select></div>
         <button type="button" id="stCalcWidth" style="width:100%">Solve width</button>
         <div class="out" id="stCalcWidthOut"></div>
         <div class="st-row" style="margin-top:8px"><label>Guided wavelength</label><button type="button" id="stCalcLambda" style="flex:1">From current result</button></div>
         <div class="out" id="stCalcLambdaOut"></div>
-        <div class="st-row" style="margin-top:8px"><label for="stCalcPatchF">Patch antenna f₀ (GHz)</label><input id="stCalcPatchF" type="number" step="0.01" min="0.01" value="2.45" style="width:80px"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcPatchF">Patch antenna f₀ (GHz)</label><input id="stCalcPatchF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcPatch" style="width:100%">Design patch on layer</button>
         <div class="out" id="stCalcPatchOut"></div>
-        <div class="st-row" style="margin-top:8px"><label for="stCalcIfaF">IFA f₀ (GHz)</label><input id="stCalcIfaF" type="number" step="0.01" min="0.01" value="2.45" style="width:80px"></div>
-        <div class="st-row"><label for="stCalcIfaWt">IFA trace width Wt (mm)</label><input id="stCalcIfaWt" type="number" step="0.1" min="0.01" value="1" style="width:80px"></div>
-        <div class="st-row"><label for="stCalcIfaH">IFA gap to ground H (mm)</label><input id="stCalcIfaH" type="number" step="0.1" min="0.01" value="3" style="width:80px"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcIfaF">IFA f₀ (GHz)</label><input id="stCalcIfaF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
+        <div class="st-row"><label for="stCalcIfaWt">IFA trace width Wt (mm)</label><input id="stCalcIfaWt" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1" style="width:80px" title="Number or formula, e.g. 1 or 0.5*2"></div>
+        <div class="st-row"><label for="stCalcIfaH">IFA gap to ground H (mm)</label><input id="stCalcIfaH" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="3" style="width:80px" title="Number or formula, e.g. 3 or 1.5*2"></div>
         <button type="button" id="stCalcIfa" style="width:100%">Design IFA on layer</button>
         <div class="out" id="stCalcIfaOut"></div>
       </div>
@@ -1421,16 +1421,37 @@ function stRenderStackMini() {
 }
 
 // ---------- calculator ----------
+// Evaluate a calculator field that may hold a number or a safe expression.
+function stCalcVal(id, fallback) {
+  const el = stEl(id);
+  if (!el) return fallback;
+  const src = String(el.value == null ? '' : el.value).trim();
+  try {
+    if (!src) throw new Error('Empty expression');
+    const v = (typeof ExprEval !== 'undefined' && ExprEval.evaluate) ? ExprEval.evaluate(src, {}) : +src;
+    el.removeAttribute('aria-invalid'); el.title = '';
+    return v;
+  } catch (e) {
+    el.setAttribute('aria-invalid', 'true'); el.title = e.message || String(e);
+    throw e;
+  }
+}
+function stCalcErr(id, label, e) {
+  const el = stEl(id);
+  if (el) el.textContent = label + ': ' + (e && e.message ? e.message : e);
+}
 function stUpdateCalc() {
   const inp = stEl('stCalcVswr'), out = stEl('stCalcVswrOut');
   if (inp && out) {
-    const s = +inp.value;
-    if (Number.isFinite(s) && s >= 1) {
-      const g = (s - 1) / (s + 1);
-      const rl = -20 * Math.log10(Math.max(g, 1e-9));
-      const ml = -10 * Math.log10(Math.max(1e-12, 1 - g * g));
-      out.textContent = `Γ = ${g.toFixed(4)}   RL = ${rl.toFixed(2)} dB\nmismatch loss = ${ml.toFixed(4)} dB`;
-    } else out.textContent = '';
+    try {
+      const s = stCalcVal('stCalcVswr', NaN);
+      if (Number.isFinite(s) && s >= 1) {
+        const g = (s - 1) / (s + 1);
+        const rl = -20 * Math.log10(Math.max(g, 1e-9));
+        const ml = -10 * Math.log10(Math.max(1e-12, 1 - g * g));
+        out.textContent = `Γ = ${g.toFixed(4)}   RL = ${rl.toFixed(2)} dB\nmismatch loss = ${ml.toFixed(4)} dB`;
+      } else out.textContent = 'VSWR must be a number ≥ 1.';
+    } catch (e) { stCalcErr('stCalcVswrOut', 'VSWR', e); }
   }
   stUpdateCalcLayers();
 }
@@ -1444,7 +1465,9 @@ function stCalcWidth() {
   const out = stEl('stCalcWidthOut');
   if (!out) return;
   if (typeof StackupDesigner === 'undefined' || !StackupDesigner.findWidth) { out.textContent = 'Stackup designer module not loaded.'; return; }
-  const z = +(stEl('stCalcZ') ? stEl('stCalcZ').value : 50) || 50;
+  let z;
+  try { z = stCalcVal('stCalcZ', 50); } catch (e) { stCalcErr('stCalcWidthOut', 'Target Z', e); return; }
+  if (!(z > 0)) { out.textContent = 'Target Z must be greater than zero.'; return; }
   const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
   try {
     const res = StackupDesigner.findWidth({ stackup: stSelectedStack(), designLayer: layer, targetZ: z });
@@ -1467,7 +1490,8 @@ function stCalcPatch() {
   const out = stEl('stCalcPatchOut');
   if (!out) return;
   if (typeof RfCalcPatch === 'undefined' || !RfCalcPatch.patchAntenna) { out.textContent = 'Patch calculator module not loaded.'; return; }
-  const f0GHz = +(stEl('stCalcPatchF') ? stEl('stCalcPatchF').value : 2.45);
+  let f0GHz;
+  try { f0GHz = stCalcVal('stCalcPatchF', 2.45); } catch (e) { stCalcErr('stCalcPatchOut', 'Frequency', e); return; }
   const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
   let spec;
   try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
@@ -1487,9 +1511,12 @@ function stCalcIfa() {
   const out = stEl('stCalcIfaOut');
   if (!out) return;
   if (typeof RfCalcIfa === 'undefined' || !RfCalcIfa.ifaAntenna) { out.textContent = 'IFA calculator module not loaded.'; return; }
-  const f0GHz = +(stEl('stCalcIfaF') ? stEl('stCalcIfaF').value : 2.45);
-  const traceWidthMm = +(stEl('stCalcIfaWt') ? stEl('stCalcIfaWt').value : 1);
-  const heightMm = +(stEl('stCalcIfaH') ? stEl('stCalcIfaH').value : 3);
+  let f0GHz, traceWidthMm, heightMm;
+  try {
+    f0GHz = stCalcVal('stCalcIfaF', 2.45);
+    traceWidthMm = stCalcVal('stCalcIfaWt', 1);
+    heightMm = stCalcVal('stCalcIfaH', 3);
+  } catch (e) { stCalcErr('stCalcIfaOut', 'Input', e); return; }
   const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
   let spec;
   try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
