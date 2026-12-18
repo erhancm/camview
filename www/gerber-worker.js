@@ -4,7 +4,7 @@
 // parsed and the nets messages let it finish the copper connectivity after the
 // board is already on screen. The page passes its gerber.js version as the query;
 // gerber.js and its parts (gerber-*.js) share that one ?v= tag in index.html.
-importScripts(...['gerber-util.js', 'gerber-transform.js', 'gerber-excellon.js', 'gerber-job.js', 'gerber-macro.js', 'gerber-aperture.js', 'gerber-parse.js', 'gerber-nets.js', 'gerber.js'].map(f => f + self.location.search));
+importScripts(...['gerber-util.js', 'gerber-transform.js', 'gerber-excellon.js', 'gerber-job.js', 'gerber-macro.js', 'gerber-aperture.js', 'gerber-parse.js', 'gerber-nets.js', 'nets-cache.js', 'gerber.js'].map(f => f + self.location.search));
 
 // ---------- connectivity cache ----------
 // Working out the copper connectivity is the slow part of a dense board and
@@ -12,7 +12,7 @@ importScripts(...['gerber-util.js', 'gerber-transform.js', 'gerber-excellon.js',
 // browser's IndexedDB, keyed by a hash of both, and reused the next time the
 // same files are opened (a session restore reopens every tab). Any failure
 // here just means the nets are worked out again.
-const NETS_DB = 'camview-nets', NETS_STORE = 'nets', NETS_KEEP = 40;
+const NETS_DB = 'camview-nets', NETS_STORE = 'nets';
 function netsDb() {
   return new Promise((ok, ko) => {
     if (typeof indexedDB === 'undefined') { ko(new Error('no IndexedDB')); return; }
@@ -45,24 +45,35 @@ async function cachedNets(key) {
   try {
     const rec = await netsTx('readonly', st => st.get(key));
     if (!rec || !rec.delta) return null;
-    netsTx('readwrite', st => st.put({ t: Date.now(), delta: rec.delta }, key)).catch(() => {});
+    const touch = { t: Date.now(), delta: rec.delta };
+    if (rec.bytes != null) touch.bytes = rec.bytes;
+    netsTx('readwrite', st => st.put(touch, key)).catch(() => {});
     return rec.delta;
   } catch (e) { return null; }
 }
 function keepNets(key, delta) {
   if (!key) return;
-  netsTx('readwrite', st => {
-    st.put({ t: Date.now(), delta }, key);
-    // keep the most recently used boards only
-    const ages = [];
+  const bytes = NetsCache.deltaBytes(delta);
+  if (!NetsCache.canKeep(bytes)) return; // too big on its own to cache
+  const write = clearFirst => netsTx('readwrite', st => {
+    if (clearFirst) st.clear();
+    st.put({ t: Date.now(), bytes, delta }, key);
+    if (clearFirst) return null;
+    // keep the most recently used boards under the count and byte budgets
+    const entries = [];
     const cur = st.openCursor();
     cur.onsuccess = () => {
       const c = cur.result;
-      if (c) { if (c.key !== key) ages.push([c.value.t || 0, c.key]); c.continue(); return; }
-      ages.sort((a, b) => b[0] - a[0]);
-      for (const [, k] of ages.slice(NETS_KEEP - 1)) st.delete(k);
+      if (c) { entries.push({ key: c.key, t: c.value.t || 0, bytes: c.value.bytes, delta: c.value.delta }); c.continue(); return; }
+      for (const k of NetsCache.evictKeys(entries, key, bytes)) st.delete(k);
     };
-  }).catch(e => console.warn('Could not keep the copper connectivity:', e));
+    return null;
+  });
+  write(false).catch(() => {
+    // Quota is shared with other app data: drop the cache and retry once with
+    // only this board. If that fails too the nets are just worked out again.
+    return write(true).catch(e => console.warn('Could not keep the copper connectivity:', e));
+  });
 }
 
 self.onmessage = async e => {
