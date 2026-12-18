@@ -28,7 +28,7 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-18 13:36 UTC** (item 191 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-18 14:50 UTC** (item 196 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
@@ -36,7 +36,7 @@ OSV `querybatch`). Live headers on camview.erhancm.com matched `deploy/nginx.con
 `/`, `/noburf/`, `/step-worker.js`, `/.well-known/security.txt` and a 403 (`/vendor/`);
 dotfiles and directory listings return 403, unknown paths fall back to `index.html`
 (no repo file exposure, no server banner), POST/DELETE return 403/405. security.txt is
-valid to 2027-12-18. Secret scan 4/4, vendor integrity 12/12, full suite 1083/1083 pass.
+valid to 2027-12-18. Secret scan 4/4, vendor integrity 12/12, full suite 1109/1109 pass.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
