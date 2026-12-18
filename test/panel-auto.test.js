@@ -238,3 +238,63 @@ test('fill returns null without a maximum or when one copy already exceeds it', 
   assert.strictEqual(PanelAuto.fill({ members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut' }), null);
   assert.strictEqual(PanelAuto.fill({ members, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut', panelMax: [80, 80] }), null);
 });
+
+test('metrics count board edges blocked from a full V-score as routed', () => {
+  const ctx = { gapX: 0, gapY: 0, padX: 0, padY: 0, method: 'vcut' };
+  const aligned = PanelAuto.metrics([
+    { id: 'a', x: 0, y: 0, w: 40, h: 20 },
+    { id: 'b', x: 0, y: 20, w: 40, h: 20 },
+  ], ctx);
+  assert.strictEqual(aligned.routedSides, 0);
+  assert.strictEqual(aligned.routedLen, 0);
+  const staggered = PanelAuto.metrics([
+    { id: 'a', x: 0, y: 0, w: 60, h: 20 },
+    { id: 'b', x: 0, y: 20, w: 40, h: 20 },
+  ], ctx);
+  // b's right edge at x=40 would cut a in two, so a router slot must cut it
+  assert.strictEqual(staggered.routedSides, 1);
+  near(staggered.routedLen, 20, 'routed edge length');
+  assert.ok(staggered.cutLen > aligned.cutLen, 'routed edge adds cutting cost');
+});
+
+test('auto-arrange returns ranked alternatives so a cleaner layout can be chosen', () => {
+  const AB = { a: [0, 0, 34, 23], b: [0, 0, 42, 36], c: [0, 0, 23, 28] };
+  const settings = {
+    profile: 'generic', method: 'vcut', frame: 'frame', gapX: 2, gapY: 2,
+    fid: { sides: 'none' }, rail: { t: 5, b: 5, l: 5, r: 5 },
+    members: [
+      { id: 'm0', design: 'a', copies: 1, rot: 0 },
+      { id: 'm1', design: 'b', copies: 1, rot: 0 },
+      { id: 'm2', design: 'c', copies: 1, rot: 0 },
+    ],
+  };
+  const base = Panel.layout(AB, settings);
+  const g = base.gaps;
+  const opt = {
+    gapX: g.gapX, gapY: g.gapY, frame: 'frame',
+    padL: g.rail.l + (g.rail.l ? g.railGap : 0), padB: g.rail.b + (g.rail.b ? g.railGap : 0),
+    padR: g.rail.r + (g.rail.r ? g.railGap : 0), padT: g.rail.t + (g.rail.t ? g.railGap : 0),
+  };
+  const members = base.settings.members.map(m => ({ id: m.id, rot: m.rot, bb: AB[m.design], copies: m.copies }));
+  const plan = PanelAuto.arrange({
+    members, allowRot: true, alternatives: 3, options: [opt, Object.assign({}, opt, { gapX: 0, gapY: 0 })],
+    gapX: g.gapX, gapY: g.gapY, padX: 20, padY: 20, method: 'vcut',
+    panelMin: base.rules.panelMin, panelMax: base.rules.panelMax,
+  });
+  assert.ok(plan && Array.isArray(plan.alternatives) && plan.alternatives.length >= 1);
+  const warnsOf = p => {
+    const by = new Map(p.placements.map(q => [q.id, q]));
+    const s2 = Object.assign({}, base.settings, {
+      gapX: p.option.gapX, gapY: p.option.gapY,
+      members: base.settings.members.map(m => Object.assign({}, m, {
+        at: { x: by.get(m.id).x, y: by.get(m.id).y }, rot: by.get(m.id).rot,
+      })),
+    });
+    return Panel.layout(AB, s2).findings.filter(f => f.level === 'warn').length;
+  };
+  const baseWarn = base.findings.filter(f => f.level === 'warn').length;
+  assert.ok(warnsOf(plan) > baseWarn, 'top-scored plan adds router warnings');
+  const alt = plan.alternatives.find(p => warnsOf(p) <= baseWarn);
+  assert.ok(alt, 'a ranked alternative has no extra warnings');
+  assert.ok(alt.metrics.area <= plan.metrics.area + 1e-6, 'alternative is no larger');
+});

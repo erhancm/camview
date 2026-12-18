@@ -194,11 +194,23 @@
     // types: one cut separates all of them instead of a line per stagger.
     const sharedLines = validX.filter(e => e.ids.size >= 2).length + validY.filter(e => e.ids.size >= 2).length;
     const unsharedLines = validX.length + validY.length - sharedLines;
+    // Sides that do not lie on a full-panel score line need a router slot
+    // (like vcutRoutes' automatic slots): a staggered edge that another copy
+    // blocks cannot be scored end to end. Count them as routed edges.
+    const xAt = new Set(validX.map(e => e.v.toFixed(6))), yAt = new Set(validY.map(e => e.v.toFixed(6)));
+    let routedSides = 0, routedLen = 0;
+    const routeSide = len => { routedSides++; routedLen += len; };
+    for (const p of copies) {
+      if (p.x > EPS && !xAt.has(p.x.toFixed(6))) routeSide(p.h);
+      if (p.x + p.w < cw - EPS && !xAt.has((p.x + p.w).toFixed(6))) routeSide(p.h);
+      if (p.y > EPS && !yAt.has(p.y.toFixed(6))) routeSide(p.w);
+      if (p.y + p.h < ch - EPS && !yAt.has((p.y + p.h).toFixed(6))) routeSide(p.w);
+    }
     const xLines = validX.length + (padX > EPS ? 2 : 0);
     const yLines = validY.length + (padY > EPS ? 2 : 0);
     const scoreLines = method === 'vcut' ? { x: xLines, y: yLines } : { x: 0, y: 0 };
     const cutLen = method === 'vcut'
-      ? xLines * panelH + yLines * panelW + 2 * (panelW + panelH)
+      ? xLines * panelH + yLines * panelW + 2 * (panelW + panelH) + routedLen
       : 2 * (panelW + panelH);
     // Geometric mass balance: an off-centre layout bends and twists more in
     // reflow and assembly. 0 = centred, 1 = all weight at one edge.
@@ -213,6 +225,7 @@
       blockArea,
       blank: Math.max(0, cw * ch - blockArea) + (panelW * panelH - cw * ch),
       cutLen: +cutLen.toFixed(4), scoreLines, warp: +warp.toFixed(6),
+      routedSides, routedLen: +routedLen.toFixed(4),
       aspect: ch > 0 ? cw / ch : 0,
       panelAspect: +panelAspect.toFixed(6),
       sharedLines, unsharedLines,
@@ -413,54 +426,65 @@
     // Normalize material, cutting, balance and shared-score alignment across
     // candidates; aspect is an additive penalty (see aspectPenalty).
     const mins = {}, maxs = {};
-    for (const k of ['area', 'cutLen', 'warp', 'unsharedLines']) {
+    for (const k of ['area', 'cutLen', 'routedLen', 'warp', 'unsharedLines']) {
       mins[k] = Math.min(...pool.map(c => c.metrics[k]));
       maxs[k] = Math.max(...pool.map(c => c.metrics[k]));
     }
     const norm = (v, k) => (maxs[k] - mins[k] < EPS ? 0 : (v - mins[k]) / (maxs[k] - mins[k]));
-    const W = { area: 0.54, cutLen: 0.22, warp: 0.12, unsharedLines: 0.05 };
+    const W = { area: 0.48, cutLen: 0.18, routedLen: 0.10, warp: 0.12, unsharedLines: 0.05 };
     for (const c of pool) {
       c.aspectPenalty = aspectPenalty(c.metrics.panelAspect);
       c.score = W.area * norm(c.metrics.area, 'area') + W.cutLen * norm(c.metrics.cutLen, 'cutLen')
+        + W.routedLen * norm(c.metrics.routedLen, 'routedLen')
         + W.warp * norm(c.metrics.warp, 'warp') + W.unsharedLines * norm(c.metrics.unsharedLines, 'unsharedLines')
         + c.aspectPenalty;
     }
     pool.sort((a, b) => a.score - b.score
       || a.metrics.area - b.metrics.area
+      || a.metrics.routedLen - b.metrics.routedLen
       || a.metrics.cutLen - b.metrics.cutLen
       || a.metrics.panelAspect - b.metrics.panelAspect
       || a.rotCount - b.rotCount
       || a.sig.localeCompare(b.sig));
-    const best = pool[0], bopt = best.opt, bctx = bopt.ctx;
-    const areaPct = base.area > 0 ? Math.round((1 - best.metrics.area / base.area) * 1000) / 10 : 0;
-    const parts = [];
-    parts.push(`${best.metrics.w.toFixed(2)} × ${best.metrics.h.toFixed(2)} mm panel`);
-    if (areaPct > 0.05) parts.push(`${areaPct}% less panel area than one row`);
-    else if (areaPct < -0.05) parts.push(`${Math.abs(areaPct)}% more area but less cutting/better balance`);
-    if (method === 'vcut') parts.push(`${best.metrics.scoreLines.x + best.metrics.scoreLines.y} score line${best.metrics.scoreLines.x + best.metrics.scoreLines.y === 1 ? '' : 's'}`);
-    if (best.metrics.sharedLines > 0) parts.push(`${best.metrics.sharedLines} shared score line${best.metrics.sharedLines === 1 ? '' : 's'}`);
-    if (best.rotCount) parts.push(`${best.rotCount} board type${best.rotCount === 1 ? '' : 's'} turned a quarter`);
-    if (bopt.key !== optionData[0].opt.key && bopt.note) parts.push(bopt.note);
-    const aspect = best.metrics.panelAspect;
-    const warpPct = Math.round(best.metrics.warp * 100);
-    if (warpPct <= 2) parts.push('centred mass');
-    if (aspect > 3) parts.push(`long ${aspect.toFixed(1)}:1 shape`);
-    return {
-      placements: best.placed.map(p => ({ id: p.id, x: +p.x.toFixed(6), y: +p.y.toFixed(6), rot: p.rot, w: +p.w.toFixed(6), h: +p.h.toFixed(6) })),
-      metrics: best.metrics,
-      base,
-      compared: pool.length,
-      rotated: best.rotCount,
-      score: +best.score.toFixed(6),
-      aspectPenalty: +best.aspectPenalty.toFixed(6),
-      overhang: best.issues,
-      option: Object.assign({}, bopt.src, {
-        gapX: bctx.gapX, gapY: bctx.gapY,
-        padL: bctx.padL, padB: bctx.padB, padR: bctx.padR, padT: bctx.padT,
-        padX: bctx.padX, padY: bctx.padY, frame: bopt.frame,
-      }),
-      reason: parts.join(' · '),
+    const planOf = best => {
+      const bopt = best.opt, bctx = bopt.ctx;
+      const areaPct = base.area > 0 ? Math.round((1 - best.metrics.area / base.area) * 1000) / 10 : 0;
+      const parts = [];
+      parts.push(`${best.metrics.w.toFixed(2)} × ${best.metrics.h.toFixed(2)} mm panel`);
+      if (areaPct > 0.05) parts.push(`${areaPct}% less panel area than one row`);
+      else if (areaPct < -0.05) parts.push(`${Math.abs(areaPct)}% more area but less cutting/better balance`);
+      if (method === 'vcut') parts.push(`${best.metrics.scoreLines.x + best.metrics.scoreLines.y} score line${best.metrics.scoreLines.x + best.metrics.scoreLines.y === 1 ? '' : 's'}`);
+      if (best.metrics.sharedLines > 0) parts.push(`${best.metrics.sharedLines} shared score line${best.metrics.sharedLines === 1 ? '' : 's'}`);
+      if (method === 'vcut') parts.push(best.metrics.routedSides
+        ? `${best.metrics.routedSides} routed board edge${best.metrics.routedSides === 1 ? '' : 's'}`
+        : 'all edges V-scored');
+      if (best.rotCount) parts.push(`${best.rotCount} board type${best.rotCount === 1 ? '' : 's'} turned a quarter`);
+      if (bopt.key !== optionData[0].opt.key && bopt.note) parts.push(bopt.note);
+      const aspect = best.metrics.panelAspect;
+      const warpPct = Math.round(best.metrics.warp * 100);
+      if (warpPct <= 2) parts.push('centred mass');
+      if (aspect > 3) parts.push(`long ${aspect.toFixed(1)}:1 shape`);
+      return {
+        placements: best.placed.map(p => ({ id: p.id, x: +p.x.toFixed(6), y: +p.y.toFixed(6), rot: p.rot, w: +p.w.toFixed(6), h: +p.h.toFixed(6) })),
+        metrics: best.metrics,
+        base,
+        compared: pool.length,
+        rotated: best.rotCount,
+        score: +best.score.toFixed(6),
+        aspectPenalty: +best.aspectPenalty.toFixed(6),
+        overhang: best.issues,
+        option: Object.assign({}, bopt.src, {
+          gapX: bctx.gapX, gapY: bctx.gapY,
+          padL: bctx.padL, padB: bctx.padB, padR: bctx.padR, padT: bctx.padT,
+          padX: bctx.padX, padY: bctx.padY, frame: bopt.frame,
+        }),
+        reason: parts.join(' · '),
+      };
     };
+    const out = planOf(pool[0]);
+    const altCount = Math.max(0, Math.min(12, +(input.alternatives || 0) || 0));
+    if (altCount) out.alternatives = pool.slice(1, 1 + altCount).map(planOf);
+    return out;
   }
 
   // Fill the fab profile's largest panel with mixed members: pick how many
@@ -526,6 +550,7 @@
       full = arrange(Object.assign({}, input, {
         members: members.map((m, i) => Object.assign({}, m, { copies: state.counts[i], variants: undefined })),
         panelMin: pmin, panelMax: pmax, _quick: false,
+        alternatives: Math.max(0, +(input.alternatives || 0) || 0),
       }));
     } catch (e) { full = null; }
     if (!full || !fitsPanel(full.metrics, pmin, pmax)) return null;

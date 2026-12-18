@@ -133,14 +133,19 @@ function panelAutoArrange() {
   for (const allowRot of [true, false]) {
     const plan = PanelAuto.arrange({
       members: specs, allowRot, options: opts,
+      alternatives: 8,
       gapX: g.gapX, gapY: g.gapY, padX: basePadX, padY: basePadY,
       method: panelSettings.method, panelMin: panelP.rules.panelMin, panelMax: panelP.rules.panelMax,
     });
     if (!plan) continue;
-    let res;
-    try { res = panelAutoApply(plan, prep.boxes, prep.bd, prep.pick, base, 'arrange'); } catch (e) { rejected++; continue; }
-    if (res.ok) { chosen = { plan, cand: res.cand }; break; }
-    rejected++;
+    const plans = [plan].concat(plan.alternatives || []);
+    for (let i = 0; i < plans.length; i++) {
+      let res;
+      try { res = panelAutoApply(plans[i], prep.boxes, prep.bd, prep.pick, base, 'arrange'); } catch (e) { rejected++; continue; }
+      if (res.ok) { chosen = { plan: plans[i], cand: res.cand, alternate: i }; break; }
+      rejected++;
+    }
+    if (chosen) break;
   }
   if (!chosen) {
     panelAutoLayoutNote = rejected ? 'Auto-arrange skipped: every compact layout added a design-rule error or warning to the current state.' : 'Auto-arrange skipped: no board outline available.';
@@ -148,7 +153,7 @@ function panelAutoArrange() {
     return;
   }
   panelSettings = chosen.cand;
-  panelAutoLayoutNote = 'Auto-arranged: ' + chosen.plan.reason + '. Drag a board to adjust it.';
+  panelAutoLayoutNote = 'Auto-arranged' + (chosen.alternate ? ' (alternative layout)' : '') + ': ' + chosen.plan.reason + '. Drag a board to adjust it.';
   relayoutPanel(true);
 }
 
@@ -170,14 +175,19 @@ function panelAutoFill() {
   for (const allowRot of [true, false]) {
     const plan = PanelAuto.fill({
       members: specs, allowRot, options: opts,
+      alternatives: 8,
       gapX: g.gapX, gapY: g.gapY, padX: basePadX, padY: basePadY,
       method: panelSettings.method, panelMin: panelP.rules.panelMin, panelMax: panelP.rules.panelMax,
     });
     if (!plan) continue;
-    let res;
-    try { res = panelAutoApply(plan, prep.boxes, prep.bd, prep.pick, base, 'fill'); } catch (e) { rejected++; continue; }
-    if (res.ok) { chosen = { plan, cand: res.cand }; break; }
-    rejected++;
+    const plans = [plan].concat(plan.alternatives || []);
+    for (let i = 0; i < plans.length; i++) {
+      let res;
+      try { res = panelAutoApply(plans[i], prep.boxes, prep.bd, prep.pick, base, 'fill'); } catch (e) { rejected++; continue; }
+      if (res.ok) { chosen = { plan: plans[i], cand: res.cand, alternate: i }; break; }
+      rejected++;
+    }
+    if (chosen) break;
   }
   if (!chosen) {
     panelAutoLayoutNote = rejected ? 'Fill panel skipped: every filled layout added a design-rule error to the current state.' : 'Fill panel skipped: no board outline available, or the fab maximum panel is too small for one copy of every board.';
@@ -187,6 +197,6 @@ function panelAutoFill() {
   const names = new Map(panelSettings.members.map(m => [m.id, m.design === 'primary' ? 'this board' : (panelDesignTitle(m.design) || m.design)]));
   const label = chosen.plan.copies.map(c => `${c.copies} × ${names.get(c.id) || c.id}`).join(' + ');
   panelSettings = chosen.cand;
-  panelAutoLayoutNote = 'Filled panel: ' + label + ' · ' + chosen.plan.reason + '. Drag a board to adjust it.';
+  panelAutoLayoutNote = 'Filled panel' + (chosen.alternate ? ' (alternative layout)' : '') + ': ' + label + ' · ' + chosen.plan.reason + '. Drag a board to adjust it.';
   relayoutPanel(true);
 }
