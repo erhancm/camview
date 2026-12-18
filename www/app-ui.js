@@ -1039,7 +1039,7 @@ window.addEventListener('resize', resize);
   const PANEL_KEY = 'padsAsciiViewer.panelWidths.v1', MIN = 150, MIN_CANVAS = 200;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}') || {}; } catch (e) { saved = {}; }
-  const save = () => { try { localStorage.setItem(PANEL_KEY, JSON.stringify(saved)); } catch (e) { /* storage unavailable */ } };
+  const save = () => savePrefSetting(PANEL_KEY, JSON.stringify(saved));
   for (const [splitId, panelId, sign] of [['splitLeft', 'left', 1], ['splitRight', 'right', -1]]) {
     const panel = $(panelId), split = $(splitId);
     if (saved[panelId]) panel.style.width = saved[panelId] + 'px';
