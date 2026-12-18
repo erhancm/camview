@@ -14,10 +14,27 @@ function ribbonSelectTab(name, peek = false) {
   if (!tab || tab.hidden) return;
   for (const t of rbTabs) { const on = t === tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
   for (const p of ribbon.querySelectorAll('.rb-panel')) p.classList.toggle('on', p.dataset.rpanel === name);
+  const list = ribbon.querySelector('.rb-tablist'), lr = list.getBoundingClientRect(), tr = tab.getBoundingClientRect();
+  if (tr.left < lr.left) list.scrollLeft -= lr.left - tr.left + 4;
+  else if (tr.right > lr.right) list.scrollLeft += tr.right - lr.right + 4;
   if (name !== 'v3d' && name !== 'panel') { rbPrefs.tab = name; rbSave(); }
   if (ribbon.classList.contains('collapsed') || (window.matchMedia && window.matchMedia('(max-width: 900px)').matches)) {
     ribbon.classList.toggle('peek', peek);
   }
+  ribbonFit();
+}
+// Desktop panels wider than the ribbon wrap their command groups onto more rows
+// (same wrapping the narrow peek panel uses) instead of clipping the last groups.
+function ribbonFit() {
+  const p = ribbon.querySelector('.rb-panel.on');
+  const narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+  let need = false;
+  if (p && !narrow && !ribbon.classList.contains('collapsed') && !ribbon.classList.contains('peek')) {
+    let total = 8;
+    for (const g of p.children) if (g.classList.contains('rb-group') && getComputedStyle(g).display !== 'none') total += g.getBoundingClientRect().width;
+    need = total > p.clientWidth + 1;
+  }
+  ribbon.classList.toggle('rb-wrap', need);
 }
 function ribbonCollapse(on = !ribbon.classList.contains('collapsed')) {
   ribbon.classList.toggle('collapsed', on); ribbon.classList.remove('peek');
@@ -48,9 +65,11 @@ ribbon.querySelector('.rb-body').addEventListener('click', e => {
   if (ribbon.classList.contains('peek') && e.target.closest('button, a') && !e.target.closest('.caret')) setTimeout(() => ribbon.classList.remove('peek'), 0);
 });
 new ResizeObserver(() => {
+  ribbonFit();
   document.documentElement.style.setProperty('--chromeH', $('chrome').offsetHeight + 'px');
   resize();
 }).observe($('chrome'));
+window.addEventListener('resize', () => ribbonFit());
 
 // ---------- proxy buttons mirror their target ----------
 const proxies = [...ribbon.querySelectorAll('[data-proxy]')];
@@ -80,6 +99,7 @@ function syncModes() {
     else if (cur && cur.dataset.rtab === k) ribbonSelectTab(rbPrefs.tab || 'home');
   }
   rbMode = now;
+  ribbonFit();
 }
 function ribbonMeasure(on) { if (on) ribbonSelectTab('measure', ribbon.classList.contains('collapsed')); }
 

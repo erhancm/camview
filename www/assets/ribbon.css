@@ -12,8 +12,9 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 /* --- tab row --- */
 .rb-tabs { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; }
 .rb-brand { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; color: #fff; padding-right: 6px; white-space: nowrap; }
-.rb-tablist { display: flex; align-items: stretch; height: 100%; gap: 2px; }
-.rb-tab { position: relative; background: none; border: 0; color: var(--rb-fg2); font: 13px var(--rb-font); padding: 0 11px; border-radius: 4px; cursor: pointer; margin: 4px 0; }
+.rb-tablist { display: flex; align-items: stretch; height: 100%; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.rb-tablist::-webkit-scrollbar { display: none; }
+.rb-tab { position: relative; flex: none; background: none; border: 0; color: var(--rb-fg2); font: 13px var(--rb-font); padding: 0 11px; border-radius: 4px; cursor: pointer; margin: 4px 0; white-space: nowrap; }
 .rb-tab:hover { background: var(--rb-hover); color: var(--rb-fg); }
 .rb-tab[aria-selected=true] { color: #fff; font-weight: 600; }
 .rb-tab[aria-selected=true]::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 18px; height: 3px; margin-left: -9px; border-radius: 2px; background: var(--accent); }
@@ -52,6 +53,12 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 #ribbon.collapsed.peek .rb-body { display: block; position: absolute; left: 0; right: 0; top: 36px; z-index: 30; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
 .rb-panel { display: none; height: 100%; padding: 4px 4px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #555 transparent; }
 .rb-panel.on { display: flex; animation: rbIn .16s ease-out; }
+/* a desktop panel whose command groups do not fit wraps to extra rows instead of
+   hiding its right-hand groups behind a horizontal scroll */
+#ribbon.rb-wrap .rb-body { height: auto; }
+#ribbon.rb-wrap .rb-panel.on { flex-wrap: wrap; height: auto; padding-bottom: 4px; align-items: flex-start; }
+#ribbon.rb-wrap .rb-panel.on .rb-group { height: auto; max-width: 100%; }
+#ribbon.rb-wrap .rb-panel.on .rb-items { flex-wrap: wrap; }
 @keyframes rbIn { from { opacity: 0; transform: translateY(-3px); } }
 .rb-group { flex: none; display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--rb-line); }
 .rb-group:last-child { border-right: 0; }
@@ -105,7 +112,7 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 #links { display: flex; }
 .rb-flash { animation: rbFlash 1.3s ease-out 2; }
 @keyframes rbFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(76, 194, 255, 0); } 30% { box-shadow: 0 0 0 3px rgba(76, 194, 255, .9); } }
-@media (max-width: 1180px) { #fileNames { display: none; } #tellBox { margin-left: auto; } }
+@media (max-width: 1180px) { #fileNames { display: none; } #tellBox { margin-left: auto; width: 200px; flex-basis: 200px; } .rb-brand { font-size: 0; gap: 0; padding-right: 0; } .rb-tab { padding: 0 8px; } }
 @media (max-width: 900px) { .rb-brand { font-size: 0; gap: 0; } #tellBox { width: 160px; } }
 
 /* --- feature tip (ScreenTip) --- */
