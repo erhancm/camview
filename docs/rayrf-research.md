@@ -72,8 +72,25 @@ inverted-F antenna (item 173) are now implemented too.
    at f0, with analytical steps. Round-trips `RfCalcQwt.widthForZ` within 1 % over
    25–100 Ω, εr 1–10.2 and h 0.2–1.6 mm.
 
+8. **Embedded (covered) microstrip calculator** — DONE in item 182. `www/rf-calc-embedded.js`
+   builds on the open-microstrip Hammerstad-Jensen baseline and applies the Wadell 3.5.4
+   exponential cover blend RayRF publishes: alpha = 1 - exp(-1.55 h2/h), epsEff =
+   epsEffOpen + (erCover - epsEffOpen) alpha, Z0 = Z0Open sqrt(epsEffOpen/epsEff),
+   lambda_g from epsEff. Verified against RayRF's 2.4 GHz reference (W 0.5, h 0.4,
+   h2 0.2, er 4.4, er,cover 3.4): epsEff 3.316, Z0 62.6 ohm (RayRF 62.56), lambda_g
+   68.59 mm; warnings when er,cover differs from er by >50 %.
+
+Field research pass 2 (2026-12-18): all twelve RayRF calculator pages are now covered in
+CAMView (microstrip, stripline, patch, IFA, CPW, GCPW, differential pair, embedded
+microstrip, free-space wavelength, wavelength in dielectric, quarter-wave transformer,
+Smith chart). The RayRF embedded-microstrip page documents the Wadell blend as
+conservative for thin soldermask (h2/h << 1), where full-wave EM shows a 0.5-1.5 ohm
+further drop; CAMView prints the same caution in its warning path. Next parity avenues
+are the parametric constraint solver, sweep/history UX and the 3D field view.
+
 Source URLs: https://www.rayrf.com, https://www.rayrf.com/rf-calculators/patch-antenna-calculator,
 https://www.rayrf.com/rf-calculators/ifa-antenna-calculator,
 https://www.rayrf.com/rf-calculators/quarter-wave-transformer-calculator,
 https://www.rayrf.com/rf-calculators/microstrip-calculator,
+https://www.rayrf.com/rf-calculators/embedded-microstrip-calculator,
 https://www.rayrf.com/docs/editor/parametric.

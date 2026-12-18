@@ -296,6 +296,11 @@ function stMarkup() {
         <div class="st-row"><label for="stCalcMsF">Microstrip f₀ (GHz)</label><input id="stCalcMsF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcMs" style="width:100%">Design microstrip from width</button>
         <div class="out" id="stCalcMsOut"></div>
+        <div class="st-row" style="margin-top:8px"><label for="stCalcEmbW">Covered trace width W (mm)</label><input id="stCalcEmbW" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.5" style="width:80px" title="Number or formula, e.g. 0.5 or 0.25*2"></div>
+        <div class="st-row"><label for="stCalcEmbH2">Cover thickness h₂ (mm)</label><input id="stCalcEmbH2" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.05" style="width:80px" title="Soldermask or prepreg above the trace, e.g. 0.05"></div>
+        <div class="st-row"><label for="stCalcEmbEr2">Cover εr</label><input id="stCalcEmbEr2" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="3.4" style="width:80px" title="Cover permittivity, e.g. 3.4 for soldermask"></div>
+        <button type="button" id="stCalcEmb" style="width:100%">Design covered microstrip</button>
+        <div class="out" id="stCalcEmbOut"></div>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
         <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
@@ -1627,6 +1632,33 @@ function stCalcMs() {
   } catch (e) { out.textContent = 'Microstrip solve failed: ' + (e.message || e); }
 }
 
+function stCalcEmb() {
+  const out = stEl('stCalcEmbOut');
+  if (!out) return;
+  if (typeof RfCalcEmbedded === 'undefined' || !RfCalcEmbedded.embeddedMicrostrip) { out.textContent = 'Covered microstrip module not loaded.'; return; }
+  let widthMm, coverMm, erCover, f0GHz;
+  try {
+    widthMm = stCalcVal('stCalcEmbW', 0.5);
+    coverMm = stCalcVal('stCalcEmbH2', 0.05);
+    erCover = stCalcVal('stCalcEmbEr2', 3.4);
+    f0GHz = stCalcVal('stCalcMsF', 2.45);
+  } catch (e) { stCalcErr('stCalcEmbOut', 'Input', e); return; }
+  const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
+  let spec;
+  try { spec = TraceSim.layerSpec(stSelectedStack(), layer, simCopperCount(), 1); }
+  catch (e) { out.textContent = 'Substrate unavailable: ' + (e.message || e); return; }
+  if (spec.type !== 'microstrip') { out.textContent = `Covered microstrip needs an outer layer (top or bottom); layer ${layer} is an inner stripline layer.`; return; }
+  try {
+    const r = RfCalcEmbedded.embeddedMicrostrip({ widthMm, hMm: spec.h, coverMm, er: spec.er, erCover, f0GHz });
+    stCalcShow(out, `Z₀ ${stF(r.z0, 2)} Ω (open ${stF(r.z0Open, 2)} Ω)\n` +
+      `εeff ${stF(r.epsEff, 3)} (open ${stF(r.epsEffOpen, 3)}), α ${stF(r.alpha, 4)}\n` +
+      `λ0 ${stF(r.lambda0Mm, 2)}  λg ${stF(r.lambdaGMm, 2)} mm\n` +
+      `h₂/h ${stF(r.h2OverH, 3)}  ·  εr ${stF(spec.er, 2)}, h ${stF(spec.h, 3)} mm (L${layer}), cover εr ${stF(r.erCover, 2)}` +
+      (r.warning ? `\n⚠ ${r.warning}` : ''),
+      stCalcSteps('embeddedSteps', { widthMm, coverMm, erCover, f0GHz, er: spec.er, hMm: spec.h, result: r }));
+  } catch (e) { out.textContent = 'Covered microstrip solve failed: ' + (e.message || e); }
+}
+
 // ---------- cut-out isolation ----------
 function stUpdateCutInfo() {
   const el = stEl('stCutInfo');
@@ -1924,6 +1956,7 @@ function stWire() {
   $('stCalcIfa').addEventListener('click', stCalcIfa);
   $('stCalcQwt').addEventListener('click', stCalcQwt);
   $('stCalcMs').addEventListener('click', stCalcMs);
+  $('stCalcEmb').addEventListener('click', stCalcEmb);
   $('stCalcLayer').addEventListener('change', () => { /* value read on click */ });
 
   // actions

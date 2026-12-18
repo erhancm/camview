@@ -172,5 +172,23 @@
     ];
   }
 
-  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, qwtSteps, msSteps, num };
+  function embeddedSteps(o) {
+    const r = o && o.result;
+    if (!r) return [];
+    const f0 = +o.f0GHz, er = +o.er, erCover = +o.erCover, h = +o.hMm, h2 = +o.coverMm;
+    const cov = erCover == null || erCover === '' ? er : +erCover;
+    return [
+      st('Open baseline εeff', 'Hammerstad–Jensen(W, h, εr)', `W = ${num(o.widthMm)}, h = ${num(h)}, εr = ${num(er)}`, num(r.epsEffOpen)),
+      st('Open baseline Z₀', 'Hammerstad–Jensen(W, h, εr)', `W = ${num(o.widthMm)}, h = ${num(h)}, εr = ${num(er)}`, num(r.z0Open) + ' Ω'),
+      st('Cover factor α', '1 − e^(−1.55·h₂/h)', `1 − e^(−1.55·${num(h2)}/${num(h)})`, num(r.alpha, 5)),
+      st('εeff (covered)', 'εeff,open + (εr,cover − εeff,open)·α',
+        `${num(r.epsEffOpen)} + (${num(cov)} − ${num(r.epsEffOpen)})·${num(r.alpha, 5)}`, num(r.epsEff)),
+      st('Z₀ (covered)', 'Z₀,open·√(εeff,open/εeff)',
+        `${num(r.z0Open)}·√(${num(r.epsEffOpen)}/${num(r.epsEff)})`, num(r.z0) + ' Ω'),
+      st('λ₀', 'c / f₀', `${C0} / ${num(f0)}`, num(r.lambda0Mm) + ' mm'),
+      st('λg', 'λ₀/√εeff', `${num(r.lambda0Mm)}/√${num(r.epsEff)}`, num(r.lambdaGMm) + ' mm'),
+    ];
+  }
+
+  return { vswrSteps, patchSteps, ifaSteps, wavelengthSteps, widthSteps, qwtSteps, msSteps, embeddedSteps, num };
 });
