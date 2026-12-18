@@ -441,7 +441,7 @@
     if (!(stepPx > 0) || !Number.isFinite(stepPx)) stepPx = 0.5;
     let total = 0;
     for (let e = 0; e < ne; e++) {
-      const a = 2 * e, b = 2 * ((e + 1) % n), l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]);
+      const a = 2 * e, b = 2 * ((e + 1) % n), ddx = p[b] - p[a], ddy = p[b + 1] - p[a + 1], l = Math.sqrt(ddx * ddx + ddy * ddy);
       if (Number.isFinite(l)) total = Math.min(Number.MAX_VALUE, total + l);
     }
     const step = Math.max(stepPx, total / MAX_PTS);
@@ -454,7 +454,7 @@
       ax = p[2 * e]; ay = p[2 * e + 1];
       const b = (e + 1) % n; bx = p[2 * b]; by = p[2 * b + 1];
       out.push(ax, ay);
-      const L = Math.hypot(bx - ax, by - ay);
+      const ddx = bx - ax, ddy = by - ay, L = Math.sqrt(ddx * ddx + ddy * ddy);
       if (!Number.isFinite(L)) continue;
       const m = Math.min(MAX_PTS, Math.ceil(L / step));
       if (m < 1) continue;

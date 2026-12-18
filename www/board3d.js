@@ -794,8 +794,8 @@ function chainWalls(chains, z0, z1, sm = 0) {
   for (const { pts: r, closed, ch } of chains) {
     const n = r.length / 2, ne = closed ? n : n - 1, chv = ch || 0;
     for (let i = 0; i < ne; i++) {
-      const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], l = Math.hypot(dx, dy) || 1;
-      enX[i] = dy / l; enY[i] = -dx / l; el[i] = Math.hypot(dx, dy);
+      const j = (i + 1) % n, dx = r[2 * j] - r[2 * i], dy = r[2 * j + 1] - r[2 * i + 1], d = dx * dx + dy * dy, l = Math.sqrt(d) || 1;
+      enX[i] = dy / l; enY[i] = -dx / l; el[i] = Math.sqrt(d);
     }
     for (let i = 0; i < n; i++) {
       let pi = i - 1, qi = i;
@@ -816,7 +816,7 @@ function chainWalls(chains, z0, z1, sm = 0) {
           left -= el[k]; prev = k; k += stepE; seen++;
         }
       }
-      const l = Math.hypot(x, y);
+      const l = Math.sqrt(x * x + y * y);
       if (l > 1e-12) { vnX[i] = x / l; vnY[i] = y / l; vsm[i] = 1; }
     }
     for (let i = 0; i < ne; i++) {
