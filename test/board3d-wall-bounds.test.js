@@ -20,7 +20,7 @@ function grab(name) {
   }
   return src.slice(at, i + 1);
 }
-class Geo { constructor() { this.attrs = {}; } setAttribute(n, a) { this.attrs[n] = a.array; return this; } }
+class Geo { constructor() { this.attrs = {}; } setAttribute(n, a) { this.attrs[n] = a.array; return this; } setIndex(a) { this.index = a.array; return this; } }
 class Attr { constructor(arr) { this.array = arr; } }
 const ctx = { THREE: { BufferGeometry: Geo, BufferAttribute: Attr }, Float32Array, Float64Array, D3: { regionTest: () => () => true } };
 vm.createContext(ctx);
@@ -80,14 +80,14 @@ test('skirtWalls: a huge border is sampled within the point budget', () => {
   const t0 = Date.now();
   const g = skirtWalls(-1e6, -1e6, 1e6, 1e6, 0.001, true, true);
   assert.ok(Date.now() - t0 < 3000, 'bounded time');
-  const quads = g.attrs.position.length / 18;
+  const quads = g.attrs.position.length / 12;
   assert.ok(quads > 1000 && quads <= 65536 + 128, 'quads ' + quads);
   assert.ok([...g.attrs.position].every(Number.isFinite), 'finite positions');
 });
 
 test('skirtWalls: an ordinary close-up border keeps its point count; a non-finite one is empty', () => {
   const g = skirtWalls(0, 0, 3, 2, 1, true, true);
-  assert.equal(g.attrs.position.length, 10 * 18, '3+2+3+2 points at 1 mm');
+  assert.equal(g.attrs.position.length, 10 * 12, '3+2+3+2 points at 1 mm');
   const bad = skirtWalls(NaN, 0, 1, 1, 1, true, true);
   assert.equal(bad.attrs.position.length, 0, 'non-finite border yields no wall');
 });

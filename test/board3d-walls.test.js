@@ -11,7 +11,7 @@ let i = src.indexOf('{', at), depth = 0;
 for (; i < src.length; i++) { const c = src[i]; if (c === '{') depth++; else if (c === '}') { depth--; if (!depth) break; } }
 assert.ok(at > 0 && i > at, 'chainWalls found in board3d.js');
 
-class Geo { constructor() { this.attrs = {}; } setAttribute(n, a) { this.attrs[n] = a.array; return this; } }
+class Geo { constructor() { this.attrs = {}; } setAttribute(n, a) { this.attrs[n] = a.array; return this; } setIndex(a) { this.index = a.array; return this; } }
 class Attr { constructor(arr) { this.array = arr; } }
 const ctx = { THREE: { BufferGeometry: Geo, BufferAttribute: Attr }, Float32Array, Float64Array, Math };
 vm.createContext(ctx);
@@ -22,30 +22,32 @@ const quad = (x0, y0, x1, y1) => ({ pts: [x0, y0, x1, y0, x1, y1, x0, y1], close
 
 test('an open segment is one quad with its normal across the edge and the chain number on every vertex', () => {
   const g = chainWalls([{ pts: [0, 0, 10, 0], closed: false, ch: 2 }], 0, 1);
-  assert.equal(g.attrs.position.length, 18, 'six vertices');
+  assert.equal(g.attrs.position.length, 12, 'four vertices');
   assert.deepEqual([...g.attrs.position.slice(0, 9)], [0, 0, 0, 10, 0, 0, 10, 0, 1]);
-  assert.deepEqual([...g.attrs.position.slice(9)], [0, 0, 0, 10, 0, 1, 0, 0, 1]);
+  assert.deepEqual([...g.attrs.position.slice(9)], [0, 0, 1]);
+  assert.deepEqual([...g.index], [0, 1, 2, 0, 2, 3], 'two triangles from the four corners');
   assert.deepEqual([...g.attrs.normal.slice(0, 6)], [0, -1, 0, 0, -1, 0]);
   assert.ok([...g.attrs.normal].every((v, k) => k % 3 === 2 ? v === 0 : true));
+  assert.equal(g.attrs.pcbStep.length, 4);
   assert.ok([...g.attrs.pcbStep].every(v => v === 2));
 });
 
 test('a closed square turns the quads at its corners even when smoothing is on', () => {
   const g = chainWalls([quad(0, 0, 4, 3)], 0, 1, 2);
-  assert.equal(g.attrs.position.length, 4 * 18);
+  assert.equal(g.attrs.position.length, 4 * 12);
   const n = g.attrs.normal;
   // each edge keeps its own normal: bottom (0,-1), right (1,0), top (0,1), left (-1,0)
   for (let e = 0; e < 4; e++) {
     const x = e === 1 ? 1 : e === 3 ? -1 : 0, y = e === 0 ? -1 : e === 2 ? 1 : 0;
-    for (let v = 0; v < 6; v++) {
-      const o = e * 18 + v * 3;
+    for (let v = 0; v < 4; v++) {
+      const o = e * 12 + v * 3;
       assert.ok(Math.abs(n[o] - x) < 1e-12 && Math.abs(n[o + 1] - y) < 1e-12 && n[o + 2] === 0, `edge ${e} vertex ${v}`);
     }
   }
-  // the quad runs from the outer end to the inner one and back to close the face
-  const p = g.attrs.position.slice(0, 18);
+  // the quad runs from the outer end to the inner one
+  const p = g.attrs.position.slice(0, 12);
   assert.deepEqual([...p.slice(0, 3)], [0, 0, 0]);
-  assert.deepEqual([...p.slice(15, 18)], [0, 0, 1]);
+  assert.deepEqual([...p.slice(9, 12)], [0, 0, 1]);
 });
 
 test('a traced ring is smoothed along the outline: normals turn away from their edge but stay unit length', () => {
@@ -74,8 +76,8 @@ test('a traced ring is smoothed along the outline: normals turn away from their 
   }
   // a ring's smoothed normal still points outwards: along its radius there
   for (let e = 0; e < n; e++) {
-    const v = smooth.attrs.position[e * 18 + 3 + 0], w = smooth.attrs.position[e * 18 + 3 + 1];
-    const nx = smooth.attrs.normal[e * 18 + 3], ny = smooth.attrs.normal[e * 18 + 4];
+    const v = smooth.attrs.position[e * 12 + 3], w = smooth.attrs.position[e * 12 + 4];
+    const nx = smooth.attrs.normal[e * 12 + 3], ny = smooth.attrs.normal[e * 12 + 4];
     assert.ok((nx * v + ny * w) / Math.hypot(v, w) > 0.99, 'outward, smooth');
   }
 });
@@ -84,16 +86,16 @@ test('each chain in one call gets its own channel and its own normals', () => {
   const a = { pts: [0, 0, 5, 0, 5, 5], closed: false, ch: 1 };
   const b = { pts: [0, 10, 0, 20, 3, 20, 3, 15], closed: false, ch: 3 };
   const g = chainWalls([a, b], 1, 0, 3);
-  assert.equal(g.attrs.position.length, (2 + 3) * 18);
-  assert.deepEqual([...g.attrs.pcbStep.slice(0, 12)], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
-  assert.deepEqual([...g.attrs.pcbStep.slice(12, 30)], new Array(18).fill(3));
+  assert.equal(g.attrs.position.length, (2 + 3) * 12);
+  assert.deepEqual([...g.attrs.pcbStep.slice(0, 8)], new Array(8).fill(1));
+  assert.deepEqual([...g.attrs.pcbStep.slice(8, 20)], new Array(12).fill(3));
   const n = g.attrs.normal;
-  for (let v = 0; v < 12; v++) { const o = v * 3; assert.equal(n[o + 2], 0); }
+  for (let v = 0; v < 8; v++) { const o = v * 3; assert.equal(n[o + 2], 0); }
   // edge 0 of chain a is (1,0) with the vertex on its start: the normal of the
   // first edge is (0,-1) mirrored at the chain's end vertex only
   assert.ok(Math.abs(n[1] + Math.abs(n[1])) < 1e-9 || n[1] < 0);
   // positions of the second chain start after the first chain's quads
-  assert.deepEqual([...g.attrs.position.slice(36, 39)], [0, 10, 1]);
+  assert.deepEqual([...g.attrs.position.slice(24, 27)], [0, 10, 1]);
 });
 
 // Reference oracle: the original per-vertex window walk (two directions, stop
@@ -179,15 +181,54 @@ test('prefix-sum smoothing matches the per-vertex walk on random and wrapped out
       const ne = c.closed ? c.pts.length / 2 : c.pts.length / 2 - 1;
       const ref = refEdgeNormals(c, sm), nrm = g.attrs.normal;
       for (let e = 0; e < ne; e++) {
-        const base = (edgeOffset + e) * 18;
-        for (const k of [0, 9]) { // start vertex appears at quad vertices 0 and 3
+        const base = (edgeOffset + e) * 12, rb = (edgeOffset + e) * 6;
+        assert.deepEqual([...g.index.slice(rb, rb + 6)], [0, 1, 2, 0, 2, 3].map(k => base / 3 + k), `index edge ${e}`);
+        for (const k of [0, 9]) { // start vertex a (bottom and top)
           assert.ok(Math.abs(nrm[base + k] - ref[e * 4]) < 2e-7 && Math.abs(nrm[base + k + 1] - ref[e * 4 + 1]) < 2e-7, `start normal edge ${e}`);
         }
-        for (const k of [3, 12]) { // end vertex appears at quad vertices 1 and 2
+        for (const k of [3, 6]) { // end vertex b (bottom and top)
           assert.ok(Math.abs(nrm[base + k] - ref[e * 4 + 2]) < 2e-7 && Math.abs(nrm[base + k + 1] - ref[e * 4 + 3]) < 2e-7, `end normal edge ${e}`);
         }
       }
       edgeOffset += ne;
     }
   }
+});
+
+test('indexed quads expand to the same two triangles as the six-vertex emission', () => {
+  const chains = [
+    { pts: [0, 0, 8, 0.1, 14, 3, 15, 9], closed: false, ch: 5 },
+    { pts: [0, 0, 4, 0, 4, 3, 0, 3], closed: true, ch: 2 },
+  ];
+  const g = chainWalls(chains, -0.5, 1.5, 2);
+  let edgeOffset = 0;
+  for (const c of chains) {
+    const r = c.pts, n = r.length / 2, ne = c.closed ? n : n - 1;
+    const ref = refEdgeNormals(c, 2);
+    for (let e = 0; e < ne; e++) {
+      const j = (e + 1) % n, ax = r[2 * e], ay = r[2 * e + 1], bx = r[2 * j], by = r[2 * j + 1];
+      const base = (edgeOffset + e) * 12;
+      const want = [
+        [ax, ay, -0.5, ref[e * 4], ref[e * 4 + 1]],
+        [bx, by, -0.5, ref[e * 4 + 2], ref[e * 4 + 3]],
+        [bx, by, 1.5, ref[e * 4 + 2], ref[e * 4 + 3]],
+        [ax, ay, 1.5, ref[e * 4], ref[e * 4 + 1]],
+      ];
+      for (let v = 0; v < 4; v++) {
+        const o = base + v * 3;
+        assert.equal(g.attrs.position[o], Math.fround(want[v][0]));
+        assert.equal(g.attrs.position[o + 1], Math.fround(want[v][1]));
+        assert.equal(g.attrs.position[o + 2], Math.fround(want[v][2]));
+        assert.ok(Math.abs(g.attrs.normal[o] - want[v][3]) < 2e-7);
+        assert.ok(Math.abs(g.attrs.normal[o + 1] - want[v][4]) < 2e-7);
+        assert.equal(g.attrs.normal[o + 2], 0);
+        assert.equal(g.attrs.pcbStep[(edgeOffset + e) * 4 + v], c.ch);
+      }
+      const ib = (edgeOffset + e) * 6, v0 = base / 3;
+      assert.deepEqual([...g.index.slice(ib, ib + 6)], [v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
+    }
+    edgeOffset += ne;
+  }
+  assert.equal(g.attrs.position.length, edgeOffset * 12);
+  assert.equal(g.index.length, edgeOffset * 6);
 });
