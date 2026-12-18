@@ -10,6 +10,10 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GerberUtil) {
   'use strict';
   const { unionBB } = GerberUtil;
+  // Derived nets carry no component pins and nothing adds to them, so they
+  // share one empty Set instead of allocating one per net (1M islands = 1M
+  // Sets otherwise). Never mutate this set.
+  const EMPTY_PINS = new Set();
 
   // ---------- copper connectivity ----------
   // A Gerber set without X2 net attributes has no netlist, but the copper says
@@ -469,39 +473,59 @@
     holes.forEach((h, i) => { const root = find(total + i); if (root < total) addOwner(h, root); });
     const islands = split.map(([it, L, roots]) => [it, islandMasks(it, L, roots)]);
     // 5. name them, the largest first
-    const count = new Map();
-    for (let i = 0; i < ownerRoots.length; i++) { const root = ownerRoots[i]; count.set(root, (count.get(root) || 0) + 1); }
-    for (const [, masks] of islands) for (const root of masks.keys()) count.set(root, (count.get(root) || 0) + 1);
-    const names = new Map();
-    if (count.size === 1) names.set(count.keys().next().value, 'Net 1');
-    else {
-      const pairs = [];
-      for (const [root, c] of count) pairs.push([root, c]);
-      pairs.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-      for (let k = 0; k < pairs.length; k++) names.set(pairs[k][0], 'Net ' + (k + 1));
-    }
-    const nets = model.nets;
-    const addNet = (name, bb) => {
-      const n = nets[name] || (nets[name] = { name, pins: new Set(), bb: null, derived: true });
+    // Counts and net numbers live in typed arrays indexed by root (run id):
+    // a million-island board has a million roots, where Map entries are costly.
+    const rootsTotal = total + holes.length;
+    const count = new Int32Array(rootsTotal);
+    for (let i = 0; i < ownerRoots.length; i++) count[ownerRoots[i]]++;
+    for (const [, masks] of islands) for (const root of masks.keys()) { count[root]++; }
+    const used = [];
+    for (let r = 0; r < rootsTotal; r++) if (count[r]) used.push(r);
+    let cMin = Infinity, cMax = -Infinity;
+    for (const r of used) { if (count[r] < cMin) cMin = count[r]; if (count[r] > cMax) cMax = count[r]; }
+    // equal counts already arrive in root order, which is the tie-break
+    if (cMin !== cMax) used.sort((a, b) => count[b] - count[a] || a - b);
+    // A map with no prototype stores a million keys noticeably faster (no
+    // prototype checks on every insert). Nothing reads nets' prototype.
+    let nets = model.nets;
+    if (nets && Object.keys(nets).length === 0) model.nets = nets = Object.create(null);
+    // A single-object net can share that object's bounding box array and only
+    // copy it when another object widens it; 1M islands then skip 1M arrays.
+    const sharedBB = new Set();
+    const addBB = (n, bb) => {
       if (!bb || bb.length !== 4 || !Number.isFinite(bb[0]) || !Number.isFinite(bb[1]) || !Number.isFinite(bb[2]) || !Number.isFinite(bb[3])) return;
       const b = n.bb;
-      if (!b) n.bb = [bb[0], bb[1], bb[2], bb[3]];
-      else { if (bb[0] < b[0]) b[0] = bb[0]; if (bb[1] < b[1]) b[1] = bb[1]; if (bb[2] > b[2]) b[2] = bb[2]; if (bb[3] > b[3]) b[3] = bb[3]; }
+      if (!b) { n.bb = bb; sharedBB.add(n); return; }
+      if (b === bb) return;
+      if (sharedBB.has(n)) { sharedBB.delete(n); n.bb = [b[0], b[1], b[2], b[3]]; }
+      const u = n.bb;
+      if (bb[0] < u[0]) u[0] = bb[0];
+      if (bb[1] < u[1]) u[1] = bb[1];
+      if (bb[2] > u[2]) u[2] = bb[2];
+      if (bb[3] > u[3]) u[3] = bb[3];
     };
+    // rootNet: net index + 1 per root; netList: the net records in that order
+    const rootNet = new Int32Array(rootsTotal), netList = new Array(used.length);
+    for (let k = 0; k < used.length; k++) {
+      const root = used[k], name = 'Net ' + (k + 1);
+      rootNet[root] = k + 1;
+      netList[k] = nets[name] || (nets[name] = { name, pins: EMPTY_PINS, bb: null, derived: true });
+    }
     for (let i = 0; i < ownerItems.length; i++) {
-      const it = ownerItems[i], name = names.get(ownerRoots[i]);
-      it.net = name; addNet(name, it.bb);
+      const it = ownerItems[i], n = netList[rootNet[ownerRoots[i]] - 1];
+      it.net = n.name; addBB(n, it.bb);
     }
     for (const [it, masks] of islands) {
       it.islands = [...masks].map(([root, rects]) => {
         const bb = [Infinity, Infinity, -Infinity, -Infinity];
         for (let k = 0; k < rects.length; k += 4) { bb[0] = Math.min(bb[0], rects[k]); bb[1] = Math.min(bb[1], rects[k + 1]); bb[2] = Math.max(bb[2], rects[k + 2]); bb[3] = Math.max(bb[3], rects[k + 3]); }
-        addNet(names.get(root), bb);
-        return { net: names.get(root), bb, rects: Float64Array.from(rects) };
+        const n = netList[rootNet[root] - 1];
+        addBB(n, bb);
+        return { net: n.name, bb, rects: Float64Array.from(rects) };
       });
     }
-    model.derivedNets = names.size;
-    return { nets: names.size, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };
+    model.derivedNets = used.length;
+    return { nets: used.length, px, runs: total, rows: opts.keepRows ? layerRows : undefined, y0 };
   }
 
   // The net assignments deriveNets() made, as compact index arrays. Item
