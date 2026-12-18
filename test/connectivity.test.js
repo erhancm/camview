@@ -155,9 +155,32 @@ test('a kept nets delta, applied to a fresh build of the same items, gives the s
   assert.deepEqual(fresh.items.map(it => it.net), solved.items.map(it => it.net));
   assert.deepEqual(Object.keys(fresh.nets).sort(), Object.keys(solved.nets).sort());
   for (const [n, net] of Object.entries(solved.nets)) assert.deepEqual(fresh.nets[n].bb, net.bb);
+  for (const net of Object.values(fresh.nets)) {
+    assert.equal(net.pins.size, 0, 'an applied derived net has an empty pin set');
+  }
+  const applied = Object.values(fresh.nets);
+  assert.ok(applied.length > 1 && applied.every(n => n.pins === applied[0].pins), 'the applied derived nets share one empty pin set');
   const isl = m => m.items[0].islands.map(i => [i.net, i.bb, Array.from(i.rects)]);
   assert.ok(solved.items[0].islands && solved.items[0].islands.length === 2, 'the pour is split');
   assert.deepEqual(isl(fresh), isl(solved));
+});
+
+test('nets delta carries non-sequential net names and drops unknown ones', () => {
+  const M = model([pad(1, 0, 0), pad(1, 5, 0)]);
+  M.nets = {
+    GND: { name: 'GND', pins: new Set(['U1.1']), bb: [0, 0, 1, 1], derived: true },
+    VCC: { name: 'VCC', pins: new Set(), bb: [4, 0, 5, 1], derived: true },
+  };
+  M.items[0].net = 'GND';
+  M.items[1].net = 'Net 999';
+  const d = G.netsDelta(M);
+  assert.deepEqual(d.names, ['GND', 'VCC']);
+  assert.deepEqual(Array.from(d.idx), [0], 'a name not in the net list is left out of the delta');
+  const fresh = model([pad(1, 0, 0), pad(1, 5, 0)]);
+  G.applyNetsDelta(fresh, d);
+  assert.equal(fresh.items[0].net, 'GND');
+  assert.equal(fresh.items[1].net, undefined);
+  assert.deepEqual(fresh.nets.GND.bb, [0, 0, 1, 1]);
 });
 
 test('paint order across polarity batches: dark after a clear fills it back; hatched strokes join as one plane', () => {
