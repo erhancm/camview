@@ -7,6 +7,7 @@
 const ST_KEY = 'camview.simStudio.v1';
 const ST_DEFAULTS = {
   tab: 'overview',
+  calcGroup: 'impedance',
   cutMarginMm: 5, isolate: false,
   lineAuto: true, lineType: '', lineParams: {},
   fieldQty: 'E', fieldEqui: true, fieldVec: true, fieldMask: true,
@@ -273,6 +274,8 @@ function stMarkup() {
         <h4>RF calculator</h4>
         <div class="st-row"><label for="stCalcVars">Variables</label><input id="stCalcVars" type="text" autocomplete="off" spellcheck="false" placeholder="f0=2.45; h=1.53; z2=4*z0" style="width:100%" title="Shared named variables usable in every RF calculator field, e.g. f0=2.45; h=1.53" aria-describedby="stCalcVarsErr"></div>
         <div class="st-verr" id="stCalcVarsErr" role="status"></div>
+        <div class="st-row stack st-calc-pick"><label for="stCalcPick">Calculator</label><select id="stCalcPick" title="Choose which RF calculator to show"><option value="impedance">Impedance &amp; wavelength</option><option value="antenna">Antennas</option><option value="match">Quarter-wave match</option><option value="microstrip">Microstrip</option><option value="sweep">Sweeps</option><option value="solve">Z₀ solver</option><option value="field">Field view</option></select></div>
+        <div class="st-calc-group" data-calc-group="impedance" role="group" aria-label="Impedance and wavelength">
         <div class="st-row"><label for="stCalcVswr">VSWR ↔ return loss (Γ, dB)</label><input id="stCalcVswr" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.5" style="width:80px" title="Number or formula, e.g. 1.5 or 10**(2/20)"></div>
         <div class="out" id="stCalcVswrOut"></div>
         <div class="st-row" style="margin-top:8px"><label for="stCalcZ">Width for Z₀ using stack</label><input id="stCalcZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Number or formula, e.g. 50 or 2*25"></div>
@@ -281,6 +284,8 @@ function stMarkup() {
         <div class="out" id="stCalcWidthOut"></div>
         <div class="st-row" style="margin-top:8px"><label>Guided wavelength</label><button type="button" id="stCalcLambda" style="flex:1">From current result</button></div>
         <div class="out" id="stCalcLambdaOut"></div>
+        </div>
+        <div class="st-calc-group" data-calc-group="antenna" role="group" aria-label="Antennas" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcPatchF">Patch antenna f₀ (GHz)</label><input id="stCalcPatchF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcPatch" style="width:100%">Design patch on layer</button>
         <div class="out" id="stCalcPatchOut"></div>
@@ -289,11 +294,15 @@ function stMarkup() {
         <div class="st-row"><label for="stCalcIfaH">IFA gap to ground H (mm)</label><input id="stCalcIfaH" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="3" style="width:80px" title="Number or formula, e.g. 3 or 1.5*2"></div>
         <button type="button" id="stCalcIfa" style="width:100%">Design IFA on layer</button>
         <div class="out" id="stCalcIfaOut"></div>
+        </div>
+        <div class="st-calc-group" data-calc-group="match" role="group" aria-label="Quarter-wave match" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcQwtZ1">QWT Z1 source (Ω)</label><input id="stCalcQwtZ1" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Number or formula, e.g. 50 or 2*25"></div>
         <div class="st-row"><label for="stCalcQwtZ2">QWT Z2 load (Ω)</label><input id="stCalcQwtZ2" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="200" style="width:80px" title="Number or formula, e.g. 200 or 4*50"></div>
         <div class="st-row"><label for="stCalcQwtF">QWT f₀ (GHz)</label><input id="stCalcQwtF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcQwt" style="width:100%">Design quarter-wave match on layer</button>
         <div class="out" id="stCalcQwtOut"></div>
+        </div>
+        <div class="st-calc-group" data-calc-group="microstrip" role="group" aria-label="Microstrip" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcMsW">Microstrip width W (mm)</label><input id="stCalcMsW" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.112" style="width:80px" title="Number or formula, e.g. 1.112 or 0.508*2"></div>
         <div class="st-row"><label for="stCalcMsF">Microstrip f₀ (GHz)</label><input id="stCalcMsF" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="2.45" style="width:80px" title="Number or formula, e.g. 2.45 or 2.4+0.05"></div>
         <button type="button" id="stCalcMs" style="width:100%">Design microstrip from width</button>
@@ -303,6 +312,8 @@ function stMarkup() {
         <div class="st-row"><label for="stCalcEmbEr2">Cover εr</label><input id="stCalcEmbEr2" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="3.4" style="width:80px" title="Cover permittivity, e.g. 3.4 for soldermask"></div>
         <button type="button" id="stCalcEmb" style="width:100%">Design covered microstrip</button>
         <div class="out" id="stCalcEmbOut"></div>
+        </div>
+        <div class="st-calc-group" data-calc-group="sweep" role="group" aria-label="Sweeps" hidden>
         <div class="st-row" style="margin-top:8px"><label>Sweep widths 25–150 Ω</label><button type="button" id="stCalcSweep" style="flex:1">Sweep on layer</button></div>
         <div class="out st-sweep-out" id="stCalcSweepOut"></div>
         <div class="st-row" style="margin-top:8px"><label for="stCalcVarSweepName">Sweep variable</label><input id="stCalcVarSweepName" type="text" autocomplete="off" spellcheck="false" value="h" style="width:56px" title="h substrate height (mm), er permittivity, w trace width (mm), f0 GHz, or a variable from Variables used by a calculator field" aria-describedby="stCalcVarSweepHint"></div>
@@ -311,16 +322,21 @@ function stMarkup() {
         <button type="button" id="stCalcVarSweep" style="width:100%">Sweep variable</button>
         <div class="out st-sweep-out" id="stCalcVarSweepOut"></div>
         <div class="st-mini-note" id="stCalcVarSweepHint">Sweeps h, εr, W or f₀ through the microstrip model; other names sweep a variable from Variables through the W or f₀ field.</div>
+        </div>
+        <div class="st-calc-group" data-calc-group="solve" role="group" aria-label="Z₀ solver" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcSolveZ">Solve Z₀ target (Ω)</label><input id="stCalcSolveZ" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="50" style="width:80px" title="Target impedance for the solver, number or formula"></div>
         <div class="st-row"><label for="stCalcSolveVar">Unknown</label><select id="stCalcSolveVar"><option value="w">W — trace width (mm)</option><option value="h">h — substrate height (mm)</option></select></div>
         <button type="button" id="stCalcSolve" style="width:100%">Solve W/h for Z₀</button>
         <div class="out" id="stCalcSolveOut"></div>
         <div class="st-mini-note" id="stCalcSolveHint">Bracketed bisection on the microstrip model: W uses the layer's εr and h, h uses the layer's εr and the W field. Shows the bracket, iterations and final εeff/λg.</div>
+        </div>
+        <div class="st-calc-group" data-calc-group="field" role="group" aria-label="Field view" hidden>
         <div class="st-row" style="margin-top:8px"><label for="stCalcFieldType">Field view</label><select id="stCalcFieldType"><option value="microstrip">Microstrip</option><option value="cpwg">CPWG</option><option value="covered-microstrip">Covered microstrip</option><option value="stripline">Stripline</option></select></div>
         <div class="st-row"><label for="stCalcFieldGap">CPWG gap / gnd (mm)</label><input id="stCalcFieldGap" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.2" style="width:42px" title="Gap between signal and coplanar ground (CPWG)"> <input id="stCalcFieldGw" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.2" style="width:42px" title="Coplanar ground strip width (CPWG)"></div>
         <button type="button" id="stCalcField" style="width:100%">Show field view</button>
         <div class="out st-field-out" id="stCalcFieldOut"></div>
         <div class="st-mini-note" id="stCalcFieldHint">2D cross-section solved from W, f₀ and the selected layer: log-scaled |E| shading, E arrows and surface-current arrows (signal +z, ground −z). Gap / ground width apply to CPWG; covered microstrip uses the layer mask (or the cover fields above) and stripline needs an inner layer between two ground planes.</div>
+        </div>
       </div>
       <div class="st-rail-card" id="stCalcHistCard">
         <div class="st-hist-head">
@@ -362,6 +378,7 @@ function stOpenDialog(pref, dlg) {
   stDetectLine();
   stRenderStackMini();
   stUpdateCalc();
+  stCalcShowGroup(stSettings.calcGroup || 'impedance', false);
   stRenderCalcHist();
   stSheet(false);
   if (!dlg.open) {
@@ -1482,6 +1499,20 @@ const ST_CALC_FIELD_IDS = ['stCalcVswr', 'stCalcZ', 'stCalcPatchF', 'stCalcIfaF'
   'stCalcIfaH', 'stCalcQwtZ1', 'stCalcQwtZ2', 'stCalcQwtF', 'stCalcMsW', 'stCalcMsF',
   'stCalcEmbW', 'stCalcEmbH2', 'stCalcEmbEr2', 'stCalcVarSweepMin', 'stCalcVarSweepMax', 'stCalcVarSweepN',
   'stCalcSolveZ', 'stCalcFieldGap', 'stCalcFieldGw'];
+// One calculator group at a time (RayRF parity). Hidden groups keep their
+// inputs and results, so switching back restores the last answer; the shared
+// Variables box and the history card live outside the groups.
+function stCalcShowGroup(id, persist) {
+  const mod = typeof RfCalcGroups !== 'undefined' ? RfCalcGroups : null;
+  const gid = mod && mod.isGroup && mod.isGroup(id) ? id : 'impedance';
+  const pick = stEl('stCalcPick');
+  if (pick && pick.value !== gid) pick.value = gid;
+  for (const box of document.querySelectorAll('#simStudio .st-calc-group')) {
+    box.hidden = box.dataset.calcGroup !== gid;
+  }
+  if (persist !== false && stSettings.calcGroup !== gid) { stSettings.calcGroup = gid; stSave(); }
+  return gid;
+}
 // Re-validate every field against the current variables so inline errors
 // follow variable edits without discarding the last result.
 function stCalcValidateFields() {
@@ -1633,6 +1664,10 @@ function stCalcHistRecall(index) {
   const rows = store ? store.list() : [];
   const e = rows[index];
   if (!e) return;
+  if (typeof RfCalcGroups !== 'undefined' && RfCalcGroups.groupForKind) {
+    const grp = RfCalcGroups.groupForKind(e.kind);
+    if (grp) stCalcShowGroup(grp, true);
+  }
   for (const id of Object.keys(e.fields)) {
     const el = stEl(id);
     if (!el) continue;
@@ -2433,6 +2468,7 @@ function stWire() {
 
   // calculator
   $('stCalcVars').addEventListener('input', () => { stCalcValidateFields(); stUpdateCalc(); });
+  $('stCalcPick').addEventListener('change', () => stCalcShowGroup($('stCalcPick').value));
   $('stCalcVswr').addEventListener('input', () => stUpdateCalc());
   $('stCalcVswr').addEventListener('change', () => stUpdateCalc(true));
   $('stCalcWidth').addEventListener('click', stCalcWidth);
