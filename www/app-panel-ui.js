@@ -30,15 +30,7 @@ function syncPanelUI() {
       const rs = P.routes.slots, ron = rs.filter(q => !q.off).length, roff = rs.length - ron;
       if (rs.length) { const ub = P.routes.usedBits || [P.routes.params.bit]; $('pnSummary').innerHTML += `<br>${ron} router slot${ron === 1 ? '' : 's'}${roff ? `, ${roff} removed` : ''} · bit${ub.length === 1 ? '' : 's'} ${ub.map(fmtMM).join(' / ')} mm`; }
       const gaps = P.routes.gaps || [];
-      if (gaps.length) {
-        const total = gaps.reduce((a, g) => a + g.len, 0);
-        const nSmall = (P.routes.skipped && P.routes.skipped.small) || 0;
-        $('pnSummary').innerHTML += `<br><b class="bad">⚠ ${gaps.length} unmilled stretch${gaps.length === 1 ? '' : 'es'}, ${fmtMM(total)} mm: the board stays joined to the panel there.</b>` +
-          (nSmall ? ` <b class="bad">${nSmall} cut-out${nSmall === 1 ? '' : 's'} too narrow for the bit.</b>` : '') +
-          `<br><span class="hint">Click a warning below to see it; extend or add a slot by hand, or use a smaller bit.</span>`;
-      } else if (P.routes.skipped && P.routes.skipped.small) {
-        $('pnSummary').innerHTML += `<br><b class="bad">⚠ ${P.routes.skipped.small} cut-out${P.routes.skipped.small === 1 ? '' : 's'} in the board outline ${P.routes.skipped.small === 1 ? 'is' : 'are'} too narrow for the Ø${fmtMM(P.routes.params.bit)} mm bit and cannot be routed.</b>`;
-      }
+      if (gaps.length) $('pnSummary').innerHTML += `<br>${gaps.length} stretch${gaps.length === 1 ? '' : 'es'} of board edge not milled: see Checks.`;
     }
   } else if (P.mill) {
     const T = P.mill.tabs, on = T.filter(t => !t.off && !t.missing).length, off = T.filter(t => t.off).length, moved = T.filter(t => !t.off && t.moved).length, MP = P.mill.params;
@@ -52,10 +44,7 @@ function syncPanelUI() {
       ` · board fiducials: ${bf.length ? bf.length + ' found' : 'none found'}` + (P.holes && P.holes.length ? ` · ${P.holes.length} round hole${P.holes.length === 1 ? '' : 's'} drilled (${P.circleTools.map(t => 'Ø' + fmtMM(t.d)).join(', ')}${P.circleTools.every(t => !t.plated) ? ', non-plated' : ''})` : '') +
       (K.fids.length || K.tools.length ? '<br><span class="hint">Drag a fiducial or tooling hole to move it; right-click (or a long press) removes it.</span>' : '');
   }
-  if (panelVarsError) $('pnSummary').innerHTML += `<br><b class="bad">Variables: ${escHtml(panelVarsError)}</b>`;
-  { const errs = [...new Set(Object.keys(panelFieldErrors).map(k => panelFieldErrors[k]))];
-    if (errs.length) $('pnSummary').innerHTML += `<br><b class="bad">${escHtml(errs.join('; '))}</b>`; }
-  $('pnFindings').innerHTML = findingsHtml(P.findings);
+  syncPanelChecks();
   {
     const st = panelExportState();
     $('pnExport').disabled = !st.ok || panelExporting;
@@ -70,6 +59,15 @@ function syncPanelUI() {
       (off ? ` ${off} object${off === 1 ? '' : 's'} outside the board outline ${off === 1 ? 'is' : 'are'} left out of the preview and the export.` : '')) : st.why;
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
+}
+// The Checks list in the pane. Field and variable errors are checks too: they
+// head the list, so a rejected expression shows there at once.
+function syncPanelChecks() {
+  if (!panelP) return;
+  const pre = [];
+  if (panelVarsError) pre.push({ level: 'error', text: 'Variables: ' + panelVarsError });
+  for (const er of new Set(Object.values(panelFieldErrors))) pre.push({ level: 'error', text: er });
+  $('pnFindings').innerHTML = findingsHtml(panelP.findings, pre);
 }
 function syncPanelTabs() {
   for (const b of document.querySelectorAll('#dlgPanel .dtabs [role="tab"]')) {

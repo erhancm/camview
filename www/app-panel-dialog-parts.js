@@ -148,21 +148,19 @@ function panelSavedChecksHtml(saved, live) {
   for (const [lv, title] of groups) {
     const items = saved.findings.filter(f => f.level === lv);
     if (!items.length) continue;
-    h += `<h4>${title} (${items.length})</h4><ul class="findings saved">` + items.map(f => `<li class="${f.level}">${escHtml(f.text)}</li>`).join('') + '</ul>';
+    h += `<h4>${title} (${items.length})</h4><ul class="findings saved">` + items.map(f => findingRowHtml(f, -1)).join('') + '</ul>';
   }
   return h;
 }
 function panelChecksHtml(list, saved) {
   let h = '';
-  if (!list.length) h += '<ul class="findings"><li class="ok">No problems found for this profile.</li></ul>';
+  if (!list.length) h += '<ul class="findings"><li class="fnd ok"><span class="fnd-sev">OK</span><span class="fnd-txt">No problems found for this profile.</span></li></ul>';
   else {
     const groups = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Notes']];
-    h += list.some(f => f.bb) ? '<p class="note">Click an underlined check to zoom the panel to it.</p>' : '';
     for (const [lv, title] of groups) {
       const items = list.map((f, i) => [f, i]).filter(([f]) => f.level === lv);
       if (!items.length) continue;
-      h += `<h4>${title} (${items.length})</h4><ul class="findings">` + items.map(([f, i]) =>
-        `<li class="${f.level}${f.bb ? ' spot' : ''}"${f.bb ? ` data-f="${i}" title="Show where on the panel"` : ''}>${escHtml(f.text)}</li>`).join('') + '</ul>';
+      h += `<h4>${title} (${items.length})</h4><ul class="findings">` + items.map(([f, i]) => findingRowHtml(f, i)).join('') + '</ul>';
     }
   }
   return h + panelSavedChecksHtml(saved, list);
