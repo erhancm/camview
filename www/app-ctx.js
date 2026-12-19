@@ -14,6 +14,15 @@ function ctxNote(text) {
   setTimeout(() => { if (el.textContent === text && !state.measure) el.textContent = ''; }, 3000);
 }
 function ctxFmt(v) { return (+v.toFixed(4)).toString(); }
+function ctxCopyText(txt) {
+  const t = document.createElement('textarea');
+  t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.append(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  t.remove();
+  return ok;
+}
 // The menu's items for a hit (or null for empty board), as [key, label, opts].
 function boardContextItems(h) {
   const out = [], it = h && h.item, part = h && h.part;
@@ -101,9 +110,12 @@ function runBoardContext(k, t) {
       break;
     case 'copy': {
       const txt = ctxFmt(t.wx) + ', ' + ctxFmt(t.wy);
-      const done = () => ctxNote(`Copied ${txt} ${D.unit}`);
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => ctxNote('Could not copy: ' + txt));
-      else ctxNote(txt + ' ' + D.unit);
+      const done = () => ctxNote(`Copied ${txt} ${D.unit}`), fail = () => ctxNote(`Could not copy: ${txt} ${D.unit}`);
+      // The site's Permissions-Policy turns the async clipboard off
+      // (clipboard-write=()); a copy command inside this click still works.
+      if (ctxCopyText(txt)) done();
+      else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fail);
+      else fail();
       break;
     }
     case 'fit': fit(); break;
