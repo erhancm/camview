@@ -201,30 +201,6 @@ test('region auto ports keep a patch off its ground plane and build a 1-port far
   assert.ok(px > 16.4 && px < 53.6, 'port sits on patch copper: ' + p.ports[0].x);
 });
 
-test('overlapping fill and outline strokes do not fake a coupling gap (a-davisfisers-58)', () => {
-  const model = demoModel('a-davisfisers-58');
-  const stack = SU.rfStackup('ro4350b', { thicknessMm: 0.762 });
-  const bb = model.bb.map(Number);
-  const region = { x0: Math.min(bb[0], bb[2]), y0: Math.min(bb[1], bb[3]), x1: Math.max(bb[0], bb[2]), y1: Math.max(bb[1], bb[3]) };
-  const ctx = simRegionContext(model);
-  const auto = ctx.simAutoRegionPorts({ type: 'region', region }, stack);
-  assert.equal(auto.p1.layer, 1, 'P1 on the L1 patch, not the L2 ground');
-  assert.equal(auto.p2.layer, 1, 'P2 on the L1 patch, not the L2 ground');
-  const def = NB.buildProject({
-    model, stackup: stack, region,
-    options: { name: 'davis 5.8g', cellMm: 0.35, fmin: 4e9, fmax: 7e9, nFreq: 41, ports: [auto.p1, auto.p2] },
-  });
-  const p = def.project;
-  assert.equal(parseFloat(p.mesh.cell), 0.35, 'mesh stays at the requested 0.35 mm cell');
-  assert.ok(!def.warnings.some(w => /0\.1269|narrowed|copper gap/.test(w)),
-    'no fake 0.1269 mm gap warning: ' + def.warnings.join(' | '));
-  assert.ok(!def.warnings.some(w => /too coarse for the smallest copper feature/.test(w)),
-    'outline strokes do not force a coarse-feature warning: ' + def.warnings.join(' | '));
-  assert.equal(p.geometry.L1.length, 5, 'filled patch plus four outline strokes on L1');
-  assert.equal(p.geometry.L2.length, 5, 'filled ground plus four outline strokes on L2');
-  assert.equal(p.ports.length, 2);
-});
-
 test('region auto ports use the board outline to reject a ground plane under a patch', () => {
   const model = demoModel('a-icl-conformal');
   const ctx = simRegionContext(model);

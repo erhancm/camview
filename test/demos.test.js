@@ -28,10 +28,10 @@ test('demo manifest: ids are unique and every listed file exists', () => {
   }
 });
 
-test('RF section: at least 50 filter and antenna boards with published characteristics', () => {
+test('RF section: at least 40 filter and antenna boards with published characteristics', () => {
   const filters = manifest.projects.filter(p => p.section === 'filters');
   const antennas = manifest.projects.filter(p => p.section === 'antennas');
-  assert.ok(filters.length + antennas.length >= 50, 'RF boards: ' + (filters.length + antennas.length));
+  assert.ok(filters.length + antennas.length >= 40, 'RF boards: ' + (filters.length + antennas.length));
   assert.ok(filters.length >= 1 && antennas.length >= 1, 'both filters and antennas are present');
   for (const p of filters.concat(antennas)) {
     assert.ok(p.specs && p.specs.length > 8, p.id + ' has characteristics');

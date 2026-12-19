@@ -6,3 +6,4 @@
 # local real-project corpus and screenshots (test/fetch-corpus.sh)
 .testdata/
 .tmp-test/
+docs/rf-showcase/report/CAMView-RF-Showcase.pdf
