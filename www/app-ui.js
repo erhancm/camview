@@ -1020,7 +1020,7 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (mode3d) { // board3d.js has the 3D keys; Esc clears the selection, then leaves 3D
     if (k === '0') { resetView(); return; }
-    if (k === 'escape' && !e.target.closest?.('dialog')) { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
+    if (k === 'escape' && !e.target.closest?.('dialog')) { if (state.selPart || state.selItem || state.hiNets.size) clearSel(); else set3D(false); }
     return;
   }
   if (k === 'f' && !e.ctrlKey) cycleFillMode();
@@ -1031,7 +1031,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') { $('chkLabels').click(); }
   else if (k === 'c' && !e.ctrlKey) { $('btnColors').click(); }
   else if (state.measure && /^[1-4]$/.test(k)) setMeasMode(['pp', 'cc', 'ee', 'ce'][+k - 1]);
-  else if (k === 'escape') { if (!$('dlgColors').hidden) $('dlgColors').hidden = true; else if (!$('dlgPanel').hidden) $('dlgPanel').hidden = true; else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else if (panelOn && !(state.selPart || state.selItem || state.hiNets.size)) setPanel(false); else clearSel(); }
+  else if (k === 'escape') { if (!$('dlgPanel').hidden) $('dlgPanel').hidden = true; else if (state.measure && meas.cur && !meas.cur.res) { meas.cur = null; updateMeasStatus(); requestDraw(); } else if (state.measure) toggleMeasure(false); else if (panelOn && !(state.selPart || state.selItem || state.hiNets.size)) setPanel(false); else clearSel(); }
   else if (k === '+' || k === '=' || k === '-') { const f = k === '-' ? 1 / 1.4 : 1.4; view.ox = view.W / 2 - (view.W / 2 - view.ox) * f; view.oy = view.H / 2 - (view.H / 2 - view.oy) * f; view.s *= f; requestDraw(); }
 });
 

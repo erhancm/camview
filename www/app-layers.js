@@ -201,7 +201,7 @@ function syncLayerChecks() {
     if (lc && pm && pm.byLayer[row.dataset.layer] && !(pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].lazy)) lc.textContent = pm.layers[row.dataset.layer] && pm.layers[row.dataset.layer].count != null ? pm.layers[row.dataset.layer].count : pm.byLayer[row.dataset.layer].length;
   }
   $('chkLabels').checked = state.typeVis.refdes || state.typeVis.attr;
-  if (!$('dlgColors').hidden) buildColorGrid();
+  if ($('dlgColors').open) buildColorGrid();
   updatePresetButtons();
   requestDraw();
   if (mode3d && view3d) view3d.layersChanged();
@@ -430,14 +430,17 @@ function applyColorConfig(cfg, model = D, globals = true) {
 }
 function loadSavedColors(id = activeVariant) { return typeof loadPrefSetting === 'function' ? loadPrefSetting(colorStorageKey(id), null) : null; }
 const dcMsg = m => { $('dcMsg').textContent = m; clearTimeout(dcMsg.t); dcMsg.t = setTimeout(() => $('dcMsg').textContent = '', 4000); };
+// A modal dialog like Export and Testpoints: Esc or Done closes it, focus
+// goes back to the ribbon. The backdrop is light so the board being painted
+// stays readable, and the header drags the window off the part you look at.
 function openColors() {
   if (!D) return;
-  $('dlgColors').hidden = false;
   buildPalette(); buildColorGrid();
+  if (!$('dlgColors').open) $('dlgColors').showModal();
 }
-$('btnColors').onclick = () => $('dlgColors').hidden ? openColors() : ($('dlgColors').hidden = true);
-$('dcClose').onclick = () => $('dlgColors').hidden = true;
-DialogFocus.bind($('dlgColors'), { trigger: $('btnColors') });
+$('btnColors').onclick = openColors;
+$('dcClose').onclick = $('dcDone').onclick = () => $('dlgColors').close();
+$('dlgColors').addEventListener('keydown', e => e.stopPropagation()); // board shortcuts stay out
 $('dcAssignAll').onclick = () => { for (const l of gridLayers()) paintRow(l); syncLayerChecks(); };
 $('dcDefaults').onclick = () => {
   for (const t of OBJ_TYPES) state.typeVis[t.k] = true;
@@ -448,12 +451,16 @@ $('dcDefaults').onclick = () => {
 $('dcSave').onclick = () => { try { localStorage.setItem(colorStorageKey(), JSON.stringify(colorConfig())); if (typeof clearPrefReadFailure === 'function') clearPrefReadFailure(colorStorageKey()); dcMsg('Saved - applied to ' + activeVariant + ' layouts you open.'); } catch (e) { dcMsg('Could not save: ' + e.message); } };
 $('dcLoad').onclick = () => { const s = loadSavedColors(); if (!s) return dcMsg('Nothing saved yet.'); applyColorConfig(s); syncLayerChecks(); dcMsg('Saved settings applied.'); };
 $('dcDelete').onclick = () => { localStorage.removeItem(colorStorageKey()); dcMsg('Saved settings deleted.'); };
-{ // drag the dialog by its title bar
+{ // drag the dialog by its header
   const dlg = $('dlgColors');
   $('dcTitle').addEventListener('pointerdown', e => {
-    if (e.target.id === 'dcClose') return;
+    if (e.target.closest('button') || e.button !== 0) return;
     const r = dlg.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-    const mv = ev => { dlg.style.left = Math.max(0, ev.clientX - dx) + 'px'; dlg.style.top = Math.max(0, ev.clientY - dy) + 'px'; };
+    const mv = ev => {
+      dlg.style.margin = '0'; dlg.style.right = dlg.style.bottom = 'auto';
+      dlg.style.left = Math.min(Math.max(0, ev.clientX - dx), innerWidth - 80) + 'px';
+      dlg.style.top = Math.min(Math.max(0, ev.clientY - dy), innerHeight - 40) + 'px';
+    };
     const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     e.preventDefault();

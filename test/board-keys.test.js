@@ -34,13 +34,13 @@ test('a checkbox is a toggle, not a text field', () => {
 });
 
 test('keys in a dialog or floating window belong to that dialog', () => {
-  for (const sel of ['dialog[open]', '#dlgColors:not([hidden])', '#dlgPanel:not([hidden])']) {
+  for (const sel of ['dialog[open]', '#dlgPanel:not([hidden])']) {
     assert.equal(K.blocked(el(sel), docWith(null)), true, sel);
   }
 });
 
 test('an open dialog blocks the board even when focus escaped to the page', () => {
-  for (const sel of ['dialog[open]:not(.st-docked)', '#dlgColors:not([hidden])', '#dlgPanel:not([hidden])']) {
+  for (const sel of ['dialog[open]:not(.st-docked)', '#dlgPanel:not([hidden])']) {
     assert.equal(K.blocked(el(), docWith(sel)), true, sel);
   }
   // a closed dialog does not block the canvas
