@@ -112,3 +112,14 @@ test('RF ribbon commands are all described, searchable and consolidated into the
   assert.match(ribbon, /\$\('btnSimHow'\)\.onclick = \(\) => openHelp\('simhow'\)/);
   assert.doesNotMatch(html, /class="rb-note wide"/, 'the long RFC paragraph belongs in the feature guide, not the ribbon');
 });
+
+test('Fields tab mode/line parameters is a single aligned key/value list', () => {
+  const css = fs.readFileSync(path.join(WWW, 'assets', 'sim-studio.css'), 'utf8');
+  const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
+  assert.match(studio, /id="stFieldParams" class="st-kv-list"/);
+  assert.doesNotMatch(studio, /id="stFieldParams" class="st-param-grid"/);
+  assert.match(studio, /const kv = \(k, v, wrap\) =>/);
+  assert.match(css, /#simStudio \.st-kv-list \{ display: block;/);
+  assert.match(css, /#simStudio \.st-kv-list \.st-kv span:last-child \{[^}]*text-align: right;[^}]*white-space: nowrap;/);
+  assert.match(css, /#simStudio \.st-kv-list \.st-kv\.st-kv-wrap span:last-child \{ white-space: normal; \}/);
+});

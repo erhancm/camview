@@ -224,7 +224,7 @@ function stMarkup() {
           </div>
           <div class="st-field-wrap">
             <canvas id="stFieldCanvas" class="st-canvas" style="height:440px" role="img" aria-label="Cross-section field map around the simulated trace"></canvas>
-            <div class="st-panelbox"><h3>Mode / line parameters</h3><div id="stFieldParams" class="st-param-grid"></div><p class="st-note" id="stFieldNote"></p></div>
+            <div class="st-panelbox"><h3>Mode / line parameters</h3><div id="stFieldParams" class="st-kv-list"></div><p class="st-note" id="stFieldNote"></p></div>
           </div>
         </section>
         <section class="st-sec" data-st-sec="sparams" id="stSecSparams">
@@ -951,8 +951,8 @@ function stDrawMini() {
 function stRenderFieldParams(spec, sol) {
   const box = stEl('stFieldParams'), note = stEl('stFieldNote');
   if (!box) return;
-  const kv = (k, v) => `<div class="st-kv"><span>${stEsc(k)}</span><span>${stEsc(v)}</span></div>`;
-  box.innerHTML = kv('Type', stTypeById(stEffectiveLineType()) ? stTypeById(stEffectiveLineType()).name : spec.type) +
+  const kv = (k, v, wrap) => `<div class="st-kv${wrap ? ' st-kv-wrap' : ''}"><span>${stEsc(k)}</span><span>${stEsc(v)}</span></div>`;
+  box.innerHTML = kv('Type', stTypeById(stEffectiveLineType()) ? stTypeById(stEffectiveLineType()).name : spec.type, true) +
     kv('Width w', stF(spec.w, 3) + ' mm') +
     kv('Height h', stF(spec.h ?? spec.hAbove, 3) + ' mm') +
     kv('Copper t', stF(spec.t, 3) + ' mm') +

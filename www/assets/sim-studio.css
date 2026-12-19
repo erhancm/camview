@@ -318,6 +318,11 @@
 #simStudio .st-param-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 11.5px; }
 #simStudio .st-param-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--st-dim); }
 #simStudio .st-param-grid input, #simStudio .st-param-grid select { width: 100%; }
+#simStudio .st-kv-list { display: block; font-size: 11.5px; }
+#simStudio .st-kv-list .st-kv { align-items: baseline; gap: 14px; }
+#simStudio .st-kv-list .st-kv span:first-child { flex: 0 0 auto; }
+#simStudio .st-kv-list .st-kv span:last-child { flex: 0 1 auto; min-width: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#simStudio .st-kv-list .st-kv.st-kv-wrap span:last-child { white-space: normal; }
 
 /* 3d host */
 #simStudio #st3dHost { min-height: 200px; }
