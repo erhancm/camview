@@ -729,6 +729,7 @@ function updatePanelExprDom(key) {
     else { el.removeAttribute('aria-invalid'); if (errEl) el.title = ''; }
     if (errEl) { errEl.textContent = err; errEl.classList.toggle('exprerr', !!err); }
   };
+  syncPanelChecks();
   const dlgId = PANEL_EXPR_DLG[key];
   if (dlgId) {
     const el = $(dlgId);
@@ -763,6 +764,7 @@ function setPanelVars(text) {
     const vb = $('dpVars'), ve = $('dpVarsErr');
     if (vb) { vb.setAttribute('aria-invalid', 'true'); vb.title = vr.error; }
     if (ve) { ve.textContent = vr.error; ve.classList.add('exprerr'); }
+    syncPanelChecks();
     return;
   }
   const vals = {};
@@ -1347,31 +1349,55 @@ $('dlgPanel').querySelector('.dtabs').addEventListener('keydown', e => {
 function panelCutFinding() {
   if (panelP) panelP.findings = panelP.findings.filter(f => !f.cut);
 }
-function findingsHtml(list) {
-  const out = [];
-  if (!list.length) out.push('<li class="ok">No problems found for this profile.</li>');
-  else list.forEach((f, i) => {
-    const spot = !!f.bb;
-    const attrs = spot
-      ? ` data-f="${i}" role="button" tabindex="0" aria-label="${escHtml(PanelFindings.label(f))}" title="Show where on the panel"`
-      : '';
-    out.push(`<li class="${f.level}${spot ? ' spot' : ''}"${attrs}>${escHtml(f.text)}</li>`);
-  });
+// One check as a row: severity, the text (two lines; a click on it opens the
+// rest) and, when the finding has a place, a Show button that zooms to it.
+// `i` indexes panelP.findings; extra rows (field errors) pass i = -1.
+const PANEL_SEV = { error: 'Error', warn: 'Warning', info: 'Note' };
+function findingRowHtml(f, i, extra) {
+  const go = f.bb && i >= 0
+    ? `<button type="button" class="fnd-go" data-f="${i}" aria-label="${escHtml(PanelFindings.label(f))}" title="Zoom the panel to this spot">Show</button>`
+    : '';
+  return `<li class="fnd ${f.level}${extra ? ' ' + extra : ''}"><span class="fnd-sev">${PANEL_SEV[f.level] || 'Note'}</span>` +
+    `<span class="fnd-txt" title="${escHtml(f.text)}">${escHtml(f.text)}</span>${go}</li>`;
+}
+// Findings sorted errors first, keeping their index into the list.
+function findingsSorted(list) {
+  const rank = { error: 0, warn: 1, info: 2 };
+  return list.map((f, i) => [f, i]).sort((a, b) => (rank[a[0].level] ?? 3) - (rank[b[0].level] ?? 3) || a[1] - b[1]);
+}
+function findingsCountText(list) {
+  const n = lv => list.filter(f => f.level === lv).length, parts = [];
+  const e = n('error'), w = n('warn'), i = n('info');
+  if (e) parts.push(`${e} error${e === 1 ? '' : 's'}`);
+  if (w) parts.push(`${w} warning${w === 1 ? '' : 's'}`);
+  if (i) parts.push(`${i} note${i === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+// pre: findings that are not in panelP.findings (field and variable errors).
+function findingsHtml(list, pre) {
+  const out = [], all = (pre || []).concat(list);
+  if (!all.length) out.push('<li class="fnd ok"><span class="fnd-sev">OK</span><span class="fnd-txt">No problems found for this profile.</span></li>');
+  else {
+    out.push(`<li class="fnd-count" aria-hidden="true">${findingsCountText(all)}</li>`);
+    for (const f of pre || []) out.push(findingRowHtml(f, -1));
+    for (const [f, i] of findingsSorted(list)) out.push(findingRowHtml(f, i));
+  }
   if (panelSavedChecks) {
     const n = panelSavedChecks.findings.length;
     const when = savedChecksWhen(panelSavedChecks.savedAt);
     const same = typeof ProjectUI !== 'undefined' && ProjectUI.findingsMatch && ProjectUI.findingsMatch(panelSavedChecks.findings, list);
     out.push(`<li class="saved-checks">Saved with this project${escHtml(when)}: ${n} finding${n === 1 ? '' : 's'}${same ? ', same as above' : ' — open Advanced… ▸ Checks to compare'}</li>`);
-    if (!same) for (const f of panelSavedChecks.findings)
-      out.push(`<li class="${f.level} saved-finding">${escHtml(f.text)}</li>`);
+    if (!same) for (const f of panelSavedChecks.findings) out.push(findingRowHtml(f, -1, 'saved-finding'));
   }
   return out.join('');
 }
 // A click on a finding with a place zooms the panel to it and outlines the spot.
 function panelShowFinding(e) {
-  const li = e.target.closest('li[data-f]');
-  if (!li || !panelP) return;
-  const f = panelP.findings[+li.dataset.f];
+  const txt = e.target.closest('.fnd-txt');
+  if (txt) { txt.classList.toggle('open'); return; }
+  const btn = e.target.closest('[data-f]');
+  if (!btn || !panelP) return;
+  const f = panelP.findings[+btn.dataset.f];
   if (!f || !f.bb) return;
   const k = panelUnit(), pad = 3;
   panelSpot = f.bb.slice();
@@ -1387,13 +1413,4 @@ function panelShowSection(id) {
 }
 $('pnFindings').addEventListener('click', panelShowFinding);
 $('dpBody').addEventListener('click', panelShowFinding);
-// keyboard: a spot finding is a button, so Enter/Space shows where on the panel.
-function panelFindingKey(e) {
-  const li = e.target.closest('li[data-f]');
-  if (!li) return;
-  if (!PanelFindings.activates(e.key)) return;
-  e.preventDefault();
-  panelShowFinding({ target: li });
-}
-$('pnFindings').addEventListener('keydown', panelFindingKey);
-$('dpBody').addEventListener('keydown', panelFindingKey);
+// Show is a real <button>, so Enter and Space reach panelShowFinding as a click.
