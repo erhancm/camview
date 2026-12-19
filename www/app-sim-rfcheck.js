@@ -21,6 +21,7 @@ function rfcSync() {
   if (curTab === 'rf') rfcRender();
 }
 function rfcMine() { return !!(rfcResults && D && rfcResults.key === rfnKeyFor(D)); }
+function rfcHasResults() { return rfcMine() && rfcResults.rows.length > 0; }
 
 function rfcMsg(text) { const el = rfcEl('rfcMsg'); if (el) el.textContent = text || ''; }
 

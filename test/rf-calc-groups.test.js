@@ -83,9 +83,9 @@ test('studio toggles one visible group, persists the choice and recalls into its
 });
 
 test('CSS hides non-selected groups and the picker row is separated', () => {
-  assert.match(css, /#simStudio \.st-calc \.st-calc-group\[hidden\] \{ display: none; \}/);
-  assert.match(css, /#simStudio \.st-calc \.st-calc-pick \{/);
-  assert.match(css, /#simStudio \.st-calc \.st-calc-group > \.st-row:first-child \{ margin-top: 4px; \}/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.st-calc-group\[hidden\] \{ display: none; \}/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.st-calc-pick \{/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.st-calc-group > \.st-row:first-child \{ margin-top: 4px; \}/);
 });
 
 test('index.html loads rf-calc-groups.js before the studio script', () => {

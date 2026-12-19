@@ -1,7 +1,7 @@
 /* CAMView — RF Simulation Studio + Stackup Studio
    Self-contained styling for the integrated simulation window. */
 
-#simStudio, #stackupStudio {
+#simStudio, #stackupStudio, #rfCalcWin {
   --st-bg: #0d1016;
   --st-panel: #141923;
   --st-panel2: #1a2130;
@@ -45,17 +45,17 @@
 }
 #stDockSplit[hidden] { display: none; }
 #simStudio::backdrop { background: #05070ad9; backdrop-filter: blur(3px); }
-#simStudio * { box-sizing: border-box; }
-#simStudio button, #simStudio select, #simStudio input {
+:is(#simStudio, #rfCalcWin) * { box-sizing: border-box; }
+:is(#simStudio, #rfCalcWin) button, :is(#simStudio, #rfCalcWin) select, :is(#simStudio, #rfCalcWin) input {
   background: #1c2432; color: var(--st-text); border: 1px solid var(--st-line2);
   border-radius: 5px; padding: 5px 8px; font: inherit; font-size: 12px;
 }
-#simStudio button { cursor: pointer; transition: background .12s, border-color .12s; }
-#simStudio button:hover { background: #253046; border-color: #4a5d7d; }
-#simStudio button:disabled { opacity: .45; cursor: default; }
-#simStudio input[type=number] { width: 82px; }
-#simStudio input[type=checkbox] { accent-color: var(--st-cyan); }
-#simStudio select { max-width: 100%; }
+:is(#simStudio, #rfCalcWin) button { cursor: pointer; transition: background .12s, border-color .12s; }
+:is(#simStudio, #rfCalcWin) button:hover { background: #253046; border-color: #4a5d7d; }
+:is(#simStudio, #rfCalcWin) button:disabled { opacity: .45; cursor: default; }
+:is(#simStudio, #rfCalcWin) input[type=number] { width: 82px; }
+:is(#simStudio, #rfCalcWin) input[type=checkbox] { accent-color: var(--st-cyan); }
+:is(#simStudio, #rfCalcWin) select { max-width: 100%; }
 
 /* top bar */
 #simStudio .st-top {
@@ -120,12 +120,12 @@
   text-transform: none; letter-spacing: 0; font-weight: 600;
 }
 #simStudio .st-sec-in { padding: 9px 10px 10px; }
-#simStudio .st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; font-size: 12px; }
-#simStudio .st-row > label { color: var(--st-dim); flex: 0 0 auto; }
-#simStudio .st-row > select, #simStudio .st-row > input { flex: 1; min-width: 0; }
-#simStudio .st-row.stack { flex-direction: column; align-items: stretch; gap: 4px; }
-#simStudio .st-row.stack > label { color: var(--st-dim); }
-#simStudio .st-row .st-val { font-family: var(--st-mono); font-size: 11px; color: var(--st-cyan); }
+:is(#simStudio, #rfCalcWin) .st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; font-size: 12px; }
+:is(#simStudio, #rfCalcWin) .st-row > label { color: var(--st-dim); flex: 0 0 auto; }
+:is(#simStudio, #rfCalcWin) .st-row > select, :is(#simStudio, #rfCalcWin) .st-row > input { flex: 1; min-width: 0; }
+:is(#simStudio, #rfCalcWin) .st-row.stack { flex-direction: column; align-items: stretch; gap: 4px; }
+:is(#simStudio, #rfCalcWin) .st-row.stack > label { color: var(--st-dim); }
+:is(#simStudio, #rfCalcWin) .st-row .st-val { font-family: var(--st-mono); font-size: 11px; color: var(--st-cyan); }
 #simStudio .st-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
 #simStudio .st-grid2 label { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--st-dim); font-size: 11px; }
 #simStudio .st-grid2 input { width: 68px; padding: 3px 5px; }
@@ -141,9 +141,9 @@
 #simStudio .st-note { margin: 6px 0 0; color: var(--st-dim); font-size: 11px; line-height: 1.45; }
 #simStudio .st-note.warn { color: var(--st-amber); }
 #simStudio .st-note.ok { color: var(--st-green); }
-#simStudio .st-btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
-#simStudio .st-btnrow button { flex: 1 1 auto; font-size: 11.5px; padding: 5px 7px; }
-#simStudio .st-btnrow button.primary { background: #104a75; border-color: #1f74b3; color: #eaf6ff; }
+:is(#simStudio, #rfCalcWin) .st-btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+:is(#simStudio, #rfCalcWin) .st-btnrow button { flex: 1 1 auto; font-size: 11.5px; padding: 5px 7px; }
+:is(#simStudio, #rfCalcWin) .st-btnrow button.primary { background: #104a75; border-color: #1f74b3; color: #eaf6ff; }
 
 /* target card */
 #simStudio .st-target-card {
@@ -239,92 +239,92 @@
 #simStudio .st-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
 
 /* right rail */
-#simStudio .st-rail-card { background: #10151e; border: 1px solid var(--st-line); border-radius: 9px; padding: 10px; margin-bottom: 9px; }
-#simStudio .st-rail-card h4 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #9fb0c7; font-weight: 600; }
-#simStudio .st-notice-count { display: inline-block; min-width: 17px; padding: 1px 5px; margin-left: 4px; border-radius: 9px; background: #3a2f14; color: #ffcf6a; font-size: 10px; text-align: center; letter-spacing: 0; }
-#simStudio .st-notices { list-style: none; margin: 0; padding: 0; max-height: 210px; overflow-y: auto; }
-#simStudio .st-notice { display: flex; align-items: flex-start; gap: 6px; padding: 6px 0; border-bottom: 1px solid #1b2534; font-size: 11px; line-height: 1.4; }
-#simStudio .st-notice:last-child { border-bottom: 0; }
-#simStudio .st-notice-text { flex: 1 1 auto; min-width: 0; color: #a9b7cb; overflow-wrap: anywhere; }
-#simStudio .st-notice-text b { color: #e8f0fc; }
-#simStudio .st-notice-x { flex: 0 0 auto; width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 4px; font-size: 13px; color: #9fb0c7; }
-#simStudio .st-notice-x:hover, #simStudio .st-notice-x:focus-visible { color: #ffcf6a; border-color: #ffcf6a; }
-#simStudio .st-notice-hint { margin: 6px 0 0; font-size: 10px; color: var(--st-faint); }
+:is(#simStudio, #rfCalcWin) .st-rail-card { background: #10151e; border: 1px solid var(--st-line); border-radius: 9px; padding: 10px; margin-bottom: 9px; }
+:is(#simStudio, #rfCalcWin) .st-rail-card h4 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #9fb0c7; font-weight: 600; }
+:is(#simStudio, #rfCalcWin) .st-notice-count { display: inline-block; min-width: 17px; padding: 1px 5px; margin-left: 4px; border-radius: 9px; background: #3a2f14; color: #ffcf6a; font-size: 10px; text-align: center; letter-spacing: 0; }
+:is(#simStudio, #rfCalcWin) .st-notices { list-style: none; margin: 0; padding: 0; max-height: 210px; overflow-y: auto; }
+:is(#simStudio, #rfCalcWin) .st-notice { display: flex; align-items: flex-start; gap: 6px; padding: 6px 0; border-bottom: 1px solid #1b2534; font-size: 11px; line-height: 1.4; }
+:is(#simStudio, #rfCalcWin) .st-notice:last-child { border-bottom: 0; }
+:is(#simStudio, #rfCalcWin) .st-notice-text { flex: 1 1 auto; min-width: 0; color: #a9b7cb; overflow-wrap: anywhere; }
+:is(#simStudio, #rfCalcWin) .st-notice-text b { color: #e8f0fc; }
+:is(#simStudio, #rfCalcWin) .st-notice-x { flex: 0 0 auto; width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 4px; font-size: 13px; color: #9fb0c7; }
+:is(#simStudio, #rfCalcWin) .st-notice-x:hover, :is(#simStudio, #rfCalcWin) .st-notice-x:focus-visible { color: #ffcf6a; border-color: #ffcf6a; }
+:is(#simStudio, #rfCalcWin) .st-notice-hint { margin: 6px 0 0; font-size: 10px; color: var(--st-faint); }
 #simStudio #stNoticesEmpty[hidden] { display: none; }
 #simStudio .st-verdict { display: flex; align-items: center; gap: 8px; font-weight: 650; }
 #simStudio .st-verdict .badge { padding: 3px 10px; border-radius: 12px; font-size: 11px; letter-spacing: .5px; }
 #simStudio .st-verdict .badge.pass { background: #173a26; color: #7ee09a; border: 1px solid #24603c; }
 #simStudio .st-verdict .badge.warn { background: #3a2f14; color: #ffcf6a; border: 1px solid #654f1f; }
 #simStudio .st-verdict .badge.none { background: #1c2534; color: var(--st-dim); border: 1px solid #2a364c; }
-#simStudio .st-calc textarea { width: 100%; height: 70px; background: #0c1119; color: #cfe0f5; border: 1px solid var(--st-line2); border-radius: 6px; padding: 6px 8px; font: 11px var(--st-mono); resize: vertical; }
-#simStudio .st-calc .st-verr { color: #ff8b83; font-size: 10.5px; margin-top: 3px; overflow-wrap: anywhere; }
-#simStudio .st-calc .st-verr:empty { display: none; }
-#simStudio .st-calc .st-vars { margin: 0 0 4px; }
-#simStudio .st-calc .st-var-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-#simStudio .st-calc .st-var-head > span { color: var(--st-dim); font-size: 12px; }
-#simStudio .st-calc .st-var-add { font-size: 10.5px; padding: 2px 6px; }
-#simStudio .st-calc .st-var-cols, #simStudio .st-calc .st-var-row { display: grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1.35fr) minmax(0,.7fr) minmax(0,.7fr) 18px; gap: 3px; align-items: center; }
-#simStudio .st-calc .st-var-cols { font-size: 9.5px; color: var(--st-dim); margin: 0 0 2px; padding: 0 1px; }
-#simStudio .st-calc .st-var-cols > span:nth-child(n+3) { text-align: center; }
-#simStudio .st-calc .st-var-row { margin: 3px 0; }
-#simStudio .st-calc .st-var-row input { width: 100%; min-width: 0; padding: 3px 4px; font: 10.5px var(--st-mono); }
-#simStudio .st-calc .st-var-row input.st-var-name { font-family: inherit; }
-#simStudio .st-calc .st-var-row input.st-var-min, #simStudio .st-calc .st-var-row input.st-var-max { text-align: center; }
-#simStudio .st-calc .st-var-del { width: 18px; height: 20px; padding: 0; line-height: 1; border-radius: 4px; font-size: 12px; color: #9fb0c7; }
-#simStudio .st-calc .st-var-del:hover { color: #ff8b83; border-color: #ff8b83; }
-#simStudio .st-calc .st-calc-pick { margin: 7px 0 2px; padding-bottom: 6px; border-bottom: 1px solid #1b2534; }
-#simStudio .st-calc .st-calc-group[hidden] { display: none; }
-#simStudio .st-calc .st-calc-group > .st-row:first-child { margin-top: 4px; }
-#simStudio .st-calc input[aria-invalid="true"] { border-color: #ff8b83; }
-#simStudio .st-calc .out { margin-top: 6px; font: 11px var(--st-mono); color: var(--st-cyan); white-space: pre-wrap; line-height: 1.55; }
-#simStudio .st-calc .st-steps { margin-top: 6px; padding-top: 5px; border-top: 1px dashed #1f2939; white-space: normal; }
-#simStudio .st-calc .st-steps summary { cursor: pointer; color: #9fb0c7; font: 10.5px var(--st-mono); }
-#simStudio .st-calc .st-steps-list { margin: 5px 0 0; padding-left: 16px; font: 10.5px/1.5 var(--st-mono); color: #9fb0c7; }
-#simStudio .st-calc .st-steps-list li { margin: 0 0 4px; overflow-wrap: anywhere; }
-#simStudio .st-calc .st-steps-list .st-step-name { color: #d8e4f5; font-weight: 600; }
-#simStudio .st-calc .st-steps-list .st-step-formula { color: #8c98ab; }
-#simStudio .st-calc .st-steps-list .st-step-sub { color: #b9c6d8; }
-#simStudio .st-calc .st-steps-list .st-step-out { color: var(--st-cyan); font-weight: 600; }
-#simStudio .st-calc .st-fig-wrap { white-space: normal; margin: 6px 0 2px; }
-#simStudio .st-calc .st-fig { display: block; width: 100%; max-width: 270px; height: auto; margin: 2px auto 4px; }
-#simStudio .st-fig-ground { fill: #1b2534; stroke: #3b4d66; stroke-width: 1; }
-#simStudio .st-fig-cut { fill: #0b1017; stroke: #33455f; stroke-width: 1; stroke-dasharray: 3 2; }
-#simStudio .st-fig-copper { fill: #e07a5f; stroke: #f0a48f; stroke-width: 0.8; }
-#simStudio .st-fig-copper-line { stroke: #e07a5f; stroke-width: 4; stroke-linecap: butt; }
-#simStudio .st-fig-dim { stroke: #7f93ad; stroke-width: 1; fill: none; }
-#simStudio .st-fig-arr { fill: #7f93ad; }
-#simStudio .st-fig-txt { fill: #d7e2f0; font-size: 9.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-#simStudio .st-fig-cap { fill: #8c98ab; font-size: 8.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-#simStudio .st-fig-mark { fill: none; stroke: #4cc2ff; stroke-width: 1.6; }
-#simStudio .st-fig-dot { fill: #4cc2ff; }
-#simStudio .st-calc .st-sweep-out { white-space: normal; }
-#simStudio .st-calc .st-field-out { white-space: normal; }
+:is(#simStudio, #rfCalcWin) .st-calc textarea { width: 100%; height: 70px; background: #0c1119; color: #cfe0f5; border: 1px solid var(--st-line2); border-radius: 6px; padding: 6px 8px; font: 11px var(--st-mono); resize: vertical; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-verr { color: #ff8b83; font-size: 10.5px; margin-top: 3px; overflow-wrap: anywhere; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-verr:empty { display: none; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-vars { margin: 0 0 4px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-head > span { color: var(--st-dim); font-size: 12px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-add { font-size: 10.5px; padding: 2px 6px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-cols, :is(#simStudio, #rfCalcWin) .st-calc .st-var-row { display: grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1.35fr) minmax(0,.7fr) minmax(0,.7fr) 18px; gap: 3px; align-items: center; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-cols { font-size: 9.5px; color: var(--st-dim); margin: 0 0 2px; padding: 0 1px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-cols > span:nth-child(n+3) { text-align: center; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-row { margin: 3px 0; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-row input { width: 100%; min-width: 0; padding: 3px 4px; font: 10.5px var(--st-mono); }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-row input.st-var-name { font-family: inherit; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-row input.st-var-min, :is(#simStudio, #rfCalcWin) .st-calc .st-var-row input.st-var-max { text-align: center; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-del { width: 18px; height: 20px; padding: 0; line-height: 1; border-radius: 4px; font-size: 12px; color: #9fb0c7; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-var-del:hover { color: #ff8b83; border-color: #ff8b83; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-calc-pick { margin: 7px 0 2px; padding-bottom: 6px; border-bottom: 1px solid #1b2534; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-calc-group[hidden] { display: none; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-calc-group > .st-row:first-child { margin-top: 4px; }
+:is(#simStudio, #rfCalcWin) .st-calc input[aria-invalid="true"] { border-color: #ff8b83; }
+:is(#simStudio, #rfCalcWin) .st-calc .out { margin-top: 6px; font: 11px var(--st-mono); color: var(--st-cyan); white-space: pre-wrap; line-height: 1.55; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps { margin-top: 6px; padding-top: 5px; border-top: 1px dashed #1f2939; white-space: normal; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps summary { cursor: pointer; color: #9fb0c7; font: 10.5px var(--st-mono); }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list { margin: 5px 0 0; padding-left: 16px; font: 10.5px/1.5 var(--st-mono); color: #9fb0c7; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list li { margin: 0 0 4px; overflow-wrap: anywhere; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list .st-step-name { color: #d8e4f5; font-weight: 600; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list .st-step-formula { color: #8c98ab; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list .st-step-sub { color: #b9c6d8; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-steps-list .st-step-out { color: var(--st-cyan); font-weight: 600; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-fig-wrap { white-space: normal; margin: 6px 0 2px; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-fig { display: block; width: 100%; max-width: 270px; height: auto; margin: 2px auto 4px; }
+:is(#simStudio, #rfCalcWin) .st-fig-ground { fill: #1b2534; stroke: #3b4d66; stroke-width: 1; }
+:is(#simStudio, #rfCalcWin) .st-fig-cut { fill: #0b1017; stroke: #33455f; stroke-width: 1; stroke-dasharray: 3 2; }
+:is(#simStudio, #rfCalcWin) .st-fig-copper { fill: #e07a5f; stroke: #f0a48f; stroke-width: 0.8; }
+:is(#simStudio, #rfCalcWin) .st-fig-copper-line { stroke: #e07a5f; stroke-width: 4; stroke-linecap: butt; }
+:is(#simStudio, #rfCalcWin) .st-fig-dim { stroke: #7f93ad; stroke-width: 1; fill: none; }
+:is(#simStudio, #rfCalcWin) .st-fig-arr { fill: #7f93ad; }
+:is(#simStudio, #rfCalcWin) .st-fig-txt { fill: #d7e2f0; font-size: 9.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+:is(#simStudio, #rfCalcWin) .st-fig-cap { fill: #8c98ab; font-size: 8.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+:is(#simStudio, #rfCalcWin) .st-fig-mark { fill: none; stroke: #4cc2ff; stroke-width: 1.6; }
+:is(#simStudio, #rfCalcWin) .st-fig-dot { fill: #4cc2ff; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-sweep-out { white-space: normal; }
+:is(#simStudio, #rfCalcWin) .st-calc .st-field-out { white-space: normal; }
 #simStudio .st-field-canvas { width: 100%; height: 258px; display: block; border-radius: 8px; background: #0a0e14; }
 #simStudio .st-field-canvas:focus-visible { outline: 2px solid #63bfe0; outline-offset: 2px; }
 #simStudio .st-field-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 #simStudio .st-field-tools .st-mini-note { flex: 1 1 150px; margin: 0; }
 #simStudio .st-field-probe { margin-top: 4px; padding: 4px 6px; border: 1px solid #1f2939; border-radius: 6px; font: 10px/1.45 var(--st-mono); color: #d7e4f4; background: #0c131d; min-height: 1.45em; overflow-wrap: anywhere; }
 #simStudio .st-field-cap { margin-top: 4px; font: 10px/1.5 var(--st-mono); color: #9fb0c7; white-space: pre-wrap; overflow-wrap: anywhere; }
-#simStudio .st-sweep-table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font: 10px var(--st-mono); color: #cfe0f5; }
-#simStudio .st-sweep-table th { text-align: right; color: #9fb0c7; font-weight: 600; padding: 2px 3px; border-bottom: 1px solid #1f2939; }
-#simStudio .st-sweep-table td { text-align: right; padding: 2px 3px; border-bottom: 1px dashed #172132; }
-#simStudio .st-sweep-table th:first-child, #simStudio .st-sweep-table td:first-child { text-align: left; }
-#simStudio .st-sweep-chart { display: block; width: 100%; height: auto; margin-top: 4px; }
-#simStudio .st-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-#simStudio .st-hist-head h4 { margin: 0; display: flex; align-items: center; gap: 6px; }
-#simStudio .st-hist-count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 9px; background: #1e3a52; color: var(--st-cyan); font: 600 9.5px/15px var(--st-mono); text-align: center; letter-spacing: 0; }
-#simStudio .st-hist-clear { padding: 2px 8px; font-size: 10px; }
-#simStudio .st-hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-#simStudio .st-hist-item { display: block; width: 100%; text-align: left; padding: 5px 7px; background: #0c1119; border: 1px solid var(--st-line); border-radius: 6px; font: 10.5px/1.45 var(--st-mono); color: #cfe0f5; }
-#simStudio .st-hist-item:hover { background: #0f1722; border-color: var(--st-line2); }
-#simStudio .st-hist-kind { display: flex; justify-content: space-between; gap: 6px; color: #9fb0c7; }
-#simStudio .st-hist-sum { display: block; color: var(--st-cyan); overflow-wrap: anywhere; }
-#simStudio .st-hist-empty[hidden] { display: none; }
+:is(#simStudio, #rfCalcWin) .st-sweep-table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font: 10px var(--st-mono); color: #cfe0f5; }
+:is(#simStudio, #rfCalcWin) .st-sweep-table th { text-align: right; color: #9fb0c7; font-weight: 600; padding: 2px 3px; border-bottom: 1px solid #1f2939; }
+:is(#simStudio, #rfCalcWin) .st-sweep-table td { text-align: right; padding: 2px 3px; border-bottom: 1px dashed #172132; }
+:is(#simStudio, #rfCalcWin) .st-sweep-table th:first-child, #simStudio .st-sweep-table td:first-child { text-align: left; }
+:is(#simStudio, #rfCalcWin) .st-sweep-chart { display: block; width: 100%; height: auto; margin-top: 4px; }
+:is(#simStudio, #rfCalcWin) .st-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+:is(#simStudio, #rfCalcWin) .st-hist-head h4 { margin: 0; display: flex; align-items: center; gap: 6px; }
+:is(#simStudio, #rfCalcWin) .st-hist-count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 9px; background: #1e3a52; color: var(--st-cyan); font: 600 9.5px/15px var(--st-mono); text-align: center; letter-spacing: 0; }
+:is(#simStudio, #rfCalcWin) .st-hist-clear { padding: 2px 8px; font-size: 10px; }
+:is(#simStudio, #rfCalcWin) .st-hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+:is(#simStudio, #rfCalcWin) .st-hist-item { display: block; width: 100%; text-align: left; padding: 5px 7px; background: #0c1119; border: 1px solid var(--st-line); border-radius: 6px; font: 10.5px/1.45 var(--st-mono); color: #cfe0f5; }
+:is(#simStudio, #rfCalcWin) .st-hist-item:hover { background: #0f1722; border-color: var(--st-line2); }
+:is(#simStudio, #rfCalcWin) .st-hist-kind { display: flex; justify-content: space-between; gap: 6px; color: #9fb0c7; }
+:is(#simStudio, #rfCalcWin) .st-hist-sum { display: block; color: var(--st-cyan); overflow-wrap: anywhere; }
+:is(#simStudio, #rfCalcWin) .st-hist-empty[hidden] { display: none; }
 #simStudio .st-kv { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 11.5px; border-bottom: 1px dashed #1f2939; }
 #simStudio .st-kv:last-child { border-bottom: 0; }
 #simStudio .st-kv span:first-child { color: var(--st-dim); }
 #simStudio .st-kv span:last-child { font-family: var(--st-mono); color: #d8e4f5; }
-#simStudio .st-mini-note { color: var(--st-faint); font-size: 10px; line-height: 1.45; margin-top: 5px; }
+:is(#simStudio, #rfCalcWin) .st-mini-note { color: var(--st-faint); font-size: 10px; line-height: 1.45; margin-top: 5px; }
 
 /* placeholder / empty */
 #simStudio .st-empty { text-align: center; padding: 34px 18px; color: var(--st-dim); border: 1px dashed var(--st-line2); border-radius: 10px; background: #0f141d; }
@@ -550,7 +550,7 @@
 #stackupStudio .sss-table .sss-pick[aria-pressed="true"] { color: var(--st-cyan); font-weight: 600; }
 
 /* visible keyboard focus in both studio dialogs */
-#simStudio :is(button, select, input, summary, [tabindex]):focus-visible,
+:is(#simStudio, #rfCalcWin) :is(button, select, input, summary, [tabindex]):focus-visible,
 #stackupStudio :is(button, select, input, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--st-cyan); outline-offset: 1px;
 }
@@ -585,3 +585,18 @@
 #simStudio .st-rf-add { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
 #simStudio .st-rf-add > label { color: var(--st-dim); flex: 0 0 auto; }
 #simStudio .st-rf-add > input { flex: 1; min-width: 0; }
+
+/* RF calculators window (app-sim-calcwin.js): non-modal, beside the board */
+#rfCalcWin {
+  position: fixed; inset: auto; top: 150px; right: 24px; margin: 0; z-index: 60;
+  width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 40px);
+  padding: 0; display: none; flex-direction: column;
+  background: var(--st-bg); color: var(--st-text);
+  border: 1px solid var(--st-line2); border-radius: 8px; box-shadow: 0 12px 40px #000a;
+  font: 13px/1.4 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+}
+#rfCalcWin[open] { display: flex; }
+#rfCalcWin .rfc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--st-line); cursor: move; user-select: none; touch-action: none; }
+#rfCalcWin .rfc-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+#rfCalcWin .rfc-x { width: 28px; height: 26px; padding: 0; font-size: 16px; line-height: 1; background: none; border-color: transparent; }
+#rfCalcWin .rfc-body { overflow-y: auto; padding: 10px; flex: 1 1 auto; min-height: 0; }

@@ -64,6 +64,6 @@ test('studio card has variables input, inline error, wiring and history capture'
   assert.match(cards, /env\.getVarMod\(\)|varMod\(\)/);
   assert.match(studio, /\$\('stCalcVarRows'\)\.addEventListener\('input'/);
   assert.match(cards, /fields\.stCalcVars = varsText/);
-  assert.match(css, /#simStudio \.st-calc \.st-verr/);
-  assert.match(css, /#simStudio \.st-calc input\[aria-invalid="true"\]/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.st-verr/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc input\[aria-invalid="true"\]/);
 });

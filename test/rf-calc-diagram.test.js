@@ -81,6 +81,6 @@ test('the studio loads the diagram module and embeds the figures in both antenna
   assert.ok(studio.includes('RfCalcDiagram.ifaTopView(Object.assign({}, r, { heightMm, traceWidthMm }))'));
   assert.ok(studio.includes('fw.className = \'st-fig-wrap\''));
   const css = fs.readFileSync(path.join(root, 'assets', 'sim-studio.css'), 'utf8');
-  assert.ok(css.includes('#simStudio .st-calc .st-fig {'));
-  assert.ok(css.includes('#simStudio .st-fig-copper {'));
+  assert.ok(css.includes(':is(#simStudio, #rfCalcWin) .st-calc .st-fig {'));
+  assert.ok(css.includes(':is(#simStudio, #rfCalcWin) .st-fig-copper {'));
 });

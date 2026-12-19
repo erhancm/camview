@@ -318,7 +318,8 @@
   .sim3d-tools .grow { flex: 1; }
   .sim3d-check { display: inline-flex; align-items: center; gap: 6px; color: #9aa0aa; }
   #simCtx { position: fixed; z-index: 80; background: #2c2c2c; border: 1px solid #555; border-radius: 5px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
-  #simCtx[hidden] { display: none; }
+  #simCtx[hidden], #simCtx button[hidden] { display: none; }
+  #simCtx button:disabled { color: #8a8a8a; cursor: default; background: none; }
   #simCtx button { display: block; width: 100%; text-align: left; background: none; border: 0; color: #e6e6e6; padding: 6px 12px; border-radius: 3px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   #simCtx button:hover, #simCtx button:focus { background: #0e639c; color: #fff; outline: 0; }
   @media (max-width: 900px) {

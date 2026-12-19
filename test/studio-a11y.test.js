@@ -48,7 +48,7 @@ test('Stackup Studio returns keyboard focus to its opener after closing', () => 
 });
 
 test('studio dialogs draw a visible focus ring', () => {
-  assert.match(css, /#simStudio :is\(button, select, input, summary, \[tabindex\]\):focus-visible/);
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) :is\(button, select, input, summary, \[tabindex\]\):focus-visible/);
   assert.match(css, /outline: 2px solid var\(--st-cyan\)/);
 });
 
@@ -90,7 +90,7 @@ test('RF studio chart canvases have text alternatives and live figures', () => {
 });
 
 test('studio assets are cache-busted', () => {
-  assert.match(html, /sim-studio\.css\?v=20261219dk2/);
+  assert.match(html, /sim-studio\.css\?v=20261219rb1/);
   assert.match(html, /app-sim-studio\.js\?v=[0-9a-z]+/);
   assert.match(html, /app-stackup-studio\.js\?v=20261219so1/);
 });

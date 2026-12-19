@@ -108,7 +108,7 @@ test('studio renders the table, persists rows and feeds bounds into the sweep ra
   assert.match(cards, /restoreVars\(e\.fields\)/);
   assert.match(studio, /stCalcVarWriteRows\(stSettings\.calcVars\)/);
   assert.match(cards, /inp\.setAttribute\('aria-label', label\)/);
-  assert.match(css, /\.st-calc \.st-var-cols, #simStudio \.st-calc \.st-var-row \{ display: grid/);
+  assert.match(css, /\.st-calc \.st-var-cols, :is\(#simStudio, #rfCalcWin\) \.st-calc \.st-var-row \{ display: grid/);
   assert.match(css, /\.st-calc \.st-var-row input \{ width: 100%/);
   assert.ok(html.includes('<script src="rf-calc-vartable.js?v=20261218a"></script>'));
   assert.ok(html.indexOf('rf-calc-vars.js') < html.indexOf('rf-calc-vartable.js'));

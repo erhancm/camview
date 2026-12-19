@@ -397,7 +397,7 @@ function stMarkup() {
         <ol class="st-hist-list" id="stCalcHistList" aria-label="Recent RF calculator results"></ol>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
-        <div class="st-btnrow"><button type="button" id="stBatchBtn" title="Check every RF net (single-ended and differential pairs) against its own target; results open beside the board">Check RF nets</button></div>
+        <div class="st-btnrow"><button type="button" id="stCalcOpenBtn" title="Open the RF calculators (impedance, antennas, matching, sweeps, Z₀ solver, field view) in their own window">RF calculators…</button><button type="button" id="stBatchBtn" title="Check every RF net (single-ended and differential pairs) against its own target; results open beside the board">Check RF nets</button></div>
         <p class="st-mini-note">All calculations run locally in this browser. The 3D solver uses the bundled NobuRF engine.</p>
       </div>
     </aside>
