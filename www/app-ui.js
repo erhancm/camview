@@ -167,8 +167,20 @@ function renderList() {
   // the tab stop survive the re-render
   const focusedRow = box.contains(document.activeElement) ? document.activeElement.closest('.row') : null;
   if (focusedRow) listRowKey = ListRows.key(focusedRow.dataset);
-  // Plain Gerber sets have no parts or nets: give the panel to the item properties
-  const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
+  // Each list tab shows only when the design has something for it: a Gerber
+  // set without a netlist has no Parts, and Schematic check needs parts (or a
+  // loaded schematic). With no list at all the pane goes to item properties.
+  const ms = Object.values(variants).filter(v => v.model).map(v => v.model);
+  const hasParts = ms.some(M => Object.keys(M.parts || {}).length), hasNets = ms.some(M => Object.keys(M.nets || {}).length);
+  const listTab = t => $('tabs').querySelector(`[data-tab=${t}]`);
+  if (D) {
+    listTab('parts').hidden = !hasParts; listTab('nets').hidden = !hasNets; listTab('xref').hidden = !(hasParts || SCH);
+    if (listTab(curTab) && listTab(curTab).hidden) {
+      const first = ['parts', 'nets', 'xref'].find(t => !listTab(t).hidden);
+      if (first) { curTab = first; for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === first); }
+    }
+  }
+  const hasList = hasParts || hasNets || !!SCH;
   $('right').classList.toggle('noList', !!D && !hasList);
   if (typeof rfcSync === 'function') rfcSync();
   if (!D || curTab === 'v3d' || curTab === 'panel' || curTab === 'rf') { if (!D) box.innerHTML = ''; return; }

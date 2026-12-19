@@ -31,6 +31,12 @@ function updateVariantControls() {
   $('btn3d').disabled = !variants.primary.model || panelOn;
   $('btnPanel').disabled = !variants.primary.model;
   $('btnExport').disabled = !variants.primary.model;
+  // No design: the panes and the view commands have nothing to act on
+  const none = !variants.primary.model;
+  document.body.classList.toggle('noDesign', none);
+  for (const b of ['btnFit', 'rbZoomIn', 'rbZoomOut', 'btnTop', 'btnBottom', 'btnMeasure', 'btnClear', 'search']) $(b).disabled = none;
+  if (none && typeof mobileDrawer === 'function') mobileDrawer('left', false);
+  $('variantPanel').hidden = !compared;
   setLabel($('btnCompare'), compared ? 'Replace comparison' : 'Add comparison');
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   $('activeVariant').value = activeVariant;
