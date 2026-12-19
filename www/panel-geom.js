@@ -536,6 +536,9 @@
       // a plain grid cannot mirror: a mirrored board stays a one-member panel
       if (m && m.mir) return normalize(Object.assign({}, o, { members: [Object.assign({}, m, { copies, rot: m.rot || 0 })] }));
       const g = gridShape(copies, o.cols, o.rows);
+      // a count no plain grid holds exactly (101 needs 100 x 2) stays a
+      // one-member panel too, so collapsing never changes the board count
+      if (m && g.cols * g.rows !== copies) return normalize(Object.assign({}, o, { members: [Object.assign({}, m, { copies, rot: m.rot || 0 })] }));
       return normalize(Object.assign({}, o, { members: [], cols: g.cols, rows: g.rows, rot: (m && m.rot) || 0 }));
     };
     if (opts.forceGrid) {

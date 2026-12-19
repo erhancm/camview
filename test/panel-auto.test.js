@@ -298,3 +298,30 @@ test('auto-arrange returns ranked alternatives so a cleaner layout can be chosen
   assert.ok(alt, 'a ranked alternative has no extra warnings');
   assert.ok(alt.metrics.area <= plan.metrics.area + 1e-6, 'alternative is no larger');
 });
+
+test('auto-arrange maps a mirrored member\'s overhang to the other side', () => {
+  // the board reaches 5 mm past its own left edge; only the left has a rail,
+  // so unmirrored it fits and mirrored the reach runs off the right side
+  for (const mir of [false, true]) {
+    const plan = PanelAuto.arrange({
+      members: [{ id: 'm0', rot: 0, mir, bb: [0, 0, 40, 20], copies: 1, overhang: { l: 5, b: 0, r: 0, t: 0 } }], allowRot: false,
+      gapX: 2, gapY: 2, padX: 20, padY: 20, method: 'vcut',
+      options: [{ gapX: 2, gapY: 2, padL: 20, padB: 10, padR: 0, padT: 10, frame: 'tb' }],
+    });
+    assert.strictEqual(plan.overhang.offPanel, mir ? 1 : 0, 'mirror ' + mir);
+  }
+});
+
+test('fill gives every alternative plan its copy counts', () => {
+  const members = [
+    { id: 'a', rot: 0, bb: [0, 0, 30, 20], copies: 1 },
+    { id: 'b', rot: 0, bb: [0, 0, 20, 20], copies: 1 },
+  ];
+  const opt = { gapX: 2, gapY: 2, padL: 5, padB: 5, padR: 5, padT: 5, frame: 'tb' };
+  const plan = PanelAuto.fill({ members, alternatives: 4, gapX: 2, gapY: 2, padX: 10, padY: 10, method: 'vcut', panelMin: [70, 70], panelMax: [130, 130], options: [opt] });
+  assert.ok(plan && plan.alternatives && plan.alternatives.length, 'fill returns alternatives');
+  for (const a of plan.alternatives) {
+    assert.deepStrictEqual(a.copies, plan.copies);
+    assert.strictEqual(a.copyLabel, plan.copyLabel);
+  }
+});

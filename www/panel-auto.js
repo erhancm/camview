@@ -318,7 +318,9 @@
       opts.push({ src: o || {}, ctx, frame, key, note: o && o.note ? String(o.note) : '' });
     }
     const overhangs = {};
-    for (const m of members) if (m.overhang) overhangs[m.id] = m.overhang;
+    // A mirrored member flips x before it turns (Panel transformOf), so its
+    // left and right reach swap once here; mapOverhang then rotates them.
+    for (const m of members) if (m.overhang) overhangs[m.id] = m.mir ? Object.assign({}, m.overhang, { l: m.overhang.r, r: m.overhang.l }) : m.overhang;
 
     const allowRot = input.allowRot !== false;
     const variantCache = new Map();
@@ -554,11 +556,15 @@
       }));
     } catch (e) { full = null; }
     if (!full || !fitsPanel(full.metrics, pmin, pmax)) return null;
-    const plan = Object.assign({}, full, {
+    // Alternatives come from the same counts; each carries them too, so a
+    // caller that falls back to one applies matching copies.
+    const copyInfo = () => ({
       copies: members.map((m, i) => ({ id: m.id, copies: state.counts[i] })),
       totalArea: state.area,
+      copyLabel: members.map((m, i) => `${state.counts[i]} × ${m.id}`).join(' + '),
     });
-    plan.copyLabel = members.map((m, i) => `${state.counts[i]} × ${m.id}`).join(' + ');
+    const plan = Object.assign({}, full, copyInfo());
+    if (Array.isArray(full.alternatives)) plan.alternatives = full.alternatives.map(a => Object.assign({}, a, copyInfo()));
     return plan;
   }
 

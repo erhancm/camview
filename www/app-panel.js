@@ -553,7 +553,29 @@ function panelLayoutBoard(bd, pick) {
 function panelRunLayout(boxes, bd, pick) {
   return Panel.layout(boxes, panelSettings, panelLayoutBoard(bd, pick));
 }
+// Forget a field formula once its field holds another value: the member was
+// removed (its id may be reused) or Fill, Auto-arrange or pruning set it.
+// Otherwise the next variable edit would write the stale formula back.
+function panelExprPrune() {
+  const keys = Object.keys(panelFieldExprs);
+  if (!keys.length) return;
+  const vr = panelExprResolveVars();
+  if (vr.error) return;
+  for (const key of keys) {
+    if (panelFieldErrors[key]) continue;
+    let cur;
+    if (key.startsWith('m:')) {
+      const m = panelSettings.members.find(q => q.id === key.slice(2));
+      if (!m) { delete panelFieldExprs[key]; continue; }
+      cur = m.copies;
+    } else cur = panelSettings[key];
+    const r = panelExprEval(key, panelFieldExprs[key], vr.vars);
+    if (r.error || r.value == null) continue;
+    if (Math.abs(+cur - r.value) > 1e-9) delete panelFieldExprs[key];
+  }
+}
 function relayoutPanel(refit) {
+  panelExprPrune();
   if (!panelOn || !variants.primary.model) return;
   panelExportMsg = ''; // the last saved package no longer matches
   if (refit) panelExportReport = null;

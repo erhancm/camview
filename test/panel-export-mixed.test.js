@@ -253,4 +253,21 @@ test('mixed ODB++ export: one child step per design, STEP-REPEAT per member copy
   const holes = Array.from(model.items.filter(it => it.L === 'DRILL' && it.plated), it => [Math.round(it.cx * 1e6) / 1e6, Math.round(it.cy * 1e6) / 1e6]);
   assert.equal(pts(holes), '40,8 78,19 8,8');
   assert.ok(x.report.written.some(([n, r]) => n === 'steps/panel' && /3 × \(BOARD1, BOARD2\)/.test(r)));
+  // every matrix layer has a features file in every member step (b has no bottom copper)
+  for (const L of mx.layers) for (const st of ['board1', 'board2'])
+    assert.ok(f.has('mix-panel/steps/' + st + '/layers/' + String(L.NAME).toLowerCase() + '/features'), st + ' ' + L.NAME);
+  // the board step is not written, so nothing may claim it was cut
+  assert.doesNotMatch(rd, /Step PCB cut at/);
+});
+
+test('mixed panel: slots off their own board are left out like holes', () => {
+  const npth = { name: 'a-NPTH.drl', text: 'M48\nMETRIC,TZ\nT1C1.000\n%\nG90\nT1\nX10.0Y10.0G85X20.0Y10.0\nX10.0Y-30.0G85X20.0Y-30.0\nM30\n' };
+  const D = Object.assign({}, designs, { a: { source: { kind: 'gerber', entries: entries(A.concat([npth])) }, model: { units: 'mm' } } });
+  const M = PMx.mergeDesigns(D, layout(), { name: 'mix' });
+  const np = M.board.drills.find(d => !d.plated);
+  assert.ok(np, 'NPTH drills merged');
+  // two copies of a, each keeps only its on-board slot (y 10 -> panel y 13)
+  assert.strictEqual(np.slots.length, 2);
+  assert.ok(np.slots.every(s => Math.abs(s.y0 - 13) < 1e-6 && Math.abs(s.y - 13) < 1e-6));
+  assert.ok(M.notes.some(n => /drill hole\(s\), slot\(s\) or rout\(s\) outside/.test(n)), 'drill note');
 });

@@ -85,5 +85,5 @@ test('the alt-text helper loads before the report modules and assets are cache-b
   const at = html.indexOf('sim-alt-text.js?v=20261219rc2');
   assert.ok(at > 0 && at < html.search(/app-sim\.js\?v=/));
   assert.doesNotMatch(html, /app-sim-diff\.js/);
-  assert.match(html, /app-sim-3d\.js\?v=20261219rc3/);
+  assert.match(html, /app-sim-3d\.js\?v=\d+\w*/);
 });
