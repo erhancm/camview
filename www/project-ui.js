@@ -83,6 +83,7 @@
         section: t ? t.section : null,
         panel: t ? t.panel : null,
         checks: t ? t.checks : null,
+        rfNets: t && Array.isArray(t.rfNets) ? t.rfNets : [],
       });
     });
     return ProjectFile.normalize({

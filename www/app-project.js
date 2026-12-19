@@ -38,6 +38,7 @@ async function collectLiveProject() {
       section: t.section || null,
       panel: t.panelSettings ? { settings: t.panelSettings } : null,
       checks: live && panelP ? ProjectUI.checksFromFindings(panelP.findings) : (t.checks || null),
+      rfNets: typeof rfnForTab === 'function' ? rfnForTab(t) : (t.rfNets || []),
     });
   }
   return ProjectUI.buildProject({
@@ -113,6 +114,8 @@ async function openProjectTabs(project) {
     rec.panelSettings = pt.panel && pt.panel.settings ? pt.panel.settings : null;
     rec.checks = pt.checks && Array.isArray(pt.checks.findings) ? pt.checks : null;
     rec.checksSavedAt = rec.checks ? (project.savedAt || null) : null;
+    rec.rfNets = Array.isArray(pt.rfNets) ? pt.rfNets : [];
+    rec._rfNetsFromProject = true;
     return tabSet.add(rec, { activate: false });
   });
   if (!records.length) throw new Error('The project has no design tabs.');

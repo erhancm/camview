@@ -178,6 +178,8 @@ function restoreTabSelection(tab) {
 async function applyTabWorkspace(tab) {
   tabSet.activate(tab.id);
   swapWorkspace(tab);
+  // a project tab's RF nets are filed under its design once it is built
+  if (typeof rfnAdoptTab === 'function') rfnAdoptTab(tab);
   if (tab.viewCfg) for (const [id, v] of Object.entries(variants)) if (v.model) {
     if (tab.viewCfg.visible && id in tab.viewCfg.visible) v.visible = !!tab.viewCfg.visible[id];
     if (tab.viewCfg.layers && tab.viewCfg.layers[id]) applyStyleConfig(v.model, tab.viewCfg.layers[id]);

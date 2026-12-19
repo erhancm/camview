@@ -154,3 +154,10 @@ Short record of layout/visual choices so later GUI passes keep them.
 
 - **The Panel settings section strip (Profile … Checks) is a real tablist, not styled buttons.** Each button carries `role="tab"`, `aria-selected`, `aria-controls="dpBody"` and a roving `tabindex` (selected tab `0`, others `-1`); `#dpBody` is `role="tabpanel"` with `aria-labelledby` following the selected tab. `syncPanelTabs()` in `www/app-panel-ui.js` updates all four attributes on both render paths (including the mixed-boards notice).
 - **Arrow keys switch sections.** ArrowLeft/ArrowRight wrap, Home/End jump to the ends (`PanelDialogTabs.step` in `www/panel-dialog-tabs.js`); the target tab receives focus, becomes selected and re-renders the body. This matches the RF Studio `.st-tab` and ribbon tab strips. `www/panel-dialog-tabs.js` loads just before `app-panel.js`.
+
+## RF net list and per-net targets (RF UX overhaul, step 1)
+
+- RF Studio's setup panel starts with **RF nets**: the nets that carry RF signals, each with type (SE / Diff), target Z and tolerance. Adding a `_P`/`_N`, `+`/`-`, `DP`/`DM` or `_T`/`_C` net finds its partner by name and makes it a differential pair (100 Ω default; SE 50 Ω, both ±10 %).
+- The Studio opens with **no target** unless the caller or the board selection names one, or an RF net exists (then the first RF net). Nothing is auto-run without a target; the Target list shows RF nets first.
+- For a single-ended RF net the Studio's Target Z / Tolerance fields follow the net's entry, and editing them updates the entry. A differential entry's target is a pair impedance and does not overwrite the single-line check.
+- Kept per design in `localStorage` (`camview.rfNets.v1`, keyed by `RfNets.designKey`, 50 designs) and per tab in `.camview` (`tabs[].rfNets`, no version bump: older readers drop it). Model: `www/rf-nets.js`; Studio glue: `www/app-sim-rfnets.js`.

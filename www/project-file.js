@@ -16,10 +16,10 @@
  */
 (function (root, factory) {
   const req = n => (typeof require === 'function' ? require(n) : null);
-  const api = factory(root.Panel || req('./panel.js'));
+  const api = factory(root.Panel || req('./panel.js'), root.RfNets || req('./rf-nets.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ProjectFile = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Panel, RfNets) {
   'use strict';
 
   const FORMAT = 'camview-project', VERSION = 1, EXT = '.camview', MIME = 'application/json';
@@ -327,6 +327,8 @@
       section: normSection(t.section),
       panel: normPanel(t.panel, ctx),
       checks: normChecks(t.checks, ctx),
+      // RF nets and their impedance targets (older projects have none)
+      rfNets: RfNets ? RfNets.normalizeList(t.rfNets) : [],
     };
     return out;
   }
@@ -408,6 +410,7 @@
       section: extra.section !== undefined ? extra.section : (p.section !== undefined ? p.section : null),
       panel: extra.panel !== undefined ? extra.panel : (p.panel !== undefined ? p.panel : null),
       checks: extra.checks !== undefined ? extra.checks : (p.checks !== undefined ? p.checks : null),
+      rfNets: extra.rfNets !== undefined ? extra.rfNets : (p.rfNets !== undefined ? p.rfNets : []),
     };
   }
   // Turn a project tab back into the payload shape the restore/load code expects.
@@ -418,7 +421,7 @@
       primary: n.primary ? { source: n.primary.source, sch: n.primary.sch || null } : null,
       comparison: n.comparison ? { source: n.comparison.source, sch: n.comparison.sch || null } : null,
       panelDesigns: n.panelDesigns.map(d => ({ id: d.id, title: d.title, kind: d.kind, files: d.files, source: d.source })),
-      view: n.view, section: n.section, panel: n.panel, checks: n.checks,
+      view: n.view, section: n.section, panel: n.panel, checks: n.checks, rfNets: n.rfNets,
     };
   }
 
