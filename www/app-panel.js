@@ -1311,7 +1311,7 @@ function panelFill() {
   const f = Panel.fill(panelBoardMM(), panelSettings);
   if (f) { setPanelSetting({ rows: f.rows, cols: f.cols, rot: f.rot }); fit(); }
 }
-$('pnFill').onclick = panelFill;
+$('pnFill').onclick = () => (panelSettings.members.length ? panelAutoFill() : panelFill());
 $('pnGuide').onclick = () => setPanelGuide(!panelGuideOn());
 syncPanelGuideBtn();
 $('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };

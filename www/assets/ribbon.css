@@ -66,6 +66,13 @@ svg.ic { width: 16px; height: 16px; fill: currentColor; flex: none; }
 #rgCopper:has(#odbMode[hidden]) { display: none; }
 .rb-items { flex: 1; display: flex; align-items: flex-start; gap: 2px; min-height: 0; }
 .rb-glabel { flex: none; padding: 1px 0 5px; color: var(--rb-fg2); font-size: 11px; text-align: center; white-space: nowrap; }
+/* a group folded to one drop-down button when the panel is too narrow (app-ribbon.js ribbonFit) */
+.rb-gbtn { display: none !important; }
+.rb-group.rb-gcol > .rb-gbtn { display: flex !important; height: calc(100% - 4px); max-width: 96px; }
+.rb-group.rb-gcol > .rb-glabel, .rb-group.rb-gcol > .rb-items { display: none; }
+.rb-gcaret { font-size: 10px; color: var(--rb-fg2); line-height: 1; }
+.rb-group.rb-gopen > .rb-gbtn { background: var(--rb-hover); }
+.rb-group.rb-gcol.rb-gopen > .rb-items { display: flex; flex-wrap: nowrap; position: absolute; top: calc(100% + 2px); z-index: 40; height: auto; padding: 6px; background: var(--rb-card); border: 1px solid #454545; border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); animation: rbIn .12s ease-out; }
 .rb-col { display: flex; flex-direction: column; gap: 1px; }
 .rb-btn { display: flex; align-items: center; gap: 6px; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--rb-fg); font: 12px var(--rb-font); text-decoration: none; cursor: pointer; white-space: nowrap; position: relative; }
 .rb-btn:hover:not(:disabled):not(:has(input:disabled)) { background: var(--rb-hover); }
@@ -211,7 +218,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 @keyframes anBlink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes anTypeIn { 0%, 10% { clip-path: inset(0 100% 0 0); } 45%, 90% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 0); opacity: 0; } }
 @keyframes anGlow { 0%, 30% { filter: none; } 50%, 85% { filter: drop-shadow(0 0 4px #fff) brightness(1.6); } 100% { filter: none; } }
-@media (prefers-reduced-motion: reduce) { .an .loop, .rb-panel.on, .rb-flash { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .an .loop, .rb-panel.on, .rb-flash, .rb-gopen > .rb-items { animation: none !important; } }
 
 /* ================= Touch screens and narrow windows ================= */
 @media (pointer: coarse) {

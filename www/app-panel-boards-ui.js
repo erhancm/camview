@@ -7,13 +7,12 @@ function renderPanelBoards() {
   const s = panelSettings, multi = s.members.length > 0;
   const aa = $('pnAutoArrange'), am = $('pnAutoMsg');
   if (aa) aa.disabled = s.members.length < 2;
-  const fm = $('pnFillMixed');
-  if (fm) {
-    fm.disabled = !multi;
-    if (!multi) fm.title = 'Fill the fab profile\'s largest panel: add boards to this panel first';
-  }
+  // one Fill panel button: a grid of this board, or with mixed boards the copies of each
+  const fill = $('pnFill');
+  if (fill) fill.title = multi ? 'Choose how many copies of each board fill the fab profile\'s largest panel, then pack them'
+    : 'Fit as many copies as the fab profile\'s largest panel allows, with the current frame and gaps, in either orientation';
   if (am) am.textContent = panelAutoLayoutNote;
-  for (const id of ['pnCols', 'pnRows', 'pnRot', 'pnFill']) {
+  for (const id of ['pnCols', 'pnRows', 'pnRot']) {
     const el = $(id);
     if (!el) continue;
     el.disabled = multi;
@@ -126,8 +125,6 @@ async function panelImportFromFile(files) {
   }
   const aa = $('pnAutoArrange');
   if (aa) aa.onclick = () => panelAutoArrange();
-  const fm = $('pnFillMixed');
-  if (fm) fm.onclick = () => panelAutoFill();
 
   const addFile = $('pnAddFile'), addTab = $('pnAddTab');
   if (addFile) {

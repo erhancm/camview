@@ -593,6 +593,7 @@ for (const b of document.querySelectorAll('[data-meas]')) b.onclick = () => { if
 for (const el of document.querySelectorAll('#measSnaps input')) el.onchange = () => { meas.snap[el.dataset.snap] = el.checked; };
 $('measOrtho').onchange = e => { meas.ortho = e.target.checked; };
 $('measKeep').onchange = e => { meas.keep = e.target.checked; };
+syncMeasBar(); // the Measure tab shows the remembered mode before measuring starts
 $('measUnit').onchange = e => { meas.unit = e.target.value; e.target.blur(); updateMeasStatus(); requestDraw(); };
 $('measClear').onclick = clearMeasurements;
 $('btnOpen').onclick = () => openImportDialog();
