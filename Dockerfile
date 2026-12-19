@@ -3,7 +3,10 @@
 FROM node:24-alpine AS noburf
 WORKDIR /src
 COPY third_party/noburf/package.json third_party/noburf/package-lock.json ./
-RUN NODE_ENV=development npm ci --no-audit --no-fund
+# Install telemetry is off: @openuidev/lang-core's postinstall otherwise POSTs a
+# pseudonymous payload to a third-party endpoint from the build host. DO_NOT_TRACK
+# is the cross-tool convention, OPENUI_TELEMETRY_DISABLED the package's own flag.
+RUN NODE_ENV=development OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci --no-audit --no-fund
 COPY third_party/noburf/ ./
 # CAMView's headless solver bridge page (kept here so the submodule stays a clean upstream checkout).
 COPY deploy/noburf-bridge/camview.html ./camview.html

@@ -28,42 +28,29 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-19 04:05 UTC** (item 252 sweep) — re-queried npm `/latest` and the
-OSV API: 0 advisories for all 149 unique packages (the five shipped libraries — three
-0.187.0, earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib
-6.4.2 — plus the 145 lockfile packages of `third_party/noburf/package-lock.json`). Four of
-the five shipped libraries are the current npm release; earcut stays on 2.2.4 by choice.
-Live headers on camview.erhancm.com still matched `deploy/nginx.conf` for `/`, `/noburf/`,
-`/step-worker.js` and `/.well-known/security.txt`; `/vendor/`, `/.git/HEAD`, `/.env` and
-`/.well-known/../.env` are 403, encoded traversal (`/..%2f..%2fetc/passwd`,
-`/assets/..%2f..%2fapp.js`, `/noburf/..%2f..%2fetc/passwd`) and null-byte names are 400,
-`/%2e%2e/%2e%2e/etc/passwd` and `//evil.com/` fall back to `index.html`, TRACE is 405,
-OPTIONS/POST/PUT/DELETE/PATCH are 403/405. security.txt is present with a future Expires
-date. Secret scan, vendor integrity and security.txt suites 19/19; full suite 1226/1226
-pass. Newest code since the 247 pass (items 248–251: `sim-3d-stale.js`, `app-sim-3d.js`,
-`app-sim-studio.js`, `sim-run-queue.js`, `dialog-focus.js`, `app-layers.js`, `app-panel.js`)
-was reviewed: the new banner and queue messages use `textContent`, dialog focus containment
-only toggles attributes, and no new `eval`, `new Function`, network call or archive entry
-was added. Hardening this pass: `/assets/` and `/.well-known/security.txt` now state
-`limit_except GET HEAD { deny all; }` explicitly (they relied on nginx's default 405), and
-`test/vendor-integrity.test.js` pins the GET/HEAD-only rule for every file-serving location.
+Last reviewed: **2026-12-19 06:20 UTC** (item 260 sweep) — npm `audit` (prod and dev) and
+the OSV querybatch API: 0 advisories for the five shipped libraries (three 0.187.0,
+earcut 2.2.4, clipper-lib 6.4.2, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2) and
+all 146 NobuRF lockfile packages. npm `/latest` is unchanged; earcut stays on 2.2.4 by
+choice. Live headers and traversal/method probes were verified in item 252; the config
+is unchanged since.
 
-- **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
-- **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
-  release is 3.2.5 (major ESM repackaging, no security motivation), so the classic
-  script stays. Both parse numbers, not files.
-- **replicad-opencascadejs 1.2.1** — current release, 0 advisories; only loaded by the
-  STEP export worker (client-side wasm parsing attacker-supplied geometry).
-- **libarchive.js 2.0.2** — current release, 0 OSV advisories, but its wasm embeds
-  **libarchive 3.7.2** while upstream is **3.8.11** (2026-10-30). Advisories fixed
-  after 3.7.2 touching exposed readers: CVE-2024-37407 (ZIP name OOB read, 3.7.4);
-  CVE-2025-5914 (RAR double free, 3.8.0); CVE-2026-4424 (RAR LZSS OOB read),
-  CVE-2026-4426 (ISO allocation) and a 32-bit zisofs overflow (3.8.x, USN-8292-1,
-  2026-05). Impact is bounded — the wasm worker has no DOM, network or filesystem, so
-  bugs corrupt only its heap — but rebuilding against 3.8.x is queued (needs
-  emscripten). Until then **RAR and ISO are refused before the worker/wasm loads**
-  (`REFUSED` in `www/archive.js`, items 074/099), including nested archives. ZIP, 7z,
-  tar, xz, bzip2 and encrypted zip still use the bundled reader.
+- `@openuidev/lang-core` 1.3.0 (a NobuRF build dependency) posts install telemetry to
+  `https://dgoeivjus9jfp.cloudfront.net/capture/` from its `postinstall` unless disabled.
+  The Docker build now sets `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` (measured
+  0 fetch calls, down from 1); `test/dependency-audit.test.js` pins that plus lockfile-only
+  `npm ci`, HTTPS registry URLs with sha512 integrity, and no secret copies. The pinned
+  submodule lockfile has one npm-ignored `extraneous` out-of-tree entry; fixing it needs
+  an upstream commit.
+- **libarchive.js 2.0.2** embeds **libarchive 3.7.2** (upstream 3.8.11). Advisories fixed
+  after 3.7.2 that touch exposed readers: CVE-2024-37407 (ZIP name OOB read, 3.7.4),
+  CVE-2025-5914 (RAR double free, 3.8.0), CVE-2026-4424 / CVE-2026-4426 and a 32-bit
+  zisofs overflow (3.8.x, USN-8292-1). The wasm worker has no DOM, network or filesystem,
+  so bugs only corrupt its heap; rebuilding against 3.8.x (needs emscripten) is queued.
+  Until then **RAR and ISO are refused before the worker/wasm loads** (`REFUSED` in
+  `www/archive.js`, items 074/099), including nested archives.
+- **three.js 0.187.0, earcut 2.2.4, clipper 6.4.2, replicad-opencascadejs 1.2.1** — current
+  releases, 0 advisories; OpenCascade runs only in the STEP export worker (`unsafe-eval`).
 
 ## CSP and headers
 
