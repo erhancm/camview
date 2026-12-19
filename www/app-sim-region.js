@@ -1,11 +1,10 @@
 'use strict';
-// RF structure picking for the simulation dialog: draw an area on the board
+// RF structure picking for RF Studio: draw an area on the board
 // and click ports onto copper. Lives in its own overlay over the canvas so the
 // normal select/pan gestures are untouched while picking.
 (function () {
   let ov = null, rect = null, badge = null, active = null;
-  let start = null, moved = false, dialogWasOpen = false;
-  let prevTarget = null;
+  let start = null, moved = false;
   let pickHook = null;
 
   function unit() { return (typeof D !== 'undefined' && D) ? unitMM(D.units) : 1; }
@@ -40,13 +39,6 @@
     ensure();
     active = mode;
     start = null; moved = false;
-    dialogWasOpen = !!(document.getElementById('simDialog') && document.getElementById('simDialog').open);
-    prevTarget = null;
-    try {
-      const sel = document.getElementById('simTarget');
-      if (sel && typeof simTargets !== 'undefined' && simTargets[+sel.value]) prevTarget = simTargets[+sel.value];
-    } catch (err) { /* no dialog state */ }
-    if (dialogWasOpen) document.getElementById('simDialog').close();
     ov.hidden = false;
     rect.hidden = true;
     badge.hidden = mode === 'region';
@@ -63,20 +55,10 @@
     if (pickHook) {
       const cb = pickHook; pickHook = null;
       try { cb(next || null); } catch (err) { /* the picker must not break the page */ }
-      dialogWasOpen = false;
       return;
     }
-    const shouldOpen = dialogWasOpen || !!(next && next.region);
-    if (shouldOpen) {
-      const dlg = document.getElementById('simDialog');
-      if (dlg && !dlg.open) {
-        const t = next || (prevTarget && prevTarget.type === 'region' ? { region: prevTarget.region }
-          : prevTarget ? { net: prevTarget.net || null, item: prevTarget.item || null } : {});
-        if (typeof openSimDialog === 'function') openSimDialog(t);
-        else dlg.showModal();
-      }
-    }
-    dialogWasOpen = false;
+    // A drawn RF area opens RF Studio on it.
+    if (next && next.region && window.stOpenStudio) window.stOpenStudio({ region: next.region });
   }
   function cancel() { end(null); }
   function down(e) {
@@ -196,19 +178,13 @@
   document.addEventListener('keydown', key, true);
 
   function wire() {
-    for (const id of ['simDrawArea', 'btnSimArea']) {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener('click', () => { if (typeof closeSimContext === 'function') closeSimContext(); begin('region'); });
-    }
-    const p1 = document.getElementById('simP1Pick'), p2 = document.getElementById('simP2Pick');
-    if (p1) p1.addEventListener('click', () => begin('port1'));
-    if (p2) p2.addEventListener('click', () => begin('port2'));
+    const el = document.getElementById('btnSimArea');
+    if (el) el.addEventListener('click', () => { if (typeof closeSimContext === 'function') closeSimContext(); begin('region'); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
   window.simStartRegionDraw = function () { begin('region'); };
   window.simStartPortPick = function (which) { begin(which === 2 ? 'port2' : 'port1'); };
-  // Pick with a caller-owned completion callback (used by the RF studio, which
-  // reopens itself instead of the classic dialog).
+  // Pick with a caller-owned completion callback (RF Studio reopens itself).
   window.simPickThen = function (mode, cb) {
     pickHook = typeof cb === 'function' ? cb : null;
     begin(mode === 'region' ? 'region' : mode === 'port2' || mode === 2 ? 'port2' : 'port1');

@@ -86,15 +86,14 @@ test('testpoint CSV guards text cells but keeps a negative X coordinate numeric'
   assert.doesNotMatch(csv, /"'-1\.250000"/);
 });
 
-test('simulation batch CSV guards routed net names', () => {
-  const ctx = vmContext('app-sim.js', { natCmp: (a, b) => String(a).localeCompare(String(b)) });
-  vm.runInContext(`simBatchRows = [
-    { net: '=1+1', lengthMm: 1, zMin: 50, zMax: 50, worstPct: 0, ilDb: 0, pass: true },
-    { net: 'N,1', lengthMm: 2, zMin: 50, zMax: 50, worstPct: 0, ilDb: 0, pass: true },
-  ]; simBatchCsvText()`, ctx);
-  const csv = vm.runInContext('simBatchCsvText()', ctx);
-  assert.match(csv, /^'=1\+1,1\.000,/m);
-  assert.match(csv, /^"N,1",2\.000,/m);
+test('RF check CSV guards routed net names', () => {
+  const RfCheck = require('../www/rf-check.js');
+  const csv = RfCheck.csvText([
+    { net: '=1+1', kind: 'se', z0: 50, tolPct: 10, status: 'pass', zMin: 49, zMax: 51, worstZ: 51, worstPct: 2, lengthMm: 1, message: 'ok' },
+    { net: 'N,1', pair: '@N2', kind: 'diff', z0: 90, tolPct: 10, status: 'fail', worstZ: 70, worstPct: -22.2, lengthMm: 2, skewPs: 3, message: 'low', issues: [{ title: 'Skew' }] },
+  ], CsvCell.quote);
+  assert.match(csv, /^"N,1",'@N2,diff,90\.00,10\.0,,,70\.00,-22\.20,2\.000,,3\.0,fail,low,Skew\r$/m, 'failure first, pair name guarded, negative number kept');
+  assert.match(csv, /^'=1\+1,,se,50\.00,/m);
 });
 
 test('index.html loads csv-cell.js before every module that uses it', () => {

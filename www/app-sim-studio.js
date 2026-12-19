@@ -2,7 +2,6 @@
 // CAMView — integrated RF Simulation Studio window.
 // Replaces the old scattered setup/results dialog with a full-window workbench:
 // setup on the left, visualisation tabs in the middle, live insights on the right.
-// The classic RF dialog stays available as a fallback.
 
 const ST_KEY = 'camview.simStudio.v1';
 const ST_DEFAULTS = {
@@ -98,6 +97,7 @@ function stMarkup() {
       <button type="button" id="stExportS2p" disabled title="Download Touchstone .s2p">.s2p</button>
       <button type="button" id="stExportHtml" disabled title="Download the HTML report">HTML</button>
       <button type="button" id="stExportPng" disabled title="Download the current view as PNG">PNG</button>
+      <button type="button" id="stPrint" disabled title="Open the report in a print window; choose Save as PDF there">PDF</button>
       <button type="button" id="stClose" class="st-close" aria-label="Close RF Simulation Studio">Close</button>
     </div>
   </header>
@@ -397,7 +397,7 @@ function stMarkup() {
         <ol class="st-hist-list" id="stCalcHistList" aria-label="Recent RF calculator results"></ol>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
-        <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn" title="Check every RF net (single-ended and differential pairs) against its own target; results open beside the board">Check RF nets</button></div>
+        <div class="st-btnrow"><button type="button" id="stBatchBtn" title="Check every RF net (single-ended and differential pairs) against its own target; results open beside the board">Check RF nets</button></div>
         <p class="st-mini-note">All calculations run locally in this browser. The 3D solver uses the bundled NobuRF engine.</p>
       </div>
     </aside>
@@ -415,7 +415,7 @@ function stOpen(pref) {
   finally { stOpening = false; }
 }
 function stOpenDialog(pref, dlg) {
-  // target list is shared with the classic dialog (same ids/state)
+  // target list lives in app-sim.js (hidden #simState inputs)
   const targetPref = pref || (typeof simTargetSpec === 'function' ? (simTargetSpec() || {}) : {});
   try { simBuildTargets(Object.assign({ clearRegion: false }, targetPref)); } catch (e) { /* keep going */ }
   try { if (typeof simRefreshPorts === 'function') simRefreshPorts(false); } catch (e) { /* no ports */ }
@@ -513,7 +513,7 @@ function stFillTargets(pick) {
     : rest.map(opt).join('');
   sel.innerHTML = h;
   sel.value = Number.isInteger(pick) && simTargets[pick] ? String(pick) : '-1';
-  // keep the classic dialog's select (read by the 3D solver) on the same target
+  // keep the hidden #simTarget (read by the 3D solver) on the same target
   const old = stEl('simTarget');
   if (old) {
     if (![...old.options].some(o => o.value === '-1')) old.insertAdjacentHTML('afterbegin', '<option value="-1">No target</option>');
@@ -717,11 +717,8 @@ function stMove3dPanel() {
 }
 function stReturn3dPanel() {
   if (!st3dMoved) return;
-  const panel = stEl('sim3dPanel'), dlg = stEl('simDialog');
-  if (panel && dlg) {
-    const main = dlg.querySelector('.sim-main');
-    if (main) { main.appendChild(panel); panel.hidden = true; }
-  }
+  const panel = stEl('sim3dPanel'), park = stEl('simState');
+  if (panel && park) { park.appendChild(panel); panel.hidden = true; }
   st3dMoved = false;
 }
 
@@ -1341,7 +1338,7 @@ async function stRun2D() {
       stStatus('pass', `Solved in ${Math.round(performance.now() - t0)} ms`);
       stRenderAll();
       stRunHistoryAdd(r, t, recipe);
-      for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng']) { const b = stEl(id); if (b) b.disabled = false; }
+      for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng', 'stPrint']) { const b = stEl(id); if (b) b.disabled = false; }
     } catch (e) {
       console.error('Studio simulation failed:', e);
       stStatus('err', 'Failed: ' + (e.message || e));
@@ -1499,7 +1496,7 @@ function stChart(kind, cv, r) {
       }
     } catch (e) { /* fall through to the built-in charts */ }
   }
-  // fallback to the classic chart renderer
+  // fallback to app-sim.js's chart renderer
   try {
     const map = { bode: 'sparam', smith: 'smith', tdr: 'tdr', polar: null, loss: 'loss', gd: 'gd' };
     const c = map[kind];
@@ -2509,6 +2506,13 @@ function stExportHtml() {
   if (!stLast) return;
   stDownload(stBaseName() + '-sim-report.html', new Blob([stHtmlReport()], { type: 'text/html;charset=utf-8' }));
 }
+function stPrintReport() {
+  if (!stLast) return;
+  const w = window.open('', '_blank');
+  if (!w) { stStatus('err', 'The browser blocked the print window; use HTML instead.'); return; }
+  w.document.open(); w.document.write(stHtmlReport()); w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* the user can print from the window */ } }, 300);
+}
 function stExportPng() {
   const sec = document.querySelector('#simStudio .st-sec.on');
   if (!sec) return;
@@ -2554,6 +2558,7 @@ function stWire() {
   $('stExportS2p').addEventListener('click', stExportS2p);
   $('stExportHtml').addEventListener('click', stExportHtml);
   $('stExportPng').addEventListener('click', stExportPng);
+  $('stPrint').addEventListener('click', stPrintReport);
 
   // target
   $('stTarget').addEventListener('change', () => {
@@ -2762,11 +2767,6 @@ function stWire() {
   });
 
   // actions
-  $('stOpenClassic').addEventListener('click', () => {
-    const t = stCurrentTarget();
-    stClose();
-    if (typeof stClassicOpen === 'function') stClassicOpen(t ? { net: t.net, item: t.item, region: t.region } : {});
-  });
   $('stBatchBtn').addEventListener('click', () => { if (typeof rfcCheckAll === 'function') rfcCheckAll(); });
 }
 function stRenderOverviewPlaceholder(note, empty) {
@@ -2789,7 +2789,7 @@ function stRenderOverviewPlaceholder(note, empty) {
 }
 
 // ---------- init ----------
-let stClassicOpen = null, stInited = false;
+let stInited = false;
 function stInit() {
   if (stInited) return;
   stInited = true;
@@ -2799,7 +2799,6 @@ function stInit() {
     wrap.innerHTML = stMarkup();
     host.appendChild(wrap.firstElementChild);
   }
-  stClassicOpen = typeof openSimDialog === 'function' ? openSimDialog : null;
   stFillLineTypes();
   stWire();
   stCalcVarWriteRows(stSettings.calcVars);

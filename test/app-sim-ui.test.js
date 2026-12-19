@@ -19,40 +19,27 @@ test('ribbon has the all-nets batch button and options note', () => {
   assert.match(js, /\$\('simOptsNote'\)/);
 });
 
-test('dialog options have coupled-pair and de-embed controls', () => {
-  for (const id of ['simCouple', 'simGap', 'simDeembed']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-    assert.match(js, new RegExp(`\\$\\('${id}'\\)`), `${id} not wired in app-sim.js`);
-  }
-  assert.match(html, /id="simCouple"[^>]*>/);
+test('classic RF dialog is gone; its state block stays hidden for RF Studio', () => {
+  assert.doesNotMatch(html, /id="simDialog"/);
+  assert.doesNotMatch(js, /openSimDialog|simShowTab|simStartBatch|runSimulation/);
+  assert.match(html, /<div id="simState" hidden>/);
   assert.match(js, /coupleGapMm/);
   assert.match(js, /deembedMm/);
   assert.match(js, /couplePair/);
+  const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
+  assert.doesNotMatch(studio, /stOpenClassic|stClassicOpen/);
+  assert.match(studio, /id="stPrint"/, 'RF Studio prints the report (PDF)');
+  assert.match(studio, /park\.appendChild\(panel\)/, '3D panel parks in #simState');
 });
 
-test('batch results panel controls exist and are wired', () => {
-  for (const id of ['simBatch', 'simBatchPanel', 'simBatchMsg', 'simBatchSort', 'simBatchCsv', 'simBatchCancel', 'simBatchTable']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-    assert.match(js, new RegExp(`\\$\\('${id}'\\)`), `${id} not wired in app-sim.js`);
-  }
-  assert.match(js, /simBatchCsvText/);
-  assert.match(js, /simBatchLoadNet/);
-  assert.match(js, /TraceSim\.simulate/);
+test('RF tab offers the check results as CSV', () => {
+  assert.match(html, /id="rfcCsv"/);
+  const rfc = fs.readFileSync(path.join(WWW, 'app-sim-rfcheck.js'), 'utf8');
+  assert.match(rfc, /RfCheck\.csvText\(rfcResults\.rows\)/);
 });
 
-test('report supports optional validity, coupling, via and discontinuity sections', () => {
-  assert.match(js, /r\.validity/);
-  assert.match(js, /r\.coupling/);
-  assert.match(js, /r\.vias/);
-  assert.match(js, /r\.discontinuities/);
-  assert.match(js, /r\.deembedMm/);
-  assert.match(js, /kind === 'xtalk'/);
-  assert.match(js, /simChartKeys/);
-});
-
-test('3D full-wave is part of the dialog, not a separate NobuRF window', () => {
+test('3D full-wave is part of RF Studio, not a separate NobuRF window', () => {
   assert.match(html, /id="sim3dPanel"/);
-  assert.match(html, /data-sim-tab="fullwave"/);
   for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy']) {
     assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
   }
@@ -66,7 +53,7 @@ test('3D full-wave is part of the dialog, not a separate NobuRF window', () => {
 });
 
 test('stackup editor, manual ports and topology controls exist', () => {
-  for (const id of ['simStackEdit', 'simStackDialog', 'ssTable', 'ssApply', 'simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsAuto', 'simPortsNote', 'simTopologyNote', 'simStackTotal']) {
+  for (const id of ['simStackDialog', 'ssTable', 'ssApply', 'simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsNote', 'simTopologyNote']) {
     assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
     if (!['simStackDialog', 'ssTable', 'ssApply'].includes(id)) assert.match(js, new RegExp(`['"]${id}['"]`), `${id} not referenced in app-sim.js`);
   }

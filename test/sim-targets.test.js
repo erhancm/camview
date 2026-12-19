@@ -65,7 +65,6 @@ test('app marks pours in the target list, defaults away from them, and blocks 2D
   assert.match(app, /· pour/);
   assert.match(app, /\(a\.pour \? 1 : 0\) - \(b\.pour \? 1 : 0\)/);
   assert.match(app, /if \(t\.type === 'net' && t\.pour\)/);
-  assert.match(app, /filter\(n => !n\.pour\)/);
   assert.match(studio, /id="stTargetWarn"/);
   assert.match(studio, /Copper pour — pick a signal net/);
   assert.match(studio, /!t\.pour/);

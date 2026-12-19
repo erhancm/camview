@@ -17,9 +17,10 @@ const sim3dJs = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
 const regionJs = fs.readFileSync(path.join(WWW, 'app-sim-region.js'), 'utf8');
 
 test('RF area controls exist and are wired', () => {
-  for (const id of ['btnSimArea', 'simDrawArea', 'simP1Pick', 'simP2Pick']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-  }
+  assert.match(html, /id="btnSimArea"/);
+  const studio = fs.readFileSync(path.join(__dirname, '..', 'www', 'app-sim-studio.js'), 'utf8');
+  assert.match(studio, /id="stDrawArea"/);
+  assert.match(regionJs, /window\.stOpenStudio\(\{ region: next\.region \}\)/, 'a drawn area opens RF Studio');
   assert.match(html, /app-sim-region\.js\?v=/);
   assert.match(regionJs, /simPickOverlay/);
   assert.match(regionJs, /simStartRegionDraw/);

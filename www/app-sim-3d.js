@@ -204,9 +204,8 @@
     const dlg = document.getElementById('simStudio');
     return !!(dlg && dlg.open);
   }
-  // The 3D panel is shared by the classic dialog and the RF Studio. Studio has
-  // its own Sweep & model and stackup controls; read those while it is open,
-  // otherwise the classic dialog's hidden inputs would silently supply 1–3 GHz.
+  // The 3D panel lives in RF Studio: read its sweep and stackup controls while
+  // it is open; otherwise the saved settings apply.
   function sweepOptions() {
     if (studioOpen() && typeof stReadOpts === 'function') return stReadOpts();
     return simReadOptions();
@@ -1281,7 +1280,7 @@
   if (typeof document !== 'undefined') {
     const refresh = e => {
       const t = e && e.target;
-      if (t && t.closest && t.closest('#simStudio, #simDialog')) updateStaleBanner();
+      if (t && t.closest && t.closest('#simStudio, #simState')) updateStaleBanner();
     };
     document.addEventListener('change', refresh);
     document.addEventListener('input', refresh);
