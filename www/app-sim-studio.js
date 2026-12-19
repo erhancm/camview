@@ -30,6 +30,7 @@ let stRuns = (typeof SimRunHistory !== 'undefined' ? SimRunHistory.normalize(loa
 let stRunSel = { a: '', b: '' };
 
 let stLast = null, stLastKey = '', stBusy = false, stOpening = false;
+const stRunQueue = SimRunQueue.create();
 let stCalcNotices = {};           // calculator notice per calculator group
 const stCards = SimCalcCards.create({
   document: typeof document !== 'undefined' ? document : null,
@@ -447,6 +448,7 @@ function stClose() {
   if (stRadAnim) { try { stRadAnim(); } catch (e) { /* ignore */ } stRadAnim = null; }
   if (stWgAnim) { stWgAnim(); stWgAnim = null; }
   stReturn3dPanel();
+  stRunQueue.clear();
   if (stSimPending) stSimCancel();
   stSheet(false);
   if (dlg && dlg.open) dlg.close();
@@ -1234,69 +1236,80 @@ async function stRerunRun(id) {
     stRerunBar(true, 'Re-run failed: ' + msg, false);
   } finally {
     stRerunBusy = false;
+    if (stRunQueue.clear()) stRun2D();
   }
 }
 async function stRun2D() {
-  if (stBusy) return;
-  const t = stCurrentTarget();
-  if (!t) { stStatus('warn', 'No target'); return; }
-  if (t.type === 'region') {
-    stStatus('warn', 'RF area — use 3D');
-    stSelectTab('fullwave');
-    return;
-  }
-  if (t.type === 'net' && t.pour) {
-    stStatus('warn', 'Copper pour — pick a signal net');
-    return;
-  }
-  const o = stReadOpts();
-  if (!(o.fmaxGHz > 0) || !(o.fminMHz > 0) || o.fminMHz / 1000 >= o.fmaxGHz) { stStatus('err', 'Check frequency range'); return; }
-  if (!(o.points >= 2 && o.points <= 2000)) { stStatus('err', 'Check point count'); return; }
-  stSaveOpts(o);
-  const model = stActiveModel();
-  const stack = stSelectedStack();
-  const args = {
-    model, stackup: stack, portZ: o.portZ, targetZ: o.targetZ, tolerancePct: o.tolPct,
-    fmin: o.fminMHz * 1e6, fmax: o.fmaxGHz * 1e9, points: o.points, roughUm: o.roughUm,
-    tempC: o.tempC, coupleGapMm: o.couplePair ? o.coupleGapMm : 0, deembedMm: o.deembedMm,
-    dispersion: o.dispersion, sweepLog: o.sweepLog,
-  };
-  const rl = stResolvedLine();
-  args.lineType = rl.type;
-  args.lineParams = rl.params;
-  if (t.type === 'net') args.net = t.net; else { args.item = t.item; args.onlyItem = true; }
-  const recipe = stRecipe2d(args, t);
-  stBusy = true;
-  stStatus('busy', 'Solving…');
-  const btn = stEl('stRun'); if (btn) btn.disabled = true;
-  const t0 = performance.now();
-  await new Promise(r => setTimeout(r, 20));
-  const tick = () => stStatus('busy', `Solving… ${Math.round((performance.now() - t0) / 1000)} s`);
+  // One solve at a time. A request that arrives while a solve or a stored-run
+  // re-run is active is collapsed into one pending re-solve with the latest
+  // inputs, instead of being dropped and leaving a stale result on screen.
+  if (!stRunQueue.start(stRerunBusy)) return;
+  const btn = stEl('stRun');
   try {
-    const job = stSimStart(args, tick);
-    let r = null;
-    if (job) {
-      try { r = await job; }
-      catch (e) {
-        if (e && e.simCancelled) return;
-        if (!(e && e.simWorker)) throw e;
-        console.warn('Simulation worker failed, solving on the page:', e);
-      }
+    const t = stCurrentTarget();
+    if (!t) { stStatus('warn', 'No target'); return; }
+    if (t.type === 'region') {
+      stStatus('warn', 'RF area — use 3D');
+      stSelectTab('fullwave');
+      return;
     }
-    if (!r) r = TraceSim.simulate(args);
-    stLast = r;
-    try { simLast = r; } catch (e) { /* shared var */ }
-    stLastKey = stKeyFor(t);
-    stStatus('pass', `Solved in ${Math.round(performance.now() - t0)} ms`);
-    stRenderAll();
-    stRunHistoryAdd(r, t, recipe);
-    for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng']) { const b = stEl(id); if (b) b.disabled = false; }
-  } catch (e) {
-    console.error('Studio simulation failed:', e);
-    stStatus('err', 'Failed: ' + (e.message || e));
+    if (t.type === 'net' && t.pour) {
+      stStatus('warn', 'Copper pour — pick a signal net');
+      return;
+    }
+    const o = stReadOpts();
+    if (!(o.fmaxGHz > 0) || !(o.fminMHz > 0) || o.fminMHz / 1000 >= o.fmaxGHz) { stStatus('err', 'Check frequency range'); return; }
+    if (!(o.points >= 2 && o.points <= 2000)) { stStatus('err', 'Check point count'); return; }
+    stSaveOpts(o);
+    const model = stActiveModel();
+    const stack = stSelectedStack();
+    const args = {
+      model, stackup: stack, portZ: o.portZ, targetZ: o.targetZ, tolerancePct: o.tolPct,
+      fmin: o.fminMHz * 1e6, fmax: o.fmaxGHz * 1e9, points: o.points, roughUm: o.roughUm,
+      tempC: o.tempC, coupleGapMm: o.couplePair ? o.coupleGapMm : 0, deembedMm: o.deembedMm,
+      dispersion: o.dispersion, sweepLog: o.sweepLog,
+    };
+    const rl = stResolvedLine();
+    args.lineType = rl.type;
+    args.lineParams = rl.params;
+    if (t.type === 'net') args.net = t.net; else { args.item = t.item; args.onlyItem = true; }
+    const recipe = stRecipe2d(args, t);
+    stBusy = true;
+    stStatus('busy', 'Solving…');
+    if (btn) btn.disabled = true;
+    const t0 = performance.now();
+    await new Promise(r => setTimeout(r, 20));
+    const tick = () => stStatus('busy', `Solving… ${Math.round((performance.now() - t0) / 1000)} s`);
+    try {
+      const job = stSimStart(args, tick);
+      let r = null;
+      if (job) {
+        try { r = await job; }
+        catch (e) {
+          if (e && e.simCancelled) return;
+          if (!(e && e.simWorker)) throw e;
+          console.warn('Simulation worker failed, solving on the page:', e);
+        }
+      }
+      if (!r) r = TraceSim.simulate(args);
+      // Inputs changed while this solve ran: skip publishing a result that is
+      // already stale; the finally block starts the pending solve with them.
+      if (stRunQueue.pending) return;
+      stLast = r;
+      try { simLast = r; } catch (e) { /* shared var */ }
+      stLastKey = stKeyFor(t);
+      stStatus('pass', `Solved in ${Math.round(performance.now() - t0)} ms`);
+      stRenderAll();
+      stRunHistoryAdd(r, t, recipe);
+      for (const id of ['stExportS2p', 'stExportHtml', 'stExportPng']) { const b = stEl(id); if (b) b.disabled = false; }
+    } catch (e) {
+      console.error('Studio simulation failed:', e);
+      stStatus('err', 'Failed: ' + (e.message || e));
+    }
   } finally {
     stBusy = false;
     if (btn) btn.disabled = false;
+    if (stRunQueue.end()) stRun2D();
   }
 }
 function stKeyFor(t) {
