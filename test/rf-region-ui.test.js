@@ -93,6 +93,27 @@ function demoModel(id) {
   return G.buildDesign(fs.readdirSync(dir).map(f => ({ name: f, text: fs.readFileSync(path.join(dir, f), 'latin1') })));
 }
 
+// A synthetic 2.4 GHz edge-coupled band-pass filter: five staggered strips on
+// L1 over a solid L2 ground plane on a 94.19 x 24.17 mm board.
+function coupledLineFilterModel() {
+  const head = fn => `%TF.FileFunction,${fn}*%\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n`;
+  const um = v => Math.round(v * 1e6);
+  const rect = ([x0, y0, x1, y1]) => `G36*\nX${um(x0)}Y${um(y0)}D02*\nG01*\n` +
+    `X${um(x1)}Y${um(y0)}D01*\nX${um(x1)}Y${um(y1)}D01*\nX${um(x0)}Y${um(y1)}D01*\nX${um(x0)}Y${um(y0)}D01*\nG37*\n`;
+  const strips = [
+    [0.5, 6.0, 28.72, 7.79], [10.0, 8.04, 47.1, 9.81], [28.72, 11.2, 65.47, 12.97],
+    [47.1, 14.36, 84.19, 16.12], [65.47, 16.37, 93.69, 18.17],
+  ];
+  const board = [0, 0, 94.19, 24.17];
+  const outline = `%ADD10C,0.100000*%\nD10*\nG01*\nX0Y0D02*\nX${um(board[2])}Y0D01*\n` +
+    `X${um(board[2])}Y${um(board[3])}D01*\nX0Y${um(board[3])}D01*\nX0Y0D01*\n`;
+  return G.buildDesign([
+    { name: 'bpf-F_Cu.gtl', text: head('Copper,L1,Top,Signal') + strips.map(rect).join('') + 'M02*\n' },
+    { name: 'bpf-B_Cu.gbl', text: head('Copper,L2,Bot,Plane') + rect(board) + 'M02*\n' },
+    { name: 'bpf-Edge_Cuts.gm1', text: head('Profile,NP') + outline + 'M02*\n' },
+  ]);
+}
+
 // app-sim.js is a classic browser script. Its pure logic lives before the DOM
 // wiring marker, so evaluate that part in a VM context with the browser globals
 // it expects; the test then runs the real simAutoRegionPorts code.
@@ -111,7 +132,7 @@ function simRegionContext(model) {
 }
 
 test('region auto ports pick the signal strips, not the L2 ground plane', () => {
-  const filter = demoModel('f-sophia-ro4003c');
+  const filter = coupledLineFilterModel();
   const ctx = simRegionContext(filter);
   const stack = SU.rfStackup('ro4003c', { thicknessMm: 0.813 });
   const strips = filter.items
@@ -144,7 +165,7 @@ test('region auto ports pick the signal strips, not the L2 ground plane', () => 
   const auto = ctx.simAutoRegionPorts({ type: 'region', region }, stack);
   const def = NB.buildProject({
     model: filter, stackup: stack, region,
-    options: { name: 'sophia 2-port', cellMm: 0.2, fmin: 1e9, fmax: 4e9, nFreq: 41, ports: [auto.p1, auto.p2] },
+    options: { name: 'coupled-line 2-port', cellMm: 0.2, fmin: 1e9, fmax: 4e9, nFreq: 41, ports: [auto.p1, auto.p2] },
   });
   const p = def.project;
   assert.equal(p.ports.length, 2, '2-port filter still builds two ports');

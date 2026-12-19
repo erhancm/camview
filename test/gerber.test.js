@@ -1,5 +1,5 @@
 'use strict';
-// Unit tests for the Gerber/Excellon parser: node --test test/
+// Unit tests for the Gerber/Excellon parser: node --test test/*.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const G = require('../www/gerber.js');

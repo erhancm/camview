@@ -26,7 +26,7 @@ uncaught errors and zero CSP violations, with the app fully initialized.
 ### 2. Static-only, hardened deploy
 
 - Image: `nginxinc/nginx-unprivileged:alpine`, files baked in at build time.
-  No host mount, no appdata checkout, no writable filesystem.
+  No host mount, no host checkout, no writable filesystem.
 - Runtime: `read_only: true`, `tmpfs: /tmp` + `/var/cache/nginx`,
   `cap_drop: ALL`, `no-new-privileges`, healthcheck, `restart: unless-stopped`.
 - nginx: GET/HEAD only (everything else 403/405), no autoindex, dotfiles
@@ -277,7 +277,7 @@ Headless Chromium screenshots (local, not committed):
 ### Test procedure
 
 ```bash
-node --test test/                     # parser unit tests
+node --test test/*.test.js           # parser unit tests
 ./test/fetch-corpus.sh                # optional: download the real examples
 python3 -m http.server 8999 -d www    # local app
 # open http://127.0.0.1:8999/ and drop one of the .testdata sets
@@ -309,7 +309,7 @@ screenshot, and fail on console exceptions.
 
 ### A. Gitea repo and deploy
 
-The repo exists (`origin` → `git.erhancm.com/erhan/camview.git`) and the
+The repo exists (`origin` → a self-hosted Gitea) and the
 workflow `.gitea/workflows/deploy.yml` builds the image and replaces the
 container on every push to `main`.
 

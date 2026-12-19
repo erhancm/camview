@@ -29,11 +29,12 @@ cases: a 2.4 GHz radio front end (SX1280, SE2431 and a 2450FM07D0034 chip
 antenna), a board with ESP32-to-Ethernet-PHY (LAN8710A) IC-to-IC traces, and
 LibreVNA's 6-layer 2-port 6 GHz vector network analyser.
 
-A separate **Filters & antennas** section adds 50 copper-only RF boards —
-8 planar filters and 42 printed antennas, with no SMD capacitors, inductors,
-ICs or chip antennas. It includes microstrip bandpass/low-pass filters,
-Vivaldi, patch, Yagi-Uda, log-periodic, Moxon, bowtie and NFC antennas,
-antenna arrays and baluns. Every card shows its characteristics, licence and
+A separate **Filters & antennas** section adds 39 copper-only RF boards —
+4 planar filters and 35 printed antennas, with no SMD capacitors, inductors,
+ICs or chip antennas. It includes microstrip bandpass and low-pass filters
+(5–22 GHz), Vivaldi, patch, log-periodic, bowtie, dipole and NFC/RFID
+antennas, antenna arrays and baluns. Only boards whose source states an open
+licence are included. Every card shows its characteristics, licence and
 source link.
 
 ## RF Simulation Studio
@@ -46,7 +47,7 @@ cross-section field maps, Smith charts, TDR, guided-wave/waveguide animations,
 3D far-field radiation lobes and the bundled 3D full-wave solver. See
 `docs/simulation.md` §5.
 
-The [CAMView RF Showcase report](docs/rf-showcase/) puts the Studio through five filters and five antennas, comparing each simulated
+The [CAMView RF Showcase report](docs/rf-showcase/) puts the Studio through two filters and four antennas, comparing each simulated
 board with its measured or published benchmark and recording the settings and raw
 exports under `docs/rf-showcase/`.
 
@@ -290,7 +291,7 @@ docker compose up -d --build     # http://localhost:8090
 To run the tests:
 
 ```bash
-node --test test/
+node --test test/*.test.js
 ./test/fetch-corpus.sh           # optional: download the example boards
 ```
 

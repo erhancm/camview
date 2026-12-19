@@ -8,7 +8,7 @@ Run:
 
 ```bash
 ./test/fetch-corpus.sh
-node --test test/
+node --test test/*.test.js
 ```
 
 ## Sources and licences
