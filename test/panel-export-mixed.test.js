@@ -9,6 +9,23 @@ const G = require('../www/gerber.js');
 const PC = require('../www/panel-convert.js');
 const PE = require('../www/panel-export.js');
 const PMx = require('../www/panel-export-mixed.js');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const OF = require('../www/odb-features.js');
+const { loadOdbScripts } = require('./odb-context.js');
+
+// the viewer's own ODB++ reader, to check an exported job round-trips
+function buildOdb(files) {
+  const W = path.join(__dirname, '..', 'www');
+  const ctx = { console, performance, Math, Date, Set, Map, Object, Array, Number, String, JSON, Error, setTimeout };
+  vm.createContext(ctx);
+  ctx.OdbFeatures = OF;
+  ctx.PanelExport = require('../www/panel-export-odb-read.js');
+  vm.runInContext(fs.readFileSync(path.join(W, 'pads.js'), 'utf8'), ctx, { filename: 'pads.js' });
+  loadOdbScripts(ctx, W);
+  const dec = new TextDecoder('latin1');
+  const src = new Map([...files].filter(([n]) => !/\.(svg|json|txt|pdf)$/.test(n)).map(([n, d]) => [n, typeof d === 'string' ? d : dec.decode(d)]));
+  return vm.runInContext('buildOdbDesign(__f)', Object.assign(ctx, { __f: src }));
+}
 
 const A = [
   { name: 'a-F_Cu.gbr', text: '%TF.FileFunction,Copper,L1,Top*%%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X5000000Y5000000D03*X25000000Y15000000D03*X15000000Y-30000000D03*M02*' },
@@ -197,4 +214,43 @@ test('converted geometry: a mirror flips arcs, pad angles and polygon angles', (
   const poly = PC.moveObj({ t: 'pad', x: 4, y: 4, rot: 0, ap: { s: 'p', d: 2, n: 5, a: 18, hole: 0 } }, Panel.transformOf([0, 0, 20, 15], 0, 45, 10.5, true));
   assert.equal(poly.ap.a, -18);
   assert.equal(poly.rot, 180);
+});
+
+test('mixed ODB++ export: one child step per design, STEP-REPEAT per member copy, round-trips', () => {
+  const P = layout({ members: [
+    { id: 'm0', design: 'a', copies: 2, rot: 0 },
+    { id: 'm1', design: 'b', copies: 1, rot: 90, mir: true },
+  ] });
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const J = PC.toOdb(M.board, { name: 'mix' });
+  const P1 = PMx.flatPanel(P);
+  const steps = PMx.memberStepJobs(designs, P, { name: 'mix' });
+  const x = PE.exportOdb(J.files, P1, { name: 'mix', source: 'mix', step: J.step, mixed: true, notes: M.notes, memberSteps: steps });
+  const dec = new TextDecoder('latin1');
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : dec.decode(e.data)]));
+  const mx = PE.odbMatrix(f.get('mix-panel/matrix/matrix'));
+  assert.deepEqual(mx.steps.map(s => s.NAME), ['BOARD1', 'BOARD2', 'PANEL']);
+  assert.ok(![...f.keys()].some(n => /steps\/pcb\//.test(n)), 'no flattened panel-coordinate child step');
+  assert.ok(f.has('mix-panel/steps/board1/layers/top/features') && f.has('mix-panel/steps/board2/layers/top/features'));
+  const h = PE.odbStepHeader(f.get('mix-panel/steps/panel/stephdr'));
+  assert.equal(h.repeats.length, 3, 'one record per member copy');
+  P.boards.forEach((b, i) => {
+    const r = h.repeats[i], [x0, y0] = Panel.apply(b.m, 0, 0);
+    assert.equal(r.NAME, b.design === 'a' ? 'BOARD1' : 'BOARD2');
+    assert.equal(+r.ANGLE, (360 - b.rot) % 360);
+    assert.equal(r.MIRROR, b.mir ? 'YES' : 'NO');
+    near(+r.X, x0, 'repeat X'); near(+r.Y, y0, 'repeat Y');
+  });
+  const rd = f.get('mix-panel/user/README.txt');
+  assert.match(rd, /repeats 2 design steps \(BOARD1, BOARD2\) 3 times in all/);
+  assert.match(rd, /3 boards \(2 designs, mixed\)/);
+  // the viewer reads the job back as three copies, with the mirrored board reflected
+  const model = buildOdb(new Map(x.files.map(e => [e.name, e.data])));
+  assert.equal(model.copies, 3);
+  const pts = items => items.map(p => p.join(',')).sort().join(' ');
+  const pads = Array.from(model.odb.layers['1'].ops.filter(o => o.x !== undefined), o => [Math.round(o.x * 1e6) / 1e6, Math.round(o.y * 1e6) / 1e6]);
+  assert.equal(pts(pads), '28,18 40,8 60,18 71,7 78,19 8,8');
+  const holes = Array.from(model.items.filter(it => it.L === 'DRILL' && it.plated), it => [Math.round(it.cx * 1e6) / 1e6, Math.round(it.cy * 1e6) / 1e6]);
+  assert.equal(pts(holes), '40,8 78,19 8,8');
+  assert.ok(x.report.written.some(([n, r]) => n === 'steps/panel' && /3 × \(BOARD1, BOARD2\)/.test(r)));
 });

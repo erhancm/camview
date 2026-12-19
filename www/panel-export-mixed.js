@@ -113,5 +113,42 @@
     return { board: B, notes, skipped, layers };
   }
 
-  return { flatPanel, designBoard, mergeDesigns };
+  // One local-coordinate board per distinct member design, cut to that member's
+  // board box, for ODB++ export: each becomes a child step that the panel step
+  // repeats per copy (with its rotation and mirror), instead of flattening all
+  // designs into one panel-coordinate step.
+  function memberBoards(designs, P, opts = {}) {
+    const out = [], seen = new Set();
+    for (const b of P.boards) {
+      if (seen.has(b.design)) continue;
+      const d = designs[b.design];
+      if (!d) continue;
+      seen.add(b.design);
+      const B = designBoard(d, b.design);
+      const box = P.members[b.member] && P.members[b.member].bb;
+      const dropped = box ? PC.dropOffBoard(B, box) : {};
+      // the flattened route carries no design documents; keep the steps to the stack
+      B.docs = []; B.extra = [];
+      for (const L of B.layers) L.objs = flatObjs(L.objs);
+      out.push({ design: b.design, board: B, dropped, boxes: Object.values(dropped).reduce((a, n) => a + n, 0) });
+    }
+    return out;
+  }
+
+  // Each member design board as its own ODB++ job (PC.toOdb), with custom
+  // symbols tagged per design so two steps never share the same cv_sym name.
+  function memberStepJobs(designs, P, opts = {}) {
+    const name = String(opts.name || 'board').replace(/[^\w.-]+/g, '_') || 'board';
+    return memberBoards(designs, P, opts).map((m, i) => {
+      const C = PC.toOdb(m.board, { name: name + '_' + (i + 1) });
+      const tag = 'b' + (i + 1), files = new Map();
+      for (const [p, v] of C.files) {
+        const np = String(p).replace(/\/symbols\/cv_sym_/g, '/symbols/' + tag + '_cv_sym_');
+        files.set(np, typeof v === 'string' ? v.replace(/\bcv_sym_/g, tag + '_cv_sym_') : v);
+      }
+      return { design: m.design, files, step: C.step };
+    });
+  }
+
+  return { flatPanel, designBoard, mergeDesigns, memberBoards, memberStepJobs };
 });

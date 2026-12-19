@@ -440,6 +440,20 @@ test('ODB++ export: panel parts switched off per layer (export window), through 
   const fid2 = n => ((f2.get('demo-panel/steps/panel/layers/' + n + '/features') || '').match(/^P .* ;0=2$/mg) || []).length;
   assert.equal(fid2('top'), 0); assert.ok(fid2('smt') > 0);
 });
+test('ODB++ export: a mirrored member copy sets MIRROR=YES in its STEP-REPEAT', () => {
+  const P = Panel.layout({ a: [0, 0, 40, 30] }, { profile: 'generic', method: 'vcut', rail: { t: 4, b: 4, l: 4, r: 4 },
+    fid: { sides: 'none' }, members: [{ id: 'm0', design: 'a', copies: 2, rot: 0, mir: true }] });
+  const x = PE.exportOdb(odbJob(), P, { name: 'demo', source: 'demo' });
+  const dec = new TextDecoder('latin1');
+  const f = new Map(x.files.map(e => [e.name, typeof e.data === 'string' ? e.data : dec.decode(e.data)]));
+  const h = PE.odbStepHeader(f.get('demo-panel/steps/panel/stephdr'));
+  assert.equal(h.repeats.length, 2);
+  P.boards.forEach((b, i) => {
+    const r = h.repeats[i], [x0, y0] = Panel.apply(b.m, 1, 2);
+    assert.equal(r.MIRROR, 'YES');
+    assert.ok(Math.abs(+r.X - x0) < 1e-6 && Math.abs(+r.Y - y0) < 1e-6, `mirrored copy ${i} at ${r.X},${r.Y}`);
+  });
+});
 test('ODB++ export refuses jobs that are already panels', () => {
   const src = odbJob();
   src.set('job/steps/pcb/stephdr', 'UNITS=MM\nSTEP-REPEAT {\n NAME=OTHER\n X=0\n Y=0\n}\n');

@@ -60,6 +60,25 @@
     while (names.has(stepName)) stepName = 'panel' + (i++);
     const layerNames = new Set(mx.layers.map(l => String(l.NAME).toLowerCase()));
     const freeLayer = n => { let c = n, k = 2; while (layerNames.has(c)) c = n + '_' + (k++); layerNames.add(c); return c; };
+    // Mixed panels: one child step per member design, repeated per member copy.
+    // opts.memberSteps carries each design's own ODB++ job (PC.toOdb board).
+    const childSteps = Array.isArray(opts.memberSteps) && opts.memberSteps.length ? (() => {
+      let k = 1; const out = [];
+      for (const m of opts.memberSteps) {
+        let sn = 'board' + k++;
+        while (names.has(sn)) sn = 'board' + k++;
+        names.add(sn);
+        const files = m.files, root2 = (() => { for (const p of files.keys()) { const q = /^(.*?)matrix\/matrix$/.exec(String(p)); if (q) return q[1]; } return null; })();
+        if (root2 === null) throw new Error('A member design has no ODB++ matrix: not an ODB++ job.');
+        const st = String(m.step || 'pcb').toLowerCase();
+        const hdr = odbStepHeader(files.get(root2 + 'steps/' + st + '/stephdr'));
+        const info2 = odbStepHeader(files.get(root2 + 'misc/info'));
+        const k2 = odbUnitsOf(hdr, info2);
+        out.push({ design: m.design, files, root: root2, step: st, stepName: sn, dx: (+hdr.X_DATUM || 0) * k2, dy: (+hdr.Y_DATUM || 0) * k2 });
+      }
+      return out;
+    })() : null;
+    const childByDesign = new Map((childSteps || []).map(c => [c.design, c]));
 
     // layer roles: copper by row (outer: top / bottom, the rest inner), mask/silk by their side of the copper
     const board = mx.layers.filter(l => l.CONTEXT === 'BOARD');
@@ -218,17 +237,47 @@
       if (!p.startsWith(root)) continue;
       const rel = p.slice(root.length);
       if (rewritten.has(rel) || stale.has(rel) || rel.startsWith('steps/' + stepName + '/')) continue;
+      if (childSteps && rel.startsWith('steps/' + boardStepName + '/')) continue;
       if (rel === profRel && (stripped.removed || stripped.edges) && !stripped.failed) { files.push({ name: out + rel, data: latin1(stripped.text) }); continue; }
       if (cutFiles.has(rel)) { files.push({ name: out + rel, data: latin1(cutFiles.get(rel)) }); continue; }
       files.push({ name: out + rel, data: typeof text === 'string' ? latin1(text) : text });
+    }
+    if (childSteps) {
+      const have = new Set(files.map(f => f.name));
+      for (const ch of childSteps) {
+        const pre = 'steps/' + ch.step + '/';
+        for (const [p, text] of ch.files) {
+          if (!p.startsWith(ch.root)) continue;
+          const rel = p.slice(ch.root.length);
+          if (rel.startsWith(pre)) {
+            const sub = rel.slice(pre.length);
+            const lm = /^layers\/([^/]+)\//.exec(sub);
+            if (lm && !layerNames.has(lm[1])) continue;
+            files.push({ name: out + 'steps/' + ch.stepName + '/' + sub, data: typeof text === 'string' ? latin1(text) : text });
+          } else if (rel.startsWith('symbols/')) {
+            const name = out + rel;
+            if (!have.has(name)) { files.push({ name, data: typeof text === 'string' ? latin1(text) : text }); have.add(name); }
+          }
+        }
+      }
     }
     const copied = files.length;
     // matrix: the new step after the last one, the new layers at the end
     let mtext = get('matrix/matrix');
     const col = Math.max(0, ...mx.steps.map(s => +s.COL || 0)) + 1;
-    const stepBlock = odbBlock('STEP', { COL: col, NAME: stepName.toUpperCase() });
-    const lastStep = [...mtext.matchAll(/\bSTEP\s*\{[^}]*\}/g)].pop();
-    mtext = lastStep ? mtext.slice(0, lastStep.index + lastStep[0].length) + '\n\n' + stepBlock.trimEnd() + mtext.slice(lastStep.index + lastStep[0].length) : stepBlock + '\n' + mtext;
+    if (childSteps) {
+      const blocks = childSteps.map((c, n) => odbBlock('STEP', { COL: n + 1, NAME: c.stepName.toUpperCase() }));
+      blocks.push(odbBlock('STEP', { COL: childSteps.length + 1, NAME: stepName.toUpperCase() }));
+      const ms = [...mtext.matchAll(/\bSTEP\s*\{[^}]*\}/g)];
+      if (ms.length) {
+        const a0 = ms[0].index, a1 = ms[ms.length - 1].index + ms[ms.length - 1][0].length;
+        mtext = mtext.slice(0, a0) + blocks.join('\n') + mtext.slice(a1);
+      } else mtext = blocks.join('\n') + '\n' + mtext;
+    } else {
+      const stepBlock = odbBlock('STEP', { COL: col, NAME: stepName.toUpperCase() });
+      const lastStep = [...mtext.matchAll(/\bSTEP\s*\{[^}]*\}/g)].pop();
+      mtext = lastStep ? mtext.slice(0, lastStep.index + lastStep[0].length) + '\n\n' + stepBlock.trimEnd() + mtext.slice(lastStep.index + lastStep[0].length) : stepBlock + '\n' + mtext;
+    }
     let row = Math.max(0, ...mx.layers.map(l => +l.ROW || 0));
     for (const l of newLayers) mtext = mtext.replace(/\s*$/, '\n\n') + odbBlock('LAYER', { ROW: ++row, CONTEXT: 'BOARD', TYPE: l.TYPE, NAME: l.NAME, OLD_NAME: '', POLARITY: 'POSITIVE', START_NAME: l.START_NAME, END_NAME: l.END_NAME, COLOR: 0 });
     files.push({ name: out + 'matrix/matrix', data: latin1(mtext) });
@@ -239,7 +288,8 @@
     it = setKey(setKey(it, 'SAVE_DATE', stamp), 'SAVE_APP', 'CAMView Panelize');
     files.push({ name: out + 'misc/info', data: latin1(it) });
     // new layers need a (blank) features file in every existing step
-    for (const s of mx.steps) for (const l of newLayers) files.push({ name: out + 'steps/' + String(s.NAME).toLowerCase() + '/layers/' + l.NAME.toLowerCase() + '/features', data: odbFeatures([]) });
+    const blankSteps = childSteps ? childSteps.map(c => c.stepName) : mx.steps.map(s => String(s.NAME).toLowerCase());
+    for (const s of blankSteps) for (const l of newLayers) files.push({ name: out + 'steps/' + s + '/layers/' + l.NAME.toLowerCase() + '/features', data: odbFeatures([]) });
 
     // the panel step: header with one STEP-REPEAT per copy, profile, layers
     const child = boardStep.NAME.toLowerCase(), chdr = odbStepHeader(get('steps/' + child + '/stephdr'));
@@ -248,10 +298,16 @@
     const hdr = ['UNITS=MM', 'X_DATUM=0', 'Y_DATUM=0', 'X_ORIGIN=0', 'Y_ORIGIN=0',
       'TOP_ACTIVE=' + num(P.h - a[3]), 'BOTTOM_ACTIVE=' + num(a[1]), 'RIGHT_ACTIVE=' + num(P.w - a[2]), 'LEFT_ACTIVE=' + num(a[0]),
       'AFFECTING_BOM=', 'AFFECTING_BOM_CHANGED=0', ''].join('\n') + '\n';
-    // a mixed panel's child step is one board already in panel coordinates: repeat it once
-    const reps = (opts.mixed ? [{ m: [1, 0, 0, 1, 0, 0], rot: 0 }] : P.boards).map(b => {
-      const m = b.m, x = m[0] * dx + m[2] * dy + m[4], y = m[1] * dx + m[3] * dy + m[5];
-      return odbBlock('STEP-REPEAT', { NAME: boardStep.NAME.toUpperCase(), X: num(x), Y: num(y), DX: 0, DY: 0, NX: 1, NY: 1, ANGLE: num((360 - b.rot) % 360), FLIP: 'NO', MIRROR: 'NO' });
+    // a mixed panel's child step is one board already in panel coordinates: repeat it once;
+    // with child steps, every member copy repeats its design's step at its own transform.
+    const repBoards = (childSteps ? (P.assemblyBoards || P.boards) : (opts.mixed ? [{ m: [1, 0, 0, 1, 0, 0], rot: 0 }] : P.boards));
+    const reps = repBoards.map(b => {
+      const ch = childSteps && childByDesign.get(b.design);
+      if (childSteps && !ch) throw new Error('No ODB++ child step for member design ' + b.design + '.');
+      const rname = (ch ? ch.stepName : boardStep.NAME).toUpperCase(), rdx = ch ? ch.dx : dx, rdy = ch ? ch.dy : dy;
+      const m = b.m, x = m[0] * rdx + m[2] * rdy + m[4], y = m[1] * rdx + m[3] * rdy + m[5];
+      const mir = !!(b.mir || (m && m[0] * m[3] - m[1] * m[2] < 0));
+      return odbBlock('STEP-REPEAT', { NAME: rname, X: num(x), Y: num(y), DX: 0, DY: 0, NX: 1, NY: 1, ANGLE: num((360 - b.rot) % 360), FLIP: 'NO', MIRROR: mir ? 'YES' : 'NO' });
     });
     const sp = out + 'steps/' + stepName + '/';
     files.push({ name: sp + 'stephdr', data: hdr + '\n' + reps.join('\n') });
@@ -292,18 +348,22 @@
     if (stripped.failed && globalEdges.length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt for its edge half-holes: they stay routed there and no drill hits were added for them.');
     const profChanged = (stripped.removed || stripped.edges) && !stripped.failed, layersCut = cutCount.cut || cutCount.gone;
     const changes = [profChanged ? 'profile without the drilled round cut-outs / edge half-holes' : '', layersCut ? 'image layers cut at the ' + (mill ? 'board edge' : 'V-score line') : ''].filter(Boolean);
-    report.written.unshift(['steps/' + stepName, (opts.mixed ? '1 ×' : P.boards.length + ' ×') + ' step ' + child + ' (STEP-REPEAT), ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (changes.length ? ', step ' + boardStep.NAME.toUpperCase() + ': ' + changes.join('; ') : ' unchanged')]);
+    const repSummary = childSteps
+      ? repBoards.length + ' × (' + childSteps.map(c => c.stepName.toUpperCase()).join(', ') + ') (STEP-REPEAT)'
+      : (opts.mixed ? '1 ×' : P.boards.length + ' ×') + ' step ' + child + ' (STEP-REPEAT)';
+    report.written.unshift(['steps/' + stepName, repSummary + ', ' + (mill ? 'routed contour as the profile' : 'panel edge') + ', panel marks'], ['(job)', copied + ' files copied' + (changes.length ? ', step ' + boardStep.NAME.toUpperCase() + ': ' + changes.join('; ') : ' unchanged')]);
 
     // drawing, settings, readme in the job's user folder
     const prof = PP.byId(P.settings.profile), vc = P.vcut, f2 = v => (Math.round(v * 100) / 100).toString();
-    const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + P.boards.length + ' boards (' + (opts.mixed ? P.settings.members.length + ' designs, mixed' : P.settings.cols + ' × ' + P.settings.rows) + ')',
+    const boardCount = opts.mixed && P.assemblyBoards ? P.assemblyBoards.length : P.boards.length;
+    const sum = [prof.name + ' profile', f2(P.w) + ' × ' + f2(P.h) + ' mm, ' + boardCount + ' boards (' + (opts.mixed ? P.settings.members.length + ' designs, mixed' : P.settings.cols + ' × ' + P.settings.rows) + ')',
       ...(mill ? millSummary(P) : ['V-cut ' + vc.angle + '°, web ' + f2(vc.web) + ' mm, board ' + f2(vc.thickness) + ' mm', ...routSummary(P)]), ...circleSummary(P)];
     files.push({ name: out + 'user/' + base + '-panel-drawing.svg', data: drawingSvg(P, sum) });
     files.push({ name: out + 'user/' + base + '-panel.json', data: JSON.stringify({ camview: 'panel', version: 1, source: opts.source || '', settings: P.settings }, null, 2) + '\n' });
     const errs = P.findings.filter(f => f.level === 'error'), warns = P.findings.filter(f => f.level === 'warn');
     const rd = ['Panel ODB++ job written by CAMView (camview.erhancm.com).', '',
       'Source: ' + (opts.source || base), ...(opts.preface ? [opts.preface] : []), ...sum, '',
-      (changes.length ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; in step ' + boardStep.NAME.toUpperCase() + (profChanged ? ' the profile no longer draws the drilled round cut-outs and edge half-holes' : '') + (profChanged && layersCut ? ', and' : '') + (layersCut ? ' nothing on the copper, mask, silkscreen or paste layers reaches past the ' + (mill ? 'board edge' : 'V-score line') + ' (crossing objects cut there, objects outside left out)' : '') + '.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats step ' + boardStep.NAME.toUpperCase() + (opts.mixed ? ' once (the child step holds all mixed designs in panel coordinates)' : ' ' + P.boards.length + ' times') + ' (stephdr STEP-REPEAT).',
+      (changes.length ? 'The ' + (opts.preface ? 'converted' : 'source') + ' job is otherwise unchanged; in step ' + boardStep.NAME.toUpperCase() + (profChanged ? ' the profile no longer draws the drilled round cut-outs and edge half-holes' : '') + (profChanged && layersCut ? ', and' : '') + (layersCut ? ' nothing on the copper, mask, silkscreen or paste layers reaches past the ' + (mill ? 'board edge' : 'V-score line') + ' (crossing objects cut there, objects outside left out)' : '') + '.' : 'The ' + (opts.preface ? 'converted' : 'source') + ' job is unchanged;') + ' The panel is the new step ' + stepName.toUpperCase() + ', which repeats ' + (childSteps ? childSteps.length + ' design step' + (childSteps.length === 1 ? '' : 's') + ' (' + childSteps.map(c => c.stepName.toUpperCase()).join(', ') + ') ' + repBoards.length + ' time' + (repBoards.length === 1 ? '' : 's') + ' in all' : 'step ' + boardStep.NAME.toUpperCase() + (opts.mixed ? ' once (the child step holds all mixed designs in panel coordinates)' : ' ' + P.boards.length + ' times')) + ' (stephdr STEP-REPEAT).',
       'Panel layers written:', ...report.written.map(([n, r]) => '  ' + n + '  –  ' + r)];
     if (drillHoles.length) rd.push('', 'Round holes: ' + P.circles.length + ' exact circular cut-out' + (P.circles.length === 1 ? '' : 's') + ' and ' + (edgeHitsOut ? edgeHitsOut.length : 0) + ' semicircular edge half-hole' + ((edgeHitsOut ? edgeHitsOut.length : 0) === 1 ? '' : 's') + ' from the board outline were drilled: ' + circleToolText(circleTools) + '. Each diameter is a new tool on drill layer ' + String(drillLayer).toUpperCase() + '; the board step\'s profile draws a straight chord where a notch was.');
     if (P.edgeHolesSkipped && P.edgeHolesSkipped.size) rd.push('', P.edgeHolesSkippedCount + ' edge half-hole' + (P.edgeHolesSkippedCount === 1 ? '' : 's') + ' on a section that is routed anyway ' + (P.edgeHolesSkippedCount === 1 ? 'was' : 'were') + ' skipped as a drill: no drill tool, no extra operation.');

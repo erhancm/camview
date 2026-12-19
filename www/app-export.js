@@ -67,7 +67,12 @@ function exportData() {
     const R = PanelExportMixed.mergeDesigns(designs, panelP, { name });
     d.notes = R.notes.slice(); d.skipped = R.skipped.slice(); d.converted = true; d.mixed = true;
     if (format === 'gerber') d.entries = PanelConvert.toGerber(R.board, { name });
-    else { const J = PanelConvert.toOdb(R.board, { name }); d.files = J.files; d.step = J.step; }
+    else {
+      const J = PanelConvert.toOdb(R.board, { name });
+      d.files = J.files; d.step = J.step;
+      // ODB++ keeps one child step per member design and repeats each per copy in the panel step
+      d.memberSteps = PanelExportMixed.memberStepJobs(designs, panelP, { name });
+    }
   } else if (format === src.kind) {
     if (format === 'gerber') d.entries = src.entries; else { d.files = src.files; d.step = M.step; }
   } else {
@@ -743,8 +748,12 @@ async function runExport() {
       const pre = d.converted ? { notes: d.notes.concat(R.notes, warn), skipped: d.skipped.concat(left), preface } : { notes: R.notes.concat(warn), skipped: left };
       let x;
       const dn = mixed ? { designNames: panelMixedDesignNames() } : {};
+      const memberSteps = d.memberSteps ? d.memberSteps.map(ch => {
+        const cm = ExportMap.applyOdb(ch.files, map, { names: sel.names, panelOff: scope === 'panel' ? sel.panelOff : null });
+        return { design: ch.design, files: cm.files, step: ch.step };
+      }) : null;
       if (gerber) x = PanelExport.exportGerber(R.entries, P, Object.assign({ name: base, source: panelSourceName() || base, guid, parts, own: R.own, mixed }, dn, pre));
-      else x = PanelExport.exportOdb(R.files, P, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel, mixed }, dn, pre));
+      else x = PanelExport.exportOdb(R.files, P, Object.assign({ name: base, source: panelSourceName() || base, step: d.step, parts, dropped: d.dropped, panel: R.panel, mixed, memberSteps }, dn, pre));
       files = x.files; report = x.report;
       outName = x.base + (gerber ? '-panel.zip' : '-panel.tgz');
     } else if (gerber) {
