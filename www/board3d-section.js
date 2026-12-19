@@ -40,6 +40,27 @@ export function sectionClip(sec) {
   return { x0, y0, x1, y1 };
 }
 
+// Editable form of a section: position of the lower-left corner and size, in
+// design millimetres, or null for a missing/invalid rectangle. Inverse of
+// sectionFromFields().
+export function sectionFields(rect) {
+  if (!rect || !['x0', 'y0', 'x1', 'y1'].every(k => Number.isFinite(rect[k]))) return null;
+  if (!(rect.x1 > rect.x0) || !(rect.y1 > rect.y0)) return null;
+  return { x: rect.x0, y: rect.y0, w: rect.x1 - rect.x0, h: rect.y1 - rect.y0 };
+}
+
+// Section rectangle from typed x, y, width and height (millimetres), or null
+// when a value is missing/non-finite or the size is under minSize. Negative
+// positions are allowed: the design origin need not be inside the board.
+export function sectionFromFields(f, minSize = 0.05) {
+  if (!f || !['x', 'y', 'w', 'h'].every(k => Number.isFinite(f[k]))) return null;
+  const ms = Number.isFinite(minSize) && minSize > 0 ? minSize : 0;
+  if (!(f.w >= ms && f.h >= ms) || !(f.w > 0 && f.h > 0)) return null;
+  const x1 = f.x + f.w, y1 = f.y + f.h;
+  if (!Number.isFinite(x1) || !Number.isFinite(y1)) return null;
+  return { x0: f.x, y0: f.y, x1, y1 };
+}
+
 // The eight resize grips of a section rectangle: four corners and four edge
 // midpoints, placed by fraction of the rectangle (0 = min edge, 1 = max edge).
 export const SECTION_HANDLES = Object.freeze({

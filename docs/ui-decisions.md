@@ -62,3 +62,8 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## Mixed-panel ODB++ member step-and-repeat (item 235)
 
 - **A mixed panel's ODB++ job keeps one child step per member design** (local board coordinates, cut to that member's board box) and the panel step's `stephdr` has one `STEP-REPEAT` record per member copy, naming that design's child step at the copy's panel transform. Rotation goes in `ANGLE` (clockwise) and mirrored members set `MIRROR=YES` (both single-design and mixed panels); the old flattened panel-coordinate child step is gone. `www/panel-export-mixed.js` builds the child jobs (`memberBoards`, `memberStepJobs`) and `www/panel-export-odb.js` splices them, shares symbols with per-design custom-symbol names, and repeats them; the Gerber route and the single-design ODB++ route are unchanged except for the mirror flag.
+
+## 3D section: exact position and size fields (item 237)
+
+- **The Section (STEP export) panel lists X/Y/W/H fields in design millimetres** (3 decimals) for the current rectangle. They are shown and enabled only while a section exists; the mouse-drawn rectangle and its eight resize handles fill them, and a typed change (Enter or leaving the field) moves the same rectangle used by the outline, handles, preview clipping, caps and STEP export.
+- **A non-numeric value, an empty field, or W/H under 0.05 mm is rejected**: the input is marked `aria-invalid`, a `role="status"` line explains the rule, and the previous rectangle stays in force. `sectionFields()` / `sectionFromFields()` in `www/board3d-section.js` own the conversion and validation so the panel and tests share one rule.

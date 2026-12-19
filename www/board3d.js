@@ -28,7 +28,7 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionRect, sectionPlanes, sectionLocal } from './board3d-section.js?v=20261217b';
+import { sectionRect, sectionPlanes, sectionLocal, sectionFields, sectionFromFields } from './board3d-section.js?v=20261219a';
 import { sectionCapPlan, buildSectionCaps } from './board3d-section-caps.js?v=20261218a';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261217b';
 
@@ -2759,7 +2759,48 @@ function updateSectionUI() {
   $('secPick').hidden = !secDraw;
   $('view3d').classList.toggle('sectionPick', secDraw);
   updateSectionOutline();
+  syncSectionFields();
   requestRender();
+}
+const SEC_FIELDS = [['x', 'secX'], ['y', 'secY'], ['w', 'secW'], ['h', 'secH']];
+function syncSectionFields() {
+  const box = $('secFields'), err = $('secErr');
+  if (!box) return;
+  const f = section ? sectionFields(section) : null;
+  box.hidden = !f; box.disabled = !f;
+  if (!f) { if (err) err.textContent = ''; return; }
+  const vals = { x: f.x, y: f.y, w: f.w, h: f.h };
+  for (const [k, id] of SEC_FIELDS) {
+    const el = $(id); if (!el) continue;
+    el.value = String(Math.round(vals[k] * 1000) / 1000);
+    el.removeAttribute('aria-invalid');
+  }
+  if (err) err.textContent = '';
+}
+function applySectionFields() {
+  const box = $('secFields'), err = $('secErr');
+  if (!box || !section) return;
+  const vals = {}, bad = {};
+  for (const [k, id] of SEC_FIELDS) {
+    const el = $(id), raw = el ? el.value.trim() : '';
+    const v = raw === '' ? NaN : Number(raw);
+    vals[k] = v;
+    if (!Number.isFinite(v)) bad[k] = true;
+  }
+  if (!bad.w && vals.w < 0.05) bad.w = true;
+  if (!bad.h && vals.h < 0.05) bad.h = true;
+  const rect = Object.keys(bad).length ? null : sectionFromFields(vals);
+  if (!rect) {
+    for (const [k, id] of SEC_FIELDS) { const el = $(id); if (el) el.setAttribute('aria-invalid', k in bad ? 'true' : 'false'); }
+    if (err) err.textContent = 'Enter numbers in mm; width and height must be at least 0.05 mm.';
+    return;
+  }
+  section = rect; sectionPreview = true; stopSectionDraw(); updateSectionUI();
+}
+for (const [, id] of SEC_FIELDS) {
+  const el = $(id); if (!el) continue;
+  el.addEventListener('change', applySectionFields);
+  el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applySectionFields(); el.blur(); } });
 }
 function stopSectionDraw() {
   if (!secDraw) return;

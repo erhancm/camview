@@ -67,3 +67,31 @@ test('resizeSection: corner moves two edges, edge grip moves one, opposite edges
   assert.strictEqual(resizeSection(null, 'n', { x: 1, y: 1 }), null);
   assert.strictEqual(resizeSection(r, 'n', { x: NaN, y: 1 }), null);
 });
+
+test('sectionFields / sectionFromFields: round-trip and reject bad numbers or tiny sizes', async () => {
+  const { sectionFields, sectionFromFields } = await load();
+  const rect = { x0: -3.5, y0: 12, x1: 20.25, y1: 40 };
+  assert.deepStrictEqual(sectionFields(rect), { x: -3.5, y: 12, w: 23.75, h: 28 });
+  assert.deepStrictEqual(sectionFromFields(sectionFields(rect)), rect);
+  assert.deepStrictEqual(sectionFromFields({ x: 1, y: 2, w: 0.05, h: 0.05 }), { x0: 1, y0: 2, x1: 1.05, y1: 2.05 });
+  assert.strictEqual(sectionFromFields({ x: 1, y: 2, w: 0.049, h: 5 }), null);
+  assert.strictEqual(sectionFromFields({ x: 1, y: 2, w: -5, h: 5 }), null);
+  assert.strictEqual(sectionFromFields({ x: 1, y: 2, w: NaN, h: 5 }), null);
+  assert.strictEqual(sectionFromFields({ x: 1, y: 2, w: '10', h: 5 }), null);
+  assert.strictEqual(sectionFromFields({ x: 1e308, y: 2, w: 1e308, h: 5 }), null);
+  assert.strictEqual(sectionFields({ x0: 5, y0: 2, x1: 5, y1: 8 }), null);
+  assert.strictEqual(sectionFields(null), null);
+});
+
+test('3D section panel exposes X/Y/W/H fields wired to the section rectangle', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  for (const id of ['secFields', 'secX', 'secY', 'secW', 'secH', 'secErr']) assert.match(html, new RegExp('id="' + id + '"'));
+  assert.match(html, /<fieldset id="secFields"[^>]*disabled[^>]*hidden/);
+  assert.match(js, /from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /function syncSectionFields\(\)/);
+  assert.match(js, /function applySectionFields\(\)/);
+  assert.match(js, /sectionFromFields\(vals\)/);
+});

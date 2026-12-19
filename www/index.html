@@ -441,6 +441,14 @@
         <summary>Section (STEP export)</summary>
         <p class="note" id="secNote"></p>
         <div class="secBtns"><button type="button" id="btnSectionDraw" class="mini" aria-pressed="false">Select area…</button><button type="button" id="btnSectionClear" class="mini" disabled>Clear</button></div>
+        <fieldset id="secFields" class="secFields" disabled hidden>
+          <legend>Position and size (mm)</legend>
+          <div class="secF"><label for="secX">X</label><input id="secX" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Section left X in millimetres"></div>
+          <div class="secF"><label for="secY">Y</label><input id="secY" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Section bottom Y in millimetres"></div>
+          <div class="secF"><label for="secW">W</label><input id="secW" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Section width in millimetres"></div>
+          <div class="secF"><label for="secH">H</label><input id="secH" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Section height in millimetres"></div>
+        </fieldset>
+        <p class="note secErr" id="secErr" role="status" aria-live="polite"></p>
         <label class="secPrev"><input type="checkbox" id="chkSectionPreview" disabled> Show only the section in 3D</label>
       </details>
       <details open>

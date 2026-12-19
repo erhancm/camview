@@ -965,4 +965,13 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 #secOverlay .h-e, #secOverlay .h-w { cursor: ew-resize; }
 #view3d.sectionPick #view { cursor: crosshair; }
 #dSection .secBtns { display: flex; gap: 6px; margin: 6px 0; }
+#dSection .secFields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 6px; margin: 6px 0; padding: 4px 6px 6px; border: 1px solid #2a3244; border-radius: 4px; }
+#dSection .secFields[hidden] { display: none; }
+#dSection .secFields legend { padding: 0 4px; font-size: 11px; color: #8d99b0; }
+#dSection .secF { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#dSection .secF label { font-size: 11px; color: #8d99b0; }
+#dSection .secF input { width: 100%; min-width: 0; box-sizing: border-box; font-size: 12px; padding: 2px 4px; }
+#dSection .secF input[aria-invalid="true"] { outline: 1px solid #e05a5a; }
+#dSection .secErr { margin: 4px 0 0; color: #e08a8a; }
+#dSection .secErr:empty { display: none; }
 #dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }
