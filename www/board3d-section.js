@@ -15,6 +15,18 @@ export function sectionRect(a, b, minSize = 0.05) {
   return { x0, y0, x1, y1 };
 }
 
+// Outcome of a mouse/touch drag from point a to point b: the accepted section
+// rectangle, or a plain-language message when both points are valid but the
+// dragged area is below the minimum size (a tap-like drag). A missing point
+// gives neither, since the ray missed the board plane.
+export function sectionDragOutcome(a, b, minSize = 0.05) {
+  const rect = sectionRect(a, b, minSize);
+  if (rect) return { rect, message: '' };
+  if (!a || !b || !['x', 'y'].every(k => Number.isFinite(a[k]) && Number.isFinite(b[k]))) return { rect: null, message: '' };
+  const ms = Number.isFinite(minSize) && minSize > 0 ? minSize : 0.05;
+  return { rect: null, message: `The selected area is too small (minimum ${ms} mm in both directions); drag a larger rectangle over the board.` };
+}
+
 // Board-local model coordinates for a section in design mm: the board is
 // centred at (cx, cy) design mm and 1 design mm is k model units.
 export function sectionLocal(rect, k, cx, cy) {

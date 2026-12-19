@@ -12,6 +12,19 @@ test('sectionRect: normalises two corners, rejects degenerate and non-finite inp
   assert.strictEqual(sectionRect(null, { x: 1, y: 1 }), null);
 });
 
+test('sectionDragOutcome: accepts a real rectangle and explains a too-small drag', async () => {
+  const { sectionDragOutcome } = await load();
+  assert.deepStrictEqual(sectionDragOutcome({ x: 30, y: 25 }, { x: 10, y: 5 }), { rect: { x0: 10, y0: 5, x1: 30, y1: 25 }, message: '' });
+  const tiny = sectionDragOutcome({ x: 10, y: 10 }, { x: 10.02, y: 10.03 });
+  assert.strictEqual(tiny.rect, null);
+  assert.match(tiny.message, /too small/);
+  assert.match(tiny.message, /0\.05 mm/);
+  // a drag that missed the board plane has no message: there was no area to measure
+  assert.deepStrictEqual(sectionDragOutcome(null, { x: 1, y: 1 }), { rect: null, message: '' });
+  assert.deepStrictEqual(sectionDragOutcome({ x: 1, y: 1 }, { x: NaN, y: 2 }), { rect: null, message: '' });
+  assert.match(sectionDragOutcome({ x: 0, y: 0 }, { x: 0.2, y: 0.2 }, 0.5).message, /0\.5 mm/);
+});
+
 test('sectionPlanes: four local planes that keep the section and clip outside points', async () => {
   const { sectionPlanes, sectionLocal } = await load();
   const rect = { x0: 10, y0: 20, x1: 30, y1: 50 }, k = 2, cx = 20, cy = 35;
@@ -94,4 +107,6 @@ test('3D section panel exposes X/Y/W/H fields wired to the section rectangle', a
   assert.match(js, /function syncSectionFields\(\)/);
   assert.match(js, /function applySectionFields\(\)/);
   assert.match(js, /sectionFromFields\(vals\)/);
+  assert.match(js, /sectionDragOutcome\(a, b\)/);
+  assert.match(js, /if \(message\) \{ const err = \$\('secErr'\)/);
 });
