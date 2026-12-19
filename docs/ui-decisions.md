@@ -123,3 +123,7 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## Board shortcuts stay out of dialogs and fields (item 253)
 
 - **The board shortcuts (F, H, B, 0, M, L, C, Escape, +/-) ignore keys that belong to a field or an open dialog.** Previously the 2D handler only skipped `select` and text inputs, so pressing `L` while focus was on a button in the Export dialog toggled the board's labels behind it; the same leak hit the floating Colors/Panel windows and the 3D view's `0` reset. `BoardKeys.blocked(target, doc)` in `www/board-keys.js` is the single rule for both the 2D (`app-ui.js`) and 3D (`board3d.js`) window key handlers: any `select`, `textarea`, non-checkbox `input`, contenteditable field, open `<dialog>`, or visible `#dlgColors`/`#dlgPanel` blocks the shortcut. A closed dialog leaves the canvas shortcuts untouched.
+
+## RF Studio canvas chart layout (item 254)
+
+- **Chart titles, legends and axis labels never share pixels.** `axisFrame` owns the top rows (title y=20, subtitle y=35); `bode`, `sweep` and `waveform` reserve an extra 18 px and draw the series legend at `pad.t - 10` below the title. Y-axis titles go through `drawYAxisTitle()` (rotate -90° in the side margin) so long labels like "Impedance (Ω)" stay inside the canvas. Tick labels go through `fitXLabels()` (measure with `ctx.measureText`, keep a 10 px gap) or `gridLines()` so crowded log-frequency ticks are skipped, never overlapped. The bode legend appends `(unit)` only when the series name does not already contain that unit.
