@@ -1217,20 +1217,21 @@ function markDragMove(wx, wy) {
 }
 // The right-click action at a point in view pixels: remove a fiducial or
 // tooling hole, or an automatic router slot. The touch long press calls it too.
+// True when it acted (the board menu then stays shut).
 function panelContextAt(x, y) {
-  if (!panelOn || !D || state.measure) return;
+  if (!panelOn || !D || state.measure) return false;
   const m = panelMarkAt(...s2w(x, y));
   if (!m) {
     const q = panelRouteAt(...s2w(x, y));
-    if (!q || q.off) return;
+    if (!q || q.off) return false;
     panelSettings = Panel.editRoute(panelSettings, q.id, 'off');
     routeHover = null; cv.style.cursor = ''; relayoutPanel(false);
-    return;
+    return true;
   }
   panelSettings = Panel.editMark(panelSettings, m.id, 'off');
   markHover = null; cv.style.cursor = ''; relayoutPanel(false);
+  return true;
 }
-cv.addEventListener('contextmenu', e => panelContextAt(e.offsetX, e.offsetY));
 // ---- editing V-scores on the canvas: click removes / restores, drag moves (snapping) ----
 let scoreDrag = null, scoreHover = null, panelSpot = null;
 // The score within a few pixels of a view point (design units), or null.

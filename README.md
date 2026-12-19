@@ -217,8 +217,10 @@ gestures you expect:
 - **One finger** pans the board; in 3D it turns the board.
 - **Two fingers** pinch to zoom and slide to pan, around your fingers.
 - **Tap** selects a pad, trace or part; **double-tap** zooms to it.
-- **Long-press** is the right-click: it removes a fiducial, tooling hole,
-  router slot or V-score on a panel, and hides a cell in Display colors.
+- **Long-press** is the right-click: it opens the board menu (properties,
+  zoom to, highlight net, hide layer, measure, copy coordinates, RF), removes
+  a fiducial, tooling hole, router slot or V-score on a panel, and hides a
+  cell in Display colors.
 - **Layers** and **Properties** sit above the canvas and slide their panes
   over the board; the backdrop, Esc or the pane's chevron closes them.
 - The ribbon becomes a strip of tabs; tap one to drop its commands down for
