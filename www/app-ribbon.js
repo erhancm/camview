@@ -212,7 +212,6 @@ $('folderFile').onchange = async e => {
   })());
 };
 
-$('rbStep').onclick = async () => { if (!mode3d) await set3D(true); if (view3d && mode3d) await view3d.openStep(); };
 function openPaneSection(id) {
   if ($('right').style.display === 'none') setPane('right', true);
   selectTab('v3d');
