@@ -33,6 +33,17 @@
   font: 13px/1.4 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
 }
 #simStudio:not([open]) { display: none; }
+/* one column layout at every width; "st" is the container the responsive
+   rules below query, so a docked studio lays out by its own width */
+#simStudio[open] { display: flex; flex-direction: column; container: st / inline-size; }
+/* Docked: a pane of #main beside the board instead of a centred modal
+   window. app-sim-dock.js sets the width and the splitter in front of it. */
+#simStudio.st-docked {
+  position: relative; inset: auto; margin: 0; flex: 0 0 auto;
+  width: var(--stDockW, 55%); max-width: none; height: auto; max-height: none;
+  border: 0; border-radius: 0; box-shadow: none; z-index: auto;
+}
+#stDockSplit[hidden] { display: none; }
 #simStudio::backdrop { background: #05070ad9; backdrop-filter: blur(3px); }
 #simStudio * { box-sizing: border-box; }
 #simStudio button, #simStudio select, #simStudio input {
@@ -80,7 +91,8 @@
 @keyframes stPulse { 50% { opacity: .35; } }
 
 /* body grid */
-#simStudio .st-body { display: grid; grid-template-columns: 320px minmax(0, 1fr) 272px; height: calc(100% - 52px); min-height: 0; }
+#simStudio .st-top { flex: 0 0 auto; }
+#simStudio .st-body { display: grid; grid-template-columns: 320px minmax(0, 1fr) 272px; flex: 1 1 auto; min-height: 0; }
 /* phone-only setup sheet furniture: hidden on desktop */
 #simStudio .st-setup-btn, #simStudio .st-sheet-bar, #simStudio .st-sheet-scrim { display: none; }
 #simStudio .st-left, #simStudio .st-right {
@@ -411,14 +423,16 @@
 #stackupStudio .sss-actions { display: flex; gap: 7px; margin-top: 12px; }
 #stackupStudio .sss-actions button { flex: 1; }
 
-/* responsive */
-@media (max-width: 1280px) {
+/* responsive: RF Studio rules follow the studio's own width (container "st"),
+   so they apply the same whether it is a centred window or docked beside the
+   board. Stackup Studio is always a centred window and keeps viewport queries. */
+@container st (max-width: 1280px) {
   /* The ten studio tabs need ~900 px. Below this width they wrap onto a
      second row instead of hiding the last tabs behind a scroll strip with
      no visible scrollbar. */
   #simStudio .st-tabs { height: auto; min-height: 42px; flex-wrap: wrap; padding-top: 4px; overflow-x: visible; }
 }
-@media (min-width: 861px) and (max-width: 1060px) {
+@container st (min-width: 721px) and (max-width: 1060px) {
   /* The two-column studio result area is 636–706 px wide here, so four flex
      cards wrap 3 + 1 and the last one stretches over the whole row. Two even
      columns read better until all four fit again (below 861 px the layout is
@@ -426,9 +440,11 @@
   #simStudio .sim-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #simStudio .sim-card { min-width: 0; }
 }
-@media (max-width: 1264px) {
+@container st (max-width: 1264px) {
   #simStudio .st-body { grid-template-columns: 290px minmax(0, 1fr); }
   #simStudio .st-right { display: none; }
+}
+@media (max-width: 1264px) {
   #stackupStudio .sss-body { grid-template-columns: 210px minmax(0, 1fr) 250px; }
 }
 @media (max-width: 1179px) {
@@ -450,17 +466,17 @@
   #stackupStudio .sss-mat-list { max-height: 240px; overflow-y: auto; }
   #stackupStudio #sssPreview { height: 230px; }
 }
-@media (max-width: 1160px) {
+@container st (max-width: 1160px) {
   /* Narrow studio: brand + status + actions share the first row and the
      target picker gets a full row of its own. At 1024 px the single-row
      header left it 76 px wide, clipping the net label to "Net 3". */
-  #simStudio[open] { display: flex; flex-direction: column; }
   #simStudio .st-top { height: auto; flex-wrap: wrap; padding: 8px 14px; gap: 6px 12px; }
   #simStudio .st-top-actions { margin-left: auto; flex-wrap: wrap; }
   #simStudio .st-top .st-top-target { order: 4; flex: 1 1 100%; }
-  #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
 }
-@media (max-width: 860px) {
+/* setup becomes a slide-up sheet only below 720 px: a docked studio is often
+   720–900 px wide and its setup column holds the RF net list */
+@container st (max-width: 720px) {
   #simStudio .st-body { grid-template-columns: minmax(0, 1fr); position: relative; }
   /* the setup panel leaves the grid and becomes a slide-up sheet over the results,
      opened by the Setup button in the top bar */
@@ -484,7 +500,6 @@
   #simStudio.setupOpen .st-sheet-scrim { display: block; }
   /* the top bar wraps onto several rows instead of pushing the dialog wider
      than the viewport: brand + status, the target picker, the actions */
-  #simStudio[open] { display: flex; flex-direction: column; }
   #simStudio .st-top { height: auto; flex-wrap: wrap; padding: 8px 10px; gap: 6px 10px; }
   #simStudio .st-brand { order: 1; flex: 0 1 auto; min-width: 0; }
   #simStudio .st-brand > div { min-width: 0; overflow: hidden; }
@@ -493,7 +508,8 @@
   #simStudio .st-top-target { order: 3; flex: 1 1 220px; }
   #simStudio .st-top-actions { order: 4; flex-wrap: wrap; }
   #simStudio .st-top-actions .st-close { margin-left: auto; }
-  #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
+}
+@media (max-width: 860px) {
   /* keep the layer name in view while the wide editor table scrolls sideways */
   #stackupStudio .sss-table th:first-child, #stackupStudio .sss-table td:first-child {
     position: sticky; left: 0; z-index: 1; background: var(--st-bg);
@@ -510,6 +526,8 @@
   /* a phone gets the whole viewport: no rounded corners and no margin taken
      from the board underneath */
   #simStudio { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+}
+@container st (max-width: 600px) {
   /* the result panels stack instead of squeezing the text into a narrow column */
   #simStudio .st-hero { grid-template-columns: minmax(0, 1fr); }
   #simStudio .st-charts { grid-template-columns: minmax(0, 1fr); }

@@ -728,7 +728,7 @@ function simUpdateTargetInfo() {
   if (!t) { el.textContent = ''; return; }
   if (t.type === 'region') {
     const r = t.region;
-    el.textContent = `Region ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
+    el.textContent = `RF area ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
     simRefreshPorts(false);
     simUpdateTopology();
     sim3dRefreshNote();

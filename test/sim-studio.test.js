@@ -160,20 +160,21 @@ test('Stackup Studio stacks its panes before the layer table clips and never hid
 
 test('narrow studio keeps the 3D full-wave cards and tab strip readable', () => {
   const css = read('assets/sim-studio.css');
-  assert.ok(css.includes('@media (min-width: 861px) and (max-width: 1060px)'), 'two-column studio range gets its own breakpoint');
+  assert.ok(css.includes('@container st (min-width: 721px) and (max-width: 1060px)'), 'two-column studio range gets its own breakpoint');
   assert.ok(css.includes('#simStudio .sim-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }'), 'four result cards become an even 2×2 grid instead of wrapping 3 + 1');
   assert.ok(css.includes('#simStudio .sim-card { min-width: 0; }'), 'cards may shrink in the grid');
-  assert.ok(css.includes('@media (max-width: 1280px)'), 'tab strip breakpoint above the width where ten tabs fit');
+  assert.ok(css.includes('@container st (max-width: 1280px)'), 'tab strip breakpoint above the width where ten tabs fit');
   assert.ok(css.includes('#simStudio .st-tabs { height: auto; min-height: 42px; flex-wrap: wrap; padding-top: 4px; overflow-x: visible; }'), 'studio tabs wrap into view instead of scrolling invisibly');
 });
 
 test('narrow studio header gives the target picker a full row and the overview preview fits', () => {
   const css = read('assets/sim-studio.css');
-  assert.ok(css.includes('@media (max-width: 1160px)'), 'header wraps where the target label no longer fits');
-  const start = css.indexOf('@media (max-width: 1160px)');
-  const block = css.slice(start, css.indexOf('@media (max-width: 860px)', start));
+  assert.ok(css.includes('@container st (max-width: 1160px)'), 'header wraps where the target label no longer fits');
+  const start = css.indexOf('@container st (max-width: 1160px)');
+  const block = css.slice(start, css.indexOf('@container st (max-width: 720px)', start));
   assert.match(block, /\.st-top \.st-top-target \{ order: 4; flex: 1 1 100%; \}/, 'target picker gets its own full row');
-  assert.match(block, /\.st-body \{ height: auto; flex: 1 1 auto; min-height: 0; \}/, 'body takes the height left by the wrapped header');
+  assert.match(css, /#simStudio\[open\] \{ display: flex; flex-direction: column; container: st \/ inline-size; \}/, 'the open studio is a flex column and the container the breakpoints query');
+  assert.match(css, /#simStudio \.st-body \{[^}]*flex: 1 1 auto; min-height: 0; \}/, 'body takes the height left by the (wrapped) header');
   assert.ok(css.includes('#simStudio .st-hero > .st-panelbox { align-self: start; position: sticky; top: 0; }'), 'cross-section preview hugs its content and stays in view');
 });
 
@@ -195,4 +196,19 @@ test('Stackup Studio desktop table fits its wrapper without horizontal scrolling
   assert.ok(css.includes('@media (max-width: 1179px)'), 'narrower desktops stack the panes instead of clipping the delete button');
   assert.ok(css.includes('#stackupStudio .sss-table select { max-width: 140px; padding: 3px 4px; }'));
   assert.ok(css.includes('#stackupStudio .sss-table input[type=number] { width: 60px; padding: 3px 5px; }'));
+});
+
+test('RF Studio docks beside the board and shows each notice once (RF UX 3c)', () => {
+  const dock = read('app-sim-dock.js');
+  const studio = read('app-sim-studio.js');
+  const cards = read('sim-calc-cards.js');
+  const html = read('index.html');
+  assert.ok(html.indexOf('app-sim-dock.js') > 0 && html.indexOf('app-sim-dock.js') < html.indexOf('app-sim-studio.js'), 'dock module loads before the studio');
+  assert.match(dock, /dlg\.show\(\)/, 'docked studio is non-modal');
+  assert.match(dock, /dlg\.showModal\(\)/, 'narrow windows keep the modal');
+  assert.match(studio, /stDockShow\(dlg\)/);
+  assert.match(studio, /class="st-notice-x" data-notice-id=/, 'overview warnings carry their dismiss button');
+  assert.match(cards, /const all = calcNoticeList\(\);/, 'rail card lists calculator notices only');
+  assert.ok(!/Isolate cut-out|Target &amp; isolation/.test(studio), 'one name: cut-out');
+  assert.ok(studio.includes('>Make cut-out</button>'));
 });

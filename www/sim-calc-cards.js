@@ -21,19 +21,24 @@
     const varMod = () => env.getVarMod();
 
     // ---------- notices ----------
-    function noticeList() {
+    // Each notice is shown once: analysis warnings in the Overview check list
+    // (app-sim-studio.js stRenderOverview, with their own dismiss buttons), the
+    // calculator's notice in the rail card beside the calculator.
+    function checkNotices() {
       const last = env.getLast();
       const lastMod = env.getNoticesMod();
-      const list = (last && lastMod) ? lastMod.noticesFromChecks(last.checks || []) : [];
+      return (last && lastMod) ? lastMod.noticesFromChecks(last.checks || []) : [];
+    }
+    function calcNoticeList() {
       const pick = el('stCalcPick');
       const group = pick && pick.value ? pick.value : 'impedance';
-      if (env.calcNotices[group]) list.push(env.calcNotices[group]);
-      return list;
+      return env.calcNotices[group] ? [env.calcNotices[group]] : [];
     }
+    function noticeList() { return checkNotices().concat(calcNoticeList()); }
     function renderNotices() {
       const host = el('stNotices'), count = el('stNoticeCount'), empty = el('stNoticesEmpty');
       if (!host) return;
-      const all = noticeList();
+      const all = calcNoticeList();
       const mod = env.getNoticesMod();
       const active = mod ? mod.filterNotices(all, settings().notices) : all;
       host.textContent = '';
@@ -60,6 +65,8 @@
       }
       if (count) count.textContent = String(active.length);
       if (empty) empty.hidden = active.length > 0;
+      const card = el('stNoticesCard');
+      if (card) card.hidden = active.length === 0;
     }
     function dismissNotice(id) {
       const n = noticeList().find(x => x.id === id);
@@ -69,10 +76,13 @@
       env.save();
       env.refreshResults();
       renderNotices();
-      const hostEl = el('stNotices');
+      // keyboard focus moves to the next dismiss button in the same list
+      const inCalc = calcNoticeList().some(x => x.id === id);
+      const hostEl = el(inCalc ? 'stNotices' : 'stOvChecks');
       const next = hostEl && hostEl.querySelector('.st-notice-x');
+      const fallback = el(inCalc ? 'stCalcPick' : 'stOvChecks');
       if (next) { try { next.focus({ preventScroll: true }); } catch (e) { /* older browsers */ } }
-      else if (el('stNoticesCard')) { try { el('stNoticesCard').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+      else if (fallback) { try { fallback.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     }
     function setCalcNotice(group, notice) {
       if (notice) env.calcNotices[group] = notice;

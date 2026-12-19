@@ -159,10 +159,11 @@ function rfcCheckAll() {
   rfcFromStudio();
 }
 
-// RF Studio's "Check all RF nets": close the Studio so the board and the
-// results sit side by side, then run.
+// RF Studio's "Check all RF nets": the results go to the RF tab beside the
+// board. A docked Studio stays open next to them; a modal one (narrow window)
+// closes so the board and the results can be seen.
 function rfcFromStudio() {
-  stClose();
+  if (!(typeof stDocked === 'function' && stDocked())) stClose();
   rfcSync();
   selectTab('rf');
   rfcRun();

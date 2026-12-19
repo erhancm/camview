@@ -89,12 +89,12 @@ test('the export layer rows fit on a phone: two equal columns, no source-file co
 test('the RF studio header wraps and its results stack on a phone', () => {
   assert.match(studioCss, /#simStudio \.st-top \{ height: auto; flex-wrap: wrap; padding: 8px 10px; gap: 6px 10px; \}/);
   assert.match(studioCss, /#simStudio \.st-top-target \{ order: 3; flex: 1 1 220px; \}/);
-  assert.match(studioCss, /@media \(max-width: 600px\) \{[\s\S]*?#simStudio \.st-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(studioCss, /@container st \(max-width: 600px\) \{[\s\S]*?#simStudio \.st-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });
 
 test('phone users can open the studio setup as a slide-up sheet', () => {
   assert.match(studioCss, /#simStudio \.st-setup-btn, #simStudio \.st-sheet-bar, #simStudio \.st-sheet-scrim \{ display: none; \}/);
-  const block = studioCss.slice(studioCss.indexOf('@media (max-width: 860px) {\n  #simStudio .st-body'));
+  const block = studioCss.slice(studioCss.indexOf('@container st (max-width: 720px) {\n  #simStudio .st-body'));
   assert.match(block, /#simStudio \.st-setup-btn \{ display: inline-flex/);
   assert.match(block, /#simStudio \.st-left \{[\s\S]*?transform: translateY\(102%\); visibility: hidden;/);
   assert.match(studioCss, /#simStudio\.setupOpen \.st-left \{ transform: none; visibility: visible; \}/);
@@ -107,7 +107,7 @@ test('phone users can open the studio setup as a slide-up sheet', () => {
 
 test('the 3D full-wave Run button is not squeezed beside its description', () => {
   assert.match(css, /\.sim3d-actions \{[^}]*flex: 0 0 auto;/);
-  const block = studioCss.slice(studioCss.indexOf('@media (max-width: 600px) {'));
+  const block = studioCss.slice(studioCss.indexOf('@container st (max-width: 600px) {'));
   assert.match(block, /#simStudio \.sim3d-head \{ flex-direction: column;/);
   assert.match(block, /#simStudio \.sim3d-actions \{ width: 100%; padding-top: 0; \}/);
   assert.match(block, /#simStudio \.sim3d-actions \.sim-primary \{ flex: 1 1 auto; \}/);

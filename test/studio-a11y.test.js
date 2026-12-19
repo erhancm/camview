@@ -23,7 +23,7 @@ test('RF studio tabs are wired to tabpanels and support Home/End', () => {
 
 test('RF studio returns keyboard focus to its opener after closing', () => {
   assert.match(sim, /stOpener = document\.activeElement/);
-  assert.match(sim, /addEventListener\('close', stRestoreOpener\)/);
+  assert.match(sim, /addEventListener\('close', \(\) => \{ if \(typeof stDockHide === 'function'\) stDockHide\(\); stRestoreOpener\(\); \}\)/);
   assert.match(sim, /function stRestoreOpener\(\)/);
 });
 
@@ -90,7 +90,7 @@ test('RF studio chart canvases have text alternatives and live figures', () => {
 });
 
 test('studio assets are cache-busted', () => {
-  assert.match(html, /sim-studio\.css\?v=20261219rc2/);
+  assert.match(html, /sim-studio\.css\?v=20261219dk2/);
   assert.match(html, /app-sim-studio\.js\?v=[0-9a-z]+/);
   assert.match(html, /app-stackup-studio\.js\?v=20261219rc3/);
 });

@@ -55,7 +55,7 @@ Short record of layout/visual choices so later GUI passes keep them.
 
 - **Each stored 2D/3D run keeps a compact replay recipe** (`entry.recipe`, version 1) next to its metrics: target descriptor (net name, RF-area box or item geometry signature), sweep options, stackup id/family, isolate flag/cut-out signature and — for 2D — the resolved line type and parameters; for 3D also the solver settings and port positions. The board geometry is *not* copied (too large and stale-prone): a re-run rebuilds it from the open design. Every field is schema-checked and bounded in `www/sim-run-history.js` (`sanitizeRecipe`) so tampered localStorage cannot feed arbitrary values to the solver.
 - **The Runs tab shows a ↻ button per run** (disabled for runs saved before recipes existed). Clicking it applies the stored inputs to the studio controls, then re-solves live: 2D runs in the existing worker with an inline elapsed-time progress line and Cancel button in the Runs tab; 3D runs switch to the Full-wave tab with the stored target, stack, band, solver settings and ports applied, using the existing progress bar and Stop button. A successful re-run is added as a new stored run (so it can be compared A/B with the original); a cancelled or failed re-run leaves history unchanged.
-- **If the target, stack, or isolated cut-out stored with the run is no longer in the current design**, the re-run stops with a plain-language message instead of silently solving something else.
+- **If the target, stack, or cut-out stored with the run is no longer in the current design**, the re-run stops with a plain-language message instead of silently solving something else.
 
 
 ## Multi-board panel member mirroring (item 234)
@@ -161,3 +161,12 @@ Short record of layout/visual choices so later GUI passes keep them.
 - The Studio opens with **no target** unless the caller or the board selection names one, or an RF net exists (then the first RF net). Nothing is auto-run without a target; the Target list shows RF nets first.
 - For a single-ended RF net the Studio's Target Z / Tolerance fields follow the net's entry, and editing them updates the entry. A differential entry's target is a pair impedance and does not overwrite the single-line check.
 - Kept per design in `localStorage` (`camview.rfNets.v1`, keyed by `RfNets.designKey`, 50 designs) and per tab in `.camview` (`tabs[].rfNets`, no version bump: older readers drop it). Model: `www/rf-nets.js`; Studio glue: `www/app-sim-rfnets.js`.
+
+## RF Studio docked beside the board (RF UX step 3c, 2026-12-19)
+
+- **Window ≥ 1000 px: docked.** `app-sim-dock.js` moves `#simStudio` into `#main` after `#canvasWrap` (splitter `#stDockSplit` in front) and opens it with `show()`, not `showModal()`: the board stays visible and clickable. Default width 60 % of the board area, never leaving the board under 240 px; a dragged width is kept in `camview.rfDock.v1`, double-click on the splitter resets it. Escape inside the Studio closes it. Narrower windows keep the full-window modal.
+- **Breakpoints follow the Studio, not the viewport.** The open Studio is a container (`container: st`); its responsive rules are `@container st (…)`. The setup panel becomes a slide-up sheet below 720 px (was viewport 860 px) so a 720–900 px docked Studio still shows the RF net list. Stackup Studio stays a modal and keeps `@media`.
+- **Board keys:** `BoardKeys.blocked` treats the docked Studio as covering nothing: keys typed inside it stay there, keys with focus on the board still reach the board.
+- **"Check RF nets"** keeps a docked Studio open (results in the RF tab beside it); a modal one closes as before.
+- **Each notice shown once:** analysis warnings live in the Overview check list with their own dismiss button; the rail card shows only the calculator's notice and hides when there is none.
+- **Names:** "RF area" is the box drawn on the board; "cut-out" is the board piece kept around a target ("Make cut-out"). "Region" and "isolate" are no longer used in the UI.

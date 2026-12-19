@@ -40,11 +40,21 @@ test('keys in a dialog or floating window belong to that dialog', () => {
 });
 
 test('an open dialog blocks the board even when focus escaped to the page', () => {
-  for (const sel of ['dialog[open]', '#dlgColors:not([hidden])', '#dlgPanel:not([hidden])']) {
+  for (const sel of ['dialog[open]:not(.st-docked)', '#dlgColors:not([hidden])', '#dlgPanel:not([hidden])']) {
     assert.equal(K.blocked(el(), docWith(sel)), true, sel);
   }
   // a closed dialog does not block the canvas
   assert.equal(K.blocked(el(), docWith(null)), false);
+});
+
+test('RF Studio docked beside the board keeps its own keys but not the board\'s', () => {
+  // keys typed inside the docked studio stay there
+  assert.equal(K.blocked(el('dialog[open]'), docWith(null)), true);
+  // only the docked studio is open (it matches no cover selector) and focus
+  // is on the board: board keys still work
+  assert.equal(K.blocked(el(), docWith('#simStudio.st-docked')), false);
+  const src = fs.readFileSync(path.join(WWW, 'board-keys.js'), 'utf8');
+  assert.match(src, /dialog\[open\]:not\(\.st-docked\)/, 'the cover check skips the docked studio');
 });
 
 test('both the 2D and 3D key handlers use the shared guard', () => {

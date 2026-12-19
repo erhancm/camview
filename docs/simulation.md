@@ -421,7 +421,7 @@ Layout: setup on the left, visualisation tabs in the middle, live insights on
 the right.
 
 **Target & isolation.** Pick a trace, net or RF area. *Draw RF area…* uses the
-board picker. *Isolate cut-out* calls `trace-sim-cutout.js` to crop the model
+board picker. *Make cut-out* calls `trace-sim-cutout.js` to crop the model
 around the routed path with a configurable margin (default 5 mm), keeping every
 layer definition and clipping strokes, polygons, holes and drills to the box.
 The cropped model can be the active simulation model for fast analysis on big

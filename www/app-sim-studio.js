@@ -106,16 +106,16 @@ function stMarkup() {
     <aside class="st-left" id="stSetupPanel" aria-label="Simulation setup">
       <div class="st-sheet-bar"><b>Simulation setup</b><button type="button" id="stSheetClose" aria-label="Close setup">Done</button></div>
       ${typeof rfnMarkup === 'function' ? rfnMarkup() : ''}
-      <details class="st-sec-box" open><summary>Target &amp; isolation <span class="badge" id="stTargetBadge">trace</span></summary>
+      <details class="st-sec-box" open><summary>Target &amp; cut-out <span class="badge" id="stTargetBadge">trace</span></summary>
         <div class="st-sec-in">
           <div class="st-target-card"><span class="ic">🎯</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
           <p class="st-note warn" id="stTargetWarn" hidden></p>
           <div class="st-btnrow"><button type="button" id="stDrawArea">Draw RF area…</button><button type="button" id="stPickTrace" title="Use the trace currently selected on the board">Use selection</button></div>
           <div style="margin-top:9px;padding-top:8px;border-top:1px solid #263042">
-            <div style="font-size:11px;color:#9fb0c7;font-weight:600;margin-bottom:5px">Cut-out / isolate around trace</div>
+            <div style="font-size:11px;color:#9fb0c7;font-weight:600;margin-bottom:5px">Cut-out around the target</div>
             <div class="st-row"><label for="stCutMargin">Margin X (mm)</label><input id="stCutMargin" type="number" min="0.1" max="100" step="0.5" value="5"></div>
             <div class="st-row"><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="stIsolate"> Simulate the cut-out only</label></div>
-            <div class="st-btnrow"><button type="button" id="stCutApply">Isolate cut-out</button><button type="button" id="stCutClear" disabled>Clear</button></div>
+            <div class="st-btnrow"><button type="button" id="stCutApply">Make cut-out</button><button type="button" id="stCutClear" disabled>Clear</button></div>
             <p class="st-note" id="stCutInfo">Cut out the board around the selected trace, keeping every layer and drill inside the margin — used by the 2D solver and the 3D full-wave model.</p>
           </div>
         </div>
@@ -210,7 +210,7 @@ function stMarkup() {
               <h3 id="stOvTitle">No result yet</h3>
               <p class="st-sub" id="stOvSub">Pick a trace or net and press Run analysis. The studio solves the 2D cross-section from the real Gerber geometry and your stackup.</p>
               <div class="st-cards" id="stOvCards"></div>
-              <ul class="st-checks" id="stOvChecks"></ul>
+              <ul class="st-checks" id="stOvChecks" tabindex="-1" aria-label="Checks and notices"></ul>
             </div>
             <div class="st-panelbox"><h3>Cross-section <small id="stOvSecNote"></small></h3><canvas id="stOvMini" class="st-canvas" style="height:260px" role="img" aria-label="Cross-section of the solved transmission line showing E-field intensity"></canvas></div>
           </div>
@@ -307,8 +307,8 @@ function stMarkup() {
         <h4>Verdict</h4>
         <div class="st-verdict"><span class="badge none" id="stVerdictBadge">NO RESULT</span><span id="stVerdictText" style="font-weight:500;font-size:11px;color:#a9b7cb"></span></div>
       </div>
-      <div class="st-rail-card" id="stNoticesCard" tabindex="-1">
-        <h4>Notices <span class="st-notice-count" id="stNoticeCount">0</span></h4>
+      <div class="st-rail-card" id="stNoticesCard" tabindex="-1" hidden>
+        <h4>Calculator notices <span class="st-notice-count" id="stNoticeCount">0</span></h4>
         <ul class="st-notices" id="stNotices" aria-label="Warning notices"></ul>
         <p class="st-mini-note" id="stNoticesEmpty">No notices.</p>
         <p class="st-mini-note st-notice-hint">Dismiss a warning to hide it for this value; it returns if the value changes.</p>
@@ -444,7 +444,7 @@ function stOpenDialog(pref, dlg) {
   stSheet(false);
   if (!dlg.open) {
     stOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
-    dlg.showModal();
+    if (typeof stDockShow === 'function') { stDockShow(dlg); stDockWatch(dlg); } else dlg.showModal();
   }
   stSelectTab(stSettings.tab || 'overview', true);
   stFieldCompute(true);
@@ -465,6 +465,7 @@ function stClose() {
   if (stSimPending) stSimCancel();
   stSheet(false);
   if (dlg && dlg.open) dlg.close();
+  if (typeof stDockHide === 'function') stDockHide();
   stRestoreOpener();
 }
 
@@ -1149,9 +1150,9 @@ function stRerunBar(show, text, canCancel) {
 function stApplyRecipe(recipe) {
   if (!recipe) throw new Error('No saved inputs for this run.');
   if (recipe.isolate) {
-    if (!stCutout || !stCutout.model) throw new Error('This run used an isolated cut-out model; create that cut-out again first.');
+    if (!stCutout || !stCutout.model) throw new Error('This run used a cut-out model; make that cut-out again first.');
     if (recipe.cutSig && recipe.cutSig !== 'no-cut' && window.stStudioCutoutSig() !== recipe.cutSig) {
-      throw new Error('This run used a different cut-out area; recreate or clear it first.');
+      throw new Error('This run used a different cut-out; make it again or clear it first.');
     }
   }
   const fab = Board3DStackup.FABS[recipe.fab] ? recipe.fab : (simSettings.fab || 'generic');
@@ -1402,10 +1403,14 @@ function stRenderOverview(r) {
     if (c.level === 'warn') {
       const n = checkNotices.get(String(c.title || 'Notice') + '\0' + String(c.text || ''));
       if (n && typeof SimNotices !== 'undefined' && SimNotices.isDismissed(dismissed, n)) continue;
+      rows.push({ level: 'warn', title: c.title, text: c.text, id: n && n.id });
+      continue;
     }
     rows.push({ level: c.level || 'info', title: c.title, text: c.text });
   }
-  checks.innerHTML = rows.map(c => `<li class="${stEsc(c.level)}"><div><b>${stEsc(c.title)}</b>${c.text ? ' — ' + stEsc(c.text) : ''}</div></li>`).join('');
+  // warnings carry the dismiss button here, the one place they are shown
+  checks.innerHTML = rows.map(c => `<li class="${stEsc(c.level)}"><div class="st-notice-text"><b>${stEsc(c.title)}</b>${c.text ? ' — ' + stEsc(c.text) : ''}</div>` +
+    (c.id ? `<button type="button" class="st-notice-x" data-notice-id="${stEsc(c.id)}" title="Dismiss this notice until its value changes" aria-label="Dismiss notice: ${stEsc(c.title)}">×</button>` : '') + '</li>').join('');
   const conf = stEl('stLineConf');
   if (conf && stModel && stModel.primary) conf.textContent = Math.round((+stModel.primary.confidence || 0) * 100) + '% match';
   stDrawMini();
@@ -2546,12 +2551,18 @@ function stWire() {
   $('stSheetScrim').addEventListener('click', () => stSheet(false));
   $('simStudio').addEventListener('cancel', e => { e.preventDefault(); stClose(); });
   // the native close event fires after the browser has reset focus to <body>
-  $('simStudio').addEventListener('close', stRestoreOpener);
+  $('simStudio').addEventListener('close', () => { if (typeof stDockHide === 'function') stDockHide(); stRestoreOpener(); });
   $('simStudio').addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
     const dlg = $('simStudio');
     if (dlg && dlg.classList.contains('setupOpen')) { e.preventDefault(); stSheet(false); }
+    // a docked (non-modal) studio gets no native cancel event: Escape closes it here
+    else if (dlg && dlg.classList.contains('st-docked') && !e.defaultPrevented) { e.preventDefault(); stClose(); }
+  });
+  $('stOvChecks').addEventListener('click', e => {
+    const x = e.target.closest('.st-notice-x[data-notice-id]');
+    if (x) stDismissNotice(x.dataset.noticeId);
   });
   $('stRun').addEventListener('click', stRun2D);
   $('stRun3d').addEventListener('click', () => { stSelectTab('fullwave'); stMove3dPanel(); });

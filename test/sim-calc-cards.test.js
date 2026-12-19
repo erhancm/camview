@@ -39,5 +39,5 @@ test('index.html loads the card module after sim-notices and before the studio',
   const noticesAt = html.indexOf('<script src="sim-notices.js');
   const appAt = html.indexOf('<script src="app-sim-studio.js');
   assert.ok(cardsAt > noticesAt && cardsAt < appAt, 'script order notices → cards → studio');
-  assert.match(html, /<script src="sim-calc-cards\.js\?v=20261218a"><\/script>/);
+  assert.match(html, /<script src="sim-calc-cards\.js\?v=20261219dk2"><\/script>/);
 });
