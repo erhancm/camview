@@ -128,8 +128,8 @@ const HELP = {
     how: ['Click Calculators in the RF ribbon tab (or RF calculators… in RF Studio).', 'Choose a calculator, fill the fields (numbers or formulas) and press its button.', 'Drag the window by its title; it reopens where you left it.'],
     words: 'calculator vswr return loss width wavelength patch antenna ifa quarter wave match microstrip sweep solver field' },
   rfreport: { t: 'RF report', i: 'download', cat: 'Simulating', tab: 'simulate', anim: 'ribbon',
-    d: 'Analysis PDF prints the RF Studio report of the current analysis (choose Save as PDF in the print window). Check CSV downloads the Check RF nets results table, one row per net with its target, result and status.',
-    how: ['Run an analysis in RF Studio, then click Analysis PDF.', 'Run Check RF nets, then click Check CSV.'],
+    d: 'Sign-off report opens one page for the RF sign-off: ready or not ready (and why), every RF net against its own target with its worst section, the stackup and the check settings, and lines to sign. It runs Check RF nets first when the results are missing or out of date. Analysis PDF prints the RF Studio report of the current analysis; Check CSV downloads the check results table.',
+    how: ['Mark the RF nets and their targets, and set the stackup in Stackup Studio.', 'Click Sign-off report (RF tab of the ribbon, or in the RF results beside the board).', 'Click Print or save as PDF in the report window.'],
     words: 'report pdf print csv export sign-off results' },
   // --- measure
   measure: { t: 'Measure', i: 'measure', cat: 'Measuring', tab: 'measure', anim: 'measure', k: 'M',

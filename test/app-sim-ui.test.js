@@ -14,7 +14,7 @@ test('RF ribbon follows the sign-off flow: RF nets, Stackup, Verify, Design tool
   const panel = html.slice(html.indexOf('data-rpanel="simulate"'), html.indexOf('data-rpanel="thermal"'));
   const groups = [...panel.matchAll(/class="rb-glabel">([^<]+)</g)].map(m => m[1]);
   assert.deepEqual(groups, ['RF nets', 'Stackup', 'Verify', 'Design tools', 'Report', 'Help']);
-  for (const id of ['btnSimulate', 'btnRfAddSel', 'btnRfNets', 'btnRfStackup', 'btnSimBatch', 'btnNoburf', 'btnRfCalc', 'btnRfPdf', 'btnRfCsv']) {
+  for (const id of ['btnSimulate', 'btnRfAddSel', 'btnRfNets', 'btnRfStackup', 'btnSimBatch', 'btnNoburf', 'btnRfCalc', 'btnRfSignoff', 'btnRfPdf', 'btnRfCsv']) {
     assert.match(panel, new RegExp(`id="${id}"`), id);
     assert.match(js, new RegExp(`\\$\\('${id}'\\)`), id + ' is wired');
   }

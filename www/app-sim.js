@@ -1026,6 +1026,10 @@ $('btnRfPdf').addEventListener('click', () => {
   if (window.stStudio && window.stStudio.result) { stPrintReport(); return; }
   $('simTargetNote').textContent = 'Run an analysis in RF Studio first; its report prints as PDF.';
 });
+$('btnRfSignoff').addEventListener('click', () => {
+  if (!D) { updateSimRibbonNote(); return; }
+  rfcReport();
+});
 $('btnRfCsv').addEventListener('click', () => {
   if (typeof rfcHasResults === 'function' && rfcHasResults()) { rfcDownloadCsv(); return; }
   $('simTargetNote').textContent = 'Run Check RF nets first; its results download as CSV.';

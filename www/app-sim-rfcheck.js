@@ -35,6 +35,8 @@ function rfcRender() {
   wrap.hidden = !rows.length;
   const csv = rfcEl('rfcCsv');
   if (csv) csv.hidden = !rows.length || rfcRunning;
+  const rep = rfcEl('rfcReport');
+  if (rep) rep.disabled = rfcRunning || !list.length;
   const stale = rfcEl('rfcStale');
   if (stale) stale.hidden = !mine || rfcRunning || rfcResults.sig === rfcSig(list);
   if (!rfcRunning) {
@@ -126,6 +128,40 @@ function rfcGo(r) {
   requestDraw();
 }
 
+// The sign-off report: checks first when there are no current results for
+// this design (the window opens at once so the browser does not block it).
+async function rfcReport() {
+  if (!D) return;
+  if (!rfnList().length) { rfcCheckAll(); return; }
+  if (rfcRunning) { rfcMsg('A check is running: open the report when it ends.'); return; }
+  const w = window.open('', '_blank');
+  if (!w) { rfcSync(); selectTab('rf'); rfcMsg('The browser blocked the report window: allow pop-ups for this site.'); return; }
+  const model = D;
+  const need = () => !rfcMine() || rfcResults.sig !== rfcSig(rfnList())
+    || rfcResults.stack !== ((stSelectedStack() || {}).name || '') || rfcResults.rows.length < rfnList().length;
+  if (need()) {
+    w.document.title = 'RF sign-off';
+    w.document.body.textContent = 'Checking RF nets…';
+    rfcSync(); selectTab('rf');
+    await rfcRun();
+    if (D !== model || w.closed) { if (!w.closed) w.close(); return; }
+  }
+  const o = stReadOpts();
+  const list = rfnList();
+  w.document.open();
+  w.document.write(RfSignoff.html({
+    design: typeof tabTitle === 'function' && typeof tabSet !== 'undefined' ? tabTitle(tabSet.active) : '',
+    when: new Date(), stack: stSelectedStack(),
+    settings: { fminMHz: o.fminMHz, fmaxGHz: o.fmaxGHz, portZ: o.portZ, roughUm: o.roughUm, tempC: o.tempC, dispersion: o.dispersion },
+    entries: list, rows: rfcMine() ? rfcResults.rows : [],
+    stale: rfcMine() && (rfcResults.sig !== rfcSig(list) || rfcResults.stack !== ((stSelectedStack() || {}).name || '')),
+  }));
+  w.document.close();
+  const btn = w.document.getElementById('rsoPrint');
+  if (btn) btn.addEventListener('click', () => w.print());
+  w.focus();
+}
+
 function rfcWire() {
   const run = rfcEl('rfcRun');
   if (!run || run._rfcWired) return;
@@ -133,6 +169,7 @@ function rfcWire() {
   run.addEventListener('click', rfcRun);
   rfcEl('rfcStudio').addEventListener('click', () => stOpen());
   rfcEl('rfcCsv').addEventListener('click', rfcDownloadCsv);
+  rfcEl('rfcReport').addEventListener('click', rfcReport);
   rfcEl('rfcBody').addEventListener('click', ev => {
     const btn = ev.target.closest('button[data-act]');
     const tr = btn && btn.closest('tr[data-i]');
