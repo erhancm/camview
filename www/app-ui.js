@@ -1051,6 +1051,9 @@ async function handleDrop(e) {
 }
 
 window.addEventListener('resize', resize);
+// Any layout change that resizes the board (panes shown when a design opens,
+// ribbon or status bar height) re-sizes the canvas buffer, so it never stretches.
+if (window.ResizeObserver) new ResizeObserver(() => { const r = cv.getBoundingClientRect(); if (Math.round(r.width) !== Math.round(view.W) || Math.round(r.height) !== Math.round(view.H)) resize(); }).observe(cv);
 { // draggable side-panel splitters; widths are remembered in this browser
   const PANEL_KEY = 'padsAsciiViewer.panelWidths.v1', MIN = 150, MIN_CANVAS = 200;
   let saved = {};

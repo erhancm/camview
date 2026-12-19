@@ -80,6 +80,8 @@ const variantLabel = id => id === 'primary' ? 'Primary' : 'Comparison';
 function resize() {
   const r = cv.getBoundingClientRect();
   view.dpr = window.devicePixelRatio || 1;
+  // keep the board point at the centre where it was when the box changes size
+  if (view.W && view.H) { view.ox += (r.width - view.W) / 2; view.oy += (r.height - view.H) / 2; }
   view.W = r.width; view.H = r.height;
   cv.width = Math.round(r.width * view.dpr); cv.height = Math.round(r.height * view.dpr);
   requestDraw();
