@@ -127,3 +127,7 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## RF Studio canvas chart layout (item 254)
 
 - **Chart titles, legends and axis labels never share pixels.** `axisFrame` owns the top rows (title y=20, subtitle y=35); `bode`, `sweep` and `waveform` reserve an extra 18 px and draw the series legend at `pad.t - 10` below the title. Y-axis titles go through `drawYAxisTitle()` (rotate -90° in the side margin) so long labels like "Impedance (Ω)" stay inside the canvas. Tick labels go through `fitXLabels()` (measure with `ctx.measureText`, keep a 10 px gap) or `gridLines()` so crowded log-frequency ticks are skipped, never overlapped. The bode legend appends `(unit)` only when the series name does not already contain that unit.
+
+## RF Studio field map labels at narrow widths (item 256)
+
+- **Field-map annotations stay inside the canvas and step aside instead of overlapping.** At the 1024 px studio minimum the map column is ~426 px wide: the 14 px title was clipped on the right, and the fixed dimension labels covered each other and the substrate label. `SimVizFields.drawSection` now fits the title with `sim-viz-field-layout.js` (`fitFont`: shrink down to 9 px, then ellipsis), registers each conductor/dielectric label box, and places every dimension label in the first candidate position inside the plot that clears those boxes (`pickLabel`). The map keeps its arrows, ticks and colour scale; the parameter card wraps only the Type row (with `overflow-wrap: anywhere`) and its grid children may shrink (`min-width: 0`).

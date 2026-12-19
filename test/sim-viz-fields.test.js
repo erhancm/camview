@@ -81,3 +81,69 @@ test('drawSection runs with a recording stub ctx', () => {
   assert.doesNotThrow(() => F.drawSection(null, g, sol));
   assert.doesNotThrow(() => F.drawSection({ getContext() { return null; } }, g, sol));
 });
+
+function recordTextCtx() {
+  const texts = [];
+  const state = { font: '10px sans-serif', textAlign: 'left', textBaseline: 'alphabetic' };
+  const grad = { addColorStop() {} };
+  const target = {
+    measureText(text) {
+      const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(state.font)[1]);
+      return { width: String(text).length * size * 0.56 };
+    },
+    createLinearGradient() { return grad; },
+    fillText(text, x, y) {
+      texts.push({ text: String(text), x, y, font: state.font, align: state.textAlign, base: state.textBaseline });
+    },
+  };
+  const ctx = new Proxy(target, {
+    get(t, prop) {
+      if (prop in t) return t[prop];
+      if (prop in state) return state[prop];
+      return () => {};
+    },
+    set(t, prop, value) {
+      if (prop === 'font' || prop === 'textAlign' || prop === 'textBaseline') state[prop] = value;
+      else t[prop] = value;
+      return true;
+    },
+  });
+  return { ctx, texts };
+}
+
+function textRect(c, ctxMeasure) {
+  const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(c.font)[1]);
+  const w = ctxMeasure(c.text, size);
+  const x0 = c.align === 'center' ? c.x - w / 2 : c.align === 'right' ? c.x - w : c.x;
+  const y0 = c.base === 'top' ? c.y : c.base === 'middle' ? c.y - size * 0.5 : c.y - size * 0.8;
+  return { x0, y0, x1: x0 + w, y1: y0 + size };
+}
+
+test('drawSection keeps every field-map label inside a narrow canvas and clears the box', () => {
+  const W = 426, H = 440;
+  const { ctx, texts } = recordTextCtx();
+  const canvas = { clientWidth: W, clientHeight: H, width: 0, height: 0, getContext() { return ctx; } };
+  const g = F.buildSection('coated-microstrip', { w: 0.152, h: 1.53, t: 0.035, er: 4.4, tand: 0.02 });
+  const sol = F.solveSection(g);
+  F.drawSection(canvas, g, sol, { quantity: 'E', equipotentials: true, vectors: true, showMask: true });
+  const measure = (txt, size) => String(txt).length * size * 0.56;
+  const rects = texts.map(c => ({ ...c, box: textRect(c, measure) }));
+  for (const r of rects) {
+    assert.ok(r.box.x0 >= -0.5 && r.box.x1 <= W + 0.5, `text "${r.text}" stays in the canvas (x ${r.box.x0.toFixed(1)}..${r.box.x1.toFixed(1)})`);
+    assert.ok(r.box.y0 >= -0.5 && r.box.y1 <= H + 0.5, `text "${r.text}" stays in the canvas (y ${r.box.y0.toFixed(1)}..${r.box.y1.toFixed(1)})`);
+  }
+  const title = rects.find(r => r.text.includes('Z0 '));
+  assert.ok(title, 'title drawn');
+  assert.ok(title.box.x1 <= W - 8, 'title is fitted inside the right edge');
+  assert.ok(parseFloat(/(\d+(?:\.\d+)?)px/.exec(title.font)[1]) < 14, 'title shrinks at 1024-px studio width');
+
+  const dims = rects.filter(r => /^[A-Za-z]+=-?\d.*mm$/.test(r.text));
+  assert.equal(dims.length, g.dims.length, 'every dimension label is drawn');
+  for (let i = 0; i < dims.length; i++) {
+    for (let j = i + 1; j < dims.length; j++) {
+      const a = dims[i].box, b = dims[j].box;
+      const hit = !(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0);
+      assert.equal(hit, false, `${dims[i].text} and ${dims[j].text} do not overlap`);
+    }
+  }
+});

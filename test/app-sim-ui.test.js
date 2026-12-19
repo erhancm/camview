@@ -121,5 +121,5 @@ test('Fields tab mode/line parameters is a single aligned key/value list', () =>
   assert.match(studio, /const kv = \(k, v, wrap\) =>/);
   assert.match(css, /#simStudio \.st-kv-list \{ display: block;/);
   assert.match(css, /#simStudio \.st-kv-list \.st-kv span:last-child \{[^}]*text-align: right;[^}]*white-space: nowrap;/);
-  assert.match(css, /#simStudio \.st-kv-list \.st-kv\.st-kv-wrap span:last-child \{ white-space: normal; \}/);
+  assert.match(css, /#simStudio \.st-kv-list \.st-kv\.st-kv-wrap span:last-child \{ white-space: normal; overflow-wrap: anywhere; \}/);
 });

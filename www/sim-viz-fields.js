@@ -7,9 +7,9 @@
  * Geometry coordinates are in millimetres, x centred on the line, y up.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.SimVizFields = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./sim-viz-field-layout.js'));
+  else root.SimVizFields = factory(root.SimVizFieldLayout);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (FieldLayout) {
   'use strict';
 
   const EPS0 = 8.8541878128e-12;
@@ -567,6 +567,9 @@
     const marginL = compact ? 34 : 54, marginR = compact ? 58 : 92;
     const marginT = compact ? 30 : 44, marginB = compact ? 30 : 46;
     const plot = { x: marginL, y: marginT, w: Math.max(20, W - marginL - marginR), h: Math.max(20, H - marginT - marginB) };
+    const plotBounds = { x0: 4, y0: plot.y + 2, x1: W - 4, y1: plot.y + plot.h - 2 };
+    // Boxes of the annotations already drawn, so the next label can step aside.
+    const occupied = [];
 
     // background
     ctx.fillStyle = '#0c1017';
@@ -731,7 +734,10 @@
       ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(c.label || (c.kind === 'signal' ? 'SIGNAL' : 'GND'), cx, ly);
+      const text = c.label || (c.kind === 'signal' ? 'SIGNAL' : 'GND');
+      ctx.fillText(text, cx, ly);
+      const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : 0;
+      if (tw > 0) occupied.push(FieldLayout.boxAt(cx, ly, tw + 6, 14));
     }
     // dielectric labels
     for (const l of geom.layers) {
@@ -745,7 +751,17 @@
       ctx.font = '500 10px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(l.label || '', x0 + 8, (y0 + y1) / 2);
+      const text = l.label || '';
+      if (!text) continue;
+      const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : 0;
+      const lw = tw + 6, lh = 14;
+      const mid = (y0 + y1) / 2, left = x0 + 8 + lw / 2, right = x1 - 8 - lw / 2;
+      const spot = FieldLayout.pickLabel(
+        [[left, mid], [left, y0 + 10], [left, y1 - 10], [right, mid], [right, y0 + 10], [right, y1 - 10]],
+        lw, lh, occupied, { x0: x0 + 1, y0: y0 + 1, x1: x1 - 1, y1: y1 - 1 }, 2);
+      if (!spot) continue;
+      ctx.fillText(text, spot.box.x0 + 3, spot.y);
+      occupied.push(spot.box);
     }
     ctx.restore();
 
@@ -785,12 +801,26 @@
           ctx.fill();
         }
         const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-        const horizontal = Math.abs(dx) >= Math.abs(dy);
         const label = d.label + '=' + fmt(d.value) + 'mm';
-        ctx.fillStyle = '#0c1017';
-        ctx.fillRect(mx - (horizontal ? 30 : 24) - 2, my - (horizontal ? 16 : 8) - 2, horizontal ? 60 : 50, horizontal ? 14 : 14);
-        ctx.fillStyle = 'rgba(170,215,255,0.95)';
-        ctx.fillText(label, mx, my - (horizontal ? 9 : 0));
+        const tw = typeof ctx.measureText === 'function' ? ctx.measureText(label).width : 0;
+        const lw = tw + 6, lh = 14, half = lw / 2;
+        const around = [
+          [mx, my - 11], [mx, my + 11],
+          [mx + half + 10, my], [mx - half - 10, my],
+          [mx + half + 10, my - 15], [mx - half - 10, my - 15],
+          [mx + half + 10, my + 15], [mx - half - 10, my + 15],
+          [mx, my - 28], [mx, my + 28],
+        ];
+        const spot = FieldLayout.pickLabel(around, lw, lh, occupied, plotBounds, 2);
+        if (spot) {
+          ctx.fillStyle = '#0c1017';
+          ctx.fillRect(spot.box.x0, spot.box.y0, lw, lh);
+          ctx.fillStyle = 'rgba(170,215,255,0.95)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, spot.x, spot.y);
+          occupied.push(spot.box);
+        }
         ctx.fillStyle = 'rgba(150,200,255,0.95)';
       }
       ctx.restore();
@@ -826,7 +856,6 @@
     // title
     ctx.save();
     ctx.fillStyle = '#e8e3d8';
-    ctx.font = (compact ? '600 12px' : '600 14px') + ' ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     let title = String(geom.type || 'line').toUpperCase();
@@ -834,7 +863,10 @@
       title += '  \u00B7  Z0 ' + sol.z0.toFixed(1) + ' \u03A9  \u00B7  \u03B5eff ' + sol.epsEff.toFixed(2);
       if (Number.isFinite(sol.delayPsMm)) title += '  \u00B7  ' + sol.delayPsMm.toFixed(2) + ' ps/mm';
     }
-    ctx.fillText(title, marginL * 0.5, compact ? 8 : 12);
+    const tx = marginL * 0.5;
+    const fitted = FieldLayout.fitFont(ctx, title, Math.max(40, W - tx - 10),
+      s => '600 ' + s + 'px ui-sans-serif, system-ui, sans-serif', compact ? 12 : 14, 9);
+    ctx.fillText(fitted.text, tx, compact ? 8 : 12);
     ctx.restore();
   }
 
