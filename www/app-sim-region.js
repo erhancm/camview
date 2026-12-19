@@ -52,6 +52,7 @@
     ov.hidden = true;
     rect.hidden = true;
     active = null;
+    if (typeof syncHint === 'function') syncHint();
     if (pickHook) {
       const cb = pickHook; pickHook = null;
       try { cb(next || null); } catch (err) { /* the picker must not break the page */ }

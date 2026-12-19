@@ -848,26 +848,30 @@ function canvasMove(e) {
     return;
   }
   if (panelOn && !drag && !state.measure) {
+    // what the pointer is over says what a click or drag does (tooltip + status hint)
+    const tip = t => { if (cv.title !== t) { cv.title = t; syncHint(); } };
     const m = panelMarkAt(wx, wy), mid = m ? m.id : null;
     if (mid !== markHover) { markHover = mid; requestDraw(); }
-    if (m) { cv.style.cursor = 'move'; cv.title = (m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it; right-click or long-press to remove it'; if (scoreHover) { scoreHover = null; requestDraw(); } return; }
+    if (m) { cv.style.cursor = 'move'; tip((m.id[0] === 't' ? 'Tooling hole' : 'Fiducial') + ': drag to move it; right-click or long-press to remove it'); if (scoreHover) { scoreHover = null; requestDraw(); } return; }
     const rq = panelRouteAt(wx, wy), rid = rq ? rq.id : null;
     if (rid !== routeHover) { routeHover = rid; requestDraw(); }
     if (rq) {
       const end = routeEndAt(wx, wy);
-      if (end) { cv.style.cursor = 'crosshair'; cv.title = 'Slot end: drag to extend or trim the router slot'; }
-      else if (rq.auto) { cv.style.cursor = rq.off ? 'pointer' : 'pointer'; cv.title = rq.off ? 'Removed router slot: click to put it back' : 'Router slot: drag an end to extend or trim it; click, right-click or long-press to remove it'; }
-      else { cv.style.cursor = 'move'; cv.title = 'Your router slot: drag it to move it, drag an end to extend or trim it; right-click or long-press to remove it'; }
+      if (end) { cv.style.cursor = 'crosshair'; tip('Slot end: drag to extend or trim the router slot'); }
+      else if (rq.auto) { cv.style.cursor = 'pointer'; tip(rq.off ? 'Removed router slot: click to put it back' : 'Router slot: drag an end to extend or trim it; click, right-click or long-press to remove it'); }
+      else { cv.style.cursor = 'move'; tip('Your router slot: drag it to move it, drag an end to extend or trim it; right-click or long-press to remove it'); }
       if (scoreHover) { scoreHover = null; requestDraw(); }
       return;
     }
     const v = panelScoreAt(wx, wy), a = v ? v.anchor : null;
     cv.style.cursor = v ? (v.axis === 'x' ? 'col-resize' : 'row-resize') : '';
-    if (a !== scoreHover) { scoreHover = a; cv.title = v ? (v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it') : ''; requestDraw(); }
-    if (!v) {
+    if (a !== scoreHover) { scoreHover = a; requestDraw(); }
+    if (v) tip(v.off ? 'Removed V-score: click to put it back' : 'V-score: click to remove it, drag to move it');
+    else {
       const t = panelTabAt(wx, wy), tid = t ? t.id : null;
       if (t) cv.style.cursor = t.axis === 'y' ? 'row-resize' : 'col-resize';
-      if (tid !== tabHover) { tabHover = tid; cv.title = t ? (t.off ? 'Removed tab: click to put it back' : 'Tab: click to remove it, drag to move it along the edge') : ''; requestDraw(); }
+      if (tid !== tabHover) { tabHover = tid; requestDraw(); }
+      tip(t ? (t.off ? 'Removed tab: click to put it back' : 'Tab: click to remove it, drag to move it along the edge') : '');
     }
   }
   if (drag) {
@@ -1082,9 +1086,42 @@ if (window.ResizeObserver) new ResizeObserver(() => { const r = cv.getBoundingCl
   }
 }
 // A touch screen has no wheel, right button or keyboard: say what it has.
-if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+const touchUI = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+if (touchUI) {
   $('help').textContent = 'Drag: pan · Flick: glide · Two fingers: pinch, pan and twist · Two-finger tap: fit upright · Tap: select · Double-tap: fit or zoom to · Long-press: panel menu';
   $('help3d').textContent = 'Drag: turn · Two fingers: pinch, pan and twist · Two-finger tap: home view · Tap: select · Double-tap: zoom to · Top-right axes: look along an axis';
+}
+
+// The status bar's hint follows the tool: it says what a click, drag or key
+// does right now (RF pick, measuring, the panel item under the pointer, panel
+// mode), and falls back to the general list. Cheap; the draw loop calls it.
+const BASE_HINT = $('help').textContent;
+function toolHint() {
+  const pick = typeof window.simPickActive === 'function' && window.simPickActive();
+  if (pick === 'region') return 'Drag: draw the RF area · Esc: cancel';
+  if (pick) return 'Click copper to place ' + (pick === 'port2' ? 'P2' : 'P1') + ' · Esc: cancel';
+  if (!D) return touchUI ? BASE_HINT : 'Open or drop a design to start';
+  if (state.measure) {
+    const alt = variants.comparison.model ? ' · Alt+click: the other design' : '';
+    const how = meas.mode === 'pp' ? (meas.cur && !meas.cur.res ? 'Click the end point · Shift: H/V lock' : 'Click the start point · Shift: H/V lock')
+      : (meas.cur && !meas.cur.res ? 'Click the second item' : 'Click the first item') + alt;
+    return how + ' · 1–4: mode · ' + (meas.cur && !meas.cur.res ? 'Esc: cancel this one' : 'Esc or M: stop measuring');
+  }
+  if (panelOn) {
+    if (cv.title) return cv.title;
+    const parts = [touchUI ? 'Drag: pan' : 'Wheel: zoom · Drag: pan'];
+    if (panelSettings.members && panelSettings.members.length) parts.push('Drag a board: move it');
+    if (panelSettings.method === 'vcut') parts.push('Click a V-score: remove it, drag: move it');
+    else parts.push('Shift+drag: draw a router slot', 'Click a tab: remove it');
+    parts.push(touchUI ? 'Long-press: menu' : 'Right-click: menu', 'Esc: leave the panel');
+    return parts.join(' · ');
+  }
+  if (touchUI) return BASE_HINT;
+  return variants.comparison.model ? BASE_HINT : BASE_HINT.replace(' · Alt+click: select in other design', '');
+}
+function syncHint() {
+  const el = $('help'), t = toolHint();
+  if (el.textContent !== t) el.textContent = t;
 }
 
 // The same list, once, on a touch screen: the status line above is hidden on a
