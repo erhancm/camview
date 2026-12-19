@@ -437,6 +437,7 @@ function openColors() {
 }
 $('btnColors').onclick = () => $('dlgColors').hidden ? openColors() : ($('dlgColors').hidden = true);
 $('dcClose').onclick = () => $('dlgColors').hidden = true;
+DialogFocus.bind($('dlgColors'), { trigger: $('btnColors') });
 $('dcAssignAll').onclick = () => { for (const l of gridLayers()) paintRow(l); syncLayerChecks(); };
 $('dcDefaults').onclick = () => {
   for (const t of OBJ_TYPES) state.typeVis[t.k] = true;

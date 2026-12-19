@@ -1316,6 +1316,7 @@ $('pnGuide').onclick = () => setPanelGuide(!panelGuideOn());
 syncPanelGuideBtn();
 $('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };
 $('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
+DialogFocus.bind($('dlgPanel'), { trigger: $('pnAdvanced') });
 for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
 { // drag the settings window by its title
   const dlg = $('dlgPanel');

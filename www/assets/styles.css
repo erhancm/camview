@@ -980,3 +980,4 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 #dSection .secWarn { margin: 4px 0 0; color: #e0b45a; }
 #dSection .secWarn[hidden] { display: none; }
 #dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+#dlgColors:focus, #dlgPanel:focus { outline: none; }
