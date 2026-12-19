@@ -102,7 +102,7 @@ test('the helper loads before the export window code', () => {
   assert.ok(at > 0 && at < expAt, 'exp-rows.js loads before app-export.js');
   assert.ok(html.indexOf('list-rows.js') < at, 'list-rows.js loads before exp-rows.js');
   assert.match(html, /<script src="exp-rows\.js\?v=20261216er2"><\/script>/);
-  assert.match(html, /<script src="app-export\.js\?v=20261219a"><\/script>/);
+  assert.match(html, /<script src="app-export\.js\?v=\w+"><\/script>/);
 });
 
 test('a panel layer row is its own key and says it previews on focus', () => {

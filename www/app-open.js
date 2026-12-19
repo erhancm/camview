@@ -32,7 +32,6 @@ function updateVariantControls() {
   $('btnPanel').disabled = !variants.primary.model;
   $('btnExport').disabled = !variants.primary.model;
   setLabel($('btnCompare'), compared ? 'Replace comparison' : 'Add comparison');
-  $('rbStep').disabled = !variants.primary.model;
   $('comparisonRow').hidden = $('comparisonTools').hidden = $('variantEditor').hidden = !compared;
   $('activeVariant').value = activeVariant;
   $('comparisonOpacity').value = Math.round(state.comparisonOpacity * 100);

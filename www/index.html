@@ -54,8 +54,7 @@
         <button id="rbOpenProject" class="rb-btn sm" data-help="openProject" title="Open a .camview project file: its designs, tabs and views replace what is open now"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Open project…</span></button>
       </div></div><input type="file" id="projectFile" accept=".camview,application/json" hidden><div class="rb-glabel">Project</div></div>
       <div class="rb-group"><div class="rb-items">
-        <button id="btnExport" class="rb-btn lg" data-help="export" disabled title="Export the board, or the panel when Panelize is on, as Gerber + Excellon or ODB++: choose the layers, their file names and the format, with a preview. Written in this browser; nothing is uploaded."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
-        <button id="rbStep" class="rb-btn lg" data-help="step" disabled title="Save the board as solids for mechanical CAD (STEP AP214): opens the 3D view and its STEP options"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">STEP model…</span></button>
+        <button id="btnExport" class="rb-btn lg" data-help="export" disabled title="Export the board or the panel as Gerber + Excellon or ODB++ (layers, file names and format, with a preview), or the board as a 3D model (STEP). Written in this browser; nothing is uploaded."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
       </div><div class="rb-glabel">Export</div></div>
       <div class="rb-group" id="rgCopper"><div class="rb-items"><div class="rb-col">
         <label class="rb-field" data-help="copperSource"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-copper"/></svg>
@@ -92,7 +91,6 @@
       <div class="rb-group"><div class="rb-items">
         <button id="btn3d" class="rb-btn lg" data-help="v3d" disabled aria-pressed="false" title="Show the board in 3D here: soldermask, surface finish, silkscreen and drill holes, with its settings in the 3D View tab. Press again (or Esc) to go back to the 2D view."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-cube"/></svg><span class="lbl">3D view</span></button>
         <button id="btnPanel" class="rb-btn lg" data-help="panelize" disabled aria-pressed="false" title="Panelize: lay out copies of the board in a manufacturing panel with rails, for a fab profile (JLCPCB, PCBWay, Eurocircuits or generic). Its settings are in the Panel tab. Press again to go back to the single board."><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-panel"/></svg><span class="lbl">Panelize</span></button>
-        <button class="rb-btn lg" data-proxy="btnExport" data-help="export" title="Export the board or panel as Gerber + Excellon or ODB++"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
       </div><div class="rb-glabel">Modes</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col rb-findcol">
         <label class="rb-search" data-help="search"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-search"/></svg><input id="search" list="searchList" aria-label="Find a part or net" placeholder="Part or net… (Enter)" title="Find a part by reference or a net by name: Enter zooms to it and highlights it"></label>
@@ -278,7 +276,7 @@
       </div><div class="rb-glabel">Settings</div></div>
       <div class="rb-group"><div class="rb-items">
         <button id="btnShot" class="rb-btn lg" data-help="screenshot" title="Save the current 3D view as a PNG"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-camera"/></svg><span class="lbl">Screenshot</span></button>
-        <button id="btnStep" class="rb-btn lg" data-help="step" title="Save the board as solids for mechanical CAD (STEP AP214, mm): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen layers"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">STEP model…</span></button>
+        <button id="btnStep" class="rb-btn lg" data-help="step" title="Save the board as solids for mechanical CAD (STEP AP214, mm): the outline with true arcs, holes, slots and V-scores, and the copper, soldermask and silkscreen layers"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">Export STEP…</span></button>
       </div><div class="rb-glabel">Save</div></div>
       <div class="rb-group"><div class="rb-items">
         <button class="rb-btn lg rb-close" data-proxy="btn3d" data-help="v3d" title="Leave the 3D view (Esc)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-close"/></svg><span class="lbl">Close 3D</span></button>
@@ -319,7 +317,7 @@
       <div class="rb-group"><div class="rb-items">
         <button id="pnGuide" class="rb-btn lg on" data-help="panelGuide" aria-pressed="true" title="Show or hide the panel guide: rail areas, the panel edge and fiducial clearances. It belongs to no layer and is never exported; V-scores, milling and panel drills are layers in the layers pane"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-frame"/></svg><span class="lbl">Panel guide</span></button>
         <button id="pnAdvanced" class="rb-btn lg" data-help="panelAdvanced" title="All panel settings, and the fab profile's rules with their sources"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-settings"/></svg><span class="lbl">Advanced…</span></button>
-        <button id="pnExport" class="rb-btn lg" data-help="panelExport" title="Open the export window for the panel: format, layers and file names, with a preview"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export panel…</span></button>
+        <button id="pnExport" class="rb-btn lg" data-help="panelExport" title="Open the export window for the panel: format, layers and file names, with a preview"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
       </div><div class="rb-glabel">Panel</div></div>
       <div class="rb-group"><div class="rb-items">
         <button class="rb-btn lg rb-close" data-proxy="btnPanel" data-help="panelize" title="Leave panel mode and go back to the single board"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-close"/></svg><span class="lbl">Close panel</span></button>
@@ -597,7 +595,7 @@
       <div class="expRight">
         <div class="grid">
           <span class="lbl3">What</span>
-          <span class="seg" role="group" aria-label="What to export"><button type="button" id="expBoard" title="The board as it is: one copy, no panel">Board</button><button type="button" id="expPanel">Panel</button></span>
+          <span class="seg" role="group" aria-label="What to export"><button type="button" id="expBoard" title="The board as it is: one copy, no panel">Board</button><button type="button" id="expPanel">Panel</button><button type="button" id="expStep" title="The board as solids for mechanical CAD (STEP AP214): opens the 3D view and its STEP options">3D model (STEP)…</button></span>
           <label for="expFormat">Format</label>
           <select id="expFormat" title="From the same format the source files are written as they are; from another format (or from PADS) the board is converted first, keeping its lines, arcs and pad shapes"><option value="gerber">Gerber + Excellon (.zip)</option><option value="odb">ODB++ (.tgz)</option></select>
           <label for="expBase">Name</label>
@@ -613,7 +611,7 @@
         <p class="note" id="expNote"></p>
       </div>
     </div>
-    <div class="stepButtons"><button type="button" id="expStep" title="The board as solids for mechanical CAD (STEP AP214): opens the 3D view and its STEP options">3D model (STEP)…</button><span class="grow"></span><button id="expClose">Close</button><button id="expGo">Export</button></div>
+    <div class="stepButtons"><span class="grow"></span><button id="expClose">Close</button><button id="expGo">Export</button></div>
   </form>
 </dialog>
 <dialog id="loadDialog" aria-labelledby="loadTitle">
@@ -826,7 +824,7 @@
 <script src="app-render.js?v=20261217mb1"></script>
 <script src="app-gl.js?v=20261218a"></script>
 <script src="app-gl-hit.js?v=20261218a"></script>
-<script src="app-open.js?v=20261217a"></script>
+<script src="app-open.js?v=20261219ux1"></script>
 <script src="app-import.js?v=20261214rf2"></script>
 <script src="app-testpoints.js?v=20261217a"></script>
 <script src="sim-targets.js?v=20261215pp1"></script>
@@ -873,10 +871,10 @@
 <script src="app-panel-dialog-html.js?v=20261218pe2"></script>
 <script src="app-panel-auto-ui.js?v=20261218sp1"></script>
 <script src="app-panel-boards-ui.js?v=20261218pe1"></script>
-<script src="app-panel-ui.js?v=20261219pe2"></script>
-<script src="app-export.js?v=20261219a"></script>
-<script src="app-help.js?v=20261219so1"></script>
-<script src="app-ribbon.js?v=20261218c"></script>
+<script src="app-panel-ui.js?v=20261219ux1"></script>
+<script src="app-export.js?v=20261219ux1"></script>
+<script src="app-help.js?v=20261219ux1"></script>
+<script src="app-ribbon.js?v=20261219ux1"></script>
 <script src="app-boot.js?v=20261218si1"></script>
 </body>
 </html>
