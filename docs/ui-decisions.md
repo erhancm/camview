@@ -76,3 +76,8 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## 3D section edits keep the preview setting (item 240)
 
 - **The "Show only the section in 3D" checkbox is the user's setting; editing the section no longer switches the preview back on.** Before, drawing a new area, dragging any of the eight handles, typing X/Y/W/H or Clear all forced preview mode on, so a user who unticked the checkbox to place the rectangle against the full board was clipped again by the first edit. Drawing, dragging, typing and Clear now leave the preview flag untouched; only the checkbox itself (and a freshly opened design, which still defaults to preview on) changes it.
+
+## 3D section fields step with the arrow keys (item 242)
+
+- **ArrowUp/ArrowDown in the X/Y/W/H fields change that value by 0.1 mm, Shift+Arrow by 1 mm**, and apply immediately (same live rectangle, outline, handles, clipped preview and STEP clip as typing + Enter). The fields' title tooltip says so. W/H stop at the 0.05 mm minimum instead of showing an error; values round to the fields' 3-decimal display precision so repeated steps do not drift (0.2 + 0.1 = 0.3).
+- **A field that currently holds non-numeric text steps from the section's real value** for that field and clears its `aria-invalid` mark, so arrowing recovers without retyping. `stepSectionValue()` in `www/board3d-section.js` owns the arithmetic and clamping.

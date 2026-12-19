@@ -125,3 +125,30 @@ test('section edits keep the preview checkbox setting: only the checkbox turns t
     /section\s*=\s*null;\s*sectionPreview\s*=\s*true;\s*stopSectionDraw/,
   ]) assert.doesNotMatch(js, re);
 });
+
+test('stepSectionValue: Arrow steps by 0.1/1 mm, clamps W/H and rejects bad input', async () => {
+  const { stepSectionValue } = await import('../www/board3d-section.js');
+  assert.strictEqual(stepSectionValue('x', 1, 1), 1.1);
+  assert.strictEqual(stepSectionValue('x', 1, 1, 1), 2);
+  assert.strictEqual(stepSectionValue('y', -2.5, -1), -2.6);
+  assert.strictEqual(stepSectionValue('x', 0.2, 1), 0.3); // no float noise
+  assert.strictEqual(stepSectionValue('w', 0.1, -1), 0.05); // stops at minimum
+  assert.strictEqual(stepSectionValue('h', 0.05, -1, 1, 0.2), 0.2);
+  assert.strictEqual(stepSectionValue('w', 10, 1), 10.1);
+  assert.strictEqual(stepSectionValue('x', 1, 0), null);
+  assert.strictEqual(stepSectionValue('x', NaN, 1), null);
+  assert.strictEqual(stepSectionValue('x', 1, 1, 0), null);
+  assert.strictEqual(stepSectionValue('z', 1, 1), null);
+});
+
+test('section fields step with ArrowUp/ArrowDown and apply live', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
+  assert.match(js, /import \{ sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue \} from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /e\.key === 'ArrowUp' \|\| e\.key === 'ArrowDown'/);
+  assert.match(js, /e\.shiftKey \? 1 : 0\.1/);
+  assert.match(js, /stepSectionValue\(k, Number\.isFinite\(typed\) \? typed : cur\[k\], dir, step\)/);
+  assert.match(js, /function stepSectionField\(el, k, dir, step\)/);
+  assert.match(html, /id="secFields"[^>]*title="Arrow keys: 0\.1 mm; Shift\+Arrow: 1 mm"/);
+});

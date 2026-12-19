@@ -73,6 +73,20 @@ export function sectionFromFields(f, minSize = 0.05) {
   return { x0: f.x, y0: f.y, x1, y1 };
 }
 
+// One keyboard step of an editable section field: kind is 'x'|'y'|'w'|'h',
+// dir is +1 (ArrowUp) or -1 (ArrowDown), step in millimetres. Width and height
+// never drop below minSize; the result is rounded to 3 decimals (the fields'
+// display precision) to drop float noise (0.1 + 0.2). Returns null for
+// non-finite or invalid input.
+export function stepSectionValue(kind, value, dir, step = 0.1, minSize = 0.05) {
+  if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0) return null;
+  if (dir !== 1 && dir !== -1) return null;
+  if (!['x', 'y', 'w', 'h'].includes(kind)) return null;
+  let v = Math.round((value + dir * step) * 1e3) / 1e3;
+  if ((kind === 'w' || kind === 'h') && Number.isFinite(minSize) && minSize > 0 && v < minSize) v = minSize;
+  return Number.isFinite(v) ? v : null;
+}
+
 // The eight resize grips of a section rectangle: four corners and four edge
 // midpoints, placed by fraction of the rectangle (0 = min edge, 1 = max edge).
 export const SECTION_HANDLES = Object.freeze({

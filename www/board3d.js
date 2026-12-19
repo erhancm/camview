@@ -28,7 +28,7 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome } from './board3d-section.js?v=20261219b';
+import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue } from './board3d-section.js?v=20261219c';
 import { sectionCapPlan, buildSectionCaps, sectionHasMaterial } from './board3d-section-caps.js?v=20261219c';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219b';
 
@@ -2783,9 +2783,7 @@ function syncSectionFields() {
   }
   if (err) err.textContent = '';
 }
-function applySectionFields() {
-  const box = $('secFields'), err = $('secErr');
-  if (!box || !section) return;
+function readSectionFields() {
   const vals = {}, bad = {};
   for (const [k, id] of SEC_FIELDS) {
     const el = $(id), raw = el ? el.value.trim() : '';
@@ -2793,6 +2791,12 @@ function applySectionFields() {
     vals[k] = v;
     if (!Number.isFinite(v)) bad[k] = true;
   }
+  return { vals, bad };
+}
+function applySectionFields() {
+  const box = $('secFields'), err = $('secErr');
+  if (!box || !section) return;
+  const { vals, bad } = readSectionFields();
   if (!bad.w && vals.w < 0.05) bad.w = true;
   if (!bad.h && vals.h < 0.05) bad.h = true;
   const rect = Object.keys(bad).length ? null : sectionFromFields(vals);
@@ -2803,10 +2807,28 @@ function applySectionFields() {
   }
   section = rect; stopSectionDraw(); updateSectionUI();
 }
-for (const [, id] of SEC_FIELDS) {
+// Arrow keys nudge the focused field by 0.1 mm (Shift: 1 mm) and apply at once,
+// so the outline, handles and the clipped 3D preview follow the keys live.
+function stepSectionField(el, k, dir, step) {
+  const cur = section ? sectionFields(section) : null;
+  if (!cur) return;
+  const raw = el.value.trim(), typed = raw === '' ? NaN : Number(raw);
+  const next = stepSectionValue(k, Number.isFinite(typed) ? typed : cur[k], dir, step);
+  if (next == null) return;
+  el.value = String(next);
+  el.removeAttribute('aria-invalid');
+  applySectionFields();
+}
+for (const [k, id] of SEC_FIELDS) {
   const el = $(id); if (!el) continue;
   el.addEventListener('change', applySectionFields);
-  el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applySectionFields(); el.blur(); } });
+  el.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); applySectionFields(); el.blur(); return; }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      stepSectionField(el, k, e.key === 'ArrowUp' ? 1 : -1, e.shiftKey ? 1 : 0.1);
+    }
+  });
 }
 function stopSectionDraw() {
   if (!secDraw) return;
