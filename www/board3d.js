@@ -29,7 +29,7 @@ import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
 import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome } from './board3d-section.js?v=20261219b';
-import { sectionCapPlan, buildSectionCaps } from './board3d-section-caps.js?v=20261218a';
+import { sectionCapPlan, buildSectionCaps, sectionHasMaterial } from './board3d-section-caps.js?v=20261219c';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219b';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
@@ -2760,6 +2760,12 @@ function updateSectionUI() {
   $('view3d').classList.toggle('sectionPick', secDraw);
   updateSectionOutline();
   syncSectionFields();
+  const warn = $('secWarn');
+  if (warn) {
+    const empty = !!(section && board && !sectionHasMaterial(sectionLocal(section, board.k, board.cx, board.cy), board.regions));
+    warn.textContent = empty ? 'No board in this area — move or resize the section so it covers part of the board.' : '';
+    warn.hidden = !empty;
+  }
   requestRender();
 }
 const SEC_FIELDS = [['x', 'secX'], ['y', 'secY'], ['w', 'secW'], ['h', 'secH']];

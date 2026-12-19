@@ -62,3 +62,28 @@ test('buildSectionCaps: six vertices per interval, unit height, plane normals', 
   }
   assert.deepStrictEqual(buildSectionCaps([]).position, []);
 });
+
+test('sectionHasMaterial: inside, enclosing, outside and edge-touching rectangles', async () => {
+  const { sectionHasMaterial } = await load();
+  const regions = [{ outer: square(-10, -10, 10, 10), holes: [] }];
+  const r = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  assert.strictEqual(sectionHasMaterial(r(-1, -1, 1, 1), regions), true);
+  assert.strictEqual(sectionHasMaterial(r(-50, -50, 50, 50), regions), true);
+  assert.strictEqual(sectionHasMaterial(r(11, -1, 12, 1), regions), false);
+  assert.strictEqual(sectionHasMaterial(r(10, -1, 12, 1), regions), false); // touches only
+  assert.strictEqual(sectionHasMaterial(r(9, 9, 12, 12), regions), true);
+  assert.strictEqual(sectionHasMaterial({ x0: 0, y0: 0, x1: 0, y1: 1 }, regions), false);
+  assert.strictEqual(sectionHasMaterial(null, regions), false);
+});
+
+test('sectionHasMaterial: rectangles inside a hole are empty, crossing it is not', async () => {
+  const { sectionHasMaterial } = await load();
+  const regions = [{ outer: square(-10, -10, 10, 10), holes: [square(-2, -2, 2, 2)] }];
+  const r = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  assert.strictEqual(sectionHasMaterial(r(-1, -1, 1, 1), regions), false);
+  assert.strictEqual(sectionHasMaterial(r(1, -1, 3, 1), regions), true);
+  assert.strictEqual(sectionHasMaterial(r(-20, -20, 20, 20), regions), true);
+  // a second, disconnected region still counts
+  const two = [...regions, { outer: square(20, 20, 30, 30), holes: [] }];
+  assert.strictEqual(sectionHasMaterial(r(21, 21, 22, 22), two), true);
+});

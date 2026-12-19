@@ -974,4 +974,6 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 #dSection .secF input[aria-invalid="true"] { outline: 1px solid #e05a5a; }
 #dSection .secErr { margin: 4px 0 0; color: #e08a8a; }
 #dSection .secErr:empty { display: none; }
+#dSection .secWarn { margin: 4px 0 0; color: #e0b45a; }
+#dSection .secWarn[hidden] { display: none; }
 #dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }

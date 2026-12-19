@@ -85,3 +85,59 @@ export function buildSectionCaps(plan, z0 = -0.5, z1 = 0.5) {
   }
   return { position, normal };
 }
+
+// Sutherland-Hodgman clip of one flat ring against the inside of an axis line.
+function clipRingSide(pts, axis, edge, keepGreater) {
+  if (!pts || pts.length < 6) return [];
+  const out = [];
+  const n = pts.length / 2;
+  let px = pts[2 * (n - 1)], py = pts[2 * (n - 1) + 1];
+  let pv = axis === 0 ? px : py;
+  let pin = keepGreater ? pv >= edge : pv <= edge;
+  for (let i = 0; i < n; i++) {
+    const x = pts[2 * i], y = pts[2 * i + 1];
+    const v = axis === 0 ? x : y;
+    const inside = keepGreater ? v >= edge : v <= edge;
+    if (inside !== pin) {
+      const t = (edge - pv) / (v - pv);
+      out.push(px + t * (x - px), py + t * (y - py));
+    }
+    if (inside) out.push(x, y);
+    px = x; py = y; pv = v; pin = inside;
+  }
+  return out;
+}
+
+function clippedRingArea(pts, r) {
+  let poly = pts;
+  poly = clipRingSide(poly, 0, r.x0, true);
+  poly = clipRingSide(poly, 0, r.x1, false);
+  poly = clipRingSide(poly, 1, r.y0, true);
+  poly = clipRingSide(poly, 1, r.y1, false);
+  if (poly.length < 6) return 0;
+  let a = 0;
+  const n = poly.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    a += poly[2 * i] * poly[2 * j + 1] - poly[2 * j] * poly[2 * i + 1];
+  }
+  return Math.abs(a) / 2;
+}
+
+// True when the local rectangle covers any board material (outline minus
+// holes). Rectangles that touch the outline only at an edge, or sit entirely
+// inside a cut-out, count as empty — they clip away the whole board and leave
+// a blank 3D view, which the panel warns about.
+export function sectionHasMaterial(localRect, regions, eps = 1e-6) {
+  const r = localRect || {};
+  if (![r.x0, r.y0, r.x1, r.y1].every(Number.isFinite) || !(r.x1 > r.x0) || !(r.y1 > r.y0)) return false;
+  if (!Array.isArray(regions)) return false;
+  const tol = Number.isFinite(eps) && eps > 0 ? eps : 0;
+  for (const reg of regions) {
+    if (!reg || !reg.outer) continue;
+    let area = clippedRingArea(reg.outer, r);
+    for (const h of reg.holes || []) area -= clippedRingArea(h, r);
+    if (area > tol) return true;
+  }
+  return false;
+}

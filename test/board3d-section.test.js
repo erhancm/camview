@@ -101,7 +101,7 @@ test('3D section panel exposes X/Y/W/H fields wired to the section rectangle', a
   const path = require('node:path');
   const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
-  for (const id of ['secFields', 'secX', 'secY', 'secW', 'secH', 'secErr']) assert.match(html, new RegExp('id="' + id + '"'));
+  for (const id of ['secFields', 'secX', 'secY', 'secW', 'secH', 'secErr', 'secWarn']) assert.match(html, new RegExp('id="' + id + '"'));
   assert.match(html, /<fieldset id="secFields"[^>]*disabled[^>]*hidden/);
   assert.match(js, /from '\.\/board3d-section\.js\?v=[^']+'/);
   assert.match(js, /function syncSectionFields\(\)/);
@@ -109,4 +109,5 @@ test('3D section panel exposes X/Y/W/H fields wired to the section rectangle', a
   assert.match(js, /sectionFromFields\(vals\)/);
   assert.match(js, /sectionDragOutcome\(a, b\)/);
   assert.match(js, /if \(message\) \{ const err = \$\('secErr'\)/);
+  assert.match(js, /sectionHasMaterial\(sectionLocal\(section/);
 });

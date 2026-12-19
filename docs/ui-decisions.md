@@ -36,6 +36,10 @@ Short record of layout/visual choices so later GUI passes keep them.
 
 - **A clipped 3D section is closed at all four cut planes**, so the board reads as a solid cross-section instead of a hollow shell. `www/board3d-section-caps.js` intersects the board's outline regions with each section plane (even-odd across outer + holes, unioned across regions), builds vertical quads in the same unit-height space as the edge walls, and `board3d.js` draws them with the existing `edgeMaterial` (stackup bands, drills, grooves and panel off-area mask come for free). Caps are inset 0.1 µm inside the kept area so the global clipping plane never eats them; they live in `boardGroup`, so the exploded view and the unclipped view stay unchanged.
 
+## 3D section: no-board warning (item 239)
+
+- **A section rectangle that contains no board material shows a warning** under the X/Y/W/H fields (`#secWarn`, amber, `role="status"`): moving or typing the rectangle fully off the board would otherwise clip the 3D view to a blank canvas with no explanation. `sectionHasMaterial()` in `www/board3d-section-caps.js` clips the outline regions (outer minus holes) to the section rectangle and checks the remaining area, so a rectangle sitting wholly inside a cut-out also warns while one that encloses the whole board does not.
+
 ## RF Studio stored run history & comparison (item 229)
 
 - **Every completed 2D analysis is stored automatically** as one compact record (target label, line type, stackup, sweep range/points, metrics, verdict, and a ≤64-point |S21|/|S11| dB curve) in localStorage `camview.simRuns.v1`, newest first, capped at 8. Identical runs (same inputs and metrics) replace the old entry instead of duplicating. Pure rules live in `www/sim-run-history.js`; HTML builders in `www/sim-run-panel.js`; the studio only wires run completion, selection and delete.
