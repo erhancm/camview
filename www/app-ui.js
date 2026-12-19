@@ -153,7 +153,9 @@ function selectTab(t) {
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t);
   $('right').classList.toggle('tab3d', t === 'v3d');
   $('right').classList.toggle('tabPanel', t === 'panel');
+  $('right').classList.toggle('tabRf', t === 'rf');
   renderList();
+  if (t === 'rf' && typeof rfcRender === 'function') rfcRender();
 }
 $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) selectTab(t); };
 $('listFilter').oninput = () => renderList();
@@ -168,7 +170,8 @@ function renderList() {
   // Plain Gerber sets have no parts or nets: give the panel to the item properties
   const hasList = Object.values(variants).some(v => v.model && (Object.keys(v.model.parts || {}).length || Object.keys(v.model.nets || {}).length)) || !!SCH;
   $('right').classList.toggle('noList', !!D && !hasList);
-  if (!D || curTab === 'v3d' || curTab === 'panel') { if (!D) box.innerHTML = ''; return; }
+  if (typeof rfcSync === 'function') rfcSync();
+  if (!D || curTab === 'v3d' || curTab === 'panel' || curTab === 'rf') { if (!D) box.innerHTML = ''; return; }
   const f = $('listFilter').value.trim().toLowerCase();
   const m = s => !f || s.toLowerCase().includes(f);
   let h = '';

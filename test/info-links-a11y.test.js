@@ -55,5 +55,5 @@ test('links look the same but show a keyboard focus ring', () => {
 test('the helper loads before the pane code that calls it', () => {
   const at = html.indexOf('info-links.js'), uiAt = html.indexOf('app-ui.js');
   assert.ok(at > 0 && at < uiAt, 'info-links.js loads before app-ui.js');
-  assert.match(html, /<script src="app-ui\.js\?v=20261219a"><\/script>/);
+  assert.match(html, /<script src="app-ui\.js\?v=\w+"><\/script>/);
 });

@@ -7,7 +7,7 @@
 <meta name="description" content="Open Gerber, PADS ASCII and ODB++ board data in the browser. Files are processed locally and never uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
-<link rel="stylesheet" href="assets/styles.css?v=20261219e">
+<link rel="stylesheet" href="assets/styles.css?v=20261219rc1">
 <link rel="stylesheet" href="assets/ribbon.css?v=20261218a">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261219rf1">
 </head>
@@ -419,7 +419,7 @@
   <div id="right">
     <button id="paneToggleRight" class="paneToggle" data-help="panes" title="Collapse the right pane" aria-label="Collapse the right pane" aria-expanded="true"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronUp"/></svg><span class="ptxt">Properties</span></button>
     <div id="info"><i style="color:#aaa">Click an item to see its properties.</i></div>
-    <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button><button data-tab="v3d" id="tab3d" hidden title="3D view settings">3D</button><button data-tab="panel" id="tabPanel" hidden title="Panel settings">Panel</button></div>
+    <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button><button data-tab="v3d" id="tab3d" hidden title="3D view settings">3D</button><button data-tab="panel" id="tabPanel" hidden title="Panel settings">Panel</button><button data-tab="rf" id="tabRf" hidden title="RF nets checked against their targets">RF</button></div>
     <input id="listFilter" placeholder="Filter…">
     <div id="list"></div>
     <div id="panelTab">
@@ -435,6 +435,18 @@
         <summary>Export</summary>
         <p id="pnExportNote" class="note"></p>
       </details>
+    </div>
+    <div id="rfTab" role="region" aria-label="RF net check">
+      <div class="rfc-head"><button type="button" id="rfcRun">Check RF nets</button><button type="button" id="rfcStudio">RF Studio…</button></div>
+      <p id="rfcMsg" class="note" role="status" aria-live="polite"></p>
+      <p id="rfcStale" class="note warn" hidden>The RF net list changed since this check. Run it again.</p>
+      <div id="rfcWrap" hidden>
+        <table class="rfc-table">
+          <caption class="rfc-sr">RF nets checked against their impedance targets, failures first</caption>
+          <thead><tr><th scope="col">Net</th><th scope="col">Target Ω</th><th scope="col">Worst Ω</th><th scope="col">Δ %</th><th scope="col">Result</th><th scope="col"><span class="rfc-sr">Analyse</span></th></tr></thead>
+          <tbody id="rfcBody"></tbody>
+        </table>
+      </div>
     </div>
     <div id="panel3d">
       <details open id="dSection">
@@ -894,6 +906,7 @@
 <script src="panel-auto.js?v=20261218aa2"></script>
 <script src="panel.js?v=20261218pe1"></script>
 <script src="rf-nets.js?v=20261219rf1"></script>
+<script src="rf-check.js?v=20261219rc1"></script>
 <script src="project-file.js?v=20261219rf1"></script>
 <script src="project-ui.js?v=20261219rf1"></script>
 <script src="odb-features-fast.js?v=20261218fh1"></script>
@@ -948,8 +961,9 @@
 <script src="sim-run-panel.js?v=20261219a"></script>
 <script src="sim-run-queue.js?v=20261219a"></script>
 <script src="sim-calc-cards.js?v=20261218a"></script>
-<script src="app-sim-rfnets.js?v=20261219rf2"></script>
+<script src="app-sim-rfnets.js?v=20261219rc1"></script>
 <script src="app-sim-studio.js?v=20261219rf1"></script>
+<script src="app-sim-rfcheck.js?v=20261219rc1"></script>
 <script src="app-stackup-studio.js?v=20261215st5"></script>
 <script src="layer-labels.js?v=20261216ll2"></script>
 <script src="swatch-a11y.js?v=20261216sw1"></script>
@@ -961,7 +975,7 @@
 <script src="info-links.js?v=20261216il1"></script>
 <script src="board-keys.js?v=20261219a"></script>
 <script src="list-head.js?v=20261216lh1"></script>
-<script src="app-ui.js?v=20261219a"></script>
+<script src="app-ui.js?v=20261219rc1"></script>
 <script src="session-index.js?v=20261218si1"></script>
 <script src="session-save.js?v=20261218si5"></script>
 <script src="session-boot.js?v=20261218si3"></script>

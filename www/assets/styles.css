@@ -538,7 +538,8 @@ body.mode3d #stPos, body.mode3d #stZoom, body.mode3d #stMeas, body.mode3d #help 
 body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #tabs [hidden] { display: none; }
 #right.noList.has3d #tabs, #right.noList.hasPanel #tabs { display: flex; }
-#right.noList #tabs button:not(#tab3d):not(#tabPanel) { display: none; }
+#right.noList.hasRf #tabs { display: flex; }
+#right.noList #tabs button:not(#tab3d):not(#tabPanel):not(#tabRf) { display: none; }
 #panel3d { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }
 #right.tab3d #panel3d { display: block; }
 #right.tab3d #listFilter, #right.tab3d #list { display: none; }
@@ -981,3 +982,33 @@ button, label, .row, .lrow, .dtab, .listHead { touch-action: manipulation; }
 #dSection .secWarn[hidden] { display: none; }
 #dSection .secPrev { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 #dlgColors:focus, #dlgPanel:focus { outline: none; }
+
+/* RF net check (sidebar RF tab, www/app-sim-rfcheck.js) */
+#rfTab { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 6px 10px 12px; }
+#right.tabRf #rfTab { display: block; }
+#right.tabRf #listFilter, #right.tabRf #list { display: none; }
+#right.tabRf #info { max-height: 35%; }
+#rfTab [hidden] { display: none !important; }
+#rfTab .rfc-head { display: flex; gap: 6px; }
+#rfTab button { background: #3c3c3c; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 9px; cursor: pointer; font: inherit; }
+#rfTab button:hover:not(:disabled) { background: #505050; }
+#rfTab button:disabled { opacity: .5; cursor: default; }
+#rfTab #rfcRun { background: #0e639c; border-color: #1177bb; color: #fff; }
+#rfTab #rfcRun:hover:not(:disabled) { background: #1177bb; }
+#rfTab button.mini { padding: 0 6px; }
+#rfTab .note { color: #aaa; font-size: 11px; line-height: 1.4; margin: 6px 0; }
+#rfTab .note.warn { color: #e2b76a; }
+.rfc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.rfc-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rfc-table th:nth-child(2) { width: 54px; } .rfc-table th:nth-child(3) { width: 44px; } .rfc-table th:nth-child(4) { width: 42px; } .rfc-table th:nth-child(5) { width: 38px; } .rfc-table th:nth-child(6) { width: 22px; }
+.rfc-table th, .rfc-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rfc-table th { text-align: left; font-weight: 600; color: #bbb; border-bottom: 1px solid #444; padding: 3px 4px; }
+.rfc-table td { border-bottom: 1px solid #333; padding: 2px 4px; }
+.rfc-table td:nth-child(n+2):nth-child(-n+4), .rfc-table th:nth-child(n+2):nth-child(-n+4) { text-align: right; }
+.rfc-table .rfc-net { background: none; border: 0; padding: 1px 0; color: #ddd; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rfc-table .rfc-net:hover:not(:disabled) { background: none; text-decoration: underline; }
+.rfc-table .rfc-pair { color: #aaa; }
+.rfc-table .rfc-st { font-weight: 600; }
+.rfc-table .rfc-pass .rfc-st { color: #8bd450; }
+.rfc-table .rfc-fail .rfc-st { color: #ff8a80; }
+.rfc-table .rfc-error .rfc-st { color: #e2b76a; }

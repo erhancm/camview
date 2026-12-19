@@ -17,6 +17,7 @@ function rfnSave(list, M) {
   savePrefSetting(RFN_KEY, JSON.stringify(RfNets.setFor(rfnStore(), key, list)));
   if (model && typeof variants !== 'undefined' && model === variants.primary.model && tabSet && tabSet.active)
     tabSet.active.rfNets = RfNets.normalizeList(list);
+  if (typeof rfcSync === 'function') rfcSync();
 }
 // For a project file: the RF nets of a tab's primary design.
 function rfnForTab(t) {
@@ -58,7 +59,7 @@ function rfnMarkup() {
             <datalist id="stRfNetNames"></datalist>
             <button type="button" id="stRfAdd">Add</button>
           </div>
-          <div class="st-btnrow"><button type="button" id="stRfAddSel" title="Add the net of the trace selected on the board">Add selected net</button></div>
+          <div class="st-btnrow"><button type="button" id="stRfAddSel" title="Add the net of the trace selected on the board">Add selected net</button><button type="button" id="stRfCheckAll" title="Check every RF net against its own target; results open beside the board">Check all RF nets</button></div>
           <p class="st-note" id="stRfMsg" role="status" aria-live="polite"></p>
         </div>
       </details>`;
@@ -212,6 +213,10 @@ function rfnWire() {
   });
   stEl('stRfAdd').addEventListener('click', () => rfnAdd(stEl('stRfAddNet').value));
   stEl('stRfAddNet').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); rfnAdd(ev.target.value); } });
+  stEl('stRfCheckAll').addEventListener('click', () => {
+    if (!rfnList().length) { rfnMsg('Add an RF net first.', true); return; }
+    rfcFromStudio();
+  });
   stEl('stRfAddSel').addEventListener('click', () => {
     const item = state.selItem;
     const net = (item && item.net) || state.selNet || null;
