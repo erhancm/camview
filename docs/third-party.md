@@ -28,24 +28,28 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-19 01:52 UTC** (item 241 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-19 02:48 UTC** (item 247 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
-OSV `querybatch`, 149 unique queries because three is also in the lockfile). Live headers on
-camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-worker.js`,
-`/.well-known/security.txt` and 403 responses (`/vendor/`, `/assets/`, `/.git/HEAD`, `/.env`);
-dotfiles and directory listings return 403, unknown paths and root-only names (`/README.md`)
-fall back to `index.html` (no repo file exposure); POST/PUT/PATCH/DELETE/OPTIONS return 403,
-cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18. Secret scan 4/4,
-vendor integrity 12/12 (16/16 checks), full suite 1205/1205 pass. Newest code since the last
-pass (items 237–240: `board3d-section.js`, `board3d-section-caps.js`, `board3d.js`,
-`board3d-section-overlay.js`, `index.html`, `assets/styles.css`) was reviewed: section X/Y/W/H
-fields accept only finite numbers through `sectionFromFields` (0.05 mm minimum, no strings
-stored or rendered), the drag/size/off-board messages and field values are written only via
-`textContent`/`value` (no `innerHTML`), the warning's outline test is plain polygon clipping,
-and the preview checkbox is still the single writer of `sectionPreview`. No new `eval`,
-`new Function`, network call or archive entry was added.
+OSV `querybatch`, 145 queries, 0 advisories; four of the five shipped libraries are the
+current npm release, earcut stays on the classic 2.2.4 script by choice). Live headers on
+camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-worker.js` and
+`/.well-known/security.txt`; `/vendor/`, `/.git/HEAD` and `/.env` return 403, unknown paths
+and names like `/www/app.js` or `/deploy/nginx.conf` return `index.html` sized text/html
+(no repo file exposure), encoded traversal (`/..%2f..%2fetc/passwd`, `/index.html%00.js`)
+is a 400, TRACE is 405, OPTIONS/POST are 403. security.txt is present with a future
+Expires date. Secret scan, vendor integrity and security.txt suites 18/18, full suite
+1212/1212 pass. Newest code since the last pass (items 242–246: `board3d-section.js`,
+`board3d-section-caps.js`, `board3d.js`, `board3d-section-overlay.js`, `app-3d.js`,
+`app.js`, `index.html`) was reviewed: arrow-key stepping clamps through `stepSectionValue`
+(0.05 mm minimum), the polite live region and all messages use `textContent`, inputs keep
+the old rectangle on invalid values, and `clearDesignScene`/`forgetDesign` only reset state.
+No new `eval`, `new Function`, network call or archive entry was added. New hardening this
+pass: the deploy workflow (`deploy.yml`, code `c32da84`) now pins `permissions: contents:
+read` and sets `persist-credentials: false` on checkout, so the self-hosted runner job gets
+a least-privilege `GITHUB_TOKEN` and does not leave it in `.git/config`; deploy run 4827
+went green with the change.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
