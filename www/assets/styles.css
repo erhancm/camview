@@ -274,10 +274,6 @@
   .sim-chart-img { height: auto; }
   .sim-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
   .sim-report-body .sim-foot { margin: 8px 0; color: #9aa0aa; font-size: 11px; line-height: 1.5; }
-  /* RF simulation: manual ports, topology */
-  .sim-port-mode { font-size: 10px; color: #8bd450; text-transform: uppercase; letter-spacing: .04em; }
-  .sim-port-mode.manual { color: #f0b429; }
-  .sim-port-on { display: inline-flex; align-items: center; gap: 5px; }
   /* RF simulation: workspace layout (setup sidebar + tabbed result area) */
   .sim-report-body .sim-sec { display: none; }
   .sim-report-body .sim-sec.on, .sim-report-body.sim-all .sim-sec { display: block; }
