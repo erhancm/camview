@@ -96,6 +96,10 @@ export function sectionStatusText(rect) {
   return `Section X ${n(f.x)}, Y ${n(f.y)}, width ${n(f.w)}, height ${n(f.h)} millimetres.`;
 }
 
+// Announcement when the section is removed, so the live region no longer
+// repeats the rectangle that is no longer selected.
+export const SECTION_CLEARED_TEXT = 'Section cleared.';
+
 // The eight resize grips of a section rectangle: four corners and four edge
 // midpoints, placed by fraction of the rectangle (0 = min edge, 1 = max edge).
 export const SECTION_HANDLES = Object.freeze({

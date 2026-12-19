@@ -145,7 +145,7 @@ test('section fields step with ArrowUp/ArrowDown and apply live', () => {
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
-  assert.match(js, /import \{ sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText \} from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /import \{[^}]*stepSectionValue, sectionStatusText[^}]*\} from '\.\/board3d-section\.js\?v=[^']+'/);
   assert.match(js, /e\.key === 'ArrowUp' \|\| e\.key === 'ArrowDown'/);
   assert.match(js, /e\.shiftKey \? 1 : 0\.1/);
   assert.match(js, /stepSectionValue\(k, Number\.isFinite\(typed\) \? typed : cur\[k\], dir, step\)/);
@@ -172,4 +172,18 @@ test('section keyboard edits announce the position and size once after settling'
   assert.match(js, /function scheduleSectionAnnounce\(\)/);
   assert.match(js, /const el = \$\('secLive'\)/);
   assert.match(js, /section = rect; stopSectionDraw\(\); updateSectionUI\(\); scheduleSectionAnnounce\(\);/);
+});
+
+test('drawing and clearing a section update the live status immediately', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const { SECTION_CLEARED_TEXT } = await import('../www/board3d-section.js');
+  assert.strictEqual(SECTION_CLEARED_TEXT, 'Section cleared.');
+  assert.match(js, /import \{[^}]*SECTION_CLEARED_TEXT[^}]*\} from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /if \(drawn\) announceSectionText\(sectionStatusText\(drawn\), true\);/);
+  assert.match(js, /announceSectionText\(SECTION_CLEARED_TEXT, true\);/);
+  assert.match(js, /function announceSectionText\(text, force = false\)/);
+  assert.match(js, /sectionLiveText = text;\n\s+el\.textContent = text;/);
+  // a redraw of the same rectangle must still be announced (force flag)
+  assert.match(js, /function cancelSectionAnnounce\(\)/);
 });

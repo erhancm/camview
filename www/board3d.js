@@ -28,7 +28,7 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText } from './board3d-section.js?v=20261219d';
+import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText, SECTION_CLEARED_TEXT } from './board3d-section.js?v=20261219e';
 import { sectionCapPlan, buildSectionCaps, sectionHasMaterial } from './board3d-section-caps.js?v=20261219c';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219b';
 
@@ -2778,12 +2778,21 @@ function scheduleSectionAnnounce() {
   if (sectionLiveTimer) clearTimeout(sectionLiveTimer);
   sectionLiveTimer = setTimeout(announceSection, SECTION_LIVE_DELAY);
 }
+function cancelSectionAnnounce() {
+  if (sectionLiveTimer) { clearTimeout(sectionLiveTimer); sectionLiveTimer = 0; }
+}
+function announceSectionText(text, force = false) {
+  cancelSectionAnnounce();
+  const el = $('secLive');
+  if (!el || (!force && text === sectionLiveText)) return;
+  sectionLiveText = text;
+  el.textContent = text;
+}
 function announceSection() {
   sectionLiveTimer = 0;
   const el = $('secLive'), text = section ? sectionStatusText(section) : '';
-  if (!el || !text || text === sectionLiveText) return;
-  sectionLiveText = text;
-  el.textContent = text;
+  if (!el || !text) return;
+  announceSectionText(text);
 }
 function syncSectionFields() {
   const box = $('secFields'), err = $('secErr');
@@ -2876,16 +2885,17 @@ const endSecDrag = (e, ok) => {
   if (!secDrag) return;
   const d = secDrag; secDrag = null;
   try { secPick.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
-  let message = '';
+  let message = '', drawn = null;
   if (ok) {
     const a = screenToBoard(d.x, d.y, sectionZLocal()), b = screenToBoard(e.clientX, e.clientY, sectionZLocal());
     const out = sectionDragOutcome(a, b);
-    if (out.rect) section = out.rect;
+    if (out.rect) { section = out.rect; drawn = out.rect; }
     message = out.message;
   }
   stopSectionDraw();
   // set after stopSectionDraw() refreshed the panel: updateSectionUI() clears #secErr
   if (message) { const err = $('secErr'); if (err) err.textContent = message; }
+  if (drawn) announceSectionText(sectionStatusText(drawn), true);
   if (section) updateSectionOutline();
 };
 secPick.addEventListener('pointerup', e => endSecDrag(e, true));
@@ -2898,6 +2908,7 @@ $('btnSectionDraw').addEventListener('click', () => {
 $('btnSectionClear').addEventListener('click', () => {
   section = null; stopSectionDraw();
   renderer.clippingPlanes = []; updateSectionUI();
+  announceSectionText(SECTION_CLEARED_TEXT, true);
 });
 $('chkSectionPreview').addEventListener('change', e => { sectionPreview = e.target.checked; requestRender(); });
 
