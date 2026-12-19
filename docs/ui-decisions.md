@@ -96,3 +96,8 @@ Short record of layout/visual choices so later GUI passes keep them.
 
 - **A design/model switch that drops the section also silently clears `#secLive`** (`clearSectionAnnouncement()` in `www/board3d.js`, called beside the `sectionModel !== snap.model` reset in `build()`). It cancels any pending debounced announcement, resets the dedupe text (`sectionLiveText`), and empties the live region, so a screen reader can no longer read the previous board's position and size after the rectangle is gone. No new sentence is spoken for the reset itself.
 - **Clear replaces the stale rectangle sentence with “Section cleared.”** (`SECTION_CLEARED_TEXT` in `www/board3d-section.js`) and cancels any pending debounce, so a screen-reader user is not left hearing coordinates for an area that no longer exists. The visible note and fields are unchanged.
+
+## 3D section is dropped when the last design closes (item 246)
+
+- **Closing the last design clears the stored section rectangle, its clipping planes/caps, the X/Y/W/H fields and the live status**, so the hidden 3D view never keeps (or later resurrects) a rectangle from the design that was just closed. `clearDesignScene()` in `www/board3d.js` resets the board, section, `sectionPreview` and `sectionModel`, stops any draw-in-progress, clears the renderer clipping planes and calls `clearSectionAnnouncement()` + `updateSectionUI()`.
+- **The reset runs both from the no-snapshot `build()` branch and from `forgetDesign()`**, an exported view method called by `applyTabWorkspace()` and `notify3D()` when the workspace has no primary design. If a build was still finishing, `forgetDesign()` waits for it and only clears when no design has come back.

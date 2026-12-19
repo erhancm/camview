@@ -4,7 +4,7 @@
 // The 3D view takes over the canvas area; its settings are the right
 // column's 3D tab, shown only while it is on. board3d.js (three.js) is loaded
 // on first use and reads the primary design through window.CAMView3D.
-const BOARD3D_VERSION = '20261219g';
+const BOARD3D_VERSION = '20261219h';
 let tabBefore3d = 'parts', model3d = null;
 const CONTROLS_2D = ['btnMeasure', 'btnTop', 'btnBottom', 'chkLabels', 'chkDim', ...document.querySelectorAll('[data-fill], [data-meas]')];
 // The layer list drives the 3D board, with a set of its own: the 2D set is
@@ -218,14 +218,21 @@ function notify3D() {
       relayoutPanel(true);
     }
   }
-  if (!variants.primary.model && mode3d) { set3D(false); return; }
+  if (!variants.primary.model && mode3d) {
+    set3D(false);
+    if (view3d && typeof view3d.forgetDesign === 'function') view3d.forgetDesign();
+    return;
+  }
   if (mode3d && variants.primary.model !== model3d) {
     leave3dLayers(model3d);
     model3d = variants.primary.model;
     enter3dLayers(model3d);
     syncLayerChecks();
   }
-  if (view3d) view3d.designChanged();
+  if (view3d) {
+    if (!variants.primary.model && typeof view3d.forgetDesign === 'function') view3d.forgetDesign();
+    else view3d.designChanged();
+  }
 }
 async function set3D(on) {
   on = !!on && !!variants.primary.model;

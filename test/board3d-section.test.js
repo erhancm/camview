@@ -194,3 +194,17 @@ test('switching the design clears the section live status instead of keeping the
   assert.match(js, /if \(sectionModel !== snap\.model\) \{\n\s+sectionModel = snap\.model; section = null; sectionPreview = true;\n\s+clearSectionAnnouncement\(\);/);
   assert.match(js, /function clearSectionAnnouncement\(\) \{\n\s+cancelSectionAnnounce\(\);\n\s+sectionLiveText = '';\n\s+const el = \$\('secLive'\);\n\s+if \(el && el\.textContent\) el\.textContent = '';/);
 });
+
+test('closing the last design drops the stored section and clears its live status', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'www', 'app.js'), 'utf8');
+  const app3d = fs.readFileSync(path.join(__dirname, '..', 'www', 'app-3d.js'), 'utf8');
+  // the no-snapshot build clears the scene through one helper
+  assert.match(js, /if \(!snap\) \{\n\s+clearDesignScene\(\);\n\s+showOverlay\('Open a design to see it in 3D\.', true\);\n\s+return;/);
+  assert.match(js, /function clearDesignScene\(\) \{\n\s+disposeBoard\(\); board = null;\n\s+section = null; sectionPreview = true; sectionModel = null;\n\s+stopSectionDraw\(\);\n\s+renderer\.clippingPlanes = \[\];\n\s+clearSectionAnnouncement\(\);\n\s+updateSectionUI\(\);/);
+  assert.match(js, /export function forgetDesign\(\) \{/);
+  // a tab switch to an empty workspace forgets the hidden view as well
+  assert.match(app, /if \(!variants\.primary\.model && view3d && typeof view3d\.forgetDesign === 'function'\) view3d\.forgetDesign\(\);/);
+  assert.match(app3d, /if \(view3d\) \{\n\s+if \(!variants\.primary\.model && typeof view3d\.forgetDesign === 'function'\) view3d\.forgetDesign\(\);/);
+});

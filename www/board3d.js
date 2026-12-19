@@ -1167,11 +1167,24 @@ function disposeBoard() {
   for (const x of t) if (x) x.dispose();
 }
 
+// Drop the built board and any section: used when the workspace has no design
+// left, so the hidden view cannot keep or restore the closed design's rectangle.
+function clearDesignScene() {
+  disposeBoard(); board = null;
+  section = null; sectionPreview = true; sectionModel = null;
+  stopSectionDraw();
+  renderer.clippingPlanes = [];
+  clearSectionAnnouncement();
+  updateSectionUI();
+  stale = false;
+  requestRender();
+}
+
 async function build(reason) {
   const src = source();
   const snap = src && src.snapshot();
   if (!snap) {
-    disposeBoard(); board = null; requestRender();
+    clearDesignScene();
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
@@ -3484,6 +3497,18 @@ export function show() {
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
 export function hide() { active = false; tween = null; dropTraceWorkers(); }
+// The workspace has no design any more (the last tab was closed): drop the
+// hidden scene and its section, and never let a later design inherit them.
+export function forgetDesign() {
+  const drop = () => {
+    const snap = source() && source().snapshot();
+    if (snap) return; // a design came back while a build was still finishing
+    clearDesignScene();
+    if (active) showOverlay('Open a design to see it in 3D.', true);
+  };
+  if (building) building.then(drop, drop);
+  else drop();
+}
 // The STEP options, once the board in view is built (the export window opens 3D, then this).
 export async function openStep() { while (building) await building; openStepDialog(); }
 export function layersChanged() { if (board) applyLayers(); }

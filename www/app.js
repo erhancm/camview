@@ -196,6 +196,9 @@ async function applyTabWorkspace(tab) {
   state.selInst = (tab.st && tab.st.selInst) || 0; // setPanel(true) resets the copy; put the tab's back
   restoreTabSelection(tab);
   applyTabView(tab);
+  // the last design may have just been closed: clear the hidden 3D scene and
+  // its section so a later design never inherits the closed one's rectangle
+  if (!variants.primary.model && view3d && typeof view3d.forgetDesign === 'function') view3d.forgetDesign();
   updateTabBar();
   requestDraw();
   // A design built in the background skips the hit-test grid until its tab is
