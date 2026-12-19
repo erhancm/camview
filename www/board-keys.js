@@ -13,11 +13,11 @@
 
   // Typing fields keep their letters; a checkbox is a toggle, not typing.
   const FIELD = 'select, textarea, input:not([type=checkbox]), [contenteditable=""], [contenteditable="true"]';
-  // Native modal dialogs and the two floating dialog windows cover the board.
+  // Native modal dialogs (Colors among them) and the Panel settings window cover the board.
   // RF Studio docked beside the board (.st-docked) does not cover it: keys typed
   // inside it stay there, keys on the board still reach the board.
-  const DIALOG = 'dialog[open], #dlgColors:not([hidden]), #dlgPanel:not([hidden])';
-  const COVER = 'dialog[open]:not(.st-docked), #dlgColors:not([hidden]), #dlgPanel:not([hidden])';
+  const DIALOG = 'dialog[open], #dlgPanel:not([hidden])';
+  const COVER = 'dialog[open]:not(.st-docked), #dlgPanel:not([hidden])';
 
   // True when the board shortcuts must not run for this event target.
   // `doc` also catches an open dialog whose focus has landed outside it.

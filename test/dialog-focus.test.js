@@ -40,13 +40,14 @@ test('dialog-focus.js loads before the scripts that bind the dialogs', () => {
   assert.ok(focusAt < html.indexOf('app-panel.js'), 'loaded before app-panel.js');
 });
 
-test('both dialog windows are focusable dialog containers', () => {
-  assert.match(html, /<div id="dlgColors" hidden role="dialog" aria-labelledby="dcHeading" tabindex="-1">/);
+test('panel settings is a focusable dialog container; colors is a native modal dialog', () => {
+  assert.match(html, /<dialog id="dlgColors" class="fl-dlg" aria-labelledby="dcHeading">/);
   assert.match(html, /<div id="dlgPanel" hidden role="dialog" aria-labelledby="dpHeading" tabindex="-1">/);
   assert.match(css, /#dlgColors:focus, #dlgPanel:focus \{ outline: none; \}/);
 });
 
-test('the colors and panel dialogs use the shared focus manager', () => {
-  assert.match(layers, /DialogFocus\.bind\(\$\('dlgColors'\), \{ trigger: \$\('btnColors'\) \}\);/);
+test('the panel dialog uses the shared focus manager; colors opens modal', () => {
+  assert.match(layers, /\$\('dlgColors'\)\.showModal\(\)/);
+  assert.doesNotMatch(layers, /DialogFocus\.bind\(\$\('dlgColors'\)/);
   assert.match(panel, /DialogFocus\.bind\(\$\('dlgPanel'\), \{ trigger: \$\('pnAdvanced'\) \}\);/);
 });

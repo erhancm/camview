@@ -20,6 +20,6 @@ test('panel-settings close control is a real button', () => {
 });
 
 test('close buttons keep the gold focus ring styling hook', () => {
-  assert.match(css, /#dlgColors \.dt button/);
+  assert.match(css, /\.fl-dlg :focus-visible \{ outline: 2px solid #f0b429/);
   assert.match(css, /#dlgPanel \.dt button/);
 });

@@ -42,7 +42,7 @@ function updateVariantControls() {
   $('activeVariant').value = activeVariant;
   $('comparisonOpacity').value = Math.round(state.comparisonOpacity * 100);
   $('comparisonOpacityValue').textContent = Math.round(state.comparisonOpacity * 100) + '%';
-  $('dcHeading').textContent = 'Display Colors Setup' + (compared ? ' - ' + (activeVariant === 'primary' ? 'Primary' : 'Comparison') : '');
+  $('dcHeading').textContent = 'Display colors' + (compared ? ' · ' + (activeVariant === 'primary' ? 'Primary' : 'Comparison') : '');
   buildLayerPanel();
 }
 function loadLayoutText(text, name, target = 'primary') {

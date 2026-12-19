@@ -1,7 +1,7 @@
-/* CAMView — keyboard focus for the floating dialog windows.
+/* CAMView — keyboard focus for the floating Panel settings window.
  *
- * #dlgColors (Display Colors) and #dlgPanel (Panel settings) are role="dialog"
- * panels opened from the ribbon. While one is open: focus moves into the
+ * #dlgPanel (Panel settings) is a role="dialog" panel opened from the
+ * ribbon (Display Colors is a native modal <dialog> now). While it is open: focus moves into the
  * dialog, Tab / Shift+Tab cycle inside it, Escape closes it even when a text
  * field inside has focus, and closing returns focus to the control that
  * opened it. Pure tab-wrap math is exported for tests; DOM listeners are only

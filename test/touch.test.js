@@ -75,7 +75,7 @@ test('the export dialog body scrolls on a phone instead of clipping the layer ro
 });
 
 test('the colour dialog is labelled as a dialog for assistive tech', () => {
-  assert.match(html, /<div id="dlgColors"[^>]*role="dialog"[^>]*aria-labelledby="dcHeading"/);
+  assert.match(html, /<dialog id="dlgColors"[^>]*aria-labelledby="dcHeading"/);
 });
 
 test('the export layer rows fit on a phone: two equal columns, no source-file column', () => {

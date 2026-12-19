@@ -640,23 +640,51 @@ function invalidateTestpointReport() {
   $('tpMessage').textContent = '';
   $('tpExportHtml').disabled = $('tpExportCsv').disabled = true;
 }
-function syncTestpointSources() {
-  for (const slot of ['Reference', 'Candidate']) {
-    const select = $('tp' + slot + 'Source');
-    for (const option of select.options) if (option.value !== 'file') {
-      const v = variants[option.value];
-      option.disabled = !v.model;
-      option.textContent = (option.value === 'primary' ? 'Loaded primary' : 'Loaded comparison') + (v.model ? ': ' + v.files.layout : ' (not loaded)');
-    }
-    $('tp' + slot + 'FileLabel').hidden = select.value !== 'file';
+// The designs open in the tabs (each tab's primary, and its comparison when it
+// has one) are the sources, beside a layout ASCII file. A design needs parts
+// to have testpoints; one without (a Gerber set) is listed but disabled.
+function tpOpenDesigns() {
+  const out = [], tabs = typeof tabSet !== 'undefined' && tabSet ? tabSet.items : [];
+  for (const tab of tabs) for (const vid of ['primary', 'comparison']) {
+    const v = liveVariant(tab, vid), M = v && v.model;
+    const restoring = tab.restoreState === 'pending' || tab.restoreState === 'loading';
+    if (!M) { if (vid === 'primary' && restoring) out.push({ value: tab.id + ':' + vid, label: (tab.title || 'Saved design') + ' (restoring)', disabled: true }); continue; }
+    const hasParts = Object.keys(M.parts || {}).length > 0;
+    const name = (v.files && v.files.layout) || tabTitle(tab);
+    out.push({ value: tab.id + ':' + vid, tab, vid, name, active: tab.id === tabSet.activeId,
+      label: name + (vid === 'comparison' ? ' · comparison' : '') + (hasParts ? '' : ' (no parts)'), disabled: !hasParts });
   }
+  return out;
+}
+function syncTestpointSources() {
+  const designs = tpOpenDesigns();
+  for (const slot of ['Reference', 'Candidate']) {
+    const select = $('tp' + slot + 'Source'), keep = select.value;
+    select.textContent = '';
+    for (const d of designs) select.add(new Option(d.label, d.value));
+    designs.forEach((d, i) => { select.options[i].disabled = d.disabled; });
+    select.add(new Option('Layout ASCII file…', 'file'));
+    const ok = [...select.options].find(o => o.value === keep && !o.disabled);
+    select.value = ok ? keep : 'file';
+    $('tp' + slot + 'File').hidden = select.value !== 'file';
+  }
+}
+// Reference: this tab's design. Compared: this tab's comparison, or else the
+// first other open design with parts, or else a file.
+function defaultTestpointSources() {
+  const ok = tpOpenDesigns().filter(d => !d.disabled);
+  const ref = ok.find(d => d.active && d.vid === 'primary') || ok[0];
+  const cand = ok.find(d => d.active && d.vid === 'comparison') || ok.find(d => d !== ref);
+  $('tpReferenceSource').value = ref ? ref.value : 'file';
+  $('tpCandidateSource').value = cand ? cand.value : 'file';
+  syncTestpointSources();
 }
 async function testpointSource(slot) {
   const source = $('tp' + slot + 'Source').value;
   if (source !== 'file') {
-    const v = variants[source];
-    if (!v.model) throw new Error(slot + ': selected layout is no longer loaded.');
-    return { model: v.model, name: v.files.layout };
+    const d = tpOpenDesigns().find(x => x.value === source);
+    if (!d || !d.tab) throw new Error(slot + ': the selected design is no longer open.');
+    return { model: liveVariant(d.tab, d.vid).model, name: d.name };
   }
   const file = $('tp' + slot + 'File').files[0];
   if (!file) throw new Error(slot + ': choose a layout ASCII file.');
@@ -706,11 +734,7 @@ function downloadTestpointReport(format) {
 }
 $('btnTestpoints').onclick = () => {
   syncTestpointSources();
-  if (!tpReport && !$('tpReferenceFile').files.length && !$('tpCandidateFile').files.length) {
-    $('tpReferenceSource').value = variants.primary.model ? 'primary' : 'file';
-    $('tpCandidateSource').value = variants.comparison.model ? 'comparison' : 'file';
-    syncTestpointSources();
-  }
+  if (!tpReport && !$('tpReferenceFile').files.length && !$('tpCandidateFile').files.length) defaultTestpointSources();
   $('tpDialog').showModal();
 };
 $('tpClose').onclick = () => $('tpDialog').close();
