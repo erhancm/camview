@@ -24,7 +24,7 @@ let simSettings = Object.assign({}, SIM_DEFAULTS);
 function simSaveSettings() { savePrefSetting(SIM_KEY, JSON.stringify(simSettings)); }
 
 let simLast = null;
-let simTargets = [], simCtxTarget = null;
+let simTargets = [];
 let simRegion = null; // { x0, y0, x1, y1 } mm — RF structure target (filters, antennas)
 
 const simEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -939,33 +939,6 @@ $('info').addEventListener('click', e => {
   if (window.stOpenStudio) window.stOpenStudio(spec || {});
 });
 
-// right-click a trace (or its net) -> RF menu: analyse, add to RF nets, check
-function hideSimContext() { if ($('simCtx')) $('simCtx').hidden = true; simCtxTarget = null; }
-function showSimContext(e, hit) {
-  const menu = $('simCtx');
-  if (!menu) return;
-  const net = hit.net || (hit.item && hit.item.net) || null;
-  simCtxTarget = { item: hit.item, net };
-  const listed = !!(net && typeof rfnList === 'function' && RfNets.find(rfnList(), net));
-  const b = k => menu.querySelector(`[data-ctx="${k}"]`);
-  b('studio').textContent = net ? 'Analyse net ' + net + ' in RF Studio…' : 'Analyse this trace in RF Studio…';
-  b('add').hidden = !net;
-  b('add').disabled = listed;
-  b('add').textContent = listed ? net + ' is an RF net' : 'Add ' + (net || '') + ' to RF nets';
-  b('check').hidden = !(typeof rfnList === 'function' && rfnList().length);
-  menu.hidden = false;
-  const r = menu.getBoundingClientRect();
-  menu.style.left = Math.min(e.clientX, innerWidth - r.width - 6) + 'px';
-  menu.style.top = Math.min(e.clientY, innerHeight - r.height - 6) + 'px';
-  b('studio').focus();
-}
-cv.addEventListener('contextmenu', e => {
-  if (!D || mode3d || panelOn) { hideSimContext(); return; }
-  const [wx, wy] = s2w(e.offsetX, e.offsetY);
-  const h = hitTest(wx, wy, activeVariant, 4);
-  if (h && h.item && (h.net || h.item.net || simTraceLike(h.item))) { e.preventDefault(); showSimContext(e, h); }
-  else hideSimContext();
-});
 // Add a net to the RF list from outside the Studio: open the Studio on it
 // (rfnAdd reports in the Studio's RF net box and makes it the target).
 function simAddRfNet(net) {
@@ -974,26 +947,6 @@ function simAddRfNet(net) {
   const box = $('stRfNetsBox'); if (box) box.open = true;
   rfnAdd(net);
 }
-if ($('simCtx')) {
-  $('simCtx').addEventListener('click', e => {
-    const btn = e.target.closest('button[data-ctx]');
-    if (!btn || btn.disabled) return;
-    const t = simCtxTarget; hideSimContext();
-    if (!t) return;
-    if (btn.dataset.ctx === 'studio') { if (window.stOpenStudio) window.stOpenStudio(t); }
-    else if (btn.dataset.ctx === 'add') simAddRfNet(t.net);
-    else if (btn.dataset.ctx === 'check') rfcCheckAll();
-  });
-  $('simCtx').addEventListener('keydown', e => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const items = [...$('simCtx').querySelectorAll('button:not([hidden]):not(:disabled)')];
-    const i = items.indexOf(document.activeElement);
-    const n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
-    if (n) { e.preventDefault(); n.focus(); }
-  });
-}
-document.addEventListener('pointerdown', e => { if (!e.target.closest('#simCtx')) hideSimContext(); }, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') hideSimContext(); });
 function simOpen3dCheck() {
   // The 3D full-wave solve is RF Studio's 3D tab: same target, stackup and
   // ports. It runs the bundled NobuRF engine behind a same-origin bridge.

@@ -317,11 +317,15 @@
   .sim3d-tools { flex-wrap: wrap; }
   .sim3d-tools .grow { flex: 1; }
   .sim3d-check { display: inline-flex; align-items: center; gap: 6px; color: #9aa0aa; }
-  #simCtx { position: fixed; z-index: 80; background: #2c2c2c; border: 1px solid #555; border-radius: 5px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
-  #simCtx[hidden], #simCtx button[hidden] { display: none; }
-  #simCtx button:disabled { color: #8a8a8a; cursor: default; background: none; }
-  #simCtx button { display: block; width: 100%; text-align: left; background: none; border: 0; color: #e6e6e6; padding: 6px 12px; border-radius: 3px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
-  #simCtx button:hover, #simCtx button:focus { background: #0e639c; color: #fff; outline: 0; }
+  #boardCtx { position: fixed; z-index: 80; min-width: 190px; background: #2c2c2c; border: 1px solid #555; border-radius: 5px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
+  #boardCtx[hidden] { display: none; }
+  #boardCtx button { display: flex; gap: 16px; justify-content: space-between; width: 100%; text-align: left; background: none; border: 0; color: #e6e6e6; padding: 6px 12px; border-radius: 3px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  #boardCtx button:disabled { color: #8a8a8a; cursor: default; background: none; }
+  #boardCtx button:hover:not(:disabled), #boardCtx button:focus { background: #0e639c; color: #fff; outline: 0; }
+  #boardCtx kbd { font: inherit; font-size: 12px; color: #9a9a9a; }
+  #boardCtx button:hover kbd, #boardCtx button:focus kbd { color: #dfe9f3; }
+  #boardCtx .ctxSep { height: 1px; background: #474747; margin: 4px 2px; }
+  #boardCtx .ctxHead { padding: 2px 12px 2px; font-size: 11px; color: #9a9a9a; text-transform: uppercase; letter-spacing: .05em; }
   @media (max-width: 900px) {
     .sim-charts, .sim3d-charts { grid-template-columns: 1fr; }
     .sim3d-view-wrap { flex-direction: column; }

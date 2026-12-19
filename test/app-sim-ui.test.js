@@ -27,9 +27,24 @@ test('Thermal tab is hidden until it does something', () => {
   assert.match(html, /data-rpanel="thermal"[^>]*hidden/);
 });
 
-test('board right-click offers analyse, add to RF nets and check', () => {
-  const menu = html.slice(html.indexOf('<div id="simCtx"'), html.indexOf('</div>', html.indexOf('<div id="simCtx"')));
-  assert.deepEqual([...menu.matchAll(/data-ctx="(\w+)"/g)].map(m => m[1]), ['studio', 'add', 'check']);
+test('board right-click: general items, with RF as its own section', () => {
+  assert.match(html, /<div id="boardCtx" role="menu"/);
+  assert.doesNotMatch(html, /id="simCtx"/);
+  const vm = require('vm');
+  const ctx = {
+    $: () => null, cv: { addEventListener() {} }, document: { addEventListener() {} }, window: { addEventListener() {} },
+    state: {}, view: { side: 'top' }, panelOn: false,
+    D: { nets: { GND: {} }, layers: { 1: { num: 1, name: 'Top' } } },
+    rfnList: () => [{ net: 'GND' }], RfNets: { find: (l, n) => l.find(x => x.net === n) }, simTraceLike: () => true,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(WWW, 'app-ctx.js'), 'utf8') + ';this.items = boardContextItems;', ctx);
+  const keys = h => Array.from(ctx.items(h), r => r[0]); // host-realm array for deepEqual
+  assert.deepEqual(keys({ item: { L: 1, net: 'GND' } }), ['props', 'zoom', 'net', 'hide', 'measure', 'copy', '-', 'studio', 'add', 'check']);
+  assert.equal(ctx.items({ item: { L: 1, net: 'GND' } }).find(r => r[0] === 'add')[2].disabled, true, 'a listed net cannot be added again');
+  assert.deepEqual(keys(null), ['fit', 'flip', 'measure', 'copy', '-', 'check']);
+  ctx.panelOn = true;
+  assert.deepEqual(keys(null), ['fit', 'flip', 'measure', 'copy'], 'no RF items in Panel mode');
 });
 
 test('RF calculators live in their own window, not the Studio rail', () => {

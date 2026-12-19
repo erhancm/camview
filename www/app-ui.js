@@ -732,7 +732,8 @@ function fireLongPress() {
   // the finger is not dragging anything any more: it asked for the menu
   drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
   cv.style.cursor = '';
-  if (typeof panelContextAt === 'function') panelContextAt(x, y);
+  const r = cv.getBoundingClientRect();
+  if (typeof boardContextAt === 'function') boardContextAt(r.left + x, r.top + y, x, y);
   if (navigator.vibrate) navigator.vibrate(12);
 }
 
@@ -1008,7 +1009,6 @@ window.addEventListener('pointercancel', e => {
   stopGlide();
   drag = markDrag = routeDrag = routeDraw = scoreDrag = tabDrag = null;
 });
-cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (window.BoardKeys && BoardKeys.blocked(e.target, document)) return;
   if (tabKeydown(e)) return;
