@@ -76,6 +76,7 @@ function simUpdateStackNote() {
 function sim3dRefreshNote() {
   if (typeof sim3dClearCache === 'function') sim3dClearCache();
   if (typeof sim3dUpdateNote === 'function') sim3dUpdateNote();
+  if (typeof window.sim3dInputsChanged === 'function') window.sim3dInputsChanged();
 }
 
 function simTargetSpec() {

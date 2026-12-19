@@ -2387,6 +2387,7 @@ function stApplyCutout() {
     stUpdateCutInfo();
     if (typeof sim3dClearCache === 'function') sim3dClearCache();
     stDetectLine(); stFieldCompute(true); stLast = null;
+    if (typeof window.sim3dInputsChanged === 'function') window.sim3dInputsChanged();
     stStatus('busy', 'Cut-out applied'); stRun2D();
   } catch (e) {
     if (info) { info.className = 'st-note warn'; info.textContent = 'Cut-out failed: ' + (e.message || e); }
@@ -2399,6 +2400,7 @@ function stClearCutout() {
   stUpdateCutInfo();
   if (typeof sim3dClearCache === 'function') sim3dClearCache();
   stDetectLine(); stFieldCompute(true); stLast = null;
+  if (typeof window.sim3dInputsChanged === 'function') window.sim3dInputsChanged();
   if (stCurrentTarget() && stCurrentTarget().type !== 'region') stRun2D();
 }
 
@@ -2772,6 +2774,7 @@ function stInit() {
     if (id) { const sel = stEl('stStack'); if (sel && [...sel.options].some(o => o.value === id)) sel.value = id; }
     stUpdateStackInfo();
     stDetectLine(); stFieldCompute(true); stLast = null;
+    if (typeof window.sim3dInputsChanged === 'function') window.sim3dInputsChanged();
     const t = stCurrentTarget();
     if (t && t.type !== 'region' && !t.pour) stRun2D();
   };

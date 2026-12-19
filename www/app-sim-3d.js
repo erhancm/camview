@@ -22,6 +22,7 @@
   let frame = null, readyPromise = null;
   let requestId = 0, running = null, runningRecipe = null;
   let result = null, error = '', progress = null, startInfo = null, building = false;
+  let solvedKey = '';
   let builtWarnings = [];
   let measured = null; // { name, data, cmp } loaded Touchstone for filter comparison
   let solvedProject = null;
@@ -87,6 +88,7 @@
     save();
     clearProjectCache();
     updateMeshNote();
+    updateStaleBanner();
     return s3d;
   }
   window.sim3dSyncSettings = function () { ensurePanel(); syncSettings(); updateMeshNote(); };
@@ -263,6 +265,15 @@
 
   const MESH_WARN = 1e6, MESH_BLOCK = 6e6;
   let cachedDef = null, cachedKey = '';
+  const designIds = new WeakMap();
+  let nextDesignId = 1;
+  function designSig() {
+    if (!D) return 'no-design';
+    if (typeof D !== 'object' && typeof D !== 'function') return 'design-' + String(D);
+    let id = designIds.get(D);
+    if (!id) { id = nextDesignId++; designIds.set(D, id); }
+    return 'd' + id;
+  }
   function projectKey(t) {
     const o = sweepOptions();
     let stackSig = '', stackId = '';
@@ -270,9 +281,10 @@
     let portSig = '';
     try { portSig = JSON.stringify(typeof simPortsForBuild === 'function' ? simPortsForBuild() : null); } catch (e) { /* no ports yet */ }
     const regionSig = t.type === 'region' && t.region ? [t.region.x0, t.region.y0, t.region.x1, t.region.y1].join(':') : '';
-    return [t.type, t.net || '', regionSig, t.item ? (t.item.L + ':' + t.item.w + ':' + (t.item.pts ? t.item.pts.length : 0)) : '',
+    return [designSig(), t.type, t.net || '', regionSig, t.item ? (t.item.L + ':' + t.item.w + ':' + (t.item.pts ? t.item.pts.length : 0)) : '',
       simSettings.fab, stackId, stackSig, portSig,
       o.portZ, o.deembedMm, o.fminMHz, o.fmaxGHz, o.points,
+      s3d.solver, s3d.accuracy, s3d.cuts ? 'cuts' : 'nocuts',
       s3d.cellMm, s3d.airXy, s3d.airBelow, s3d.airAbove,
       s3d.energyDecayDb, s3d.maxSteps, s3d.excite,
       (typeof window.stStudioCutoutSig === 'function' ? window.stStudioCutoutSig() : ''),
@@ -379,6 +391,9 @@
     if (!t) { error = 'Select a trace, net or RF area first.'; renderResult(); return; }
     readSettings();
     const recipe = replayRecipe(t, sweepOptions());
+    let key = '';
+    try { key = projectKey(t); } catch (e) { key = ''; }
+    solvedKey = key;
     result = null; error = ''; progress = null; startInfo = null; builtWarnings = [];
     building = true;
     renderResult();
@@ -582,6 +597,24 @@
   }
 
   // ---------- panel rendering ----------
+  function currentKey() {
+    if (!D) return '';
+    const t = currentTarget();
+    if (!t) return '';
+    try { return projectKey(t); } catch (e) { return ''; }
+  }
+  function resultIsStale() {
+    if (!result) return false;
+    if (typeof Sim3DStale !== 'undefined') return Sim3DStale.isStale(true, solvedKey, currentKey());
+    return !solvedKey || solvedKey !== currentKey();
+  }
+  function updateStaleBanner() {
+    const box = $3('sim3dStale');
+    if (!box) return;
+    const stale = resultIsStale();
+    if (box.hidden === !stale) return;
+    box.hidden = !stale;
+  }
   function panelHtml() {
     return `<div class="sim3d-head">
         <div><h3>3D full-wave check</h3>
@@ -589,6 +622,7 @@
         <div class="sim3d-actions"><button type="button" id="sim3dRun" class="sim-primary">Run 3D solve</button><button type="button" id="sim3dStop" hidden>Stop</button></div>
       </div>
       <div id="sim3dProgress" class="sim3d-progress" hidden><div class="sim3d-bar"><span id="sim3dBarFill"></span></div><span id="sim3dProgressText"></span></div>
+      <div id="sim3dStale" class="sim3d-msg stale" role="status" hidden><b>Inputs changed since this solve.</b> <span>${s3Esc(typeof Sim3DStale !== 'undefined' ? Sim3DStale.STALE_TEXT : 'The target, stackup, ports or solver settings no longer match the 3D result below.')}</span><button type="button" id="sim3dStaleRun" class="sim-primary">Run 3D solve again</button></div>
       <div id="sim3dResultArea"></div>`;
   }
   function ensurePanel() {
@@ -601,6 +635,8 @@
       run.addEventListener('click', start);
       const stop = $3('sim3dStop');
       if (stop) stop.addEventListener('click', cancel);
+      const again = $3('sim3dStaleRun');
+      if (again) again.addEventListener('click', start);
     }
   }
   window.sim3dOnShow = function () {
@@ -734,6 +770,7 @@
 
   function renderResult() {
     ensurePanel();
+    updateStaleBanner();
     const el = $3('sim3dResultArea');
     if (!el) return;
     if (error) {
@@ -1220,18 +1257,31 @@
   window.sim3dStart = start;
   window.sim3dIsRunning = () => !!running;
   window.sim3dError = () => error || '';
+  window.sim3dInputsChanged = updateStaleBanner;
+  window.sim3dResultStale = resultIsStale;
   window.sim3dApplySettings = function (settings) {
     Object.assign(s3d, DEFAULTS, settings || {});
     save();
     syncSettings();
     clearProjectCache();
     updateMeshNote();
+    updateStaleBanner();
   };
 
   // ---------- settings wiring ----------
   for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dExcite', 'sim3dDecay', 'sim3dMaxSteps', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
     const el = $3(id);
     if (el) el.addEventListener('change', readSettings);
+  }
+  // Any control edit in either simulation dialog can change the 3D inputs; the
+  // event bubbles after the control's own handler has updated the state.
+  if (typeof document !== 'undefined') {
+    const refresh = e => {
+      const t = e && e.target;
+      if (t && t.closest && t.closest('#simStudio, #simDialog')) updateStaleBanner();
+    };
+    document.addEventListener('change', refresh);
+    document.addEventListener('input', refresh);
   }
   ensurePanel();
   syncSettings();
