@@ -115,3 +115,7 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## Floating dialog keyboard focus (item 250)
 
 - **The Display Colors and Panel settings dialogs take and keep keyboard focus while open.** Opening either dialog focuses the dialog container (`tabindex="-1"`), Tab / Shift+Tab cycle only through its visible enabled controls (the colours grid keeps its single roving tab stop), Escape closes the dialog even when focus is in an input or select inside it, and closing returns focus to the control the user came from. `DialogFocus` in `www/dialog-focus.js` binds both windows and watches their `hidden` attribute, so every existing open/close path (ribbon button, shortcut, close button, Escape, panel turning off) gets the same behavior; the global keyboard handler no longer decides Escape for these dialogs.
+
+## RF Studio: coalesced 2D re-solves (item 251)
+
+- **One 2D solve runs at a time; requests made during a solve or a stored-run re-run collapse into a single pending re-solve.** `www/sim-run-queue.js` (`SimRunQueue.create()`) tracks active/pending. `stRun2D()` in `www/app-sim-studio.js` queues the request when busy or while `stRerunBusy` is set, skips publishing a result that a newer request has superseded (so stale numbers neither flash nor enter run history), and starts the pending solve with the latest inputs when the active work ends. Closing the studio clears pending work; a finished 2D re-run drains a queued analysis.
