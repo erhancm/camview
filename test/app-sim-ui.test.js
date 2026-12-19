@@ -58,17 +58,18 @@ test('RF calculators live in their own window, not the Studio rail', () => {
   assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.out/);
 });
 
-test('classic RF dialog is gone; its state block stays hidden for RF Studio', () => {
+test('classic RF dialog and its hidden state block are gone; RF Studio owns the controls', () => {
   assert.doesNotMatch(html, /id="simDialog"/);
   assert.doesNotMatch(js, /openSimDialog|simShowTab|simStartBatch|runSimulation/);
-  assert.match(html, /<div id="simState" hidden>/);
+  assert.doesNotMatch(html, /id="simState"|id="simTarget"/);
+  assert.match(js, /let simTargetIdx = -1/);
   assert.match(js, /coupleGapMm/);
   assert.match(js, /deembedMm/);
   assert.match(js, /couplePair/);
   const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
   assert.doesNotMatch(studio, /stOpenClassic|stClassicOpen/);
   assert.match(studio, /id="stPrint"/, 'RF Studio prints the report (PDF)');
-  assert.match(studio, /park\.appendChild\(panel\)/, '3D panel parks in #simState');
+  assert.match(studio, /<div id="st3dHost"><div id="sim3dPanel"><\/div><\/div>/, '3D panel lives in the Full-wave tab');
 });
 
 test('RF tab offers the check results as CSV', () => {
@@ -78,11 +79,13 @@ test('RF tab offers the check results as CSV', () => {
 });
 
 test('3D full-wave is part of RF Studio, not a separate NobuRF window', () => {
-  assert.match(html, /id="sim3dPanel"/);
-  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-  }
+  const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
   const js3 = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
+  for (const id of ['st3dSolver', 'st3dCell', 'st3dAirXy', 'st3dAirBelow', 'st3dAirAbove', 'st3dAccuracy']) {
+    assert.match(studio, new RegExp(`id="${id}"`), `${id} missing from RF Studio`);
+    assert.match(js3, new RegExp(`'${id}'`), `${id} not read by app-sim-3d.js`);
+  }
+  assert.match(js3, /window\.sim3dReadSettings = readSettings/);
   assert.doesNotMatch(js, /window\.open\('\/noburf\//, 'app-sim.js must not open the NobuRF workbench');
   assert.match(js3, /id="sim3dRun"/);
   assert.match(js3, /\/noburf\/camview\.html/, 'the bridge page is embedded in CAMView');
@@ -93,10 +96,10 @@ test('3D full-wave is part of RF Studio, not a separate NobuRF window', () => {
 
 test('manual ports and topology controls exist; the quick stackup editor is gone', () => {
   for (const id of ['simStackDialog', 'ssTable', 'ssApply', 'simFab', 'simStack']) assert.doesNotMatch(html, new RegExp(`id="${id}"`), `${id} should be gone`);
-  for (const id of ['simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsNote', 'simTopologyNote']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-    assert.match(js, new RegExp(`['"]${id}['"]`), `${id} not referenced in app-sim.js`);
-  }
+  const studio = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
+  for (const id of ['X', 'Y', 'Layer', 'Ref', 'Z']) assert.match(studio, new RegExp(`id="stP\\$\\{n\\}${id}"`), `port ${id} missing from RF Studio`);
+  for (const id of ['stP2On', 'stPortsNote']) assert.match(studio, new RegExp(`id="${id}"`), `${id} missing from RF Studio`);
+  assert.doesNotMatch(html, /id="simP1X"|id="simTopologyNote"/, 'the hidden port copy is gone');
   assert.match(js, /customStacks/);
   assert.match(js, /simPortsForBuild/);
   assert.doesNotMatch(js, /openSimStackEditor|ssApplyEdit/);

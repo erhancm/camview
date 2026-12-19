@@ -138,8 +138,9 @@ test('far-field CSV flattens co/cross E and H cuts', () => {
 });
 
 test('dialog has the field, frequency, phase, cut and export controls', () => {
-  for (const id of ['sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
+  const studio = read('app-sim-studio.js');
+  for (const id of ['st3dCuts', 'st3dFarField', 'st3dFarFieldFreq']) {
+    assert.match(studio, new RegExp(`id="${id}"`), `${id} missing from RF Studio`);
     assert.match(app3d, new RegExp(`'${id}'`), `${id} not wired in app-sim-3d.js`);
   }
   assert.match(html, /sim-3d-util\.js\?v=/);
@@ -342,27 +343,22 @@ test('3D from Studio reads Studio sweep values and stackup, classic keeps its ow
 test('3D full-wave budget, excitation and single-port far-field are wired end to end', () => {
   const studio = read('app-sim-studio.js');
   const simJs = read('app-sim.js');
-  for (const id of ['sim3dExcite', 'sim3dDecay', 'sim3dMaxSteps']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-    assert.match(app3d, new RegExp(`'${id}'`), `${id} not wired in app-sim-3d.js`);
-    assert.match(studio, new RegExp(`'${id}'`), `${id} not mirrored by Studio`);
-  }
   for (const id of ['st3dExcite', 'st3dDecay', 'st3dMaxSteps']) {
     assert.match(studio, new RegExp(`id="${id}"`), `${id} missing from Studio markup`);
+    assert.match(app3d, new RegExp(`'${id}'`), `${id} not wired in app-sim-3d.js`);
   }
-  assert.match(html, /id="sim3dExcite"[^>]*>[\s\S]*?<option value="all">All ports<\/option><option value="p1">P1 only<\/option>/);
-  assert.match(html, /id="sim3dDecay"[^>]*value="40"/);
-  assert.match(html, /id="sim3dMaxSteps"[^>]*value="20000"/);
-  assert.match(html, /P1 only excites P1 and is for S11\/S21 verification; S22 is unavailable/);
+  assert.match(studio, /id="st3dExcite"[^>]*>[\s\S]*?<option value="all">All ports<\/option><option value="p1">P1 only<\/option>/);
+  assert.match(studio, /id="st3dDecay"[^>]*value="40"/);
+  assert.match(studio, /id="st3dMaxSteps"[^>]*value="20000"/);
 
   // Defaults match the builder defaults, so existing projects are unchanged.
   assert.match(app3d, /energyDecayDb:\s*40/);
   assert.match(app3d, /maxSteps:\s*20000/);
   assert.match(app3d, /excite:\s*'all'/);
   assert.match(simJs, /energyDecayDb: 40, maxSteps: 20000, excite: 'all'/);
-  assert.match(app3d, /set\('sim3dExcite'[\s\S]*?set\('sim3dDecay'[\s\S]*?set\('sim3dMaxSteps'/);
-  assert.match(app3d, /s3d\.energyDecayDb = Math\.round\(num\('sim3dDecay', DEFAULTS\.energyDecayDb, 5, 80\)\)/);
-  assert.match(app3d, /s3d\.maxSteps = Math\.round\(num\('sim3dMaxSteps', DEFAULTS\.maxSteps, 100, 2000000\)\)/);
+  assert.match(app3d, /set\('st3dExcite'[\s\S]*?set\('st3dDecay'[\s\S]*?set\('st3dMaxSteps'/);
+  assert.match(app3d, /s3d\.energyDecayDb = Math\.round\(num\('st3dDecay', DEFAULTS\.energyDecayDb, 5, 80\)\)/);
+  assert.match(app3d, /s3d\.maxSteps = Math\.round\(num\('st3dMaxSteps', DEFAULTS\.maxSteps, 100, 2000000\)\)/);
 
   // Project options: stop criteria, excitation and cache key.
   assert.match(app3d, /stop:\s*\{\s*energy_decay_db:\s*s3d\.energyDecayDb,\s*max_steps:\s*s3d\.maxSteps\s*\}/);
@@ -372,10 +368,7 @@ test('3D full-wave budget, excitation and single-port far-field are wired end to
   // 1-port region far field passes through the 3D builder.
   assert.match(app3d, /far_field_ghz: farFieldGhz !== null \? \[farFieldGhz\] : undefined/);
 
-  // Studio mirrors the three controls and explains P1-only excitation.
-  assert.match(studio, /st3dExcite: 'sim3dExcite'/);
-  assert.match(studio, /st3dDecay: 'sim3dDecay'/);
-  assert.match(studio, /st3dMaxSteps: 'sim3dMaxSteps'/);
-  assert.match(studio, /set\('st3dExcite'[\s\S]*?set\('st3dDecay'[\s\S]*?set\('st3dMaxSteps'/);
+  // Studio's controls feed app-sim-3d directly and explain P1-only excitation.
+  assert.match(studio, /sim3dReadSettings\(\)/);
   assert.match(studio, /P1 only excites P1 and is for S11\/S21 verification; S22 is unavailable/);
 });

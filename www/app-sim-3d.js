@@ -46,22 +46,22 @@
     if (typeof simSaveSettings === 'function') simSaveSettings();
   }
 
-  // ---------- controls in the setup sidebar ----------
+  // ---------- controls: RF Studio's Full-wave setup (st3d* inputs) ----------
   function syncSettings() {
     const set = (id, v) => { const el = $3(id); if (el) el.value = v; };
     const check = (id, v) => { const el = $3(id); if (el) el.checked = !!v; };
-    set('sim3dSolver', s3d.solver);
-    set('sim3dCell', s3d.cellMm);
-    set('sim3dAirXy', s3d.airXy);
-    set('sim3dAirBelow', s3d.airBelow);
-    set('sim3dAirAbove', s3d.airAbove);
-    set('sim3dAccuracy', s3d.accuracy);
-    set('sim3dExcite', s3d.excite === 'p1' ? 'p1' : 'all');
-    set('sim3dDecay', s3d.energyDecayDb);
-    set('sim3dMaxSteps', s3d.maxSteps);
-    check('sim3dCuts', s3d.cuts);
-    check('sim3dFarField', s3d.farField);
-    const ff = $3('sim3dFarFieldFreq');
+    set('st3dSolver', s3d.solver);
+    set('st3dCell', s3d.cellMm);
+    set('st3dAirXy', s3d.airXy);
+    set('st3dAirBelow', s3d.airBelow);
+    set('st3dAirAbove', s3d.airAbove);
+    set('st3dAccuracy', s3d.accuracy);
+    set('st3dExcite', s3d.excite === 'p1' ? 'p1' : 'all');
+    set('st3dDecay', s3d.energyDecayDb);
+    set('st3dMaxSteps', s3d.maxSteps);
+    check('st3dCuts', s3d.cuts);
+    check('st3dFarField', s3d.farField);
+    const ff = $3('st3dFarFieldFreq');
     if (ff) ff.value = s3d.farFieldGHz === null || s3d.farFieldGHz === undefined ? '' : s3d.farFieldGHz;
   }
   function readSettings() {
@@ -71,18 +71,18 @@
       if (!Number.isFinite(v)) return d;
       return Math.min(hi, Math.max(lo, v));
     };
-    s3d.solver = $3('sim3dSolver') ? $3('sim3dSolver').value : 'auto';
-    s3d.cellMm = num('sim3dCell', DEFAULTS.cellMm, 0.02, 5);
-    s3d.airXy = Math.round(num('sim3dAirXy', DEFAULTS.airXy, 1, 200));
-    s3d.airBelow = Math.round(num('sim3dAirBelow', DEFAULTS.airBelow, 1, 200));
-    s3d.airAbove = Math.round(num('sim3dAirAbove', DEFAULTS.airAbove, 1, 200));
-    s3d.accuracy = $3('sim3dAccuracy') ? $3('sim3dAccuracy').value : 'off';
-    s3d.excite = $3('sim3dExcite') && $3('sim3dExcite').value === 'p1' ? 'p1' : 'all';
-    s3d.energyDecayDb = Math.round(num('sim3dDecay', DEFAULTS.energyDecayDb, 5, 80));
-    s3d.maxSteps = Math.round(num('sim3dMaxSteps', DEFAULTS.maxSteps, 100, 2000000));
-    s3d.cuts = !!($3('sim3dCuts') && $3('sim3dCuts').checked);
-    s3d.farField = !!($3('sim3dFarField') && $3('sim3dFarField').checked);
-    const ff = $3('sim3dFarFieldFreq');
+    s3d.solver = $3('st3dSolver') ? $3('st3dSolver').value : 'auto';
+    s3d.cellMm = num('st3dCell', DEFAULTS.cellMm, 0.02, 5);
+    s3d.airXy = Math.round(num('st3dAirXy', DEFAULTS.airXy, 1, 200));
+    s3d.airBelow = Math.round(num('st3dAirBelow', DEFAULTS.airBelow, 1, 200));
+    s3d.airAbove = Math.round(num('st3dAirAbove', DEFAULTS.airAbove, 1, 200));
+    s3d.accuracy = $3('st3dAccuracy') ? $3('st3dAccuracy').value : 'off';
+    s3d.excite = $3('st3dExcite') && $3('st3dExcite').value === 'p1' ? 'p1' : 'all';
+    s3d.energyDecayDb = Math.round(num('st3dDecay', DEFAULTS.energyDecayDb, 5, 80));
+    s3d.maxSteps = Math.round(num('st3dMaxSteps', DEFAULTS.maxSteps, 100, 2000000));
+    s3d.cuts = !!($3('st3dCuts') && $3('st3dCuts').checked);
+    s3d.farField = !!($3('st3dFarField') && $3('st3dFarField').checked);
+    const ff = $3('st3dFarFieldFreq');
     const fv = ff && ff.value !== '' ? +ff.value : NaN;
     s3d.farFieldGHz = Number.isFinite(fv) && fv > 0 ? fv : null;
     save();
@@ -92,6 +92,7 @@
     return s3d;
   }
   window.sim3dSyncSettings = function () { ensurePanel(); syncSettings(); updateMeshNote(); };
+  window.sim3dReadSettings = readSettings;
 
   // ---------- bridge page ----------
   function ensureBridge() {
@@ -170,15 +171,11 @@
     if (run) { run.disabled = on; run.hidden = on; }
     if (stop && !on) stop.hidden = true;
     if (stop) { stop.hidden = !on; stop.disabled = !on; }
-    const msg = $3('simMsg');
-    if (msg && on) msg.textContent = '3D full-wave solve running…';
   }
 
   // ---------- target + project ----------
   function currentTarget() {
-    if (typeof simTargets === 'undefined' || !$3('simTarget')) return null;
-    const t = simTargets[+$3('simTarget').value];
-    return t || null;
+    return typeof simCurrentTarget === 'function' ? simCurrentTarget() : null;
   }
   function bandFreqs(opts) {
     // The project builder clamps its analysis band to at least 0.01 GHz.
@@ -312,7 +309,7 @@
   }
   function clearProjectCache() { cachedDef = null; cachedKey = ''; }
   function updateMeshNote() {
-    const el = $3('sim3dMeshNote');
+    const el = $3('st3dMeshNote');
     if (!el) return;
     // Building the full-wave project costs seconds on a dense board. While the
     // studio is opening on a 2D tab the mesh estimate is not on screen; the
@@ -320,14 +317,14 @@
     if (typeof stOpening !== 'undefined' && stOpening &&
         (typeof stSettings === 'undefined' || stSettings.tab !== 'fullwave')) return;
     const t = currentTarget();
-    if (!D || !t) { el.textContent = ''; el.className = 'sim-note'; return; }
+    if (!D || !t) { el.textContent = ''; el.classList.remove('warn'); return; }
     try {
       const def = getProject(t);
       const est = estimateProject(def.project);
       const m = est.total;
       const size = m >= 1e7 ? (m / 1e6).toFixed(0) : (m / 1e6).toFixed(1);
       const cellTxt = Number.isFinite(+String(def.project.mesh.cell).split(' ')[0]) ? String(def.project.mesh.cell) : '';
-      el.className = 'sim-note' + (m > MESH_WARN ? ' warn' : '');
+      el.classList.toggle('warn', m > MESH_WARN);
       const narrowed = (def.warnings || []).find(w => /^Mesh cell narrowed/.test(w));
       el.textContent = `Mesh about ${size} M cells (${est.nx}×${est.ny}×${est.nz}) at ${cellTxt}. ` +
         (narrowed ? narrowed + ' ' : '') +
@@ -335,7 +332,7 @@
           ? 'Too large for a browser solve: choose a single trace item as the target, or raise the mesh cell toward the trace width.'
           : m > MESH_WARN ? 'Large: expect a long solve; a shorter trace item or a cell near the trace width is faster.' : '');
     } catch (e) {
-      el.className = 'sim-note warn';
+      el.classList.add('warn');
       el.textContent = e && e.message ? e.message : '';
     }
   }
@@ -992,8 +989,7 @@
       view.snapshotPng(lines).then(blob => {
         simDownload(((r.projectName || 'trace').replace(/[^\w.-]+/g, '_')) + '-3d.png', blob);
       }).catch(e => {
-        const msg = $3('simMsg');
-        if (msg) msg.textContent = e && e.message ? e.message : String(e);
+        if (typeof stStatus === 'function') stStatus('err', '3D picture not saved: ' + (e && e.message ? e.message : String(e)));
       });
     });
   }
@@ -1271,16 +1267,13 @@
   };
 
   // ---------- settings wiring ----------
-  for (const id of ['sim3dSolver', 'sim3dCell', 'sim3dAirXy', 'sim3dAirBelow', 'sim3dAirAbove', 'sim3dAccuracy', 'sim3dExcite', 'sim3dDecay', 'sim3dMaxSteps', 'sim3dCuts', 'sim3dFarField', 'sim3dFarFieldFreq']) {
-    const el = $3(id);
-    if (el) el.addEventListener('change', readSettings);
-  }
-  // Any control edit in either simulation dialog can change the 3D inputs; the
+  // RF Studio wires its st3d* inputs to sim3dReadSettings (they are built after this file runs).
+  // Any control edit in RF Studio can change the 3D inputs; the
   // event bubbles after the control's own handler has updated the state.
   if (typeof document !== 'undefined') {
     const refresh = e => {
       const t = e && e.target;
-      if (t && t.closest && t.closest('#simStudio, #simState')) updateStaleBanner();
+      if (t && t.closest && t.closest('#simStudio')) updateStaleBanner();
     };
     document.addEventListener('change', refresh);
     document.addEventListener('input', refresh);

@@ -1,6 +1,6 @@
 'use strict';
 // RF simulation state shared by RF Studio (trace-sim.js does the physics):
-// target list, stackup build, ports, 3D settings (hidden #simState inputs).
+// target list, stackup build, ports and 3D settings; RF Studio owns the controls.
 // - Ribbon: Simulate -> RF Studio with the selected trace/net and stackup
 // - Right-click a trace in 2D -> Simulate
 // - Info panel links for traces and nets
@@ -25,6 +25,11 @@ function simSaveSettings() { savePrefSetting(SIM_KEY, JSON.stringify(simSettings
 
 let simLast = null;
 let simTargets = [];
+// The target RF Studio works on (index into simTargets, -1 = none) and the
+// plain-text summaries its target card shows.
+let simTargetIdx = -1, simTargetInfoText = '', simTopologyText = '';
+function simCurrentTarget() { return simTargets[simTargetIdx] || null; }
+function simSetTarget(i) { simTargetIdx = Number.isInteger(+i) ? +i : -1; simUpdateTargetInfo(); }
 let simRegion = null; // { x0, y0, x1, y1 } mm — RF structure target (filters, antennas)
 
 const simEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -167,7 +172,7 @@ function simRefLayerDefault(layer, stack) {
   return simStackToDesign(refSi, stackCu, maxL);
 }
 function simTargetKey() {
-  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  const t = simCurrentTarget();
   if (!t) return '';
   if (t.type === 'region') return 'region:' + [t.region.x0, t.region.y0, t.region.x1, t.region.y1].map(v => (+v).toFixed(4)).join(':');
   return t.type === 'net' ? 'net:' + t.net : 'item:' + [t.item && t.item.L, t.item && t.item.w, t.item && t.item.pts && t.item.pts.length, t.item && t.item.pts && t.item.pts[0], t.item && t.item.pts && t.item.pts[1]].join(':');
@@ -384,41 +389,12 @@ function simAutoRegionPorts(t, stack) {
   };
   return { key: simTargetKey(), stackId: stack.id, p1: mk(left, 'left'), p2: mk(right, 'right') };
 }
-function simFillPortSelect(sel, value) {
-  if (!sel) return;
-  const nums = simDesignCopperNums();
-  sel.innerHTML = nums.map(n => `<option value="${n}">${simEsc(simLayerName(n))}</option>`).join('');
-  if (nums.includes(+value)) sel.value = String(value);
-}
 function simRenderPorts() {
-  const fields = [['1', 'simP1'], ['2', 'simP2']];
-  for (const [n, pre] of fields) {
-    const p = simPorts && simPorts['p' + n];
-    const mode = $(pre + 'Mode');
-    if (mode) { mode.textContent = p ? (p.auto ? 'auto' : 'manual') : '–'; mode.className = 'sim-port-mode' + (p && !p.auto ? ' manual' : ''); }
-    const setV = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v; };
-    setV(pre + 'X', p ? (+p.x).toFixed(3) : '');
-    setV(pre + 'Y', p ? (+p.y).toFixed(3) : '');
-    setV(pre + 'Z', p ? p.z : '');
-    if (p) { simFillPortSelect($(pre + 'Layer'), p.layer); simFillPortSelect($(pre + 'Ref'), p.ref); }
-    else { simFillPortSelect($(pre + 'Layer'), ''); simFillPortSelect($(pre + 'Ref'), ''); }
-  }
-  const on = $('simP2On');
-  if (on) on.checked = !simPorts || simPorts.p2.enabled !== false;
-  const note = $('simPortsNote');
-  if (note) {
-    if (!simPorts) note.textContent = '';
-    else {
-      const p1 = simPorts.p1, p2 = simPorts.p2;
-      note.textContent = `P1 ${simLayerName(p1.layer)} → ref ${simLayerName(p1.ref)} (${p1.auto ? 'auto' : 'manual'}) · ` +
-        `P2 ${p2.enabled === false ? 'off' : `${simLayerName(p2.layer)} → ref ${simLayerName(p2.ref)} (${p2.auto ? 'auto' : 'manual'})`}. ` +
-        'Used by the 3D full-wave solve; 2D uses the routed path ends.';
-    }
-  }
+  if (typeof stSyncPortsFromState === 'function') stSyncPortsFromState();
 }
 function simRefreshPorts(force) {
   if (!D) { simPorts = null; simRenderPorts(); return; }
-  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  const t = simCurrentTarget();
   if (!t) { simPorts = null; simRenderPorts(); return; }
   const stack = simSelectedStack();
   const key = simTargetKey();
@@ -447,24 +423,8 @@ function simRefreshPorts(force) {
   }
   simRenderPorts();
 }
-function simReadPortInputs(only) {
-  if (!simPorts) return;
-  for (const n of only ? [String(only)] : ['1', '2']) {
-    const p = simPorts['p' + n];
-    const num = (id) => { const el = $(id); return el ? +el.value : NaN; };
-    if (!p) continue;
-    p.x = num('simP' + n + 'X'); p.y = num('simP' + n + 'Y'); p.z = num('simP' + n + 'Z');
-    p.layer = num('simP' + n + 'Layer'); p.ref = num('simP' + n + 'Ref');
-    p.auto = false;
-    if (n === '2') p.enabled = $('simP2On') ? $('simP2On').checked : true;
-  }
-  if (simSettings.ports) simSettings.ports[simPorts.key] = { p1: simPorts.p1, p2: simPorts.p2 };
-  simSaveSettings();
-  simRenderPorts();
-  sim3dRefreshNote();
-}
 function simPortsAuto() {
-  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
+  const t = simCurrentTarget();
   if (!D || !t) return;
   try { simPorts = simAutoPorts(t, simSelectedStack()); } catch (e) { simPorts = null; }
   if (simPorts && simSettings.ports) delete simSettings.ports[simPorts.key];
@@ -504,10 +464,8 @@ function simSetPort(idx, pos) {
 
 // ---------- topology & reference plane summary ----------
 function simUpdateTopology() {
-  const el = $('simTopologyNote');
-  if (!el) return;
-  const t = typeof simTargets !== 'undefined' && $('simTarget') ? simTargets[+$('simTarget').value] : null;
-  if (!D || !t) { el.textContent = ''; return; }
+  const t = simCurrentTarget();
+  if (!D || !t) { simTopologyText = ''; return; }
   if (t.type === 'region') {
     try {
       const items = simRegionCopper(t);
@@ -516,9 +474,9 @@ function simUpdateTopology() {
       const w = Math.abs(r.x1 - r.x0), h = Math.abs(r.y1 - r.y0);
       const stack = simSelectedStack();
       const stackCu = ((stack && stack.layers) || []).filter(l => l.kind === 'copper').length;
-      el.textContent = `RF area ${simSf(w, 2)} × ${simSf(h, 2)} mm · ${items.length} copper item${items.length === 1 ? '' : 's'} on layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
+      simTopologyText = `RF area ${simSf(w, 2)} × ${simSf(h, 2)} mm · ${items.length} copper item${items.length === 1 ? '' : 's'} on layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
         (stackCu >= 2 ? ' · reference plane from the stackup' : ' · no reference plane in this stackup');
-    } catch (e) { el.textContent = ''; }
+    } catch (e) { simTopologyText = ''; }
     return;
   }
   try {
@@ -534,66 +492,58 @@ function simUpdateTopology() {
     }
     const splits = (p.warnings || []).filter(w => /separate copper chains/.test(w)).length;
     const len = p.segments.reduce((a, s) => a + s.lengthMm, 0);
-    el.textContent = `${p.segments.length} segment${p.segments.length === 1 ? '' : 's'} · ${simSf(len, 1)} mm · signal layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
+    simTopologyText = `${p.segments.length} segment${p.segments.length === 1 ? '' : 's'} · ${simSf(len, 1)} mm · signal layer${layers.length === 1 ? '' : 's'} ${layers.map(simLayerName).join(', ')}` +
       (refs.size ? ` · reference plane${refs.size === 1 ? '' : 's'} ${[...refs].sort((a, b) => a - b).map(simLayerName).join(', ')}` : ' · no reference plane in this stackup') +
       ` · ${p.itemCount} trace item${p.itemCount === 1 ? '' : 's'}` +
       (splits ? ` · ${splits} layer${splits === 1 ? '' : 's'} split into separate chains (net branched or drawn in pieces)` : ' · one chain per layer');
-  } catch (e) { el.textContent = e.message || ''; }
+  } catch (e) { simTopologyText = e.message || ''; }
 }
 
 function simBuildTargets(prefSpec) {
-  if (!D) { simTargets = []; $('simTarget').innerHTML = '<option value="-1">No design open</option>'; return; }
+  if (!D) { simTargets = []; simTargetIdx = -1; simTargetInfoText = simTopologyText = ''; return; }
   if (prefSpec && prefSpec.region) simRegion = {
     x0: Math.min(prefSpec.region.x0, prefSpec.region.x1), x1: Math.max(prefSpec.region.x0, prefSpec.region.x1),
     y0: Math.min(prefSpec.region.y0, prefSpec.region.y1), y1: Math.max(prefSpec.region.y0, prefSpec.region.y1),
   };
   if (prefSpec && prefSpec.clearRegion) simRegion = null;
   simTargets = [];
-  const h = [];
   if (simRegion) {
     const r = simRegion;
     simTargets.push({ type: 'region', region: Object.assign({}, r), label: `RF area ${simSf(Math.abs(r.x1 - r.x0), 2)} × ${simSf(Math.abs(r.y1 - r.y0), 2)} mm` });
-    h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
   const item = state.selItem, netPref = prefSpec && prefSpec.net;
   const selectedOnly = prefSpec && prefSpec.onlyItem && prefSpec.item;
   if (selectedOnly || (item && simTraceLike(item))) {
     const it = selectedOnly || item;
     simTargets.push({ type: 'item', item: it, label: `Selected trace only (L${it.L}, ${simSf(it.w * unitMM(D.units), 3)} mm)` });
-    h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
   for (const n of simListNetTargets()) {
     const label = `${n.net} — ${simSf(n.len, 1)} mm, ${n.layers.size} layer${n.layers.size > 1 ? 's' : ''}${n.pour ? ' · pour' : ''}`;
     simTargets.push({ type: 'net', net: n.net, label, pour: !!n.pour, pieces: n.pieces, lenMm: n.len });
-    h.push(`<option value="${simTargets.length - 1}">${simEsc(simTargets[simTargets.length - 1].label)}</option>`);
   }
-  if (!simTargets.length) h.push('<option value="-1">No routed traces found (use RF area for pads/pours/filters)</option>');
-  $('simTarget').innerHTML = h.join('');
   // default: the net of the selection, else the single item
-  let pick = 0;
+  let pick = simTargets.length ? 0 : -1;
   if (simRegion && prefSpec && prefSpec.region) pick = 0;
   const wantNet = netPref || (item && item.net) || null;
   if (!(simRegion && prefSpec && prefSpec.region) && wantNet && !selectedOnly) {
     const i = simTargets.findIndex(t => t.type === 'net' && t.net === wantNet);
     if (i >= 0) pick = i;
   }
-  $('simTarget').value = String(pick);
-  simUpdateTargetInfo();
+  simSetTarget(pick);
 }
 function simUpdateTargetInfo() {
-  const el = $('simTargetInfo');
-  const t = simTargets[+$('simTarget').value] || null;
-  if (!t) { el.textContent = ''; return; }
+  const t = simCurrentTarget();
+  if (!t) { simTargetInfoText = simTopologyText = ''; simRefreshPorts(false); return; }
   if (t.type === 'region') {
     const r = t.region;
-    el.textContent = `RF area ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
+    simTargetInfoText = `RF area ${simSf(Math.min(r.x0, r.x1), 2)}–${simSf(Math.max(r.x0, r.x1), 2)} mm × ${simSf(Math.min(r.y0, r.y1), 2)}–${simSf(Math.max(r.y0, r.y1), 2)} mm — all copper inside the box is modelled, including floating metal`;
     simRefreshPorts(false);
     simUpdateTopology();
     sim3dRefreshNote();
     return;
   }
   if (t.type === 'net' && t.pour) {
-    el.textContent = `${t.net} is a copper pour (${t.pieces} hatch segments, ${simSf(t.lenMm / 1000, 1)} m of strokes). A single-line transmission-line model does not apply — pick a signal net, or model the area in 3D full-wave.`;
+    simTargetInfoText = `${t.net} is a copper pour (${t.pieces} hatch segments, ${simSf(t.lenMm / 1000, 1)} m of strokes). A single-line transmission-line model does not apply — pick a signal net, or model the area in 3D full-wave.`;
     simRefreshPorts(false);
     simUpdateTopology();
     sim3dRefreshNote();
@@ -609,8 +559,8 @@ function simUpdateTargetInfo() {
     }
     const len = cols.reduce((a, s) => a + s.lengthMm, 0);
     const ws = [...new Set(p.segments.map(s => simSf(s.widthMm, 3) + ' mm'))].join(', ');
-    el.textContent = `${cols.length} segment${cols.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
-  } catch (e) { el.textContent = e.message; }
+    simTargetInfoText = `${cols.length} segment${cols.length > 1 ? 's' : ''}, ${simSf(len, 2)} mm, width ${ws}, layer${p.layers.length > 1 ? 's' : ''} ${p.layers.join(', ')}`;
+  } catch (e) { simTargetInfoText = e.message; }
   simRefreshPorts(false);
   simUpdateTopology();
   sim3dRefreshNote();
@@ -924,7 +874,6 @@ function simReadOptions() {
 
 // ---------- wiring ----------
 $('btnSimulate').addEventListener('click', () => window.stOpenStudio && window.stOpenStudio());
-$('simTarget').addEventListener('change', simUpdateTargetInfo);
 $('btnSimBatch').addEventListener('click', () => { if (typeof rfcCheckAll === 'function') rfcCheckAll(); });
 // ribbon tab: refresh the target note
 const simRibbonTab = document.querySelector('.rb-tab[data-rtab=simulate]');
@@ -952,12 +901,6 @@ function simOpen3dCheck() {
   // ports. It runs the bundled NobuRF engine behind a same-origin bridge.
   if (!D) { updateSimRibbonNote(); return; }
   if (window.stOpenStudioTab) window.stOpenStudioTab(simTargetSpec() || {}, 'fullwave');
-}
-for (const id of ['simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z']) {
-  const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('1'));
-}
-for (const id of ['simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On']) {
-  const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('2'));
 }
 $('btnNoburf').addEventListener('click', simOpen3dCheck);
 // RF ribbon: RF nets / Stackup / Design tools / Report

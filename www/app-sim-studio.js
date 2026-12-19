@@ -53,7 +53,6 @@ let stGeom = null, stFieldSol = null;
 let stDetectInfo = null;
 let stAnim = null, stRadAnim = null, stWgAnim = null;
 let stPortsCache = '';
-let st3dMoved = false;
 let stOpener = null;              // element focused before the dialog opened (focus returns there)
 
 const stEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -298,7 +297,7 @@ function stMarkup() {
           <div id="stRunsCompare"></div>
         </section>
         <section class="st-sec" data-st-sec="fullwave" id="stSecFullwave">
-          <div id="st3dHost"></div>
+          <div id="st3dHost"><div id="sim3dPanel"></div></div>
         </section>
       </div>
     </main>
@@ -415,7 +414,7 @@ function stOpen(pref) {
   finally { stOpening = false; }
 }
 function stOpenDialog(pref, dlg) {
-  // target list lives in app-sim.js (hidden #simState inputs)
+  // target list and the current target live in app-sim.js (simTargets, simTargetIdx)
   const targetPref = pref || (typeof simTargetSpec === 'function' ? (simTargetSpec() || {}) : {});
   try { simBuildTargets(Object.assign({ clearRegion: false }, targetPref)); } catch (e) { /* keep going */ }
   try { if (typeof simRefreshPorts === 'function') simRefreshPorts(false); } catch (e) { /* no ports */ }
@@ -423,7 +422,7 @@ function stOpenDialog(pref, dlg) {
   // Open on the net the caller or the board selection names, else the first
   // RF net; with neither the Studio opens with no target (nothing auto-picked).
   const named = !!(targetPref && (targetPref.net || targetPref.item || targetPref.region));
-  let pick = named ? +(stEl('simTarget') ? stEl('simTarget').value : -1) : -1;
+  let pick = named ? simTargetIdx : -1;
   if (!named && typeof rfnList === 'function') {
     const rf = rfnList();
     pick = simTargets.findIndex(t => t.type === 'net' && !t.pour && RfNets.find(rf, t.net));
@@ -434,7 +433,7 @@ function stOpenDialog(pref, dlg) {
   if (typeof rfnRender === 'function') { rfnRender(); rfnMsg(''); }
   stFillFabs();
   stSyncPortsFromState(true);
-  stSync3dFromOld();
+  stSync3d();
   stDetectLine();
   stRenderStackMini();
   stUpdateCalc();
@@ -460,7 +459,6 @@ function stClose() {
   if (stAnim) { cancelAnimationFrame(stAnim); stAnim = null; }
   if (stRadAnim) { try { stRadAnim(); } catch (e) { /* ignore */ } stRadAnim = null; }
   if (stWgAnim) { stWgAnim(); stWgAnim = null; }
-  stReturn3dPanel();
   stRunQueue.clear();
   if (stSimPending) stSimCancel();
   stSheet(false);
@@ -514,12 +512,8 @@ function stFillTargets(pick) {
     : rest.map(opt).join('');
   sel.innerHTML = h;
   sel.value = Number.isInteger(pick) && simTargets[pick] ? String(pick) : '-1';
-  // keep the hidden #simTarget (read by the 3D solver) on the same target
-  const old = stEl('simTarget');
-  if (old) {
-    if (![...old.options].some(o => o.value === '-1')) old.insertAdjacentHTML('afterbegin', '<option value="-1">No target</option>');
-    old.value = sel.value;
-  }
+  // the 3D solver and the ports read app-sim.js's current target
+  if (+sel.value !== simTargetIdx) simSetTarget(+sel.value);
   stUpdateTargetCard();
 }
 // Rebuild the list after the RF nets changed, keeping the current target.
@@ -542,13 +536,11 @@ function stUpdateTargetCard() {
   const pour = !!(t.type === 'net' && t.pour);
   if (badge) badge.textContent = t.type === 'region' ? 'RF area' : pour ? 'pour' : t.type === 'net' ? 'net' : 'trace';
   if (name) name.textContent = t.label;
+  if (info) info.title = simTopologyText;
   if (info) {
     if (t.type === 'region') info.textContent = `Box ${stF(Math.min(t.region.x0, t.region.x1))}–${stF(Math.max(t.region.x0, t.region.x1))} × ${stF(Math.min(t.region.y0, t.region.y1))}–${stF(Math.max(t.region.y0, t.region.y1))} mm`;
     else if (pour) info.textContent = 'Plane-like copper — not a routed trace.';
-    else {
-      const old = stEl('simTargetInfo');
-      info.textContent = old ? old.textContent : '';
-    }
+    else info.textContent = simTargetInfoText;
   }
   const warn = stEl('stTargetWarn');
   if (warn) {
@@ -675,48 +667,21 @@ function stReadPortInputs(which) {
   if (typeof sim3dRefreshNote === 'function') sim3dRefreshNote();
 }
 
-// ---------- 3D setup mirror ----------
-function stSync3dFromOld() {
-  const s3d = simSettings.s3d || {};
-  const set = (id, v) => { const el = stEl(id); if (el) el.value = v; };
-  const chk = (id, v) => { const el = stEl(id); if (el) el.checked = !!v; };
-  set('st3dSolver', s3d.solver || 'auto'); set('st3dCell', s3d.cellMm ?? 0.2); set('st3dAirXy', s3d.airXy ?? 6);
-  set('st3dAirBelow', s3d.airBelow ?? 12); set('st3dAirAbove', s3d.airAbove ?? 20); set('st3dAccuracy', s3d.accuracy || 'off');
-  set('st3dExcite', s3d.excite === 'p1' ? 'p1' : 'all');
-  set('st3dDecay', s3d.energyDecayDb ?? 40); set('st3dMaxSteps', s3d.maxSteps ?? 20000);
-  chk('st3dCuts', s3d.cuts); chk('st3dFarField', s3d.farField); set('st3dFarFieldFreq', s3d.farFieldGHz ?? '');
-  const note = stEl('st3dMeshNote');
-  if (note && stEl('sim3dMeshNote')) note.textContent = stEl('sim3dMeshNote').textContent;
-  stUpdateMeshHint();
-}
-function stPush3dToOld() {
-  const map = { st3dSolver: 'sim3dSolver', st3dCell: 'sim3dCell', st3dAirXy: 'sim3dAirXy', st3dAirBelow: 'sim3dAirBelow', st3dAirAbove: 'sim3dAirAbove', st3dAccuracy: 'sim3dAccuracy', st3dExcite: 'sim3dExcite', st3dDecay: 'sim3dDecay', st3dMaxSteps: 'sim3dMaxSteps', st3dCuts: 'sim3dCuts', st3dFarField: 'sim3dFarField', st3dFarFieldFreq: 'sim3dFarFieldFreq' };
-  for (const [a, b] of Object.entries(map)) {
-    const src = stEl(a), dst = stEl(b);
-    if (!src || !dst) continue;
-    if (src.type === 'checkbox') dst.checked = src.checked; else dst.value = src.value;
-    dst.dispatchEvent(new Event('change'));
-  }
+// ---------- 3D setup ----------
+// The st3d* inputs are app-sim-3d.js's own controls: it fills them
+// (sim3dSyncSettings) and reads them on change (sim3dReadSettings).
+function stSync3d() {
+  if (typeof sim3dSyncSettings === 'function') sim3dSyncSettings();
   stUpdateMeshHint();
 }
 function stUpdateMeshHint() {
   const el = stEl('st3dMeshNote');
-  if (!el) return;
-  if (stEl('sim3dMeshNote') && stEl('sim3dMeshNote').textContent) { el.textContent = stEl('sim3dMeshNote').textContent; return; }
+  if (!el || el.textContent) return;
   el.textContent = `Mesh ${stEl('st3dCell') ? stEl('st3dCell').value : '–'} mm · air ${stEl('st3dAirXy') ? stEl('st3dAirXy').value : '–'} cells XY, ${stEl('st3dAirBelow') ? stEl('st3dAirBelow').value : '–'} below, ${stEl('st3dAirAbove') ? stEl('st3dAirAbove').value : '–'} above. Far field needs ≥ 4 air cells on every side.`;
 }
-function stMove3dPanel() {
-  const host = stEl('st3dHost'), panel = stEl('sim3dPanel');
-  if (host && panel && panel.parentElement !== host) { host.appendChild(panel); st3dMoved = true; }
-  if (panel) panel.hidden = false;
+function stShow3dPanel() {
   if (typeof sim3dSyncSettings === 'function') sim3dSyncSettings();
   if (typeof sim3dOnShow === 'function') sim3dOnShow();
-}
-function stReturn3dPanel() {
-  if (!st3dMoved) return;
-  const panel = stEl('sim3dPanel'), park = stEl('simState');
-  if (panel && park) { park.appendChild(panel); panel.hidden = true; }
-  st3dMoved = false;
 }
 
 // ---------- tabs ----------
@@ -752,7 +717,7 @@ function stSelectTab(name, force) {
   if (name === 'radiation') stRenderRadiation();
   if (name === 'tables') stRenderTables();
   if (name === 'runs') stRenderRuns();
-  if (name === 'fullwave') stMove3dPanel();
+  if (name === 'fullwave') stShow3dPanel();
 }
 
 // ---------- transmission-line detection ----------
@@ -1165,7 +1130,7 @@ function stApplyRecipe(recipe) {
   else if (tg.type === 'region' && tg.region) idx = simTargets.findIndex(t => t.type === 'region' && t.region && ['x0', 'y0', 'x1', 'y1'].every(k => Math.abs(+t.region[k] - +tg.region[k]) < 1e-6));
   if (idx < 0) throw new Error('The target saved with this run is not in the current design.');
   if (stEl('stTarget')) stEl('stTarget').value = String(idx);
-  if (stEl('simTarget')) stEl('simTarget').value = String(idx);
+  simSetTarget(idx);
   const o = recipe.opts || {};
   const set = (id, v) => { const el = stEl(id); if (el && v != null && Number.isFinite(+v)) el.value = v; };
   set('stPortZ', o.portZ); set('stTargetZ', o.targetZ); set('stTol', o.tolPct);
@@ -1218,7 +1183,7 @@ async function stRerunRun(id) {
     if (typeof window.sim3dStart !== 'function') { stRerunBar(true, 'The 3D solver module is not loaded.', false); return; }
     if (typeof window.sim3dIsRunning === 'function' && window.sim3dIsRunning()) { stRerunBar(true, 'A 3D solve is already running.', false); return; }
     if (typeof window.sim3dApplySettings === 'function') window.sim3dApplySettings(entry.recipe.s3d);
-    stSync3dFromOld();
+    stSync3d();
     stSelectTab('fullwave');
     stRerunBar(false);
     await window.sim3dStart();
@@ -2562,7 +2527,7 @@ function stWire() {
     if (x) stDismissNotice(x.dataset.noticeId);
   });
   $('stRun').addEventListener('click', stRun2D);
-  $('stRun3d').addEventListener('click', () => { stSelectTab('fullwave'); stMove3dPanel(); });
+  $('stRun3d').addEventListener('click', () => { stSelectTab('fullwave'); stShow3dPanel(); });
   $('stExportS2p').addEventListener('click', stExportS2p);
   $('stExportHtml').addEventListener('click', stExportHtml);
   $('stExportPng').addEventListener('click', stExportPng);
@@ -2570,8 +2535,7 @@ function stWire() {
 
   // target
   $('stTarget').addEventListener('change', () => {
-    const old = $('simTarget');
-    if (old) { old.value = $('stTarget').value; if (typeof simUpdateTargetInfo === 'function') simUpdateTargetInfo(); }
+    simSetTarget($('stTarget').value);
     stUpdateTargetCard();
     const t = stCurrentTarget();
     stLast = null;
@@ -2669,7 +2633,7 @@ function stWire() {
 
   // 3D setup
   for (const id of ['st3dSolver', 'st3dCell', 'st3dAirXy', 'st3dAirBelow', 'st3dAirAbove', 'st3dAccuracy', 'st3dExcite', 'st3dDecay', 'st3dMaxSteps', 'st3dCuts', 'st3dFarField', 'st3dFarFieldFreq']) {
-    $(id).addEventListener('change', () => { stPush3dToOld(); stSync3dFromOld(); });
+    $(id).addEventListener('change', () => { if (typeof sim3dReadSettings === 'function') sim3dReadSettings(); stUpdateMeshHint(); });
   }
 
   // tabs
