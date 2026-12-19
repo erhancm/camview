@@ -187,3 +187,10 @@ test('drawing and clearing a section update the live status immediately', async 
   // a redraw of the same rectangle must still be announced (force flag)
   assert.match(js, /function cancelSectionAnnounce\(\)/);
 });
+
+test('switching the design clears the section live status instead of keeping the old rectangle', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  assert.match(js, /if \(sectionModel !== snap\.model\) \{\n\s+sectionModel = snap\.model; section = null; sectionPreview = true;\n\s+clearSectionAnnouncement\(\);/);
+  assert.match(js, /function clearSectionAnnouncement\(\) \{\n\s+cancelSectionAnnounce\(\);\n\s+sectionLiveText = '';\n\s+const el = \$\('secLive'\);\n\s+if \(el && el\.textContent\) el\.textContent = '';/);
+});

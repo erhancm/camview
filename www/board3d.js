@@ -1175,7 +1175,10 @@ async function build(reason) {
     showOverlay('Open a design to see it in 3D.', true);
     return;
   }
-  if (sectionModel !== snap.model) { sectionModel = snap.model; section = null; sectionPreview = true; }
+  if (sectionModel !== snap.model) {
+    sectionModel = snap.model; section = null; sectionPreview = true;
+    clearSectionAnnouncement();
+  }
   // every channel job the build will post is given a worker now: a board's six
   // (three a side), a panel's twelve (one copy and the rails, both sides)
   warmTraceWorkers(traceChannels(snap) + 2); // two more: each side's raster is split while the traces run
@@ -2780,6 +2783,15 @@ function scheduleSectionAnnounce() {
 }
 function cancelSectionAnnounce() {
   if (sectionLiveTimer) { clearTimeout(sectionLiveTimer); sectionLiveTimer = 0; }
+}
+// The live region describes the rectangle on screen. When a design switch
+// drops that rectangle, clear the old description silently instead of leaving
+// the previous board's position and size for a screen reader to read.
+function clearSectionAnnouncement() {
+  cancelSectionAnnounce();
+  sectionLiveText = '';
+  const el = $('secLive');
+  if (el && el.textContent) el.textContent = '';
 }
 function announceSectionText(text, force = false) {
   cancelSectionAnnounce();
