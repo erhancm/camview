@@ -138,30 +138,21 @@ test('verifyPair: unmatched vias and unequal widths are reported', () => {
   assert.ok(Math.abs(r.gap.nominalMm - 0.15) < 1e-3, 'edge gap uses both widths: ' + r.gap.nominalMm);
 });
 
-test('differential pair UI is wired in index.html, app-sim-diff.js and the studio', () => {
+test('differential pairs are checked from the RF net list; the old pair dialog is gone', () => {
   const root = path.join(__dirname, '..', 'www');
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const app = fs.readFileSync(path.join(root, 'app-sim-diff.js'), 'utf8');
   const studio = fs.readFileSync(path.join(root, 'app-sim-studio.js'), 'utf8');
   const help = fs.readFileSync(path.join(root, 'app-help.js'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'assets', 'styles.css'), 'utf8');
-  for (const id of ['btnSimDiff', 'simDiffDialog', 'sdPair', 'sdNetA', 'sdNetB', 'sdFab', 'sdStack', 'sdTargetZ', 'sdTol', 'sdMaxSkew', 'sdGapLimit', 'sdGapTol', 'sdFreq', 'sdRun', 'sdCsv', 'sdHtml', 'sdReport', 'sdMsg', 'sdVerdict']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
+  const check = fs.readFileSync(path.join(root, 'rf-check.js'), 'utf8');
+  assert.ok(!fs.existsSync(path.join(root, 'app-sim-diff.js')));
+  for (const id of ['btnSimDiff', 'simDiffDialog', 'sdRun', 'stDiffBtn']) {
+    assert.doesNotMatch(html + studio, new RegExp(`id="${id}"`), `${id} should be gone`);
   }
+  assert.doesNotMatch(html, /app-sim-diff\.js/);
+  assert.doesNotMatch(studio + help, /openSimDiffDialog|simdiff:/);
+  assert.doesNotMatch(css, /#simDiffDialog/);
   assert.match(html, /trace-sim-diff\.js\?v=/);
-  assert.match(html, /app-sim-diff\.js\?v=/);
   assert.ok(html.indexOf('trace-sim.js') < html.indexOf('trace-sim-diff.js'));
-  assert.ok(html.indexOf('app-sim.js') < html.indexOf('app-sim-diff.js'));
-  assert.match(app, /TraceSimDiff\.verifyPair/);
-  assert.match(app, /TraceSimDiff\.detectPairs/);
-  assert.match(app, /TraceSimDiff\.reportCsv/);
-  assert.match(app, /sdDrawPath/);
-  assert.match(app, /sdDrawGap/);
-  assert.match(app, /btnSimDiff/);
-  assert.match(app, /openSimDiffDialog/);
-  assert.match(studio, /id="stDiffBtn"/);
-  assert.match(studio, /openSimDiffDialog/);
-  assert.match(help, /simdiff:/);
-  assert.match(css, /#simDiffDialog/);
-  assert.match(html, /data-help="simdiff"/);
+  assert.match(check, /TraceSimDiff\.verifyPair/);
 });

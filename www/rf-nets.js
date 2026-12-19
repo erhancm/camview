@@ -1,6 +1,7 @@
 /* CAMView — the RF net list: which nets carry RF signals and the impedance
  * each one must meet. One entry per net:
- *   { net, kind: 'se' | 'diff', pair?: partner net (diff only), z0: Ω, tolPct: % }
+ *   { net, kind: 'se' | 'diff', pair?: partner net (diff only), z0: Ω, tolPct: %,
+ *     skewPs?: intra-pair skew limit in ps (diff only; DEFAULT_SKEW_PS when absent) }
  * Kept per design (keyed by designKey) in the browser and in .camview
  * projects. Pure helpers, loaded as a classic script (window.RfNets) and via
  * require(). */
@@ -15,6 +16,7 @@
   const MAX_DESIGNS = 50;      // designs kept in the browser store
   const MAX_NAME = 200;
   const DEFAULTS = { se: { z0: 50, tolPct: 10 }, diff: { z0: 100, tolPct: 10 } };
+  const DEFAULT_SKEW_PS = 10;
 
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -38,6 +40,7 @@
     if (kind === 'diff') {
       const pair = name(e.pair);
       if (pair && pair !== net) out.pair = pair;
+      if (e.skewPs !== undefined && e.skewPs !== null && e.skewPs !== '') out.skewPs = num(e.skewPs, 0, 1000, DEFAULT_SKEW_PS);
     }
     return out;
   }
@@ -113,7 +116,7 @@
         if (p.z0 === undefined) next.z0 = d.z0;
         if (p.tolPct === undefined) next.tolPct = d.tolPct;
         if (p.kind === 'diff' && !p.pair) next.pair = pairPartner(e.net, names || []) || '';
-        if (p.kind !== 'diff') delete next.pair;
+        if (p.kind !== 'diff') { delete next.pair; delete next.skewPs; }
       }
       return next;
     }));
@@ -171,7 +174,7 @@
   }
 
   return {
-    MAX_NETS, MAX_DESIGNS, DEFAULTS,
+    MAX_NETS, MAX_DESIGNS, DEFAULTS, DEFAULT_SKEW_PS,
     normalizeEntry, normalizeList, pairPartner, add, remove, update, find,
     designKey, normalizeStore, getFor, setFor, describe,
   };

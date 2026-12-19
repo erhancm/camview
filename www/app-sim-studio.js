@@ -397,7 +397,7 @@ function stMarkup() {
         <ol class="st-hist-list" id="stCalcHistList" aria-label="Recent RF calculator results"></ol>
       </div>
       <div class="st-rail-card"><h4>Actions</h4>
-        <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn">All nets…</button><button type="button" id="stDiffBtn" title="Verify a routed differential pair: skew, gap, coupled Zdiff, vias and reference plane">Diff pair…</button></div>
+        <div class="st-btnrow"><button type="button" id="stOpenClassic">Classic report…</button><button type="button" id="stBatchBtn" title="Check every RF net (single-ended and differential pairs) against its own target; results open beside the board">Check RF nets</button></div>
         <p class="st-mini-note">All calculations run locally in this browser. The 3D solver uses the bundled NobuRF engine.</p>
       </div>
     </aside>
@@ -2767,15 +2767,7 @@ function stWire() {
     stClose();
     if (typeof stClassicOpen === 'function') stClassicOpen(t ? { net: t.net, item: t.item, region: t.region } : {});
   });
-  $('stBatchBtn').addEventListener('click', () => {
-    stClose();
-    if (typeof stClassicOpen === 'function') { stClassicOpen(stCurrentTarget() || {}); if (typeof simStartBatch === 'function') setTimeout(simStartBatch, 120); }
-  });
-  $('stDiffBtn').addEventListener('click', () => {
-    const t = stCurrentTarget();
-    stClose();
-    if (typeof openSimDiffDialog === 'function') openSimDiffDialog(t ? { net: t.net, item: t.item } : {});
-  });
+  $('stBatchBtn').addEventListener('click', () => { if (typeof rfcCheckAll === 'function') rfcCheckAll(); });
 }
 function stRenderOverviewPlaceholder(note, empty) {
   const title = stEl('stOvTitle'), sub = stEl('stOvSub'), cards = stEl('stOvCards'), checks = stEl('stOvChecks');

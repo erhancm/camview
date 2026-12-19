@@ -1438,7 +1438,6 @@ async function simStartBatch() {
   simBusy = true;
   $('simRun').disabled = true;
   $('simBatch').disabled = true;
-  $('btnSimBatch').disabled = true;
   $('simBatchPanel').hidden = false;
   $('simBatchCancel').hidden = false;
   $('simBatchCsv').disabled = true;
@@ -1471,7 +1470,6 @@ async function simStartBatch() {
   simBatchRunning = false; simBusy = false;
   $('simRun').disabled = false;
   $('simBatch').disabled = false;
-  $('btnSimBatch').disabled = false;
   $('simBatchCancel').hidden = true;
   $('simBatchCsv').disabled = !simBatchRows.length;
   for (const id of ['simFab', 'simStack', 'simTarget']) $(id).disabled = false;
@@ -1593,7 +1591,7 @@ $('simExportS2p').addEventListener('click', () => {
 $('simExportHtml').addEventListener('click', simExportHtml);
 $('simExportPng').addEventListener('click', simExportPng);
 $('simPrint').addEventListener('click', simPrintReport);
-$('btnSimBatch').addEventListener('click', () => { simStartBatch(); });
+$('btnSimBatch').addEventListener('click', () => { if (typeof rfcCheckAll === 'function') rfcCheckAll(); });
 $('simBatch').addEventListener('click', () => { simStartBatch(); });
 $('simBatchCancel').addEventListener('click', () => { simBatchCancel = true; $('simBatchMsg').textContent = 'Cancelling…'; });
 $('simBatchSort').addEventListener('change', () => { simBatchSortBy = $('simBatchSort').value; simRenderBatchTable(); });

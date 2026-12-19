@@ -53,6 +53,22 @@ test('a differential pair is judged on Zdiff and boxed on the worst layer', () =
   assert.match(tight.message, /Zdiff/);
 });
 
+test('a diff pair with matched Zdiff still fails on skew over its limit', () => {
+  // N runs 6 mm further than P: ~40 ps of skew on FR-4
+  const M = model4([traceItem(1, [0, 0, 40, 0], 0.2, 'USB_P'), traceItem(1, [0, 0.38, 46, 0.38], 0.2, 'USB_N')]);
+  const base = RfCheck.checkEntry({ net: 'USB_P', pair: 'USB_N', kind: 'diff', z0: 100, tolPct: 100, skewPs: 1000 }, ctxFor(M));
+  assert.ok(base.skewPs > 10, String(base.skewPs));
+  assert.equal(base.status, 'pass', base.message);
+  assert.equal(base.maxSkewPs, 1000);
+  assert.match(base.message, /Skew \d/);
+  const row = RfCheck.checkEntry({ net: 'USB_P', pair: 'USB_N', kind: 'diff', z0: 100, tolPct: 100 }, ctxFor(M));
+  assert.equal(row.maxSkewPs, 10, 'default limit');
+  assert.equal(row.status, 'fail');
+  assert.ok(row.issues.some(i => /skew/i.test(i.title)), JSON.stringify(row.issues));
+  assert.ok(!row.issues.some(i => /impedance|zdiff/i.test(i.title)), 'impedance stays out of the issues');
+  assert.match(row.message, /skew/i);
+});
+
 test('missing nets and unpaired diff entries become error rows, not throws', () => {
   const M = model4([traceItem(1, [0, 0, 10, 0], 0.2, 'A')]);
   const gone = RfCheck.checkEntry({ net: 'NOPE', kind: 'se', z0: 50, tolPct: 10 }, ctxFor(M));

@@ -90,7 +90,8 @@ function rfnRender() {
       <td><input data-act="z0" type="number" min="1" max="500" step="0.1" value="${e.z0}" aria-label="Target impedance of ${stEsc(e.net)} in ohms"></td>
       <td><input data-act="tol" type="number" min="0.1" max="100" step="0.5" value="${e.tolPct}" aria-label="Tolerance of ${stEsc(e.net)} in percent"></td>
       <td><button type="button" data-act="del" class="st-rf-del" aria-label="Remove ${stEsc(e.net)} from the RF nets" title="Remove">×</button></td>
-    </tr>`;
+    </tr>${e.kind === 'diff' ? `
+    <tr data-i="${i}" class="st-rf-sub${on ? ' on' : ''}"><td colspan="5"><label title="Check RF nets fails the pair when its intra-pair skew is over this limit">Max skew <input data-act="skew" type="number" min="0" max="1000" step="1" value="${e.skewPs ?? RfNets.DEFAULT_SKEW_PS}" aria-label="Max intra-pair skew of ${stEsc(e.net)} in picoseconds"> ps</label></td></tr>` : ''}`;
   }).join('');
   const dl = stEl('stRfNetNames');
   if (dl) {
@@ -196,6 +197,7 @@ function rfnWire() {
     if (act === 'kind') patch = { kind: el.value };
     else if (act === 'z0' && +el.value > 0) patch = { z0: +el.value };
     else if (act === 'tol' && +el.value > 0) patch = { tolPct: +el.value };
+    else if (act === 'skew' && el.value !== '' && +el.value >= 0) patch = { skewPs: +el.value };
     if (!patch) { rfnRender(); return; }
     const next = RfNets.update(list, e.net, patch, rfnNetNames());
     rfnSave(next);

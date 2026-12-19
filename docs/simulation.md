@@ -491,9 +491,12 @@ All new modules are UMD and covered by Node tests (`sim-studio.test.js`,
 ## 11. Differential pair check (2026-12-15)
 
 A dedicated verifier works on the real two routed nets, not a synthetic
-coupled neighbour. **RF simulation › Diff pair…** (also an action in the RF
-Studio) opens `#simDiffDialog`; `trace-sim-diff.js` is the pure UMD engine and
-`app-sim-diff.js` draws the report.
+coupled neighbour. `trace-sim-diff.js` is the pure UMD engine. Since
+2026-12-19 it runs from the RF net list: a differential entry (with its own
+`skewPs` limit, default 10 ps) is checked by **Check RF nets** (`rf-check.js`),
+which fails the pair on Zdiff or on any other `verifyPair` warning (skew, gap
+spread, overlap, coupled coverage, widths, vias) and lists those under the
+row in the RF tab. The old `#simDiffDialog` / `app-sim-diff.js` was removed.
 
 - **Pair selection.** `detectPairs(model)` finds routed nets with matching
   differential names (`USB_D+`/`USB_D-`, `CLK_P`/`CLK_N`, `RX_DP`/`RX_DN`,
