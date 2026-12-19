@@ -33,7 +33,7 @@ function updateVariantControls() {
   $('btnExport').disabled = !variants.primary.model;
   // No design: the panes and the view commands have nothing to act on
   const none = !variants.primary.model;
-  document.body.classList.toggle('noDesign', none);
+  if (document.body.classList.contains('noDesign') !== none) { document.body.classList.toggle('noDesign', none); resize(); }
   for (const b of ['btnFit', 'rbZoomIn', 'rbZoomOut', 'btnTop', 'btnBottom', 'btnMeasure', 'btnClear', 'search']) $(b).disabled = none;
   if (none && typeof mobileDrawer === 'function') mobileDrawer('left', false);
   $('variantPanel').hidden = !compared;
