@@ -60,7 +60,7 @@
     const layers = new Map();
     const tol = 1e-3, mill = P.settings && P.settings.method === 'milling';
     const onBoard = (bb, box) => bb[2] >= box[0] - tol && bb[0] <= box[2] + tol && bb[3] >= box[1] - tol && bb[1] <= box[3] + tol;
-    const omitted = {};
+    const omitted = {}; let drillOff = 0;
     for (const b of P.boards) {
       if (!designs[b.design]) { skipped.push([b.design, 'design not available for export']); continue; }
       let S = cache.get(b.design);
@@ -93,14 +93,19 @@
         let T = B.drills.find(x => x.plated === D.plated);
         if (!T) { T = { plated: D.plated, holes: [], slots: [], routs: [] }; B.drills.push(T); }
         for (const h of D.holes) {
-          if (box && !onBoard([h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2], box)) continue;
+          if (box && !onBoard([h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2], box)) { drillOff++; continue; }
           const [x, y] = Panel.apply(b.m, h.x, h.y); T.holes.push(Object.assign({}, h, { x, y }));
         }
+        // slots and routs off the member's board (a coupon, a fab-note rout)
+        // would be milled at every copy, on a neighbour or the frame
+        const offBox = (xs, ys, d) => box && !onBoard([Math.min(...xs) - d / 2, Math.min(...ys) - d / 2, Math.max(...xs) + d / 2, Math.max(...ys) + d / 2], box);
         for (const s of D.slots) {
+          if (offBox([s.x0, s.x], [s.y0, s.y], +s.d || 0)) { drillOff++; continue; }
           const [x0, y0] = Panel.apply(b.m, s.x0, s.y0), [x, y] = Panel.apply(b.m, s.x, s.y);
           T.slots.push(Object.assign({}, s, { x0, y0, x, y }));
         }
         for (const r of D.routs) {
+          if (r.pts.length >= 2 && offBox(r.pts.filter((_, i) => i % 2 === 0), r.pts.filter((_, i) => i % 2 === 1), +r.d || 0)) { drillOff++; continue; }
           const pts = r.pts.slice();
           for (let i = 0; i + 1 < pts.length; i += 2) { const [x, y] = Panel.apply(b.m, pts[i], pts[i + 1]); pts[i] = x; pts[i + 1] = y; }
           T.routs.push({ d: r.d, pts });
@@ -109,6 +114,7 @@
     }
     const dropped = Object.values(omitted).reduce((a, b) => a + b, 0);
     if (dropped) notes.push(dropped + ' object(s) outside their own board box left out of the mixed panel.');
+    if (drillOff) notes.push(drillOff + ' drill hole(s), slot(s) or rout(s) outside their own board box left out of the mixed panel.');
     for (const [, L] of layers) L.objs = flatObjs(L.objs);
     return { board: B, notes, skipped, layers };
   }

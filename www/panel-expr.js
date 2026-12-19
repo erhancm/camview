@@ -13,9 +13,22 @@
 
   // Parse "a=3; b=a*2" into resolved numbers. Unknown names, duplicates and
   // circular references throw (cycle detection lives in ExprEval).
+  // Split on ';', newlines and commas outside parentheses, so "w=max(2, e/2)"
+  // stays one binding.
+  function splitBindings(text) {
+    const parts = []; let depth = 0, cur = '';
+    for (const ch of String(text == null ? '' : text)) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === ';' || ch === '\n' || (ch === ',' && depth === 0)) { parts.push(cur); cur = ''; depth = 0; continue; }
+      cur += ch;
+    }
+    parts.push(cur);
+    return parts;
+  }
   function parseBindings(text) {
     const out = {};
-    for (const part of String(text == null ? '' : text).split(/[;,\n]+/)) {
+    for (const part of splitBindings(text)) {
       const s = part.trim();
       if (!s) continue;
       const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(s);

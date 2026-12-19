@@ -272,3 +272,10 @@ test('multi-board milling: a mirrored member keeps tabs and a closed routed cont
   assert.equal(new Set(P.mill.tabs.map(t => t.id)).size, P.mill.tabs.length, 'tab ids unique');
   assert.equal(P.findings.filter(f => /held by no tab/.test(f.text)).length, 0);
 });
+
+test('multi-board: forced collapse keeps a count no plain grid holds exactly', () => {
+  const s = Panel.normalize({ cols: 2, rows: 2, members: [{ id: 'm0', design: 'primary', copies: 101 }] });
+  const R = Panel.pruneMembers(s, { primary: [0, 0, 10, 10] }, { forceGrid: true });
+  assert.strictEqual(R.settings.members.length, 1);
+  assert.strictEqual(R.settings.members[0].copies, 101);
+});

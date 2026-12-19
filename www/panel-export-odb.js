@@ -74,7 +74,7 @@
         const hdr = odbStepHeader(files.get(root2 + 'steps/' + st + '/stephdr'));
         const info2 = odbStepHeader(files.get(root2 + 'misc/info'));
         const k2 = odbUnitsOf(hdr, info2);
-        out.push({ design: m.design, files, root: root2, step: st, stepName: sn, dx: (+hdr.X_DATUM || 0) * k2, dy: (+hdr.Y_DATUM || 0) * k2 });
+        out.push({ design: m.design, files, root: root2, step: st, stepName: sn, layers: new Set(), dropped: [], dx: (+hdr.X_DATUM || 0) * k2, dy: (+hdr.Y_DATUM || 0) * k2 });
       }
       return out;
     })() : null;
@@ -227,8 +227,13 @@
     }
     const edaRel = 'steps/' + boardStepName + '/eda/data';
     if (fidMaps.size && typeof get(edaRel) === 'string') cutFiles.set(edaRel, renumberFids(get(edaRel), fidMaps));
-    if (cutCount.cut || cutCount.gone) report.notes.push('Step ' + boardStep.NAME.toUpperCase() + ' cut at the ' + (mill ? 'board edge' : 'V-score line') + ': ' + (cutCount.cut ? cutCount.cut + ' object' + (cutCount.cut === 1 ? '' : 's') + ' crossing it cut there' : '') + (cutCount.cut && cutCount.gone ? ', ' : '') + (cutCount.gone ? cutCount.gone + ' outside it left out' : '') + ' (' + cutWhere.join(', ') + '), so no copy reaches the rails or the copy beside it.');
-    if (cutCount.uncut) report.notes.push(cutCount.uncut + ' object' + (cutCount.uncut === 1 ? '' : 's') + ' crossing the cut line of step ' + boardStep.NAME.toUpperCase() + ' could not be cut and stay whole.');
+    // member child steps replace the board step, which is not written: they
+    // are repeated whole, so only say what actually happened to them
+    if (childSteps) { if (cutCount.cut || cutCount.gone || cutCount.uncut) report.notes.push('Member steps ' + childSteps.map(c => c.stepName.toUpperCase()).join(', ') + ' are repeated whole: objects past the ' + (mill ? 'board edge' : 'V-score line') + ' are not cut there.'); }
+    else {
+      if (cutCount.cut || cutCount.gone) report.notes.push('Step ' + boardStep.NAME.toUpperCase() + ' cut at the ' + (mill ? 'board edge' : 'V-score line') + ': ' + (cutCount.cut ? cutCount.cut + ' object' + (cutCount.cut === 1 ? '' : 's') + ' crossing it cut there' : '') + (cutCount.cut && cutCount.gone ? ', ' : '') + (cutCount.gone ? cutCount.gone + ' outside it left out' : '') + ' (' + cutWhere.join(', ') + '), so no copy reaches the rails or the copy beside it.');
+      if (cutCount.uncut) report.notes.push(cutCount.uncut + ' object' + (cutCount.uncut === 1 ? '' : 's') + ' crossing the cut line of step ' + boardStep.NAME.toUpperCase() + ' could not be cut and stay whole.');
+    }
 
     // copy the job (the matrix and info are rewritten); stale checksums go
     const files = [];
@@ -252,7 +257,8 @@
           if (rel.startsWith(pre)) {
             const sub = rel.slice(pre.length);
             const lm = /^layers\/([^/]+)\//.exec(sub);
-            if (lm && !layerNames.has(lm[1])) continue;
+            if (lm && !layerNames.has(lm[1])) { if (!ch.dropped.includes(lm[1])) ch.dropped.push(lm[1]); continue; }
+            if (lm) ch.layers.add(lm[1]);
             files.push({ name: out + 'steps/' + ch.stepName + '/' + sub, data: typeof text === 'string' ? latin1(text) : text });
           } else if (rel.startsWith('symbols/')) {
             const name = out + rel;
@@ -288,8 +294,14 @@
     it = setKey(setKey(it, 'SAVE_DATE', stamp), 'SAVE_APP', 'CAMView Panelize');
     files.push({ name: out + 'misc/info', data: latin1(it) });
     // new layers need a (blank) features file in every existing step
-    const blankSteps = childSteps ? childSteps.map(c => c.stepName) : mx.steps.map(s => String(s.NAME).toLowerCase());
-    for (const s of blankSteps) for (const l of newLayers) files.push({ name: out + 'steps/' + s + '/layers/' + l.NAME.toLowerCase() + '/features', data: odbFeatures([]) });
+    if (!childSteps) for (const s of mx.steps.map(s => String(s.NAME).toLowerCase())) for (const l of newLayers) files.push({ name: out + 'steps/' + s + '/layers/' + l.NAME.toLowerCase() + '/features', data: odbFeatures([]) });
+    // a member design without one of the panel's layers gets it blank in its
+    // step, and a member layer the merged matrix lacks is reported
+    else for (const ch of childSteps) {
+      for (const l of mx.layers.map(l => String(l.NAME).toLowerCase()).concat(newLayers.map(l => l.NAME.toLowerCase())))
+        if (!ch.layers.has(l)) files.push({ name: out + 'steps/' + ch.stepName + '/layers/' + l + '/features', data: odbFeatures([]) });
+      if (ch.dropped.length) report.notes.push('Step ' + ch.stepName.toUpperCase() + ' (' + ch.design + '): layer' + (ch.dropped.length === 1 ? ' ' : 's ') + ch.dropped.join(', ') + ' not in the panel matrix, left out.');
+    }
 
     // the panel step: header with one STEP-REPEAT per copy, profile, layers
     const child = boardStep.NAME.toLowerCase(), chdr = odbStepHeader(get('steps/' + child + '/stephdr'));
@@ -342,7 +354,7 @@
     if (rLayer) report.written.push([rLayer, 'new ROUT layer: router slots (' + rSlots.length + ', bit' + (millBits(P).length > 1 ? 's ' : ' ') + millBits(P).map(b => Math.round(b * 100) / 100).join(' / ') + ' mm)']);
     if (drillLayer && newLayers.some(l => l.NAME.toLowerCase() === drillLayer)) report.written.push([drillLayer, 'new drill layer: ' + [K.tools.length ? 'tooling holes' : '', bites.length ? 'mouse bites' : '', drillHoles.length ? 'round holes drilled' : ''].filter(Boolean).join(' + ')]);
     if (drillHoles.length && circleTools.length) report.notes.push(circleTools.length + ' new drill tool(s) for the board\'s exact round cut-outs: ' + circleToolText(circleTools) + ' (' + drillHoles.length + ' hole' + (drillHoles.length === 1 ? '' : 's') + ' on the panel).');
-    if (stripped.removed) report.notes.push(stripped.removed + ' round cut-out(s) removed from the profile of step ' + boardStep.NAME.toUpperCase() + ': they are drilled, not routed.');
+    if (stripped.removed && !childSteps) report.notes.push(stripped.removed + ' round cut-out(s) removed from the profile of step ' + boardStep.NAME.toUpperCase() + ': they are drilled, not routed.');
     if (stripped.edges) report.notes.push(stripped.edges + ' edge half-hole(s) replaced by a straight chord in the profile of step ' + boardStep.NAME.toUpperCase() + ': drilled on the panel drill layer.');
     if (stripped.failed && (P.circles || []).length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt without its round cut-outs: they stay routed there and no drill hits were added for them.');
     if (stripped.failed && globalEdges.length) report.notes.push('The profile of step ' + boardStep.NAME.toUpperCase() + ' could not be rebuilt for its edge half-holes: they stay routed there and no drill hits were added for them.');

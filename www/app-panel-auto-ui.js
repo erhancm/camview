@@ -66,7 +66,7 @@ function panelAutoMemberSpecs(boxes, bdMap) {
     const b = boxes[m.design];
     if (!b) return null;
     const D = bdMap[m.design];
-    out.push({ id: m.id, rot: m.rot, bb: b, copies: m.copies, overhang: D && D.overhang ? D.overhang : null });
+    out.push({ id: m.id, rot: m.rot, mir: !!m.mir, bb: b, copies: m.copies, overhang: D && D.overhang ? D.overhang : null });
   }
   return out;
 }

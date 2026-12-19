@@ -67,3 +67,7 @@ test('panel expression fields are wired into the dialog, boards list and strip',
   assert.match(app, /Panel\.GRID_MAX/);
   assert.match(app, /Panel\.MAX_COPIES/);
 });
+
+test('variables keep commas inside function calls', () => {
+  assert.deepStrictEqual(PX.parseBindings('edge=6, gap=max(2, edge/2); w=min(10,20)\nn=3'), { edge: 6, gap: 3, w: 10, n: 3 });
+});
