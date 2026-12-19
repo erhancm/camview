@@ -59,6 +59,10 @@ function mergeRecordView(rec, vp) {
     if (vp.odbMode) rec.st.odbMode = vp.odbMode;
     if (typeof vp.dimFar === 'boolean') rec.st.dimFar = vp.dimFar;
     if (vp.active && rec[vp.active] && rec[vp.active].model) rec.activeVariant = vp.active;
+    // The kept 3D section travels with the tab's view so a reload keeps the
+    // rectangle and its preview state; older view records have no section field.
+    if ('section' in vp && typeof ProjectFile !== 'undefined' && ProjectFile.normalizeSection)
+      rec.section = ProjectFile.normalizeSection(vp.section);
   }
   rec.mode3d = !!(vp && vp.mode3d) && !!rec.primary.model;
   rec.panelOn = !!(vp && vp.panelOn) && !!rec.primary.model;

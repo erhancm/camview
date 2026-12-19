@@ -104,8 +104,15 @@ function captureTab(tab = tabSet.active) {
   const v3api = window.CAMView3DView;
   if (view3d && v3api && v3api.section) {
     const built = v3api.builtModel ? v3api.builtModel() : null;
-    if (built && (built === variants.primary.model || panelOn)) tab.section = v3api.section() || null;
+    if (built && (built === variants.primary.model || panelOn)) {
+      const sec = v3api.section() || null;
+      // Keep the preview checkbox state with the rectangle: null means no
+      // section, preview:false means the full board is shown with the outline.
+      const previewOff = sec && v3api.sectionState && v3api.sectionState().preview === false;
+      tab.section = sec ? (previewOff ? Object.assign({}, sec, { preview: false }) : sec) : null;
+    }
   }
+  if (tab.viewCfg) tab.viewCfg.section = tab.section || null;
   if (panelOn && panelSettings) tab.panelSettings = panelSettings;
   tab.title = tabTitle(tab);
 }

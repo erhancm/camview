@@ -248,7 +248,9 @@
     if (!r.every(isFiniteNum)) return null;
     const c = r.map(n => clampNum(n, -1e7, 1e7));
     if (!(c[2] > c[0] && c[3] > c[1])) return null;
-    return { x0: c[0], y0: c[1], x1: c[2], y1: c[3] };
+    const out = { x0: c[0], y0: c[1], x1: c[2], y1: c[3] };
+    if (v.preview === false) out.preview = false;
+    return out;
   }
   function normChecks(v, ctx) {
     if (!isObj(v)) return null;
@@ -422,6 +424,6 @@
 
   return {
     FORMAT, VERSION, EXT, MIME, LIMITS, ProjectFileError,
-    normalize, parse, serialize, tabFromPayload, payloadFromTab,
+    normalize, parse, serialize, tabFromPayload, payloadFromTab, normalizeSection: normSection,
   };
 });

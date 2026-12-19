@@ -238,6 +238,11 @@ test('view, section and checks are sanitised: clamped numbers, allowed keys, val
   // Valid section kept, invalid kinds ignored.
   const p2 = PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', section: { x0: 0, y0: 0, x1: 10.5, y1: 4.25 } }] });
   assert.deepEqual(p2.tabs[0].section, { x0: 0, y0: 0, x1: 10.5, y1: 4.25 });
+  // The 3D preview checkbox state travels with a section only when it is off.
+  const p3 = PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', section: { x0: 0, y0: 0, x1: 10.5, y1: 4.25, preview: false } }] });
+  assert.deepEqual(p3.tabs[0].section, { x0: 0, y0: 0, x1: 10.5, y1: 4.25, preview: false });
+  assert.deepEqual(PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', section: { x0: 0, y0: 0, x1: 10.5, y1: 4.25, preview: 'no' } }] }).tabs[0].section, { x0: 0, y0: 0, x1: 10.5, y1: 4.25 });
+  assert.deepEqual(PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', section: { x0: 0, y0: 0, x1: 10.5, y1: 4.25, preview: true } }] }).tabs[0].section, { x0: 0, y0: 0, x1: 10.5, y1: 4.25 });
   assert.equal(PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', view: 'nope', checks: 5 }] }).tabs[0].view, null);
 });
 

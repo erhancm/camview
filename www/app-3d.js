@@ -202,9 +202,10 @@ function restore3dSection(sec) {
   sectionApplyTries = 0;
   const api = window.CAMView3DView;
   if (!sec || !view3d || !api || !api.setSection) return;
+  const preview = sec.preview !== false;
   const tick = () => {
     if (token !== sectionApplyToken || !mode3d || !view3d) return;
-    if (!api.ready || api.ready()) { api.setSection(sec); return; }
+    if (!api.ready || api.ready()) { api.setSection(sec, preview); return; }
     if (++sectionApplyTries < 300) setTimeout(tick, 100);
   };
   setTimeout(tick, 0);
