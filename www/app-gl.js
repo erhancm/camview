@@ -299,6 +299,7 @@ function glDraw() {
 }
 
 function draw() {
+  if (typeof syncHint === 'function') syncHint(); // the status hint follows the tool
   ctx = mainCtx;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   let gpu = false;
