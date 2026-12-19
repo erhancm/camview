@@ -28,7 +28,7 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-19 00:33 UTC** (item 236 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-19 01:52 UTC** (item 241 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
@@ -38,13 +38,14 @@ camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-work
 dotfiles and directory listings return 403, unknown paths and root-only names (`/README.md`)
 fall back to `index.html` (no repo file exposure); POST/PUT/PATCH/DELETE/OPTIONS return 403,
 cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18. Secret scan 4/4,
-vendor integrity 12/12 (16/16 checks), full suite 1199/1199 pass. Newest code since the last
-pass (items 232–235: `app-sim-studio.js` rerun wiring, `panel-export-mixed.js`,
-`panel-export-odb.js`, `panel-members.js`, `app-panel-boards-ui.js`, `panel.js`) was reviewed:
-replayed RF recipes go through `sanitizeRecipe` (bounded numbers/strings), stack-DRC and
-panel findings are escaped via `escHtml`, member ids/labels in the Boards list are escaped,
-and the mixed ODB++ child step names are generated (`board1`, `board2`) rather than taken
-from member names, so no path text reaches archive entries.
+vendor integrity 12/12 (16/16 checks), full suite 1205/1205 pass. Newest code since the last
+pass (items 237–240: `board3d-section.js`, `board3d-section-caps.js`, `board3d.js`,
+`board3d-section-overlay.js`, `index.html`, `assets/styles.css`) was reviewed: section X/Y/W/H
+fields accept only finite numbers through `sectionFromFields` (0.05 mm minimum, no strings
+stored or rendered), the drag/size/off-board messages and field values are written only via
+`textContent`/`value` (no `innerHTML`), the warning's outline test is plain polygon clipping,
+and the preview checkbox is still the single writer of `sectionPreview`. No new `eval`,
+`new Function`, network call or archive entry was added.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
