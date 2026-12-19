@@ -158,6 +158,15 @@ test('Stackup Studio stacks its panes before the layer table clips and never hid
   assert.ok(markup.includes('aria-label="Stackup summary and impedance"'), 'solver pane stays in the dialog markup');
 });
 
+test('narrow studio keeps the 3D full-wave cards and tab strip readable', () => {
+  const css = read('assets/sim-studio.css');
+  assert.ok(css.includes('@media (min-width: 861px) and (max-width: 1060px)'), 'two-column studio range gets its own breakpoint');
+  assert.ok(css.includes('#simStudio .sim-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }'), 'four result cards become an even 2×2 grid instead of wrapping 3 + 1');
+  assert.ok(css.includes('#simStudio .sim-card { min-width: 0; }'), 'cards may shrink in the grid');
+  assert.ok(css.includes('@media (max-width: 1280px)'), 'tab strip breakpoint above the width where ten tabs fit');
+  assert.ok(css.includes('#simStudio .st-tabs { height: auto; min-height: 42px; flex-wrap: wrap; padding-top: 4px; overflow-x: visible; }'), 'studio tabs wrap into view instead of scrolling invisibly');
+});
+
 test('Stackup Studio desktop table fits its wrapper without horizontal scrolling', () => {
   const css = read('assets/sim-studio.css');
   const markup = read('app-stackup-studio.js');

@@ -1168,8 +1168,11 @@
     const floor = top - 40;
     const panelW = (W - 30) / 2;
     panels.forEach((p, n) => {
-      const cx = 15 + panelW * n + panelW / 2, cy = 20 + Math.min(H - 70, panelW) / 2 + 10;
-      const radius = Math.max(40, Math.min(panelW, H - 80) / 2 - 18);
+      // Leave one row above the polar for the 0° label (under the title) and
+      // one below for the 180° label before the caption at H - 36, so the
+      // bottom angle tick never paints over the plane caption.
+      const radius = Math.max(36, Math.min(panelW / 2 - 20, (H - 100) / 2));
+      const cx = 15 + panelW * n + panelW / 2, cy = 24 + radius + 16;
       g.save();
       g.strokeStyle = '#2d2d38'; g.lineWidth = 1;
       for (let db = top; db >= floor - 1e-9; db -= 10) {
@@ -1212,7 +1215,7 @@
       drawCut(p.cut, 'coDb', p.color, false);
       drawCut(p.cut, 'crossDb', '#98a2b3', true);
       g.fillStyle = '#b9bdc4'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
-      g.fillText(`${p.title} (φ = ${p.phi}°/${(p.phi + 180) % 360}°)`, cx, cy + radius + 8);
+      g.fillText(`${p.title} (φ = ${p.phi}°/${(p.phi + 180) % 360}°)`, cx, H - 36);
       g.restore();
     });
     g.fillStyle = '#9aa0aa'; g.font = '11px Segoe UI, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';

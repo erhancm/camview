@@ -1007,7 +1007,10 @@ function simChartFrame(cv, title, xLabel, yLabel, xmin, xmax, ymin, ymax, logX) 
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = '#14141c'; g.fillRect(0, 0, W, H);
-  const L = 62, R = 14, T = 30, B = 38;
+  // The title occupies the top row (baseline 19); the series legend owns its
+  // own row below it (legendY) and the plot starts at T, so a long title or a
+  // narrow chart never lets the legend paint over the title.
+  const L = 62, R = 14, T = 44, B = 38, legendY = 34;
   const pw = W - L - R, ph = H - T - B;
   const xmap = logX
     ? v => L + (Math.log(v / xmin) / Math.log(xmax / xmin)) * pw
@@ -1045,7 +1048,7 @@ function simChartFrame(cv, title, xLabel, yLabel, xmin, xmax, ymin, ymax, logX) 
   g.fillStyle = '#b9bdc4'; g.textAlign = 'center'; g.textBaseline = 'bottom';
   g.fillText(xLabel, L + pw / 2, H - 4);
   g.save(); g.translate(13, T + ph / 2); g.rotate(-Math.PI / 2); g.textBaseline = 'middle'; g.fillText(yLabel, 0, 0); g.restore();
-  return { g, W, H, L, R, T, B, pw, ph, xmap, ymap, xmin, xmax, ymin, ymax, logX };
+  return { g, W, H, L, R, T, B, legendY, pw, ph, xmap, ymap, xmin, xmax, ymin, ymax, logX };
 }
 function simTick(v) {
   const a = Math.abs(v);
@@ -1064,6 +1067,7 @@ function simTickHz(v) {
 }
 function simDrawSeries(fr, series, zeroLine) {
   const { g, L, T, pw, ph, xmap, ymap } = fr;
+  const legendY = fr.legendY != null ? fr.legendY : T - 10;
   if (zeroLine !== undefined && zeroLine >= 0) {
     const y = ymap(zeroLine); g.strokeStyle = '#55505a'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); g.setLineDash([]);
   }
@@ -1081,9 +1085,9 @@ function simDrawSeries(fr, series, zeroLine) {
     }
     g.stroke();
     // legend
-    g.strokeStyle = s.color; g.lineWidth = 2; g.beginPath(); g.moveTo(legendX, T - 8); g.lineTo(legendX + 16, T - 8); g.stroke();
+    g.strokeStyle = s.color; g.lineWidth = 2; g.beginPath(); g.moveTo(legendX, legendY); g.lineTo(legendX + 16, legendY); g.stroke();
     g.fillStyle = '#d7dae0'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.font = '11px Segoe UI, Arial, sans-serif';
-    g.fillText(s.name, legendX + 20, T - 8);
+    g.fillText(s.name, legendX + 20, legendY);
     legendX += 30 + g.measureText(s.name).width;
   }
 }

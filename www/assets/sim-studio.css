@@ -403,6 +403,20 @@
 #stackupStudio .sss-actions button { flex: 1; }
 
 /* responsive */
+@media (max-width: 1280px) {
+  /* The ten studio tabs need ~900 px. Below this width they wrap onto a
+     second row instead of hiding the last tabs behind a scroll strip with
+     no visible scrollbar. */
+  #simStudio .st-tabs { height: auto; min-height: 42px; flex-wrap: wrap; padding-top: 4px; overflow-x: visible; }
+}
+@media (min-width: 861px) and (max-width: 1060px) {
+  /* The two-column studio result area is 636–706 px wide here, so four flex
+     cards wrap 3 + 1 and the last one stretches over the whole row. Two even
+     columns read better until all four fit again (below 861 px the layout is
+     single-column and wide enough for one row). */
+  #simStudio .sim-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #simStudio .sim-card { min-width: 0; }
+}
 @media (max-width: 1264px) {
   #simStudio .st-body { grid-template-columns: 290px minmax(0, 1fr); }
   #simStudio .st-right { display: none; }
