@@ -358,6 +358,31 @@ test('crowded log-frequency tick labels are thinned without overlap', () => {
   }
 });
 
+test('single-axis bode charts do not reserve or label an empty right axis', () => {
+  const c = makeCanvas(760, 420);
+  const freq = [1e6, 1e7, 1e8, 1e9];
+  const onlyLeft = Charts.bode(c, {
+    freqHz: freq, title: 'S-parameters',
+    series: [
+      { name: '|S21| dB', y: [-1, -2, -3, -4], unit: 'dB' },
+      { name: '|S11| dB', y: [-20, -16, -12, -8], unit: 'dB' },
+    ],
+  }, { width: 760, height: 420 });
+  assert.equal(onlyLeft.x1, 760 - 44, 'plot keeps the space a missing right axis used');
+  assert.ok(!c.__ctx.calls.some(q => q.name === 'fillText' && Math.abs(q.args[1] - (onlyLeft.x1 + 8)) < 0.01), 'no right-side tick labels');
+
+  const d = makeCanvas(760, 420);
+  const dual = Charts.bode(d, {
+    freqHz: freq, title: 'Bode',
+    series: [
+      { name: 'S21', y: [-1, -2, -3, -4], unit: 'dB' },
+      { name: 'Phase', y: [-10, -20, -30, -40], unit: 'deg', axis: 'right' },
+    ],
+  }, { width: 760, height: 420 });
+  assert.equal(dual.x1, 760 - 62, 'a real right-axis series keeps the full right margin');
+  assert.ok(d.__ctx.calls.some(q => q.name === 'fillText' && Math.abs(q.args[1] - (dual.x1 + 8)) < 0.01), 'right-axis tick labels are drawn');
+});
+
 test('long y-axis titles are rotated instead of clipped at the left edge', () => {
   const c = makeCanvas(365, 260);
   const dist = Array.from({ length: 40 }, (_, i) => i * 2);

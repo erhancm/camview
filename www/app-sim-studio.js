@@ -179,8 +179,8 @@ function stMarkup() {
             <label>Excitation <select id="st3dExcite" title="Excite every port (full S matrix) or only P1 (S11/S21; S22 unavailable; faster)"><option value="all">All ports</option><option value="p1">P1 only</option></select></label>
             <label>Energy decay (dB) <input id="st3dDecay" type="number" min="5" max="80" step="1" value="40" title="Stop each run once the energy has decayed by this many dB; lower is faster, less accurate"></label>
             <label>Max steps <input id="st3dMaxSteps" type="number" min="100" max="2000000" step="1000" value="20000" title="Hard cap on FDTD time steps per run; lower is faster"></label>
-            <label style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dCuts"> Record 3D field cuts</label>
-            <label style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dFarField"> Far field pattern &amp; gain</label>
+            <label class="st-check" style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dCuts"> Record 3D field cuts</label>
+            <label class="st-check" style="grid-column:1/-1;display:flex;gap:6px;align-items:center"><input type="checkbox" id="st3dFarField"> Far field pattern &amp; gain</label>
             <label style="grid-column:1/-1">Far-field freq (GHz) <input id="st3dFarFieldFreq" type="number" min="0.01" step="0.05" style="width:100%"></label>
           </div>
           <p class="st-note" id="st3dMeshNote"></p>

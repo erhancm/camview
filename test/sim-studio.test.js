@@ -177,6 +177,15 @@ test('narrow studio header gives the target picker a full row and the overview p
   assert.ok(css.includes('#simStudio .st-hero > .st-panelbox { align-self: start; position: sticky; top: 0; }'), 'cross-section preview hugs its content and stays in view');
 });
 
+test('setup sidebar fields stack their labels above full-width controls', () => {
+  const css = read('assets/sim-studio.css');
+  assert.match(css, /#simStudio \.st-grid2 \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(css, /#simStudio \.st-left \.st-grid2 > label \{ flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; min-width: 0; \}/);
+  assert.match(css, /#simStudio \.st-left \.st-grid2 > label\.st-check \{ flex-direction: row; align-items: center; \}/);
+  assert.match(css, /#simStudio \.st-left \.st-grid2 > label > input:not\(\[type=checkbox\]\),\n#simStudio \.st-left \.st-grid2 > label > select \{ width: 100%; min-width: 0; flex: 0 0 auto; \}/);
+  assert.ok(read('app-sim-studio.js').includes('class="st-check"'), 'checkbox rows opt out of the stacked layout');
+});
+
 test('Stackup Studio desktop table fits its wrapper without horizontal scrolling', () => {
   const css = read('assets/sim-studio.css');
   const markup = read('app-stackup-studio.js');

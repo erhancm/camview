@@ -876,7 +876,9 @@
     // Title + subtitle sit at the top; reserve one more row below them for the
     // series legend so the two never paint over each other.
     const legendRow = series.length > 0;
-    const pad = { l: 58, r: 62, t: (data.title ? 46 : 18) + (legendRow ? 18 : 0), b: 46 };
+    const rightSeries = series.some(s => s && (s.axis === 'right' || s.axis === 1 || s.axis === 'r'));
+    const showRight = rightSeries || !!data.y2label;
+    const pad = { l: 58, r: showRight ? 62 : 44, t: (data.title ? 46 : 18) + (legendRow ? 18 : 0), b: 46 };
     const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
     axisFrame(ctx, w, h, pad, data.title, data.subtitle);
 
@@ -948,21 +950,23 @@
     const ytR = niceTicks(axes.right.min, axes.right.max, 5);
 
     gridLines(ctx, x0, y0, x1, y1, xt, ytL, mapXf, v => mapY(v, 'left'), false);
-    ctx.strokeStyle = COLORS.gridSoft;
-    ctx.beginPath();
-    for (const v of ytR) { const y = mapY(v, 'right'); ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
-    ctx.stroke();
+    if (showRight) {
+      ctx.strokeStyle = COLORS.gridSoft;
+      ctx.beginPath();
+      for (const v of ytR) { const y = mapY(v, 'right'); ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+      ctx.stroke();
+    }
     for (const l of fitXLabels(ctx, xt, mapXf, { size: 10, gap: 10, min: 4, max: w - 4 })) {
       drawText(ctx, l.text, l.x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
     }
     for (const v of ytL) drawText(ctx, fmtNum(v), x0 - 8, mapY(v, 'left') + 3, { size: 10, color: COLORS.muted, align: 'right' });
-    for (const v of ytR) drawText(ctx, fmtNum(v), x1 + 8, mapY(v, 'right') + 3, { size: 10, color: COLORS.muted, align: 'left' });
+    if (showRight) for (const v of ytR) drawText(ctx, fmtNum(v), x1 + 8, mapY(v, 'right') + 3, { size: 10, color: COLORS.muted, align: 'left' });
 
     drawText(ctx, data.xlabel || 'Frequency (Hz)', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
     const leftLabel = data.ylabel || (axes.left.unit ? axes.left.unit : '');
     const rightLabel = data.y2label || (axes.right.unit ? axes.right.unit : '');
     if (leftLabel) drawYAxisTitle(ctx, leftLabel, 12, (y0 + y1) / 2, { size: 11 });
-    if (rightLabel) drawYAxisTitle(ctx, rightLabel, w - 12, (y0 + y1) / 2, { size: 11 });
+    if (rightLabel && showRight) drawYAxisTitle(ctx, rightLabel, w - 12, (y0 + y1) / 2, { size: 11 });
 
     // Series
     for (let si = 0; si < series.length; si++) {
