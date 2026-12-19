@@ -182,6 +182,7 @@
 
 /* hero layout */
 #simStudio .st-hero { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, .85fr); gap: 14px; }
+#simStudio .st-hero > .st-panelbox { align-self: start; position: sticky; top: 0; }
 #simStudio .st-panelbox { background: var(--st-panel); border: 1px solid var(--st-line); border-radius: 10px; padding: 11px 12px; }
 #simStudio .st-panelbox h3 { margin-bottom: 6px; }
 
@@ -440,6 +441,16 @@
   #stackupStudio .sss-pane:last-child { order: 3; border-left: 0; }
   #stackupStudio .sss-mat-list { max-height: 240px; overflow-y: auto; }
   #stackupStudio #sssPreview { height: 230px; }
+}
+@media (max-width: 1160px) {
+  /* Narrow studio: brand + status + actions share the first row and the
+     target picker gets a full row of its own. At 1024 px the single-row
+     header left it 76 px wide, clipping the net label to "Net 3". */
+  #simStudio[open] { display: flex; flex-direction: column; }
+  #simStudio .st-top { height: auto; flex-wrap: wrap; padding: 8px 14px; gap: 6px 12px; }
+  #simStudio .st-top-actions { margin-left: auto; flex-wrap: wrap; }
+  #simStudio .st-top .st-top-target { order: 4; flex: 1 1 100%; }
+  #simStudio .st-body { height: auto; flex: 1 1 auto; min-height: 0; }
 }
 @media (max-width: 860px) {
   #simStudio .st-body { grid-template-columns: minmax(0, 1fr); position: relative; }

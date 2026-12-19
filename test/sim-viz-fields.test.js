@@ -147,3 +147,40 @@ test('drawSection keeps every field-map label inside a narrow canvas and clears 
     }
   }
 });
+
+test('compact studio preview fills its canvas and draws a complete two-line caption', () => {
+  const W = 234, H = 260;
+  const texts = [], strokeRects = [];
+  const state = { font: '10px sans-serif', textAlign: 'left', textBaseline: 'top' };
+  const grad = { addColorStop() {} };
+  const ctx = new Proxy({
+    measureText(text) {
+      const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(state.font)[1]);
+      return { width: String(text).length * size * 0.56 };
+    },
+    createLinearGradient() { return grad; },
+    fillText(text, x, y) { texts.push({ text: String(text), x, y, font: state.font }); },
+    strokeRect(x, y, w, h) { strokeRects.push({ x, y, w, h }); },
+  }, {
+    get(t, prop) { if (prop in t) return t[prop]; if (prop in state) return state[prop]; return () => {}; },
+    set(t, prop, value) { if (prop === 'font' || prop === 'textAlign' || prop === 'textBaseline') state[prop] = value; else t[prop] = value; return true; },
+  });
+  const canvas = { clientWidth: W, clientHeight: H, width: 0, height: 0, getContext() { return ctx; } };
+  const g = F.buildSection('coated-microstrip', { w: 0.152, h: 1.53, t: 0.035, er: 4.4, tand: 0.02 });
+  const sol = F.solveSection(g);
+  F.drawSection(canvas, g, sol, { quantity: 'E', equipotentials: true, showMask: true, compact: true });
+  const plot = strokeRects.find(r => r.w > 100 && r.h > 100);
+  assert.ok(plot, 'field plot border drawn');
+  assert.ok(plot.x <= 12 && plot.y <= 38, 'field plot starts near the top-left corner (x=' + plot.x + ', y=' + plot.y + ')');
+  assert.ok(plot.w >= W - 24 && plot.h >= H - 48, 'field plot uses the canvas instead of reserving hidden colorbar margins');
+  const title = texts.filter(t => /MICROSTRIP|Z0 |εeff|ps\/mm/.test(t.text));
+  assert.ok(title.length >= 2, 'caption is split over two lines');
+  assert.ok(title.every(t => !t.text.includes('\u2026')), 'no truncated caption text');
+  assert.ok(title.some(t => t.text.includes('Z0 ')) && title.some(t => t.text.includes('εeff')) && title.some(t => t.text.includes('ps/mm')), 'Z0, epsEff and delay all stay visible');
+  const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(title[0].font)[1]);
+  for (const t of title) {
+    assert.ok(t.x >= 0 && t.x + t.text.length * size * 0.56 <= W, 'caption line fits inside the canvas: ' + t.text);
+    assert.ok(t.y >= 0 && t.y + size <= plot.y, 'caption sits above the plot: ' + t.text);
+  }
+  assert.ok(title[1].y > title[0].y, 'second caption line is below the first');
+});

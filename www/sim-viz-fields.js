@@ -564,8 +564,11 @@
 
     const W = baseW, H = baseH;
     const compact = !!opts.compact;
-    const marginL = compact ? 34 : 54, marginR = compact ? 58 : 92;
-    const marginT = compact ? 30 : 44, marginB = compact ? 30 : 46;
+    // Compact mode (the studio overview preview) draws no colour bar, axis or
+    // dimension labels, so it keeps only a thin frame around the field plot
+    // and two title lines at the top. The wide margins belong to the full map.
+    const marginL = compact ? 10 : 54, marginR = compact ? 10 : 92;
+    const marginT = compact ? 36 : 44, marginB = compact ? 10 : 46;
     const plot = { x: marginL, y: marginT, w: Math.max(20, W - marginL - marginR), h: Math.max(20, H - marginT - marginB) };
     const plotBounds = { x0: 4, y0: plot.y + 2, x1: W - 4, y1: plot.y + plot.h - 2 };
     // Boxes of the annotations already drawn, so the next label can step aside.
@@ -858,15 +861,28 @@
     ctx.fillStyle = '#e8e3d8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    let title = String(geom.type || 'line').toUpperCase();
+    const parts = [String(geom.type || 'line').toUpperCase()];
     if (hasSol && Number.isFinite(sol.z0)) {
-      title += '  \u00B7  Z0 ' + sol.z0.toFixed(1) + ' \u03A9  \u00B7  \u03B5eff ' + sol.epsEff.toFixed(2);
-      if (Number.isFinite(sol.delayPsMm)) title += '  \u00B7  ' + sol.delayPsMm.toFixed(2) + ' ps/mm';
+      parts.push('Z0 ' + sol.z0.toFixed(1) + ' \u03A9');
+      parts.push('\u03B5eff ' + sol.epsEff.toFixed(2));
+      if (Number.isFinite(sol.delayPsMm)) parts.push(sol.delayPsMm.toFixed(2) + ' ps/mm');
     }
+    const fontFor = s => '600 ' + s + 'px ui-sans-serif, system-ui, sans-serif';
     const tx = marginL * 0.5;
-    const fitted = FieldLayout.fitFont(ctx, title, Math.max(40, W - tx - 10),
-      s => '600 ' + s + 'px ui-sans-serif, system-ui, sans-serif', compact ? 12 : 14, 9);
-    ctx.fillText(fitted.text, tx, compact ? 8 : 12);
+    const maxTitleW = Math.max(40, W - tx - 10);
+    if (compact && parts.length > 2) {
+      // Small previews split the caption after Z0 instead of ending it with an
+      // ellipsis: line 1 is the line type and Z0, line 2 is epsEff and delay.
+      const lines = [parts.slice(0, 2).join('  \u00B7  '), parts.slice(2).join('  \u00B7  ')];
+      const fitted = lines.map(l => FieldLayout.fitFont(ctx, l, maxTitleW, fontFor, 12, 9));
+      const size = Math.min.apply(null, fitted.map(f => f.size));
+      ctx.font = fontFor(size);
+      fitted.forEach((f, i) => ctx.fillText(f.text, tx, 6 + i * (size + 3)));
+    } else {
+      const title = parts.join('  \u00B7  ');
+      const fitted = FieldLayout.fitFont(ctx, title, maxTitleW, fontFor, compact ? 12 : 14, 9);
+      ctx.fillText(fitted.text, tx, compact ? 8 : 12);
+    }
     ctx.restore();
   }
 

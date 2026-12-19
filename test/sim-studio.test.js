@@ -167,6 +167,16 @@ test('narrow studio keeps the 3D full-wave cards and tab strip readable', () => 
   assert.ok(css.includes('#simStudio .st-tabs { height: auto; min-height: 42px; flex-wrap: wrap; padding-top: 4px; overflow-x: visible; }'), 'studio tabs wrap into view instead of scrolling invisibly');
 });
 
+test('narrow studio header gives the target picker a full row and the overview preview fits', () => {
+  const css = read('assets/sim-studio.css');
+  assert.ok(css.includes('@media (max-width: 1160px)'), 'header wraps where the target label no longer fits');
+  const start = css.indexOf('@media (max-width: 1160px)');
+  const block = css.slice(start, css.indexOf('@media (max-width: 860px)', start));
+  assert.match(block, /\.st-top \.st-top-target \{ order: 4; flex: 1 1 100%; \}/, 'target picker gets its own full row');
+  assert.match(block, /\.st-body \{ height: auto; flex: 1 1 auto; min-height: 0; \}/, 'body takes the height left by the wrapped header');
+  assert.ok(css.includes('#simStudio .st-hero > .st-panelbox { align-self: start; position: sticky; top: 0; }'), 'cross-section preview hugs its content and stays in view');
+});
+
 test('Stackup Studio desktop table fits its wrapper without horizontal scrolling', () => {
   const css = read('assets/sim-studio.css');
   const markup = read('app-stackup-studio.js');
