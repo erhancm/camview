@@ -52,7 +52,8 @@ function rfcRender() {
       <td>${devTxt}</td>
       <td><span class="rfc-st">${word}</span></td>
       <td><button type="button" class="mini" data-act="studio" aria-label="Analyse ${esc(r.net)} in RF Studio" title="Analyse in RF Studio">…</button></td>
-    </tr>`;
+    </tr>${r.issues && r.issues.length ? `
+    <tr class="rfc-issues"><td colspan="6"><ul aria-label="Pair issues of ${esc(r.net)}">${r.issues.map(x => `<li title="${esc(x.text)}">${esc(x.title)}</li>`).join('')}</ul></td></tr>` : ''}`;
   }).join('');
 }
 
@@ -128,6 +129,22 @@ function rfcWire() {
     if (btn.dataset.act === 'go') rfcGo(r);
     else stOpen({ net: r.net });
   });
+}
+
+// Ribbon and RF Studio "Check RF nets". With no RF nets yet, open the RF net
+// list in RF Studio instead and say why.
+function rfcCheckAll() {
+  if (!D) return;
+  if (!rfnList().length) {
+    stOpen();
+    const box = rfcEl('stRfNetsBox');
+    if (box) box.open = true;
+    rfnMsg('Add the nets that carry RF signals first, each with its target; Check RF nets then checks every one.', true);
+    const add = rfcEl('stRfAddNet');
+    if (add) add.focus();
+    return;
+  }
+  rfcFromStudio();
 }
 
 // RF Studio's "Check all RF nets": close the Studio so the board and the

@@ -1,7 +1,11 @@
 /* CAMView — check every RF net against its own impedance target.
  * One row per RF net entry (www/rf-nets.js):
  *   { net, pair?, kind, z0, tolPct, status: 'pass' | 'fail' | 'error',
- *     zMin, zMax, worstZ, worstPct (signed %), lengthMm, layer, bbMm, message }
+ *     zMin, zMax, worstZ, worstPct (signed %), lengthMm, layer, bbMm, message,
+ *     skewPs?, maxSkewPs?, issues?: [{ title, text }] }
+ * A differential pair also fails on the pair checks of TraceSimDiff.verifyPair
+ * (skew over the entry's skewPs limit, gap spread, overlap, coupling): those
+ * land in `issues`, the impedance stays in worstZ/worstPct.
  * bbMm is the box (in mm, board coordinates) of the worst section, so a
  * results row can zoom the board to where the net misses its target.
  * The solvers are passed in (TraceSim, TraceSimDiff), so this stays pure.
@@ -14,6 +18,7 @@
   'use strict';
 
   const fin = Number.isFinite;
+  const DEFAULT_SKEW_PS = 10; // same as RfNets.DEFAULT_SKEW_PS
   const dev = (z, t) => (z - t) / t * 100;
 
   // Box of the path segments on `layer` (width `widthMm` when given), in mm.
@@ -72,15 +77,35 @@
     return row;
   }
 
-  // A differential pair: every coupled section's Zdiff against the target.
+  // verifyPair's warnings other than the impedance ones (reported as Zdiff).
+  const Z_CHECK = /impedance|zdiff/i;
+  function pairIssues(r) {
+    return (r.checks || []).filter(c => c && c.level === 'warn' && !Z_CHECK.test(c.title || ''))
+      .map(c => ({ title: String(c.title || ''), text: String(c.text || '') }));
+  }
+  function withIssues(row, issues, zOk) {
+    if (!issues.length) return row;
+    row.issues = issues;
+    row.status = 'fail';
+    const more = issues.length - (zOk ? 1 : 0);
+    if (zOk) row.message = issues[0].title + '.';
+    if (more > 0) row.message += ` ${zOk ? 'And ' : 'Also '}${more} other pair issue${more === 1 ? '' : 's'}.`;
+    return row;
+  }
+
+  // A differential pair: every coupled section's Zdiff against the target,
+  // then the pair checks (skew, gap, coupling).
   function checkDiff(e, ctx) {
     const row = baseRow(e);
     if (!e.pair) { row.message = 'No partner net: set the pair before checking.'; return row; }
+    row.maxSkewPs = fin(e.skewPs) ? e.skewPs : DEFAULT_SKEW_PS;
     const r = ctx.TraceSimDiff.verifyPair(Object.assign({}, ctx.diffOpts || {}, {
       model: ctx.model, stackup: ctx.stackup, netA: e.net, netB: e.pair, targetDiffZ: e.z0, tolerancePct: e.tolPct,
+      maxSkewPs: row.maxSkewPs,
     }));
     row.lengthMm = fin(r.lengthA) && fin(r.lengthB) ? Math.max(r.lengthA, r.lengthB) : null;
     if (fin(r.skewPs)) row.skewPs = r.skewPs;
+    const issues = pairIssues(r);
     let worst = null;
     for (const s of r.sections || []) {
       const z = +s.zDiff;
@@ -94,6 +119,8 @@
       const paths = r.paths || {};
       row.bbMm = unionBox(partsBox(paths.a, firstLayer(paths.a)), partsBox(paths.b, firstLayer(paths.b)));
       row.status = 'fail';
+      const rest = issues.filter(i => !/^No coupled run/i.test(i.title));
+      if (rest.length) row.issues = rest;
       return row;
     }
     row.worstZ = +worst.zDiff;
@@ -106,7 +133,8 @@
     row.message = ok
       ? `Zdiff ${fmtZ(row.zMin, row.zMax)} within ±${e.tolPct} % of ${e.z0} Ω.`
       : `L${worst.layer}, gap ${(+worst.gapMm).toFixed(3)} mm: Zdiff ${row.worstZ.toFixed(1)} Ω (${sign(row.worstPct)} % from ${e.z0} Ω).`;
-    return row;
+    if (ok && !issues.length && fin(row.skewPs)) row.message += ` Skew ${row.skewPs.toFixed(1)} ps (limit ${row.maxSkewPs} ps).`;
+    return withIssues(row, issues, ok);
   }
   function firstLayer(segs) { return segs && segs.length ? segs[0].layer : null; }
   function fmtZ(a, b) { return Math.abs(a - b) < 0.05 ? `${a.toFixed(1)} Ω` : `${a.toFixed(1)}–${b.toFixed(1)} Ω`; }

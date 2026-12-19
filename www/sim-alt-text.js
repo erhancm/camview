@@ -1,6 +1,6 @@
 'use strict';
-// Plain-language descriptions of simulation charts (2D trace report, differential
-// pair check, 3D full-wave). Used as aria-label on live canvases and as alt text
+// Plain-language descriptions of simulation charts (2D trace report, 3D
+// full-wave). Used as aria-label on live canvases and as alt text
 // in exported HTML reports. Pure data in, string out — no DOM access.
 (function (root) {
   const num = v => Number.isFinite(+v) ? +v : NaN;
@@ -70,30 +70,6 @@
       `overlaid, total copper length ${f(r.lengthMm, 2)} mm; each colour matches a numbered row in the path table.`;
   }
 
-  // ----- differential pair check (app-sim-diff.js) -----
-  function diff(r, key) {
-    if (!r) return 'Chart unavailable: no check result.';
-    if (key === 'path') {
-      const a = (r.paths && r.paths.a) || [], b = (r.paths && r.paths.b) || [];
-      if (!a.length && !b.length) return 'Routed pair sketch unavailable: no path geometry was found.';
-      return `Routed pair sketch of ${r.netA} and ${r.netB} on all copper layers: A is ${f(r.lengthA, 2)} mm long, ` +
-        `B is ${f(r.lengthB, 2)} mm long, length mismatch ${r.lengthMismatchMm >= 0 ? '+' : ''}${f(r.lengthMismatchMm, 3)} mm; ` +
-        'dots mark coupled samples, green inside the gap tolerance and amber outside.';
-    }
-    if (key === 'gap') {
-      const nom = r.gap && num(r.gap.nominalMm), p5 = r.gap && num(r.gap.p5Mm), p95 = r.gap && num(r.gap.p95Mm);
-      const tol = num(r.gapTolerancePct) || 0;
-      const prof = (r.profile || []).filter(q => q.coupled && q.gapMm != null);
-      if (!prof.length) return `Edge gap chart for ${r.netA} unavailable: no parallel coupled samples were found.`;
-      const gaps = prof.map(q => +q.gapMm).filter(Number.isFinite);
-      const out = Number.isFinite(nom) && tol > 0 ? gaps.filter(g => Math.abs(g - nom) / nom * 100 > tol).length : 0;
-      return `Edge gap along ${r.netA} over ${prof.length} coupled samples: median ${f(nom, 3)} mm, ` +
-        `p5 to p95 ${f(p5, 3)} to ${f(p95, 3)} mm, measured spread ${f(Math.min.apply(null, gaps), 3)} to ${f(Math.max.apply(null, gaps), 3)} mm, ` +
-        `${out} sample${out === 1 ? '' : 's'} outside the ±${f(tol, 0)}% tolerance band.`;
-    }
-    return 'Chart unavailable.';
-  }
-
   // ----- 3D full-wave report (app-sim-3d.js) -----
   function sComplex(r) {
     const s = r && r.s;
@@ -155,7 +131,7 @@
     return 'Chart unavailable.';
   }
 
-  const api = { sweep2d, path2d, diff, fullwave };
+  const api = { sweep2d, path2d, fullwave };
   root.SimAltText = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

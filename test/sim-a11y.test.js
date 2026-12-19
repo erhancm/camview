@@ -1,6 +1,6 @@
 'use strict';
 // Text alternatives for simulation result charts: every canvas in the 2D report,
-// differential pair check and 3D full-wave report gets role=img with a label that
+// and 3D full-wave report gets role=img with a label that
 // states the key figures, and exported images keep the same text in alt.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +11,6 @@ const WWW = path.join(__dirname, '..', 'www');
 const T = require(path.join(WWW, 'sim-alt-text.js'));
 const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
 const sim = fs.readFileSync(path.join(WWW, 'app-sim.js'), 'utf8');
-const diff = fs.readFileSync(path.join(WWW, 'app-sim-diff.js'), 'utf8');
 const s3d = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
 
 const sweep = {
@@ -45,27 +44,8 @@ test('2D chart labels carry frequency range and key figures', () => {
 test('chart labels degrade to an explanation when data is missing', () => {
   assert.match(T.sweep2d(null, 'sparam'), /^Chart unavailable/);
   assert.match(T.path2d({}), /^Routed path sketch unavailable/);
-  assert.match(T.diff(null, 'gap'), /^Chart unavailable/);
-  assert.match(T.diff({ netA: 'CLK', gap: {}, profile: [] }, 'gap'), /unavailable: no parallel coupled samples/);
   assert.match(T.fullwave({}, '3d-sparam'), /^S-parameter chart unavailable/);
   assert.match(T.fullwave({}, '3d-farfield', {}), /^Far-field chart unavailable/);
-});
-
-test('differential pair labels state lengths, gap spread and out-of-tolerance count', () => {
-  const r = {
-    netA: 'CLK_P', netB: 'CLK_N', lengthA: 50, lengthB: 49.8, lengthMismatchMm: 0.2,
-    paths: { a: [{ parts: [0, 0, 1, 0, 2, 0] }], b: [{ parts: [0, 0, 1, 0, 2, 0] }] },
-    gapTolerancePct: 20, gap: { nominalMm: 0.15, p5Mm: 0.13, p95Mm: 0.18 },
-    profile: [
-      { coupled: true, gapMm: 0.15 }, { coupled: true, gapMm: 0.16 }, { coupled: true, gapMm: 0.21 },
-      { coupled: false, gapMm: 9 },
-    ],
-  };
-  assert.match(T.diff(r, 'path'), /A is 50\.00 mm long, B is 49\.80 mm long, length mismatch \+0\.200 mm/);
-  const gap = T.diff(r, 'gap');
-  assert.match(gap, /3 coupled samples/);
-  assert.match(gap, /p5 to p95 0\.130 to 0\.180 mm/);
-  assert.match(gap, /1 sample outside the ±20% tolerance band/);
 });
 
 test('full-wave labels describe S-parameters, Smith, impedance and far field', () => {
@@ -97,9 +77,6 @@ test('report markup and export images carry the labels', () => {
   assert.match(sim, /<img class="sim-chart-img" src="\$\{images\[k\] \|\| ''\}" alt="\$\{label\(k\)\}">/);
   assert.match(sim, /<canvas class="sim-chart sim-path-chart" data-chart="path" role="img" aria-label="\$\{label\('path'\)\}">/);
   assert.match(sim, /<img class="sim-chart-img sim-path-img" src="\$\{images\.path \|\| ''\}" alt="\$\{label\('path'\)\}">/);
-  assert.match(diff, /function sdChartLabel\(r, key\)/);
-  assert.match(diff, /data-sd-chart="\$\{key\}" role="img" aria-label="\$\{sdEsc\(sdChartLabel\(r, key\)\)\}"/);
-  assert.match(diff, /<img class="sim-chart-img" src="\$\{images\[key\] \|\| ''\}" alt="\$\{sdEsc\(sdChartLabel\(r, key\)\)\}">/);
 });
 
 test('3D full-wave canvases are labelled and re-labelled after each draw', () => {
@@ -113,8 +90,8 @@ test('3D full-wave canvases are labelled and re-labelled after each draw', () =>
 });
 
 test('the alt-text helper loads before the report modules and assets are cache-busted', () => {
-  const at = html.indexOf('sim-alt-text.js?v=20261215alt1');
+  const at = html.indexOf('sim-alt-text.js?v=20261219rc2');
   assert.ok(at > 0 && at < html.search(/app-sim\.js\?v=/));
-  assert.match(html, /app-sim-diff\.js\?v=20261215alt1/);
+  assert.doesNotMatch(html, /app-sim-diff\.js/);
   assert.match(html, /app-sim-3d\.js\?v=20261219b/);
 });

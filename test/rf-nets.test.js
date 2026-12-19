@@ -9,6 +9,10 @@ const ProjectFile = require('../www/project-file.js');
 test('entries are cleaned and clamped', () => {
   assert.deepEqual(R.normalizeEntry({ net: ' RF_OUT ', z0: 9999, tolPct: -1 }), { net: 'RF_OUT', kind: 'se', z0: 500, tolPct: 0.1 });
   assert.deepEqual(R.normalizeEntry({ net: 'USB_P', kind: 'diff', pair: 'USB_N' }), { net: 'USB_P', kind: 'diff', z0: 100, tolPct: 10, pair: 'USB_N' });
+  assert.equal(R.normalizeEntry({ net: 'USB_P', kind: 'diff', pair: 'USB_N', skewPs: '5' }).skewPs, 5);
+  assert.equal(R.normalizeEntry({ net: 'USB_P', kind: 'diff', skewPs: -3 }).skewPs, 0);
+  assert.equal(R.normalizeEntry({ net: 'A', skewPs: 5 }).skewPs, undefined, 'single-ended nets carry no skew limit');
+  assert.equal(R.update([{ net: 'P', kind: 'diff', pair: 'N', skewPs: 4 }], 'P', { kind: 'se' }, [])[0].skewPs, undefined);
   assert.equal(R.normalizeEntry({ net: '' }), null);
   assert.equal(R.normalizeEntry({ net: 5 }), null);
   assert.equal(R.normalizeEntry(null), null);

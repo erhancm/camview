@@ -556,6 +556,9 @@
 #simStudio .st-rf-table th:nth-child(5), #simStudio .st-rf-table td:nth-child(5) { width: 26px; }
 #simStudio .st-rf-table select, #simStudio .st-rf-table input { width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 3px; font-size: 11px; }
 #simStudio .st-rf-table tr.on td { background: var(--st-panel2); }
+#simStudio .st-rf-table tr.st-rf-sub td { padding-top: 0; }
+#simStudio .st-rf-table tr.st-rf-sub label { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 11px; color: var(--st-dim); }
+#simStudio .st-rf-table tr.st-rf-sub input { width: 56px; }
 #simStudio .st-rf-net { all: unset; cursor: pointer; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--st-mono); font-size: 11px; color: var(--st-text); }
 #simStudio .st-rf-net:focus-visible { outline: 2px solid var(--st-cyan); outline-offset: 1px; }
 #simStudio .st-rf-net[aria-current="true"] { color: var(--st-cyan); font-weight: 600; }
