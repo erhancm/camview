@@ -32,6 +32,8 @@ function rfcRender() {
   const mine = rfcMine();
   const rows = mine ? RfCheck.sortRows(rfcResults.rows) : [];
   wrap.hidden = !rows.length;
+  const csv = rfcEl('rfcCsv');
+  if (csv) csv.hidden = !rows.length || rfcRunning;
   const stale = rfcEl('rfcStale');
   if (stale) stale.hidden = !mine || rfcRunning || rfcResults.sig === rfcSig(list);
   if (!rfcRunning) {
@@ -55,6 +57,15 @@ function rfcRender() {
     </tr>${r.issues && r.issues.length ? `
     <tr class="rfc-issues"><td colspan="6"><ul aria-label="Pair issues of ${esc(r.net)}">${r.issues.map(x => `<li title="${esc(x.text)}">${esc(x.title)}</li>`).join('')}</ul></td></tr>` : ''}`;
   }).join('');
+}
+
+function rfcDownloadCsv() {
+  if (!rfcMine() || !rfcResults.rows.length) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([RfCheck.csvText(rfcResults.rows)], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'rf-check.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 
 // Solver settings from RF Studio (stackup, frequency); the targets come from each net.
@@ -120,6 +131,7 @@ function rfcWire() {
   run._rfcWired = true;
   run.addEventListener('click', rfcRun);
   rfcEl('rfcStudio').addEventListener('click', () => stOpen());
+  rfcEl('rfcCsv').addEventListener('click', rfcDownloadCsv);
   rfcEl('rfcBody').addEventListener('click', ev => {
     const btn = ev.target.closest('button[data-act]');
     const tr = btn && btn.closest('tr[data-i]');

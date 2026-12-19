@@ -71,14 +71,6 @@ test('full-wave labels describe S-parameters, Smith, impedance and far field', (
   void mk;
 });
 
-test('report markup and export images carry the labels', () => {
-  assert.match(sim, /function simChartLabel\(r, k\)/);
-  assert.match(sim, /<canvas class="sim-chart" data-chart="\$\{k\}" role="img" aria-label="\$\{label\(k\)\}">/);
-  assert.match(sim, /<img class="sim-chart-img" src="\$\{images\[k\] \|\| ''\}" alt="\$\{label\(k\)\}">/);
-  assert.match(sim, /<canvas class="sim-chart sim-path-chart" data-chart="path" role="img" aria-label="\$\{label\('path'\)\}">/);
-  assert.match(sim, /<img class="sim-chart-img sim-path-img" src="\$\{images\.path \|\| ''\}" alt="\$\{label\('path'\)\}">/);
-});
-
 test('3D full-wave canvases are labelled and re-labelled after each draw', () => {
   for (const chart of ['3d-sparam', '3d-smith', '3d-zin', '3d-farfield']) {
     assert.match(s3d, new RegExp(`data-chart="${chart}" role="img" aria-label="[^"]+"`), `${chart} needs role=img`);
@@ -93,5 +85,5 @@ test('the alt-text helper loads before the report modules and assets are cache-b
   const at = html.indexOf('sim-alt-text.js?v=20261219rc2');
   assert.ok(at > 0 && at < html.search(/app-sim\.js\?v=/));
   assert.doesNotMatch(html, /app-sim-diff\.js/);
-  assert.match(html, /app-sim-3d\.js\?v=20261219b/);
+  assert.match(html, /app-sim-3d\.js\?v=20261219rc3/);
 });

@@ -282,8 +282,9 @@ Beyond the v1 draft above, the RF simulation feature now includes:
   as a banner and warned when the sweep exceeds it.
 - **De-embedding**: `deembedMm` strips launch length from both ends before solving
   (`report.deembedMm`, `report.originalLengthMm`).
-- **Board-level batch**: **All nets…** simulates every routed net with the current options and
-  shows a sortable table with Z₀, worst deviation, insertion loss and pass/warn, plus CSV.
+- **Board-level check**: **Check RF nets** checks every net on the RF net list against its own
+  target (single-ended Z₀ per section, diff pairs on Zdiff and skew) and lists the results in
+  the RF tab beside the board (`www/rf-check.js`, `www/app-sim-rfcheck.js`).
 - **Integrated 3D full-wave check**: `trace-sim-noburf.js` builds a NobuRF project for the
   selected net/stackup (outline, copper geometry, stackup, two lumped ports, mesh/band) and
   `www/app-sim-3d.js` sends it to a headless same-origin bridge page (`/noburf/camview.html`)
@@ -411,9 +412,10 @@ points to the 3D full-wave tab.
 
 ## 5. RF Simulation Studio (integrated window)
 
-The Simulate ribbon button (and the trace context menu) now opens a full-window
-studio instead of the old setup dialog. The classic report dialog is still
-reachable from the studio's *Classic report…* action.
+The Simulate ribbon button (and the trace context menu) opens a full-window
+studio. The old classic RF dialog and diff-pair dialog were removed (2026-12-19);
+their shared state (target list, build, ports, 3D settings) lives in the hidden
+`#simState` block in `index.html` that Studio mirrors.
 
 Layout: setup on the left, visualisation tabs in the middle, live insights on
 the right.

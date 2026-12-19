@@ -171,5 +171,25 @@
     return parts.join(', ') + '.';
   }
 
-  return { checkEntry, sortRows, summary, summaryText, partsBox };
+  // Results as CSV, in table order. quote is CsvCell.quote (formula-safe);
+  // net names come from untrusted design files.
+  function csvText(rows, quote) {
+    const q = quote || (typeof CsvCell !== 'undefined' ? CsvCell.quote : null);
+    if (typeof q !== 'function') throw new Error('csvText needs CsvCell.quote');
+    const n = (v, d) => (v == null || !Number.isFinite(+v) ? '' : (+v).toFixed(d));
+    const head = ['Net', 'Pair', 'Kind', 'Target ohm', 'Tolerance %', 'Z min ohm', 'Z max ohm', 'Worst ohm',
+      'Deviation %', 'Length mm', 'Layer', 'Skew ps', 'Result', 'Message', 'Issues'];
+    const lines = [head.join(',')];
+    for (const r of sortRows(rows)) {
+      lines.push([
+        q(r.net), q(r.pair || ''), r.kind === 'diff' ? 'diff' : 'se', n(r.z0, 2), n(r.tolPct, 1),
+        n(r.zMin, 2), n(r.zMax, 2), n(r.worstZ, 2), n(r.worstPct, 2), n(r.lengthMm, 3),
+        q(r.layer == null ? '' : r.layer), n(r.skewPs, 1), r.status, q(r.message || ''),
+        q((r.issues || []).map(x => x.title).join('; ')),
+      ].join(','));
+    }
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  return { checkEntry, sortRows, summary, summaryText, partsBox, csvText };
 });

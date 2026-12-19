@@ -92,5 +92,5 @@ test('RF studio chart canvases have text alternatives and live figures', () => {
 test('studio assets are cache-busted', () => {
   assert.match(html, /sim-studio\.css\?v=20261219rc2/);
   assert.match(html, /app-sim-studio\.js\?v=[0-9a-z]+/);
-  assert.match(html, /app-stackup-studio\.js\?v=20261215st5/);
+  assert.match(html, /app-stackup-studio\.js\?v=20261219rc3/);
 });

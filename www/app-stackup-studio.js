@@ -628,7 +628,7 @@
       simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [s.fab + ':' + s.copper]: s.id });
       if (typeof simSaveSettings === 'function') simSaveSettings();
     }
-    // refresh the classic dialog and the RF studio stack selectors
+    // refresh the shared (hidden) and RF Studio stack selectors
     try { if (typeof simFillStacks === 'function') simFillStacks(s.fab, s.id); } catch (e) { /* ignore */ }
     if (typeof window.stRefreshStackup === 'function') window.stRefreshStackup(s.fab, s.id);
     dlg.close();
