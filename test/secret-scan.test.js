@@ -6,8 +6,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -77,25 +78,25 @@ function fallbackFiles(dir, base = '') {
   return out;
 }
 
-function repoFiles() {
+function repoFiles(root = ROOT) {
   try {
     const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      cwd: ROOT,
+      cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     return out.split('\0').filter(Boolean);
   } catch {
-    return fallbackFiles(ROOT);
+    return fallbackFiles(root);
   }
 }
 
-function scanRepo() {
+function scanRepo(root = ROOT) {
   const findings = [];
-  const files = repoFiles();
+  const files = repoFiles(root);
   for (const rel of files) {
     if (isSecretPath(rel)) findings.push({ file: rel, pattern: 'credential-filename', line: 0, sample: '(name)' });
-    const full = path.join(ROOT, rel);
+    const full = path.join(root, rel);
     let stat;
     try { stat = fs.statSync(full); } catch { continue; }
     if (!stat.isFile() || stat.size === 0) continue;
@@ -106,6 +107,99 @@ function scanRepo() {
   }
   return { files, findings };
 }
+
+// Every blob and commit message reachable from any ref. A credential that was
+// committed and later deleted still lives in git history, where the
+// working-tree scan above cannot see it.
+function scanHistory(root) {
+  const out = { commits: 0, blobs: 0, findings: [] };
+  let messages;
+  try {
+    messages = execFileSync('git', ['log', '--all', '-z', '--format=%B'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 30,
+    });
+  } catch {
+    return Promise.resolve(out); // not a git checkout: nothing to walk
+  }
+  const msgs = messages.split('\0').filter(s => s.trim());
+  out.commits = msgs.length;
+  for (const msg of msgs) for (const hit of scanText(msg)) out.findings.push({ file: '(commit message)', ...hit });
+
+  const listed = execFileSync('git', ['rev-list', '--objects', '--all'], {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 30,
+  }).split('\n').filter(Boolean).map(l => l.split(' ')[0]);
+  const kinds = execFileSync('git', ['cat-file', '--batch-check=%(objecttype) %(objectname) %(objectsize)'], {
+    cwd: root, input: listed.join('\n') + '\n', encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1 << 30,
+  }).split('\n').map(l => l.split(' ')).filter(a => a[0] === 'blob' && +a[2] > 0);
+  if (!kinds.length) return Promise.resolve(out);
+
+  return new Promise(resolve => {
+    const p = spawn('git', ['cat-file', '--batch'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+    let buf = Buffer.alloc(0);
+    const drain = () => {
+      for (;;) {
+        const nl = buf.indexOf(10);
+        if (nl < 0) return;
+        const head = buf.slice(0, nl).toString();
+        const m = /^([0-9a-f]{40}) (\w+) (\d+)$/.exec(head);
+        if (!m) { buf = buf.slice(nl + 1); continue; }
+        const size = +m[3];
+        if (buf.length < nl + 1 + size + 1) return;
+        const body = buf.slice(nl + 1, nl + 1 + size);
+        buf = buf.slice(nl + 1 + size + 1);
+        if (m[2] !== 'blob') continue;
+        out.blobs++;
+        if (body.subarray(0, 8192).includes(0)) continue; // binary asset
+        for (const hit of scanText(body.toString('utf8'))) out.findings.push({ file: 'git blob ' + m[1].slice(0, 12), ...hit });
+      }
+    };
+    p.stdout.on('data', chunk => { buf = Buffer.concat([buf, chunk]); drain(); });
+    p.on('error', () => resolve(out));
+    p.on('close', () => resolve(out));
+    p.stdin.end(kinds.map(a => a[1]).join('\n') + '\n');
+  });
+}
+
+function makeTempRepo(commits) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camview-history-scan-'));
+  const git = args => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'ignore', 'ignore'] });
+  git(['init', '-q']);
+  git(['config', 'user.email', 'test@example.invalid']);
+  git(['config', 'user.name', 'Test']);
+  for (const [name, text] of commits) {
+    const file = path.join(dir, name);
+    if (text === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, text);
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'step: ' + name]);
+  }
+  return dir;
+}
+
+test('git history (every blob and commit message) contains no credential-shaped strings', async () => {
+  const { commits, blobs, findings } = await scanHistory(ROOT);
+  assert.ok(commits > 50, `expected the full commit history, saw ${commits}`);
+  assert.ok(blobs > 500, `expected historical blobs, saw ${blobs}`);
+  assert.deepEqual(findings, [], findings
+    .slice(0, 20)
+    .map(f => `${f.file} ${f.pattern} ${f.sample}`)
+    .join('\n'));
+});
+
+test('history scan finds a credential committed and later deleted', async () => {
+  const fake = 'ghp_' + 'a1B2'.repeat(9); // built at runtime: never a real token
+  const dir = makeTempRepo([['notes.txt', 'clean\n'], ['config.txt', 'token=' + fake + '\n'], ['config.txt', null]]);
+  try {
+    const { commits, findings } = await scanHistory(dir);
+    assert.equal(commits, 3);
+    assert.ok(findings.some(f => f.pattern === 'github-token' && f.file.startsWith('git blob ')),
+      'the deleted token must still be caught in the old blob');
+    assert.deepEqual(scanRepo(dir).findings, [], 'the deleted token is gone from the working tree');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('repository files contain no credential-shaped strings or credential filenames', () => {
   const { files, findings } = scanRepo();
