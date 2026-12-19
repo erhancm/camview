@@ -293,6 +293,85 @@ test('sweep draws generic multi-series parametric plot', () => {
   assertFiniteCalls(c, 'sweep');
 });
 
+// Layout regressions: chart titles, legends and axis labels used to overlap.
+function textCalls(canvas, text) {
+  return canvas.__ctx.calls.filter(q => q.name === 'fillText' && String(q.args[0]) === text);
+}
+
+test('chart titles keep their own row above the series legend', () => {
+  const freq = [1e6, 1e7, 1e8, 1e9];
+  const bodeC = makeCanvas(365, 260);
+  Charts.bode(bodeC, {
+    freqHz: freq, title: 'S-parameters', xlabel: 'Frequency', ylabel: 'dB',
+    series: [
+      { name: '|S21| dB', y: [0, -1, -2, -3], unit: 'dB' },
+      { name: '|S11| dB', y: [-20, -15, -10, -5], unit: 'dB' },
+    ],
+  }, { width: 365, height: 260 });
+  const title = textCalls(bodeC, 'S-parameters')[0];
+  const leg1 = textCalls(bodeC, '|S21| dB')[0];
+  const leg2 = textCalls(bodeC, '|S11| dB')[0];
+  assert.ok(title && leg1 && leg2, 'title and both legend labels drawn');
+  assert.ok(leg1.args[2] >= title.args[2] + 12, 'legend sits below the title');
+  assert.ok(leg2.args[2] >= title.args[2] + 12);
+  // A unit already present in the series name is not repeated: no "dB (dB)".
+  assert.ok(!hasText(bodeC, /dB \(dB\)/));
+
+  const sweepC = makeCanvas(620, 380);
+  Charts.sweep(sweepC, {
+    x: [0, 0.5, 1], title: 'Sweep', xLabel: 'Width (mm)', yLabel: 'f0 (GHz)',
+    series: [{ name: 'A', y: [1, 2, 3] }, { name: 'B', y: [2, 3, 4] }],
+  });
+  const sTitle = textCalls(sweepC, 'Sweep')[0];
+  const sLeg = textCalls(sweepC, 'A')[0];
+  assert.ok(sTitle && sLeg && sLeg.args[2] >= sTitle.args[2] + 12, 'sweep legend below title');
+
+  const waveC = makeCanvas(680, 360);
+  Charts.waveform(waveC, {
+    t: [0, 1, 2], title: 'Transient', unit: 'V',
+    series: [{ name: 'Vin', y: [1, 0, 1] }, { name: 'Vout', y: [0, 1, 0] }],
+  });
+  const wTitle = textCalls(waveC, 'Transient')[0];
+  const wLeg = textCalls(waveC, 'Vin')[0];
+  assert.ok(wTitle && wLeg && wLeg.args[2] >= wTitle.args[2] + 12, 'waveform legend below title');
+  assertFiniteCalls(bodeC, 'bode layout');
+  assertFiniteCalls(sweepC, 'sweep layout');
+  assertFiniteCalls(waveC, 'waveform layout');
+});
+
+test('crowded log-frequency tick labels are thinned without overlap', () => {
+  const c = makeCanvas(365, 260);
+  const freq = [];
+  for (let d = 6; d <= 9.4; d += 0.05) freq.push(Math.pow(10, d));
+  const layout = Charts.bode(c, {
+    freqHz: freq, title: 'S-parameters',
+    series: [{ name: '|S21|', y: freq.map(() => -3), unit: 'dB' }],
+  }, { width: 365, height: 260 });
+  const labels = c.__ctx.calls.filter(q => q.name === 'fillText' && q.args[2] === layout.y1 + 16);
+  assert.ok(labels.length >= 3 && labels.length < freq.length, 'ticks are thinned, not dropped');
+  const boxes = labels.map(q => {
+    const w = String(q.args[0]).length * 6; // stub measureText width
+    return { l: q.args[1] - w / 2, r: q.args[1] + w / 2 };
+  }).sort((a, b) => a.l - b.l);
+  for (let i = 1; i < boxes.length; i++) {
+    assert.ok(boxes[i].l >= boxes[i - 1].r + 9.5, 'neighbouring tick labels keep a gap');
+  }
+});
+
+test('long y-axis titles are rotated instead of clipped at the left edge', () => {
+  const c = makeCanvas(365, 260);
+  const dist = Array.from({ length: 40 }, (_, i) => i * 2);
+  Charts.tdr(c, { distMm: dist, zOhm: dist.map(() => 50), title: 'TDR from S11' });
+  const calls = c.__ctx.calls;
+  const rot = calls.findIndex(q => q.name === 'rotate' && Math.abs(q.args[0] + Math.PI / 2) < 1e-9);
+  assert.ok(rot > 0, 'y title is rotated -90°');
+  const lbl = calls.findIndex((q, i) => i > rot && q.name === 'fillText' && q.args[0] === 'Impedance (Ω)');
+  assert.ok(lbl > rot, 'y title drawn in rotated context');
+  assert.equal(calls[lbl].args[1], 0);
+  assert.equal(calls[lbl].args[2], 0);
+  assertFiniteCalls(c, 'tdr rotated label');
+});
+
 test('heatmap draws cells, axis labels and colorbar', () => {
   const c = makeCanvas(640, 440);
   const x = Array.from({ length: 12 }, (_, i) => 0.2 + i * 0.1);

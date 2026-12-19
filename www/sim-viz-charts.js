@@ -322,6 +322,41 @@
       if (subtitle) drawText(ctx, subtitle, pad.l, 35, { size: 10.5, color: COLORS.muted });
     }
   }
+  // Vertical y-axis title: rotate around its anchor so long labels
+  // ("Impedance (Ω)") stay inside the margin instead of clipping off-canvas.
+  function drawYAxisTitle(ctx, text, x, y, opts) {
+    if (text == null || text === '') return;
+    opts = opts || {};
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-Math.PI / 2);
+    drawText(ctx, String(text), 0, 0, { size: opts.size || 11, color: opts.color || COLORS.muted, align: 'center', baseline: 'middle' });
+    ctx.restore();
+  }
+  // Greedy x tick-label filter: keep a label only if its measured box clears
+  // the previous kept label by `gap` px, so log-frequency ticks never collide.
+  function fitXLabels(ctx, ticks, mapX, opts) {
+    opts = opts || {};
+    const size = opts.size || 10;
+    const gap = opts.gap != null ? opts.gap : 10;
+    const lo = opts.min != null ? opts.min : -Infinity;
+    const hi = opts.max != null ? opts.max : Infinity;
+    const out = [];
+    let lastRight = -Infinity;
+    for (let i = 0; i < ticks.length; i++) {
+      const v = ticks[i];
+      const x = mapX(v);
+      if (!finite(x)) continue;
+      const text = fmtNum(v);
+      const w = measure(ctx, text, `${size}px ${FONT}`);
+      const left = x - w / 2, right = x + w / 2;
+      if (left < lo || right > hi) continue;
+      if (left < lastRight + gap) continue;
+      out.push({ x, text });
+      lastRight = right;
+    }
+    return out;
+  }
   function gridLines(ctx, x0, y0, x1, y1, xticks, yticks, mapX, mapY, labels) {
     ctx.strokeStyle = COLORS.grid;
     ctx.lineWidth = 1;
@@ -336,13 +371,19 @@
     }
     ctx.stroke();
     if (labels !== false) {
-      for (let i = 0; i < xticks.length; i++) {
-        const x = mapX(xticks[i]);
-        if (finite(x)) drawText(ctx, fmtNum(xticks[i]), x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
-      }
+      const xl = fitXLabels(ctx, xticks, mapX, { size: 10, gap: 10 });
+      for (const l of xl) drawText(ctx, l.text, l.x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
+      const yl = [];
       for (let i = 0; i < yticks.length; i++) {
         const y = mapY(yticks[i]);
-        if (finite(y)) drawText(ctx, fmtNum(yticks[i]), x0 - 8, y + 3, { size: 10, color: COLORS.muted, align: 'right' });
+        if (finite(y)) yl.push({ y, text: fmtNum(yticks[i]) });
+      }
+      yl.sort((a, b) => a.y - b.y);
+      let lastBottom = -Infinity;
+      for (const l of yl) {
+        if (l.y - 6 < lastBottom + 4) continue;
+        drawText(ctx, l.text, x0 - 8, l.y + 3, { size: 10, color: COLORS.muted, align: 'right' });
+        lastBottom = l.y + 6;
       }
     }
   }
@@ -816,7 +857,7 @@
     drawText(ctx, 'Z0 ' + fmtNum(portZ) + ' Ω', x1 - 4, mapY(portZ) - 4, { size: 9.5, color: COLORS.muted, align: 'right' });
 
     drawText(ctx, data.xlabel || 'Distance (mm)', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
-    drawText(ctx, data.ylabel || 'Impedance (Ω)', 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
+    drawYAxisTitle(ctx, data.ylabel || 'Impedance (Ω)', 12, (y0 + y1) / 2, { size: 11 });
     return { x0, y0, x1, y1, mapX, mapY };
   }
 
@@ -828,13 +869,16 @@
     canvas.__simBodeHoverCall = false;
     if (!hoverRedraw) canvas.__simHover = null;
     const { ctx, w, h } = begin(canvas, opts, 680, 400);
-    const pad = { l: 58, r: 62, t: data.title ? 46 : 18, b: 46 };
-    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
-    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
     const freq = Array.isArray(data.freqHz) ? data.freqHz : (Array.isArray(data.freq) ? data.freq : []);
     const logX = data.xIsLog !== false;
     let series = Array.isArray(data.series) ? data.series : [];
     if (!series.length && Array.isArray(data.y)) series = [{ name: data.name || 'y', y: data.y, unit: data.unit }];
+    // Title + subtitle sit at the top; reserve one more row below them for the
+    // series legend so the two never paint over each other.
+    const legendRow = series.length > 0;
+    const pad = { l: 58, r: 62, t: (data.title ? 46 : 18) + (legendRow ? 18 : 0), b: 46 };
+    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
+    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
 
     const validFreq = freq.filter(finite);
     let fmin = validFreq.length ? Math.min(...validFreq) : 1;
@@ -908,9 +952,8 @@
     ctx.beginPath();
     for (const v of ytR) { const y = mapY(v, 'right'); ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
     ctx.stroke();
-    for (const v of xt) {
-      const x = mapXf(v);
-      drawText(ctx, fmtNum(v), x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
+    for (const l of fitXLabels(ctx, xt, mapXf, { size: 10, gap: 10, min: 4, max: w - 4 })) {
+      drawText(ctx, l.text, l.x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
     }
     for (const v of ytL) drawText(ctx, fmtNum(v), x0 - 8, mapY(v, 'left') + 3, { size: 10, color: COLORS.muted, align: 'right' });
     for (const v of ytR) drawText(ctx, fmtNum(v), x1 + 8, mapY(v, 'right') + 3, { size: 10, color: COLORS.muted, align: 'left' });
@@ -918,8 +961,8 @@
     drawText(ctx, data.xlabel || 'Frequency (Hz)', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
     const leftLabel = data.ylabel || (axes.left.unit ? axes.left.unit : '');
     const rightLabel = data.y2label || (axes.right.unit ? axes.right.unit : '');
-    if (leftLabel) drawText(ctx, leftLabel, 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
-    if (rightLabel) drawText(ctx, rightLabel, w - 10, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
+    if (leftLabel) drawYAxisTitle(ctx, leftLabel, 12, (y0 + y1) / 2, { size: 11 });
+    if (rightLabel) drawYAxisTitle(ctx, rightLabel, w - 12, (y0 + y1) / 2, { size: 11 });
 
     // Series
     for (let si = 0; si < series.length; si++) {
@@ -940,16 +983,21 @@
       if (ctx.setLineDash) ctx.setLineDash([]);
     }
 
-    // Legend
-    let lx = x0;
-    for (let si = 0; si < series.length; si++) {
-      const s = series[si] || {};
-      const color = s.color || PALETTE[si % PALETTE.length];
-      ctx.fillStyle = color;
-      ctx.fillRect(lx, 15, 14, 2.5);
-      const label = (s.name || ('Series ' + (si + 1))) + (s.unit ? ' (' + s.unit + ')' : '');
-      drawText(ctx, label, lx + 19, 18.5, { size: 10.5, color: COLORS.text });
-      lx += 19 + measure(ctx, label, `10.5px ${FONT}`) + 18;
+    // Legend on its own row below the title/subtitle.
+    if (legendRow) {
+      let lx = x0;
+      const ly = pad.t - 10;
+      for (let si = 0; si < series.length; si++) {
+        const s = series[si] || {};
+        const color = s.color || PALETTE[si % PALETTE.length];
+        ctx.fillStyle = color;
+        ctx.fillRect(lx, ly - 3.5, 14, 2.5);
+        const name = s.name || ('Series ' + (si + 1));
+        const unit = s.unit ? String(s.unit) : '';
+        const label = name + (unit && name.indexOf(unit) < 0 ? ' (' + unit + ')' : '');
+        drawText(ctx, label, lx + 19, ly, { size: 10.5, color: COLORS.text });
+        lx += 19 + measure(ctx, label, `10.5px ${FONT}`) + 18;
+      }
     }
 
     function drawHover(hx, hy) {
@@ -1014,12 +1062,13 @@
     data = data || {};
     opts = opts || {};
     const { ctx, w, h } = begin(canvas, opts, 620, 380);
-    const pad = { l: 58, r: 24, t: data.title ? 46 : 18, b: 46 };
-    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
-    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
     const xs = Array.isArray(data.x) ? data.x : [];
     let series = Array.isArray(data.series) ? data.series : [];
     if (!series.length && Array.isArray(data.y)) series = [{ name: data.name || '', y: data.y, color: data.color }];
+    const hasLegend = series.length > 1 && series.some(s => s && s.name);
+    const pad = { l: 58, r: 24, t: (data.title ? 46 : 18) + (hasLegend ? 18 : 0), b: 46 };
+    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
+    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
 
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     for (const s of series) {
@@ -1062,16 +1111,17 @@
       }
     }
     drawText(ctx, data.xLabel || 'x', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
-    drawText(ctx, data.yLabel || 'y', 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
-    if (series.length > 1) {
+    drawYAxisTitle(ctx, data.yLabel || 'y', 12, (y0 + y1) / 2, { size: 11 });
+    if (hasLegend) {
       let lx = x0;
+      const ly = pad.t - 10;
       for (let si = 0; si < series.length; si++) {
         const s = series[si] || {};
         if (!s.name) continue;
         const color = s.color || PALETTE[si % PALETTE.length];
         ctx.fillStyle = color;
-        ctx.fillRect(lx, 15, 14, 2.5);
-        drawText(ctx, s.name, lx + 19, 18.5, { size: 10.5, color: COLORS.text });
+        ctx.fillRect(lx, ly - 3.5, 14, 2.5);
+        drawText(ctx, s.name, lx + 19, ly, { size: 10.5, color: COLORS.text });
         lx += 19 + measure(ctx, s.name, `10.5px ${FONT}`) + 18;
       }
     }
@@ -1147,16 +1197,18 @@
     ctx.strokeStyle = COLORS.grid;
     ctx.lineWidth = 1;
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    for (const v of xt) {
-      const x = mapX(v);
-      drawText(ctx, fmtNum(v), x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
+    for (const l of fitXLabels(ctx, xt, mapX, { size: 10, gap: 10, min: 4, max: w - 4 })) {
+      drawText(ctx, l.text, l.x, y1 + 16, { size: 10, color: COLORS.muted, align: 'center' });
     }
-    for (const v of yt) {
-      const y = mapY(v);
-      drawText(ctx, fmtNum(v), x0 - 8, y + 3, { size: 10, color: COLORS.muted, align: 'right' });
+    const yl = yt.map(v => ({ y: mapY(v), text: fmtNum(v) })).filter(l => finite(l.y)).sort((a, b) => a.y - b.y);
+    let lastBottom = -Infinity;
+    for (const l of yl) {
+      if (l.y - 6 < lastBottom + 4) continue;
+      drawText(ctx, l.text, x0 - 8, l.y + 3, { size: 10, color: COLORS.muted, align: 'right' });
+      lastBottom = l.y + 6;
     }
     drawText(ctx, data.xLabel || 'x', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
-    drawText(ctx, data.yLabel || 'y', 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
+    drawYAxisTitle(ctx, data.yLabel || 'y', 12, (y0 + y1) / 2, { size: 11 });
 
     if (showBar) {
       const bx = w - pad.r + 18, bw = 12, by0 = y0, by1 = y1;
@@ -1183,13 +1235,14 @@
     data = data || {};
     opts = opts || {};
     const { ctx, w, h } = begin(canvas, opts, 680, 360);
-    const pad = { l: 56, r: 22, t: data.title ? 46 : 18, b: 44 };
-    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
-    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
     const t = Array.isArray(data.t) ? data.t : [];
     let series = Array.isArray(data.series) ? data.series : [];
     if (!series.length && Array.isArray(data.y)) series = [{ name: data.name || '', y: data.y, color: data.color }];
     if (!series.length && Array.isArray(data.data)) series = [{ name: data.name || '', y: data.data }];
+    const hasLegend = series.some(s => s && s.name);
+    const pad = { l: 56, r: 22, t: (data.title ? 46 : 18) + (hasLegend ? 18 : 0), b: 44 };
+    const x0 = pad.l, y0 = pad.t, x1 = w - pad.r, y1 = h - pad.b;
+    axisFrame(ctx, w, h, pad, data.title, data.subtitle);
 
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     for (const s of series) {
@@ -1228,16 +1281,17 @@
       if (ctx.setLineDash) ctx.setLineDash([]);
     }
     drawText(ctx, data.xlabel || 'Time', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
-    drawText(ctx, data.ylabel || (data.unit || 'Amplitude'), 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
-    if (series.length && series.some(s => s.name)) {
+    drawYAxisTitle(ctx, data.ylabel || (data.unit || 'Amplitude'), 12, (y0 + y1) / 2, { size: 11 });
+    if (hasLegend) {
       let lx = x0;
+      const ly = pad.t - 10;
       for (let si = 0; si < series.length; si++) {
         const s = series[si] || {};
         if (!s.name) continue;
         const color = s.color || PALETTE[si % PALETTE.length];
         ctx.fillStyle = color;
-        ctx.fillRect(lx, 15, 14, 2.5);
-        drawText(ctx, s.name, lx + 19, 18.5, { size: 10.5, color: COLORS.text });
+        ctx.fillRect(lx, ly - 3.5, 14, 2.5);
+        drawText(ctx, s.name, lx + 19, ly, { size: 10.5, color: COLORS.text });
         lx += 19 + measure(ctx, s.name, `10.5px ${FONT}`) + 18;
       }
     }
@@ -1295,7 +1349,7 @@
       polyline(ctx, pts);
     }
     drawText(ctx, data.xlabel || 'Time', (x0 + x1) / 2, h - 10, { size: 11, color: COLORS.muted, align: 'center' });
-    drawText(ctx, data.ylabel || data.unit || 'Amplitude', 14, (y0 + y1) / 2, { size: 11, color: COLORS.muted, align: 'center', baseline: 'middle' });
+    drawYAxisTitle(ctx, data.ylabel || data.unit || 'Amplitude', 12, (y0 + y1) / 2, { size: 11 });
     return { x0, y0, x1, y1, mapX, mapY };
   }
 
