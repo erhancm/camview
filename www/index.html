@@ -8,7 +8,7 @@
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg?v=20261210a" type="image/svg+xml">
 <link rel="stylesheet" href="assets/styles.css?v=20261219fl1">
-<link rel="stylesheet" href="assets/ribbon.css?v=20261218a">
+<link rel="stylesheet" href="assets/ribbon.css?v=20261219ux2">
 <link rel="stylesheet" href="assets/sim-studio.css?v=20261219fl1">
 </head>
 <body>
@@ -71,7 +71,7 @@
         <button class="rb-btn lg" data-proxy="btnOpen" data-help="import" title="Import a design: Gerber + drills, PADS ASCII or ODB++"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-open"/></svg><span class="lbl">Import</span></button>
       </div><div class="rb-glabel">Design</div></div>
       <div class="rb-group"><div class="rb-items">
-        <button id="btnFit" class="rb-btn lg" data-help="fit" title="Fit the whole board in the view (H)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fit"/></svg><span class="lbl">Fit board</span></button>
+        <button id="btnFit" class="rb-btn lg" data-help="fit" title="Fit the whole board in the view, keeping any rotation (H)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fit"/></svg><span class="lbl">Fit board</span></button>
         <div class="rb-col">
           <button id="rbZoomIn" class="rb-btn sm" data-help="zoom" title="Zoom in on the middle of the view (+)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomIn"/></svg><span class="lbl">Zoom in</span></button>
           <button id="rbZoomOut" class="rb-btn sm" data-help="zoom" title="Zoom out (−)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-zoomOut"/></svg><span class="lbl">Zoom out</span></button>
@@ -110,7 +110,7 @@
         <label class="rb-btn sm rb-check" data-help="dim" title="Dim the items on the far side of the board"><input type="checkbox" id="chkDim" autocomplete="off"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-dim"/></svg><span class="lbl">Dim far side</span></label>
       </div></div><div class="rb-glabel">Show</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col">
-        <button id="btnResetView" class="rb-btn sm" data-help="resetView" title="Reset the view: fit the board upright (0)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-reset"/></svg><span class="lbl">Reset view</span></button>
+        <button id="btnResetView" class="rb-btn sm" data-help="resetView" title="Reset the view: turn the board upright again and fit it (0)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-reset"/></svg><span class="lbl">Reset view</span></button>
         <label class="rb-btn sm rb-check" data-help="lockRotation" title="Stop two-finger twisting from turning the 2D board. The current angle stays."><input type="checkbox" id="chkLockRot"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-lock"/></svg><span class="lbl">Lock 2D rotation</span></label>
         <label class="rb-btn sm rb-check" data-help="lockRotation3d" title="Stop dragging or twisting from turning the 3D board. A one-finger drag pans instead; pinch still zooms."><input type="checkbox" id="chkLock3dRot"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-lock"/></svg><span class="lbl">Lock 3D rotation</span></label>
       </div></div><div class="rb-glabel">View</div></div>
@@ -139,10 +139,6 @@
       <div class="rb-group"><div class="rb-items">
         <button id="btnColors" class="rb-btn lg" data-help="colors" title="Display colors: per-layer / per-object-type colors and visibility (C)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-color"/></svg><span class="lbl">Display colors</span></button>
       </div><div class="rb-glabel">Colors</div></div>
-      <div class="rb-group"><div class="rb-items"><div class="rb-col">
-        <button class="rb-btn sm" data-proxy="chkLabels" data-help="labels" title="Show part labels (L)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-tag"/></svg><span class="lbl">Labels</span></button>
-        <button class="rb-btn sm" data-proxy="chkDim" data-help="dim" title="Dim the items on the far side of the board"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-dim"/></svg><span class="lbl">Dim far side</span></button>
-      </div></div><div class="rb-glabel">Show</div></div>
     </div>
     <!-- COMPARE -->
     <div class="rb-panel" data-rpanel="compare" role="tabpanel" aria-label="Compare">
@@ -294,7 +290,6 @@
           <button id="pnAddFile" class="rb-btn sm" data-help="panelBoards" title="Add a board from a Gerber set, ODB++ job or PADS file to this panel"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-download"/></svg><span class="lbl">From file…</span></button>
           <button id="pnAddTab" class="rb-btn sm" data-help="panelBoards" title="Add a copy of a design open in another tab to this panel"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-table"/></svg><span class="lbl">From open tab…</span></button>
           <button id="pnAutoArrange" class="rb-btn sm" data-help="panelBoards" title="Pack the boards: picks the order and quarter-turns that save panel area and cutting while balancing the panel. Positions are still draggable afterwards"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fillPanel"/></svg><span class="lbl">Auto-arrange</span></button>
-          <button id="pnFillMixed" class="rb-btn sm" data-help="fillPanel" title="Mixed boards: choose how many copies of each board fill the fab profile's largest panel, then pack them (area, cutting and balance scored)"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-fillPanel"/></svg><span class="lbl">Fill panel</span></button>
         </div>
         <div id="pnAutoMsg" class="sr-only" role="status" aria-live="polite"></div>
       </div></div><div class="rb-glabel">Boards</div></div>
@@ -856,7 +851,7 @@
 <script src="info-links.js?v=20261216il1"></script>
 <script src="board-keys.js?v=20261219dk1"></script>
 <script src="list-head.js?v=20261216lh1"></script>
-<script src="app-ui.js?v=20261219rc1"></script>
+<script src="app-ui.js?v=20261219ux2"></script>
 <script src="session-index.js?v=20261218si1"></script>
 <script src="session-save.js?v=20261218si5"></script>
 <script src="session-boot.js?v=20261218si3"></script>
@@ -865,16 +860,16 @@
 <script src="app-3d.js?v=20261219so1"></script>
 <script src="panel-findings.js?v=20261216pf1"></script>
 <script src="panel-dialog-tabs.js?v=20261219a"></script>
-<script src="app-panel.js?v=20261219pe2"></script>
+<script src="app-panel.js?v=20261219ux2"></script>
 <script src="app-panel-export-state.js?v=20261218sp1"></script>
 <script src="app-panel-dialog-parts.js?v=20261218pe2"></script>
 <script src="app-panel-dialog-html.js?v=20261218pe2"></script>
 <script src="app-panel-auto-ui.js?v=20261218sp1"></script>
-<script src="app-panel-boards-ui.js?v=20261218pe1"></script>
+<script src="app-panel-boards-ui.js?v=20261219ux2"></script>
 <script src="app-panel-ui.js?v=20261219ux1"></script>
 <script src="app-export.js?v=20261219ux1"></script>
-<script src="app-help.js?v=20261219ux1"></script>
-<script src="app-ribbon.js?v=20261219ux1"></script>
+<script src="app-help.js?v=20261219ux2"></script>
+<script src="app-ribbon.js?v=20261219ux2"></script>
 <script src="app-boot.js?v=20261218si1"></script>
 </body>
 </html>

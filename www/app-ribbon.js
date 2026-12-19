@@ -23,21 +23,74 @@ function ribbonSelectTab(name, peek = false, save = true) {
   }
   ribbonFit();
 }
-// Desktop panels wider than the ribbon wrap their command groups onto more rows
-// (same wrapping the narrow peek panel uses) instead of clipping the last groups.
+// Desktop panels wider than the ribbon fold their groups, right to left, into one
+// drop-down button each (as Office does), so every tab stays one row high. The
+// controls never move: a folded group's items open as a flyout under its button.
+// Only when even all-folded groups do not fit do they wrap onto more rows.
+const RB_FOLD_MIN = 90; // a group this narrow (one big button) saves nothing by folding
+function groupButton(g) {
+  let b = g.querySelector(':scope > .rb-gbtn');
+  if (b) return b;
+  const label = g.querySelector(':scope > .rb-glabel')?.textContent || 'More';
+  const use = g.querySelector('.rb-items use');
+  b = document.createElement('button');
+  b.type = 'button'; b.className = 'rb-btn lg rb-gbtn';
+  b.setAttribute('aria-haspopup', 'true'); b.setAttribute('aria-expanded', 'false');
+  b.title = label + ': show these commands';
+  b.innerHTML = (use ? `<svg class="ic" aria-hidden="true"><use href="${use.getAttribute('href')}"/></svg>` : '') +
+    `<span class="lbl">${label}</span><span class="rb-gcaret" aria-hidden="true">▾</span>`;
+  b.onclick = e => { e.stopPropagation(); groupOpen(g, !g.classList.contains('rb-gopen')); };
+  g.prepend(b);
+  return b;
+}
+function groupOpen(g, on, focus = true) {
+  for (const o of ribbon.querySelectorAll('.rb-group.rb-gopen')) if (o !== g || !on) {
+    o.classList.remove('rb-gopen'); o.querySelector(':scope > .rb-gbtn')?.setAttribute('aria-expanded', 'false');
+  }
+  if (!on || !g.classList.contains('rb-gcol')) return;
+  const items = g.querySelector(':scope > .rb-items'), body = ribbon.querySelector('.rb-body');
+  const br = body.getBoundingClientRect(), gr = g.getBoundingClientRect();
+  g.classList.add('rb-gopen'); g.querySelector(':scope > .rb-gbtn').setAttribute('aria-expanded', 'true');
+  const w = items.offsetWidth;
+  items.style.left = Math.max(0, Math.min(gr.left - br.left, br.width - w)) + 'px';
+  if (focus) items.querySelector('button:not(:disabled), input:not(:disabled), select:not(:disabled), a')?.focus();
+}
 function ribbonFit() {
   const p = ribbon.querySelector('.rb-panel.on');
   const tabs = ribbon.querySelector('.rb-tabs');
   if (tabs) ribbon.style.setProperty('--rbTabsH', tabs.offsetHeight + 'px');
   const narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+  groupOpen(null, false);
+  for (const g of ribbon.querySelectorAll('.rb-group.rb-gcol')) g.classList.remove('rb-gcol');
   let need = false;
   if (p && !narrow && !ribbon.classList.contains('collapsed') && !ribbon.classList.contains('peek')) {
-    let total = 8;
-    for (const g of p.children) if (g.classList.contains('rb-group') && getComputedStyle(g).display !== 'none') total += g.getBoundingClientRect().width;
-    need = total > p.clientWidth + 1;
+    const shown = [...p.children].filter(g => g.classList.contains('rb-group') && getComputedStyle(g).display !== 'none');
+    const width = () => shown.reduce((t, g) => t + g.getBoundingClientRect().width, 8);
+    const room = p.clientWidth + 1;
+    if (width() > room) {
+      const fold = shown.filter(g => !g.querySelector('.rb-close') && g.getBoundingClientRect().width > RB_FOLD_MIN).reverse();
+      for (const g of fold) {
+        groupButton(g); g.classList.add('rb-gcol');
+        if (width() <= room) break;
+      }
+      need = width() > room;
+    }
   }
   ribbon.classList.toggle('rb-wrap', need);
 }
+// a flyout closes on Esc, a click elsewhere, or once one of its commands has run
+document.addEventListener('pointerdown', e => {
+  const g = ribbon.querySelector('.rb-group.rb-gopen');
+  if (g && !g.contains(e.target)) groupOpen(null, false);
+}, true);
+ribbon.addEventListener('keydown', e => {
+  const g = e.target.closest?.('.rb-group.rb-gopen');
+  if (g && e.key === 'Escape') { e.stopPropagation(); groupOpen(null, false); g.querySelector(':scope > .rb-gbtn').focus(); }
+});
+ribbon.addEventListener('click', e => {
+  const g = e.target.closest('.rb-group.rb-gopen');
+  if (g && e.target.closest('.rb-items button, .rb-items a') && !e.target.closest('.caret')) setTimeout(() => groupOpen(null, false), 0);
+});
 function ribbonCollapse(on = !ribbon.classList.contains('collapsed')) {
   ribbon.classList.toggle('collapsed', on); ribbon.classList.remove('peek');
   $('rbCollapse').setAttribute('aria-label', on ? 'Expand the ribbon' : 'Collapse the ribbon');
@@ -234,6 +287,8 @@ function ribbonTabOf(el) { return el.closest('.rb-panel')?.dataset.rpanel; }
 function ribbonReveal(el, run = false) {
   const tab = ribbonTabOf(el);
   if (tab) ribbonSelectTab(tab, ribbon.classList.contains('collapsed'));
+  const g = el.closest('.rb-group.rb-gcol');
+  if (g) groupOpen(g, true, false);
   el.classList.remove('rb-flash'); void el.offsetWidth; el.classList.add('rb-flash');
   setTimeout(() => el.classList.remove('rb-flash'), 2700);
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
