@@ -30,7 +30,7 @@ import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-s
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
 import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText, SECTION_CLEARED_TEXT } from './board3d-section.js?v=20261219e';
 import { sectionCapPlan, buildSectionCaps, sectionHasMaterial } from './board3d-section-caps.js?v=20261219c';
-import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219b';
+import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219c';
 
 const D3 = window.Board3DData, SU = window.Board3DStackup, TR = window.Board3DTrace, SM = window.SpaceMouse;
 const $ = id => document.getElementById(id);
