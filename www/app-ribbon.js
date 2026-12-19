@@ -209,6 +209,22 @@ function paneCollapse(side, on, save = true) {
 // The Layers / Properties buttons above the canvas open one; the backdrop,
 // Esc or the pane's own chevron closes it. On wide screens this is inert.
 const drawerOpen = side => $(side).classList.contains('drawerOpen');
+// Mid-width windows (901-1279 px): each pane is a slim rail at its edge and
+// opens over the board as an overlay, so the board keeps the width.
+const overlayMq = window.matchMedia ? window.matchMedia('(min-width: 901px) and (max-width: 1279px)') : null;
+const paneOverlay = () => !!(overlayMq && overlayMq.matches);
+const paneDrawers = () => paneOverlay() || !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
+function syncPaneMode() {
+  const on = paneOverlay();
+  document.body.classList.toggle('paneOverlay', on);
+  for (const side of ['left', 'right']) {
+    const btn = $(side === 'left' ? 'paneToggleLeft' : 'paneToggleRight'), name = side === 'left' ? 'layers pane' : 'properties pane';
+    if (on) {
+      const t = (drawerOpen(side) ? 'Hide' : 'Show') + ' the ' + name;
+      btn.title = t; btn.setAttribute('aria-label', t); btn.setAttribute('aria-expanded', String(drawerOpen(side)));
+    } else if ($(side).classList.contains('collapsed') !== !!rbPrefs['collapse_' + side]) paneCollapse(side, !!rbPrefs['collapse_' + side], false);
+  }
+}
 function mobileDrawer(side, on) {
   for (const s of ['left', 'right']) {
     if (on && s === side) {
@@ -223,6 +239,7 @@ function mobileDrawer(side, on) {
   $('drawerBackdrop').hidden = !open;
   $('mobLeft').setAttribute('aria-expanded', String(drawerOpen('left')));
   $('mobRight').setAttribute('aria-expanded', String(drawerOpen('right')));
+  if (paneOverlay()) syncPaneMode();
   resize();
 }
 $('mobLeft').onclick = () => mobileDrawer('left', !drawerOpen('left'));
@@ -233,17 +250,16 @@ document.addEventListener('keydown', e => {
 });
 if (window.matchMedia) {
   const narrow = window.matchMedia('(max-width: 900px)');
-  const onChange = () => { if (!narrow.matches) mobileDrawer('left', false); };
-  if (narrow.addEventListener) narrow.addEventListener('change', onChange); else narrow.addListener(onChange);
+  const onChange = () => { mobileDrawer('left', false); syncPaneMode(); };
+  for (const mq of [narrow, overlayMq]) if (mq.addEventListener) mq.addEventListener('change', onChange); else mq.addListener(onChange);
 }
-$('paneToggleLeft').onclick = () => {
-  if (drawerOpen('left')) { mobileDrawer('left', false); return; }
-  paneCollapse('left', !$('left').classList.contains('collapsed'));
-};
-$('paneToggleRight').onclick = () => {
-  if (drawerOpen('right')) { mobileDrawer('right', false); return; }
-  paneCollapse('right', !$('right').classList.contains('collapsed'));
-};
+for (const side of ['left', 'right']) {
+  $(side === 'left' ? 'paneToggleLeft' : 'paneToggleRight').onclick = () => {
+    if (drawerOpen(side)) { mobileDrawer(side, false); return; }
+    if (paneOverlay()) { mobileDrawer(side, true); return; }
+    paneCollapse(side, !$(side).classList.contains('collapsed'));
+  };
+}
 $('rbFullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('rbFullscreen').classList.toggle('on', on); setLabel($('rbFullscreen'), on ? 'Exit full screen' : 'Full screen'); });
 
@@ -266,7 +282,8 @@ $('folderFile').onchange = async e => {
 };
 
 function openPaneSection(id) {
-  if ($('right').style.display === 'none') setPane('right', true);
+  if (paneDrawers()) mobileDrawer('right', true);
+  else if ($('right').style.display === 'none') setPane('right', true);
   selectTab('v3d');
   const d = $(id); d.open = true;
   d.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -398,6 +415,7 @@ if (rbPrefs.hide_left) setPane('left', false);
 if (rbPrefs.hide_right) setPane('right', false);
 if (rbPrefs.collapse_left) paneCollapse('left', true, false);
 if (rbPrefs.collapse_right) paneCollapse('right', true, false);
+syncPaneMode();
 $('rbPaneLeft').classList.toggle('on', !rbPrefs.hide_left);
 $('rbPaneRight').classList.toggle('on', !rbPrefs.hide_right);
 ribbonSelectTab(rbTabs.some(t => t.dataset.rtab === rbPrefs.tab && !t.hidden) ? rbPrefs.tab : 'home', false, false);

@@ -764,6 +764,27 @@ body.mode3d #st3d, body.mode3d #help3d { display: inline; }
   #drop .welcome { padding: 20px 16px; }
   #drop .welcome h1 { font-size: 26px; }
 }
+/* Mid-width windows (body.paneOverlay, 901-1279 px): each pane is a 26 px
+   rail at its edge; its rail button opens it over the board as an overlay
+   (backdrop, Esc or the button again closes it), so the board keeps the width. */
+body.paneOverlay #main { padding: 0 26px; }
+body.paneOverlay.no-left #main { padding-left: 0; }
+body.paneOverlay.no-right #main { padding-right: 0; }
+body.paneOverlay #left, body.paneOverlay #right { position: absolute; top: 0; bottom: 0; z-index: 7; }
+body.paneOverlay #left { left: 0; }
+body.paneOverlay #right { right: 0; }
+body.paneOverlay .splitter { display: none !important; }
+body.paneOverlay #left:not(.drawerOpen), body.paneOverlay #right:not(.drawerOpen) { width: 26px !important; padding: 0; overflow: hidden; }
+body.paneOverlay #left:not(.drawerOpen) > *:not(.paneToggle), body.paneOverlay #right:not(.drawerOpen) > *:not(.paneToggle) { display: none !important; }
+body.paneOverlay #left:not(.drawerOpen) #paneToggleLeft, body.paneOverlay #right:not(.drawerOpen) #paneToggleRight { position: absolute; inset: 0; float: none; margin: 0; width: auto; height: auto; padding-top: 6px; flex-direction: column; justify-content: flex-start; gap: 8px; border-radius: 0; }
+body.paneOverlay #left:not(.drawerOpen) #paneToggleLeft .ic { width: 16px; height: 16px; transform: rotate(90deg); }
+body.paneOverlay #right:not(.drawerOpen) #paneToggleRight .ic { width: 16px; height: 16px; transform: rotate(-90deg); }
+body.paneOverlay #left:not(.drawerOpen) .ptxt, body.paneOverlay #right:not(.drawerOpen) .ptxt { display: block; writing-mode: vertical-rl; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #9a9a9a; }
+body.paneOverlay #left.drawerOpen, body.paneOverlay #right.drawerOpen { width: min(340px, 45vw) !important; box-shadow: 0 0 28px rgba(0, 0, 0, .65); }
+body.paneOverlay #drawerBackdrop { background: rgba(0, 0, 0, .25); }
+/* No design open: no panes, the welcome screen gets the whole width */
+body.noDesign #left, body.noDesign #right, body.noDesign .splitter, body.noDesign .mobPane { display: none !important; }
+body.noDesign #main { padding: 0; }
 /* keep the drawer buttons clear of the 3D axis gizmo (top right) */
 body.mode3d #mobRight { top: 138px; }
 @media (max-width: 760px) {
