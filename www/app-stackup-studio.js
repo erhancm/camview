@@ -8,6 +8,8 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const f3 = v => Number.isFinite(+v) ? (+v).toFixed(3) : '–';
+  // app-help.js (loaded later) owns the icon sprite URL; rows render after load.
+  const sssIcon = n => typeof icon === 'function' ? icon(n) : '';
 
   // Numeric fields accept plain numbers or expressions (ExprEval). Raw text is
   // kept per field so a re-render shows the formula, not just its result.
@@ -452,7 +454,7 @@
         return `<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-sss-idx="${i}" data-f="${f}" value="${esc(raw)}"${err ? ' aria-invalid="true" title="' + esc(err) + '"' : ''}><div class="sss-err" data-sss-err="${key}" role="status">${esc(err)}</div>`;
       };
       const weightSel = cu ? `<select data-sss-idx="${i}" data-f="weight">${['0.5 oz', '1 oz', '2 oz', '3 oz'].map(w => `<option${w === l.weight ? ' selected' : ''}>${w}</option>`).join('')}</select>` : '–';
-      return `<tr data-sss-row="${i}" class="${cu ? 'cu' : (sel ? 'sel' : '')}" style="${sel ? 'background:#122438' : ''}">
+      return `<tr data-sss-row="${i}" class="${cu ? 'cu' : (sel ? 'sel' : '')}" style="${sel ? 'background:rgba(76, 194, 255, .16)' : ''}">
         ${nameCell}
         <td>${esc(l.kind)}</td>
         <td>${matCell}</td>
@@ -461,10 +463,10 @@
         <td>${cu ? '–' : num('tand', l.tand ?? 0.02)}</td>
         <td>${weightSel}</td>
         <td class="ops">
-          <button type="button" data-sss-op="${i}" data-op="up" title="Move up" aria-label="Move layer ${i + 1} up">↑</button>
-          <button type="button" data-sss-op="${i}" data-op="down" title="Move down" aria-label="Move layer ${i + 1} down">↓</button>
+          <button type="button" data-sss-op="${i}" data-op="up" title="Move up" aria-label="Move layer ${i + 1} up">${sssIcon('arrowUp')}</button>
+          <button type="button" data-sss-op="${i}" data-op="down" title="Move down" aria-label="Move layer ${i + 1} down">${sssIcon('arrowDown')}</button>
           ${cu ? '' : `<button type="button" data-sss-op="${i}" data-op="addDiel" title="Add dielectric after" aria-label="Add dielectric after layer ${i + 1}">+</button>`}
-          <button type="button" data-sss-op="${i}" data-op="del" title="Delete" aria-label="Delete layer ${i + 1}">✕</button>
+          <button type="button" data-sss-op="${i}" data-op="del" title="Delete" aria-label="Delete layer ${i + 1}">${sssIcon('delete')}</button>
         </td></tr>`;
     }).join('');
     tb.innerHTML = head + `<tbody>${rows}</tbody>`;
@@ -481,7 +483,7 @@
         kv('Symmetric', sm.symmetric ? 'yes' : 'no') + kv('Dielectric layers', s.layers.filter(l => l.kind !== 'copper').length) +
         kv('Dk range', (() => { const e = s.layers.filter(l => l.kind !== 'copper').map(l => +l.er); return e.length ? Math.min(...e).toFixed(2) + ' – ' + Math.max(...e).toFixed(2) : '–'; })());
     }
-    if (warn) warn.innerHTML = sm.warnings.map(w => `<p class="sss-warn">⚠ ${esc(w)}</p>`).join('');
+    if (warn) warn.innerHTML = sm.warnings.map(w => `<p class="sss-warn">${esc(w)}</p>`).join('');
     const zl = $('sssZLayer');
     if (zl) {
       const n = sm.n, cur = zl.value;
@@ -511,7 +513,7 @@
       g.fillStyle = grad;
       g.fillRect(pad, y, W - pad - labelW, h);
       if (st.selected === i) { g.strokeStyle = '#4cc2ff'; g.lineWidth = 1.5; g.strokeRect(pad - 1, y - 1, W - pad - labelW + 2, h + 2); }
-      g.fillStyle = '#8c98ab'; g.font = '9px ui-monospace, monospace'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillStyle = '#a8a8a8'; g.font = '9px ui-monospace, monospace'; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillText((l.kind === 'copper' ? (l.name || 'Cu') : (l.material || l.kind)).slice(0, 14), W - labelW + 5, y + h / 2);
       y += h;
     });

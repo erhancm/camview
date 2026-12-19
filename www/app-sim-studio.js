@@ -84,7 +84,7 @@ function stMarkup() {
     </div>`;
   return `<dialog id="simStudio" aria-label="RF Simulation Studio">
   <header class="st-top">
-    <div class="st-brand"><span class="st-logo">⚡</span><div style="display:flex;flex-direction:column;line-height:1.15">RF Simulation Studio<small id="stTitle">Trace · Stackup · Fields · Waves · 3D</small></div></div>
+    <div class="st-brand"><span class="st-logo">${typeof icon === 'function' ? icon('cube') : ''}</span><div style="display:flex;flex-direction:column;line-height:1.15">RF Simulation Studio<small id="stTitle">Trace · Stackup · Fields · Waves · 3D</small></div></div>
     <div class="st-top-target">
       <span style="color:#8c98ab;font-size:11px;white-space:nowrap">Target</span>
       <select id="stTarget" title="Trace, net, or RF area to analyse"></select>
@@ -92,7 +92,7 @@ function stMarkup() {
     <div class="st-status" id="stStatus"><span class="dot"></span><span id="stStatusText">Ready</span><span id="stStatusLive" class="st-sr" role="status" aria-live="polite" aria-atomic="true"></span></div>
     <div class="st-top-actions">
       <button type="button" id="stSetupToggle" class="st-setup-btn" aria-expanded="false" aria-controls="stSetupPanel" title="Target, stackup, transmission line and sweep settings">Setup</button>
-      <button type="button" id="stRun" class="st-primary" title="Run the 2D transmission-line analysis">▶ Run analysis</button>
+      <button type="button" id="stRun" class="st-primary" title="Run the 2D transmission-line analysis">${typeof icon === 'function' ? icon('play') : ''} Run analysis</button>
       <button type="button" id="stRun3d" class="st-run3d" title="Open and run the full-wave 3D solver">3D full-wave</button>
       <button type="button" id="stExportS2p" disabled title="Download Touchstone .s2p">.s2p</button>
       <button type="button" id="stExportHtml" disabled title="Download the HTML report">HTML</button>
@@ -108,7 +108,7 @@ function stMarkup() {
       ${typeof rfnMarkup === 'function' ? rfnMarkup() : ''}
       <details class="st-sec-box" open><summary>Target &amp; cut-out <span class="badge" id="stTargetBadge">trace</span></summary>
         <div class="st-sec-in">
-          <div class="st-target-card"><span class="ic">🎯</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
+          <div class="st-target-card"><span class="tic">${typeof icon === 'function' ? icon('select') : ''}</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
           <p class="st-note warn" id="stTargetWarn" hidden></p>
           <div class="st-btnrow"><button type="button" id="stDrawArea">Draw RF area…</button><button type="button" id="stPickTrace" title="Use the trace currently selected on the board">Use selection</button></div>
           <div style="margin-top:9px;padding-top:8px;border-top:1px solid #263042">
@@ -132,7 +132,7 @@ function stMarkup() {
       <details class="st-sec-box" open><summary>Transmission line <span class="badge" id="stLineBadge">auto</span></summary>
         <div class="st-sec-in">
           <div class="st-linecard">
-            <div class="name"><span>📡</span><span id="stLineName">Detecting…</span><span class="conf" id="stLineConf"></span></div>
+            <div class="name">${typeof icon === 'function' ? icon('layer') : ''}<span id="stLineName">Detecting…</span><span class="conf" id="stLineConf"></span></div>
             <p id="stLineDesc"></p>
             <ul class="st-reasons" id="stLineReasons"></ul>
           </div>
@@ -262,7 +262,7 @@ function stMarkup() {
             <label>b (mm) <input id="stWgB" type="number" step="0.01"></label>
             <label>Freq (GHz) <input id="stWgF" type="number" step="0.05"></label>
             <label>Mode <select id="stWgMode"></select></label>
-            <button type="button" id="stWgPlay">▶ Animate</button>
+            <button type="button" id="stWgPlay">Animate</button>
             <button type="button" id="stWgUseLine" title="Use the simulated line's cut-off / band">Use my line</button>
           </div>
           <div class="st-charts">
@@ -1616,7 +1616,7 @@ function stRenderTables() {
     const c = (r.crossSections || []).find(q => q.layer === s.layer && Math.abs(q.widthMm - s.widthMm) < 1e-4);
     return `<tr><td>${i + 1}</td><td><span class="st-swatch" style="background:${simSegColor(i)}"></span></td><td>L${s.layer}</td><td>${stF(s.widthMm, 3)}</td><td>${stF(s.lengthMm, 2)}</td><td>${c ? stF(c.z0, 2) : '—'}</td></tr>`;
   }).join('');
-  const vias = (r.vias || []).map(v => `<tr><td>${stF(v.drillMm, 2)}</td><td>${stF(v.lengthMm, 2)}</td><td>${stF(v.stubMm, 2)}</td><td>${stF(v.resonanceGHz, 2)}${v.stubInBand ? ' ⚠ in band' : ''}</td><td>${stF(v.lossAtFmaxDb, 2)}</td></tr>`).join('');
+  const vias = (r.vias || []).map(v => `<tr><td>${stF(v.drillMm, 2)}</td><td>${stF(v.lengthMm, 2)}</td><td>${stF(v.stubMm, 2)}</td><td>${stF(v.resonanceGHz, 2)}${v.stubInBand ? ' <span class="st-warn-txt">in band</span>' : ''}</td><td>${stF(v.lossAtFmaxDb, 2)}</td></tr>`).join('');
   box.innerHTML = `
     <h3>Cross-sections</h3>
     <div class="st-table-wrap"><table class="st-table"><thead><tr><th>Layer</th><th>Width mm</th><th>Type</th><th>h mm</th><th>εr</th><th>tanδ</th><th>Ref</th><th>Z₀ Ω</th><th>εeff</th><th>Delay ps/mm</th><th>Length mm</th></tr></thead><tbody>${csRows}</tbody></table></div>
@@ -1732,8 +1732,8 @@ function stRenderWaveguide() {
   const play = stEl('stWgPlay');
   if (play) {
     play.onclick = () => {
-      if (stWgAnim) { if (stWgAnimStop) stWgAnimStop(); else { cancelAnimationFrame(stWgAnim); stWgAnim = null; } play.textContent = '▶ Animate'; return; }
-      play.textContent = '⏸ Pause';
+      if (stWgAnim) { if (stWgAnimStop) stWgAnimStop(); else { cancelAnimationFrame(stWgAnim); stWgAnim = null; } play.textContent = 'Animate'; return; }
+      play.textContent = 'Pause';
       const t0 = performance.now();
       const tick = (now) => {
         phase = ((now - t0) / 1000) * 2 * Math.PI * 0.35;
@@ -1741,7 +1741,7 @@ function stRenderWaveguide() {
         stWgAnim = requestAnimationFrame(tick);
       };
       stWgAnim = requestAnimationFrame(tick);
-      stWgAnimStop = () => { if (stWgAnim) { cancelAnimationFrame(stWgAnim); stWgAnim = null; } play.textContent = '▶ Animate'; stWgAnimStop = null; };
+      stWgAnimStop = () => { if (stWgAnim) { cancelAnimationFrame(stWgAnim); stWgAnim = null; } play.textContent = 'Animate'; stWgAnimStop = null; };
     };
   }
 }
