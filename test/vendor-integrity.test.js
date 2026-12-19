@@ -208,3 +208,15 @@ test('static server offers nothing but GET/HEAD and hides dotfiles', () => {
   assert.ok(root && /limit_except GET HEAD \{[\s\S]*deny all/.test(root.body), 'root location must deny non-GET');
   assert.ok(/autoindex off/.test(nginx) && /server_tokens off/.test(nginx));
 });
+
+test('every location that serves files denies non-GET methods explicitly', () => {
+  // The root fallback already restricts methods; pin the remaining file-serving
+  // locations too so a future edit cannot turn one of them into a write surface.
+  const mustRestrict = ['location /', 'location /assets/', 'location /noburf/',
+    'location = /step-worker.js', 'location = /.well-known/security.txt'];
+  for (const head of mustRestrict) {
+    const b = blocks.find(x => x.head === head);
+    assert.ok(b, head + ' block missing');
+    assert.ok(/limit_except GET HEAD \{[\s\S]*deny all/.test(b.body), head + ' must deny non-GET/HEAD');
+  }
+});
