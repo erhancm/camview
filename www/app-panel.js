@@ -1317,7 +1317,19 @@ syncPanelGuideBtn();
 $('pnAdvanced').onclick = () => { const d = $('dlgPanel'); d.hidden = !d.hidden; if (!d.hidden) renderPanelDialog(); };
 $('dpClose').onclick = () => { $('dlgPanel').hidden = true; };
 DialogFocus.bind($('dlgPanel'), { trigger: $('pnAdvanced') });
-for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
+const panelTabButtons = [...document.querySelectorAll('#dlgPanel .dtabs [role="tab"]')];
+for (const b of panelTabButtons) b.onclick = () => { panelTabShown = b.dataset.ptab; renderPanelDialog(); };
+$('dlgPanel').querySelector('.dtabs').addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const i = panelTabButtons.indexOf(document.activeElement);
+  if (i < 0) return;
+  const n = PanelDialogTabs.step(e.key, i, panelTabButtons.length);
+  if (n < 0) return;
+  e.preventDefault(); e.stopPropagation();
+  panelTabButtons[n].focus();
+  panelTabShown = panelTabButtons[n].dataset.ptab;
+  renderPanelDialog();
+});
 { // drag the settings window by its title
   const dlg = $('dlgPanel');
   $('dpTitle').addEventListener('pointerdown', e => {

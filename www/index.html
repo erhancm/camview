@@ -535,10 +535,10 @@
 </div>
 <div id="dlgPanel" hidden role="dialog" aria-labelledby="dpHeading" tabindex="-1">
   <div class="dt" id="dpTitle"><b id="dpHeading">Panel settings</b><button type="button" id="dpClose" title="Close (Esc)" aria-label="Close">&times;</button></div>
-  <div class="dtabs" role="tablist">
-    <button data-ptab="profile" class="on" title="Fab profile">Profile</button><button data-ptab="layout">Layout</button><button data-ptab="frame" title="Frame &amp; rails">Frame</button><button data-ptab="sep">Separation</button><button data-ptab="mill">Milling</button><button data-ptab="fid">Fiducials</button><button data-ptab="tool" title="Tooling holes and drilled round holes">Tooling</button><button data-ptab="text">Text</button><button data-ptab="balance" title="Copper balancing / thieving on the panel">Balance</button><button data-ptab="out">Output</button><button data-ptab="checks" title="Problems found on the panel for this fab profile">Checks<span id="dpCheckBadge"></span></button>
+  <div class="dtabs" role="tablist" aria-label="Panel settings sections">
+    <button type="button" role="tab" id="pnTab-profile" data-ptab="profile" class="on" aria-selected="true" aria-controls="dpBody" tabindex="0" title="Fab profile">Profile</button><button type="button" role="tab" id="pnTab-layout" data-ptab="layout" aria-selected="false" aria-controls="dpBody" tabindex="-1">Layout</button><button type="button" role="tab" id="pnTab-frame" data-ptab="frame" aria-selected="false" aria-controls="dpBody" tabindex="-1" title="Frame &amp; rails">Frame</button><button type="button" role="tab" id="pnTab-sep" data-ptab="sep" aria-selected="false" aria-controls="dpBody" tabindex="-1">Separation</button><button type="button" role="tab" id="pnTab-mill" data-ptab="mill" aria-selected="false" aria-controls="dpBody" tabindex="-1">Milling</button><button type="button" role="tab" id="pnTab-fid" data-ptab="fid" aria-selected="false" aria-controls="dpBody" tabindex="-1">Fiducials</button><button type="button" role="tab" id="pnTab-tool" data-ptab="tool" aria-selected="false" aria-controls="dpBody" tabindex="-1" title="Tooling holes and drilled round holes">Tooling</button><button type="button" role="tab" id="pnTab-text" data-ptab="text" aria-selected="false" aria-controls="dpBody" tabindex="-1">Text</button><button type="button" role="tab" id="pnTab-balance" data-ptab="balance" aria-selected="false" aria-controls="dpBody" tabindex="-1" title="Copper balancing / thieving on the panel">Balance</button><button type="button" role="tab" id="pnTab-out" data-ptab="out" aria-selected="false" aria-controls="dpBody" tabindex="-1">Output</button><button type="button" role="tab" id="pnTab-checks" data-ptab="checks" aria-selected="false" aria-controls="dpBody" tabindex="-1" title="Problems found on the panel for this fab profile">Checks<span id="dpCheckBadge"></span></button>
   </div>
-  <div class="db" id="dpBody"></div>
+  <div class="db" id="dpBody" role="tabpanel" aria-labelledby="pnTab-profile"></div>
 </div>
 <dialog id="stepDialog" aria-labelledby="stepTitle">
   <form method="dialog">
@@ -967,13 +967,14 @@
 <script src="app-project.js?v=20261219pj3"></script>
 <script src="app-3d.js?v=20261219e"></script>
 <script src="panel-findings.js?v=20261216pf1"></script>
-<script src="app-panel.js?v=20261219pe1"></script>
+<script src="panel-dialog-tabs.js?v=20261219a"></script>
+<script src="app-panel.js?v=20261219pe2"></script>
 <script src="app-panel-export-state.js?v=20261218sp1"></script>
 <script src="app-panel-dialog-parts.js?v=20261218pe2"></script>
 <script src="app-panel-dialog-html.js?v=20261218pe2"></script>
 <script src="app-panel-auto-ui.js?v=20261218sp1"></script>
 <script src="app-panel-boards-ui.js?v=20261218pe1"></script>
-<script src="app-panel-ui.js?v=20261218pe1"></script>
+<script src="app-panel-ui.js?v=20261219pe2"></script>
 <script src="app-export.js?v=20261219a"></script>
 <script src="app-help.js?v=20261218a"></script>
 <script src="app-ribbon.js?v=20261218c"></script>

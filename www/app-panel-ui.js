@@ -71,16 +71,26 @@ function syncPanelUI() {
   }
   if (!$('dlgPanel').hidden) renderPanelDialog();
 }
+function syncPanelTabs() {
+  for (const b of document.querySelectorAll('#dlgPanel .dtabs [role="tab"]')) {
+    const on = b.dataset.ptab === panelTabShown;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  const active = document.querySelector('#dlgPanel .dtabs [role="tab"][aria-selected="true"]');
+  if (active) $('dpBody').setAttribute('aria-labelledby', active.id);
+}
 function renderPanelDialog() {
   if (!panelP) return;
   const s = panelSettings, P = panelP, prof = PanelProfiles.byId(s.profile), body = $('dpBody');
   if (s.members.length && panelTabShown !== 'balance') {
     body.innerHTML = '<p class="note">This panel mixes boards. Edit the board types and their copies in the Boards list; use Export panel… for the output. The detailed panel settings below are for single-design panels.</p>';
     $('dpCheckBadge').innerHTML = '';
-    for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
+    syncPanelTabs();
     return;
   }
-  for (const b of document.querySelectorAll('#dlgPanel .dtabs button')) { b.classList.toggle('on', b.dataset.ptab === panelTabShown); b.setAttribute('aria-selected', String(b.dataset.ptab === panelTabShown)); }
+  syncPanelTabs();
   // keep the field being typed in: rebuilding would drop its focus
   const focused = document.activeElement && body.contains(document.activeElement) ? document.activeElement.id : null;
   let h = panelDialogBodyHtml(s, P, prof);
