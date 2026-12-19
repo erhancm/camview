@@ -81,3 +81,9 @@ Short record of layout/visual choices so later GUI passes keep them.
 
 - **ArrowUp/ArrowDown in the X/Y/W/H fields change that value by 0.1 mm, Shift+Arrow by 1 mm**, and apply immediately (same live rectangle, outline, handles, clipped preview and STEP clip as typing + Enter). The fields' title tooltip says so. W/H stop at the 0.05 mm minimum instead of showing an error; values round to the fields' 3-decimal display precision so repeated steps do not drift (0.2 + 0.1 = 0.3).
 - **A field that currently holds non-numeric text steps from the section's real value** for that field and clears its `aria-invalid` mark, so arrowing recovers without retyping. `stepSectionValue()` in `www/board3d-section.js` owns the arithmetic and clamping.
+
+
+## 3D section keyboard edits are announced once after settling (item 243)
+
+- **Arrow steps and Enter-committed X/Y/W/H edits get a single polite screen-reader summary** (`#secLive`, `sr-only`, `role="status"`, `aria-live="polite"`, `aria-atomic="true"`): “Section X 10.1, Y 9.5, width 31, height 12.5 millimetres.” The sentence is built by `sectionStatusText()` in `www/board3d-section.js` from the same rectangle the visible note uses.
+- **Announcements are debounced 600 ms and deduplicated** (`scheduleSectionAnnounce` / `SECTION_LIVE_DELAY` in `www/board3d.js`) and only scheduled from `applySectionFields()`, the path used by keyboard/typed edits. A held arrow key or quick burst therefore produces one update after the keys settle rather than one per step; pointer drags and drawing stay silent (the visible note already updates live). Invalid text keeps using the existing error status line.
