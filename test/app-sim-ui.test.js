@@ -52,14 +52,15 @@ test('3D full-wave is part of RF Studio, not a separate NobuRF window', () => {
   assert.match(html, /app-sim-3d\.js\?v=/);
 });
 
-test('stackup editor, manual ports and topology controls exist', () => {
-  for (const id of ['simStackDialog', 'ssTable', 'ssApply', 'simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsNote', 'simTopologyNote']) {
+test('manual ports and topology controls exist; the quick stackup editor is gone', () => {
+  for (const id of ['simStackDialog', 'ssTable', 'ssApply', 'simFab', 'simStack']) assert.doesNotMatch(html, new RegExp(`id="${id}"`), `${id} should be gone`);
+  for (const id of ['simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z', 'simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2On', 'simPortsNote', 'simTopologyNote']) {
     assert.match(html, new RegExp(`id="${id}"`), `${id} missing from index.html`);
-    if (!['simStackDialog', 'ssTable', 'ssApply'].includes(id)) assert.match(js, new RegExp(`['"]${id}['"]`), `${id} not referenced in app-sim.js`);
+    assert.match(js, new RegExp(`['"]${id}['"]`), `${id} not referenced in app-sim.js`);
   }
   assert.match(js, /customStacks/);
   assert.match(js, /simPortsForBuild/);
-  assert.match(js, /openSimStackEditor/);
+  assert.doesNotMatch(js, /openSimStackEditor|ssApplyEdit/);
   assert.match(js, /simUpdateTopology/);
   const js3 = fs.readFileSync(path.join(WWW, 'app-sim-3d.js'), 'utf8');
   assert.match(js3, /ports: typeof simPortsForBuild/);

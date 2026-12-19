@@ -1150,7 +1150,14 @@ function clearGroup(g) {
 // ---------------------------------------------------------------- stackup
 const designCopper = model => Object.values(model.layers).filter(l => l.copper && !l.pseudo).length || model.maxLayer || 1;
 const stackTotal = () => SU.total(board.stack);
+// The 3D view draws the design's one stackup (RF Studio's pick, edited only in
+// Stackup Studio): window.CAMViewStack from app-sim.js. Without it (a page
+// that has no RF scripts) the 3D view keeps its own fab pick.
+const stackHost = () => window.CAMViewStack || null;
+const stackFab = () => stackHost() ? stackHost().fab() : settings.fab;
+const stackList = fab => stackHost() ? stackHost().list(fab) : SU.presets(fab);
 function chooseStack(copper) {
+  if (stackHost()) return clone(stackHost().current());
   const pref = (settings.stackPref || {})[settings.fab + ':' + copper];
   const list = SU.presets(settings.fab);
   return clone(list.find(s => s.id === pref) || SU.pick(settings.fab, copper));
@@ -1304,7 +1311,7 @@ async function build(reason) {
 
   const copper = designCopper(model);
   board = { snap, data, regions, holes, grooves, vcut: pnl ? { angle: pnl.angle, web: pnl.web } : null, Wmm, Hmm, k, cx, cy, texInfo, tex: { top: texTop, bottom: texBot }, holeTex, grid, drillTex, routeCaps, routeTex, holeMode: 'all', panelLayers: (snap.panel && snap.panel.layers) || { vcut: true, mill: true }, holeWalls, routeWalls: routeWallLines(routeCaps, regions, cutIn, holes.length), ...edgeRings(regions, routeCaps, !!pso), shape,
-    off: offTex, stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), stackEdited: false, innerTex: null, explodeBuilt: false };
+    off: offTex, stats: { top: top.stats, bottom: bottom.stats }, walls, copper, maxLayer: model.maxLayer || copper, stack: chooseStack(copper), innerTex: null, explodeBuilt: false };
   buildMeshes();
   setupDecals();
   applyLayers(true);
@@ -3054,65 +3061,43 @@ for (const [k, [id, , scale]] of Object.entries(LIGHT_UI)) $(id).addEventListene
 const KIND_COLOR = { copper: COPPER, prepreg: FR4.prepreg, core: FR4.core };
 function renderStackPanel() {
   if (!board) return;
-  const n = board.copper, all = SU.presets(settings.fab);
+  const n = board.copper, fab = stackFab(), all = stackList(fab);
+  $('selFab').value = fab;
   const sel = $('selStack');
   sel.innerHTML = '';
   const group = (label, list) => {
     if (!list.length) return;
     const g = document.createElement('optgroup'); g.label = label;
-    for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name + (s.verified ? '' : ' · nominal'); g.appendChild(o); }
+    for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name + (/^custom-/.test(String(s.id)) ? ' · custom' : s.verified ? '' : ' · nominal'); g.appendChild(o); }
     sel.appendChild(g);
   };
-  const fits = all.filter(s => s.copper === n);
-  if (!all.some(s => s.id === board.stack.id) && !board.stackEdited) group('For this board', [board.stack]);
-  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, fits);
-  group('Other layer counts', all.filter(s => s.copper !== n));
-  if (board.stackEdited) { const o = document.createElement('option'); o.value = '__custom'; o.textContent = 'Custom (edited)'; sel.prepend(o); }
-  sel.value = board.stackEdited ? '__custom' : board.stack.id;
+  const custom = all.filter(s => /^custom-/.test(String(s.id))), fixed = all.filter(s => !/^custom-/.test(String(s.id)));
+  group('Custom', custom);
+  if (!all.some(s => s.id === board.stack.id)) group('For this board', [board.stack]);
+  group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, fixed.filter(s => s.copper === n));
+  group('Other layer counts', fixed.filter(s => s.copper !== n));
+  sel.value = board.stack.id;
   const s = board.stack;
   const note = $('stackNote');
   const drop = s.copper === n ? [] : innerMap(s, SU.total(s), board.maxLayer).dropped;
   note.textContent = s.note + (s.copper !== n ? ` This build has ${s.copper} copper layers; the design has ${n}.`
     + (drop.length ? ` Inner layer${drop.length > 1 ? 's' : ''} L${drop.join(', L')} ${drop.length > 1 ? 'are' : 'is'} not shown.` : '') : '');
   note.className = 'note' + (s.copper !== n ? ' warn' : '');
+  // read-only: thicknesses are edited in Stackup Studio
   const tb = $('stackTable');
   tb.innerHTML = '';
-  for (const [i, l] of s.layers.entries()) {
+  for (const l of s.layers) {
     const tr = tb.insertRow();
     tr.className = l.kind;
-    tr.insertCell().innerHTML = `<span style="background:${KIND_COLOR[l.kind]}"></span>`;
+    tr.insertCell().innerHTML = `<span style="background:${KIND_COLOR[l.kind] || FR4.core}"></span>`;
     tr.cells[0].className = 'sw';
     tr.insertCell().textContent = l.name;
     const m = tr.insertCell(); m.className = 'mat'; m.textContent = l.kind === 'copper' ? l.weight : (l.material || l.kind); m.title = m.textContent + (l.er ? `, εr ${l.er}` : '');
-    const inp = document.createElement('input');
-    inp.type = 'number'; inp.min = '0.005'; inp.max = '5'; inp.step = l.kind === 'copper' ? '0.0005' : '0.005'; inp.value = +l.t.toFixed(4);
-    inp.title = 'Thickness in mm';
-    const valid = v => v > 0 && v < 10;
-    inp.addEventListener('input', () => {
-      const v = parseFloat(inp.value);
-      if (!valid(v) || board.stack.layers[i].t === v) return;
-      board.stack.layers[i].t = v;
-      stackEditing();
-    });
-    inp.addEventListener('change', () => {
-      const v = parseFloat(inp.value);
-      if (!valid(v)) { inp.value = +board.stack.layers[i].t.toFixed(4); return; }
-      board.stack.layers[i].t = v; board.stackEdited = true;
-      stackChanged();
-    });
-    tr.insertCell().appendChild(inp);
+    const t = tr.insertCell(); t.className = 'thk'; t.textContent = `${+(+l.t).toFixed(4)} mm`;
   }
-  stackSummary();
-}
-// the total under the table, and the "Custom (edited)" entry once a thickness is changed
-function stackSummary() {
-  const s = board.stack, T = SU.total(s), sel = $('selStack');
-  $('stackTotal').textContent = `Laminate ${T.toFixed(3)} mm, about ${(T + 2 * H_MASK).toFixed(2)} mm with soldermask · ${s.verified ? 'published build' : 'nominal build'}, sold as ${s.thickness} mm`;
-  $('btnStackReset').hidden = !board.stackEdited;
-  if (board.stackEdited && !sel.querySelector('option[value="__custom"]')) {
-    const o = document.createElement('option'); o.value = '__custom'; o.textContent = 'Custom (edited)'; sel.prepend(o);
-  }
-  if (board.stackEdited) sel.value = '__custom';
+  const T = SU.total(s);
+  $('stackTotal').textContent = `Laminate ${T.toFixed(3)} mm, about ${(T + 2 * H_MASK).toFixed(2)} mm with soldermask · ${/^custom-/.test(String(s.id)) ? 'custom build' : s.verified ? 'published build' : 'nominal build'}, sold as ${s.thickness} mm`;
+  $('btnStackEdit').hidden = !stackHost();
 }
 function stackChanged() {
   renderStackPanel();
@@ -3120,31 +3105,28 @@ function stackChanged() {
   updateShadows();
   updateStatus();
 }
-// While a thickness is being typed or stepped: the board follows at once (at
-// most once a frame), the table is left alone so the field keeps its focus.
-let stackFrame = 0;
-function stackEditing() {
-  board.stackEdited = true;
-  stackSummary();
-  if (stackFrame) return;
-  stackFrame = requestAnimationFrame(() => { stackFrame = 0; if (board) { placeStack(); updateStatus(); } });
-}
 $('selFab').addEventListener('change', e => {
+  if (stackHost()) { stackHost().pick(e.target.value, null); return; }
   settings.fab = e.target.value; saveSettings();
   if (!board) return;
-  board.stack = chooseStack(board.copper); board.stackEdited = false;
+  board.stack = chooseStack(board.copper);
   stackChanged();
 });
 $('selStack').addEventListener('change', e => {
+  if (stackHost()) { stackHost().pick(stackFab(), e.target.value); return; }
   const s = SU.presets(settings.fab).find(x => x.id === e.target.value);
   if (!s || !board) return;
-  board.stack = clone(s); board.stackEdited = false;
+  board.stack = clone(s);
   if (s.copper === board.copper) { settings.stackPref = Object.assign({}, settings.stackPref, { [settings.fab + ':' + board.copper]: s.id }); saveSettings(); }
   stackChanged();
 });
-$('btnStackReset').addEventListener('click', () => {
-  const s = SU.presets(settings.fab).find(x => x.id === board.stack.id);
-  board.stack = clone(s || chooseStack(board.copper)); board.stackEdited = false;
+$('btnStackEdit').addEventListener('click', () => { if (stackHost()) stackHost().edit(); });
+// the shared stackup changed (RF Studio, Stackup Studio or the pickers above)
+window.addEventListener('camview:stack', () => {
+  if (!board || !stackHost()) return;
+  const s = stackHost().current();
+  if (JSON.stringify(s) === JSON.stringify(board.stack)) { renderStackPanel(); return; }
+  board.stack = clone(s);
   stackChanged();
 });
 
@@ -3530,6 +3512,7 @@ export function panelLayersChanged(show) {
 // for tests: the scene state, without exposing internals to app-3d.js
 window.CAMView3DView = {
   ready: () => !building && !!board,
+  stack: () => board && { id: board.stack.id, total: +stackTotal().toFixed(4), layers: board.stack.layers.length },
   // what the current scene was built from (the flat panel or the board), and a
   // way for app-3d.js to say the workspace moved on while the view was hidden
   builtModel: () => board && board.snap.model,

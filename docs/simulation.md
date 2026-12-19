@@ -436,7 +436,15 @@ Dk/Df at their test frequency, Tg, CTE, moisture, cost tier and source note.
 Build a symmetric stack from a material, add/remove/reorder layers, edit
 thickness, Dk and Df, make it symmetric, validate, import/export JSON, and
 solve trace width for a target impedance (microstrip, stripline or CPWG) with a
-width sweep. *Apply to RF studio* saves it as a custom stackup.
+width sweep. *Use for this board* saves it as a custom stackup and picks it.
+
+**One stackup per board.** RF Studio, the RF check, Stackup Studio and the 3D
+view share one build: `simSettings.fab` plus the pick saved per fab and copper
+count (`simSelectedStack()`, `simStackPick()` in `app-sim.js`; the 3D view
+reads it through `window.CAMViewStack` and follows the `camview:stack` event).
+Stackup Studio is the only editor; the 3D sidebar's table is read-only. Its
+width solver and RF Studio's "Width for Z₀ using stack" both call
+`StackupDesigner.findWidth`.
 
 **Transmission-line recognition.** `trace-sim-types.js` catalogues 22 line
 topologies and detects the likely one from the design layer, stackup reference

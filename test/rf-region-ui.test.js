@@ -236,14 +236,37 @@ test('region auto ports use the board outline to reject a ground plane under a p
   assert.ok(ap.p2.x > 158.8 && ap.p2.x < 159.5, 'P2 at the L1 patch right edge: ' + ap.p2.x);
 });
 
-test('classic stackup editor refreshes the open Studio selector', () => {
+test('one stackup per board: Stackup Studio picks through simStackPick, the 3D view follows', () => {
   const studioJs = fs.readFileSync(path.join(WWW, 'app-sim-studio.js'), 'utf8');
+  const sssJs = fs.readFileSync(path.join(WWW, 'app-stackup-studio.js'), 'utf8');
+  const b3 = fs.readFileSync(path.join(WWW, 'board3d.js'), 'utf8');
   assert.match(studioJs, /window\.stRefreshStackup = function/, 'Studio exposes stRefreshStackup');
-  const i = simJs.indexOf('function ssApplyEdit()');
-  assert.ok(i >= 0, 'ssApplyEdit present in app-sim.js');
-  const j = simJs.indexOf('\nfunction ', i + 10);
-  const body = simJs.slice(i, j < 0 ? undefined : j);
-  assert.match(body, /simFillStacks\(out\.fab, out\.id\)/, 'still refreshes the classic stack selector');
-  assert.match(body, /typeof window\.stRefreshStackup === 'function'/, 'handler is guarded');
-  assert.match(body, /window\.stRefreshStackup\(out\.fab, out\.id\)/, 'refreshes Studio with the custom stack');
+  assert.match(studioJs, /function stSelectedStack\(\) \{ return simSelectedStack\(\); \}/, 'Studio reads the shared pick');
+  assert.doesNotMatch(studioJs, /stStackEditQuick|openSimStackEditor/, 'quick editor button gone');
+  assert.match(sssJs, /simStackPick\(s\.fab, s\.id\)/, 'Use for this board picks the custom build');
+  assert.match(sssJs, /StackupDesigner\.findWidth\(/, 'Stackup Studio uses the shared width solver');
+  assert.doesNotMatch(sssJs, /for \(let it = 0; it < 18/, 'old bisection gone');
+  assert.match(studioJs, /StackupDesigner\.findWidth\(/, 'RF Studio uses the same solver');
+  assert.match(simJs, /window\.dispatchEvent\(new CustomEvent\('camview:stack'\)\)/);
+  assert.match(b3, /addEventListener\('camview:stack'/, '3D view follows the shared build');
+  assert.match(b3, /stackHost\(\)\.current\(\)/);
+  assert.doesNotMatch(b3, /stackEdited|btnStackReset/, '3D thickness editing gone');
+});
+
+test('simStackPick saves the pick per fab and copper count; simSelectedStack returns it', () => {
+  const ctx = simRegionContext(demoModel('f-teray-22g'));
+  ctx.Board3DStackup = SU; ctx.savePrefSetting = () => {};
+  ctx.simRefreshPorts = () => {}; ctx.simUpdateTopology = () => {}; ctx.sim3dRefreshNote = () => {};
+  vm.runInContext('simSettings.customStacks = []; simSettings.stackPref = {};', ctx);
+  const n = vm.runInContext('simCopperCount()', ctx);
+  const other = SU.presets('jlcpcb').find(s => s.copper === n && s.id !== SU.pick('jlcpcb', n).id) || SU.presets('jlcpcb')[0];
+  vm.runInContext(`simStackPick('jlcpcb', ${JSON.stringify(other.id)})`, ctx);
+  assert.equal(vm.runInContext('simSelectedStack().id', ctx), other.id);
+  assert.equal(vm.runInContext(`simSettings.stackPref['jlcpcb:${n}']`, ctx), other.id);
+  vm.runInContext("simStackPick('nope', 'missing')", ctx);
+  assert.equal(vm.runInContext('simSettings.fab', ctx), 'generic', 'unknown fab falls back to generic');
+  assert.equal(vm.runInContext('simSelectedStack().id', ctx), SU.pick('generic', n).id);
+  const custom = Object.assign(JSON.parse(JSON.stringify(other)), { id: 'custom-t1', fab: 'jlcpcb', name: 'Custom — t' });
+  vm.runInContext(`simSettings.customStacks = [${JSON.stringify(custom)}]; simStackPick('jlcpcb', 'custom-t1')`, ctx);
+  assert.equal(vm.runInContext('simSelectedStack().id', ctx), 'custom-t1', 'custom builds are picked like presets');
 });

@@ -124,7 +124,7 @@ function stMarkup() {
         <div class="st-sec-in">
           <div class="st-row"><label for="stFab">Fab</label><select id="stFab"></select></div>
           <div class="st-row"><label for="stStack">Build</label><select id="stStack"></select></div>
-          <div class="st-btnrow"><button type="button" id="stStackEdit" class="primary">Stackup Studio…</button><button type="button" id="stStackEditQuick" title="Quick per-layer editor">Edit layers</button></div>
+          <div class="st-btnrow"><button type="button" id="stStackEdit" class="primary" title="Edit layers, materials and widths; the board, RF checks and 3D view use the result">Stackup Studio…</button></div>
           <div class="st-row" style="margin-top:6px"><label>Laminate</label><span class="st-val" id="stStackTotal">–</span></div>
           <p class="st-note" id="stStackInfo"></p>
         </div>
@@ -601,11 +601,7 @@ function stFillStacks(fab, selectedId) {
   sel.value = def.id;
   stUpdateStackInfo();
 }
-function stSelectedStack() {
-  const fab = stEl('stFab') ? stEl('stFab').value : simSettings.fab;
-  const id = stEl('stStack') ? stEl('stStack').value : '';
-  return simStackList(fab).find(s => s.id === id) || Board3DStackup.pick(fab, simCopperCount());
-}
+function stSelectedStack() { return simSelectedStack(); }
 function stUpdateStackInfo() {
   const s = stSelectedStack(), n = simCopperCount();
   const info = stEl('stStackInfo'), tot = stEl('stStackTotal'), badge = stEl('stStackBadge');
@@ -1159,7 +1155,7 @@ function stApplyRecipe(recipe) {
   const stack = simStackList(fab).find(s => s.id === recipe.stackId);
   if (!stack) throw new Error('The stackup saved with this run is no longer available.');
   if (stEl('stFab')) stEl('stFab').value = fab;
-  simSettings.fab = fab; simSaveSettings();
+  simStackPick(fab, stack.id, true);
   stFillStacks(fab, stack.id);
   stUpdateStackInfo();
   const tg = recipe.target || {};
@@ -1950,7 +1946,8 @@ function stCalcWidth() {
   const layer = +(stEl('stCalcLayer') ? stEl('stCalcLayer').value : 1) || 1;
   try {
     const res = StackupDesigner.findWidth({ stackup: stSelectedStack(), designLayer: layer, targetZ: z });
-    if (res && Number.isFinite(+res.widthMm)) {
+    if (res && res.reason) out.textContent = `${stF(z, 1)} Ω is out of reach on this layer (${/high/.test(res.reason) ? 'even the narrowest trace is lower' : 'even a very wide trace is higher'}).`;
+    else if (res && Number.isFinite(+res.widthMm)) {
       stCalcShow(out, `w = ${(+res.widthMm).toFixed(4)} mm\nZ₀ = ${(+res.z0).toFixed(2)} Ω (${res.iterations || '–'} it)`,
         stCalcSteps('widthSteps', { targetZ: z, layer, result: res }));
       stCalcHistRecord('width', ['stCalcZ', 'stCalcLayer'], `w ${stF(res.widthMm, 4)} mm · Z₀ ${stF(res.z0, 2)} Ω`);
@@ -2610,29 +2607,20 @@ function stWire() {
 
   // stackup
   $('stFab').addEventListener('change', () => {
-    simSettings.fab = $('stFab').value; simSaveSettings();
-    stFillStacks(simSettings.fab, null);
-    try { if ($('simFab')) { simFillFabs(simSettings.fab); } } catch (e) { /* ignore */ }
+    simStackPick($('stFab').value, null, true);
+    stFillStacks(simStackFab(), null);
     stDetectLine(); stFieldCompute(true); stLast = null;
     if (stCurrentTarget() && stCurrentTarget().type !== 'region') stRun2D();
   });
   $('stStack').addEventListener('change', () => {
-    const fab = $('stFab').value, id = $('stStack').value, n = simCopperCount();
-    simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [fab + ':' + n]: id });
-    simSaveSettings();
-    try {
-      if ($('simFab') && $('simFab').value !== fab) simFillFabs(fab);
-      if ($('simStack')) { $('simStack').value = id; }
-    } catch (e) { /* ignore */ }
+    simStackPick($('stFab').value, $('stStack').value, true);
     stUpdateStackInfo();
     stDetectLine(); stFieldCompute(true); stLast = null;
     if (stCurrentTarget() && stCurrentTarget().type !== 'region') stRun2D();
   });
   $('stStackEdit').addEventListener('click', () => {
     if (typeof window.openStackupStudio === 'function') window.openStackupStudio();
-    else if (typeof openSimStackEditor === 'function') openSimStackEditor();
   });
-  $('stStackEditQuick').addEventListener('click', () => { if (typeof openSimStackEditor === 'function') openSimStackEditor(); });
 
   // line type
   $('stLineAuto').addEventListener('change', () => {

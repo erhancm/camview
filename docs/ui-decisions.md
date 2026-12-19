@@ -170,3 +170,10 @@ Short record of layout/visual choices so later GUI passes keep them.
 - **"Check RF nets"** keeps a docked Studio open (results in the RF tab beside it); a modal one closes as before.
 - **Each notice shown once:** analysis warnings live in the Overview check list with their own dismiss button; the rail card shows only the calculator's notice and hides when there is none.
 - **Names:** "RF area" is the box drawn on the board; "cut-out" is the board piece kept around a target ("Make cut-out"). "Region" and "isolate" are no longer used in the UI.
+
+## One stackup per board (RF UX step 4, 2026-12-19)
+
+- **Stackup Studio is the only stackup editor.** The quick "Edit layers" dialog (`#simStackDialog`) is gone; RF Studio's Stackup box keeps the Fab/Build pickers and one "Stackup Studio…" button. Stackup Studio's "Use for this board" saves a custom build and picks it.
+- **One build shared by every view.** RF Studio, the RF check, Stackup Studio and the 3D view read `simSelectedStack()` (`simSettings.fab` + the pick per fab and copper count). Any pick goes through `simStackPick()`, which fires `camview:stack`; the 3D view redraws on it. The hidden `#simFab`/`#simStack` selects are gone.
+- **3D sidebar is read-only.** Its Manufacturer/Build pickers choose the shared build (custom builds listed too); thicknesses are shown as text, with "Edit in Stackup Studio…". The old per-cell thickness edit and "Undo my changes" are gone.
+- **One stack width solver.** Stackup Studio's width solve and RF Studio's "Width for Z₀ using stack" both call `StackupDesigner.findWidth`; an unreachable target says so instead of returning the bracket end. The closed-form calculators (Z₀ solver, quarter-wave, sweeps) stay model-only what-ifs.

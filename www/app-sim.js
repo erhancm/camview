@@ -65,11 +65,8 @@ function simUpdateStackNote() {
   if (!el) return;
   if (!D) { el.textContent = ''; return; }
   try {
-    let stack = null, fabId = simSettings.fab || 'jlcpcb';
-    if ($('simFab') && $('simStack')) { try { stack = simSelectedStack(); fabId = $('simFab').value || fabId; } catch (e) { stack = null; } }
-    if (!stack) stack = Board3DStackup.pick(fabId, simCopperCount());
-    const fab = Board3DStackup.FABS[fabId] || Board3DStackup.FABS.generic;
-    el.textContent = (fab ? fab.name : fabId) + ' · ' + stack.name + (stack.verified ? '' : ' (nominal)');
+    const stack = simSelectedStack(), fab = Board3DStackup.FABS[simStackFab()];
+    el.textContent = (fab ? fab.name : simStackFab()) + ' · ' + stack.name + (stack.verified ? '' : ' (nominal)');
   } catch (e) { el.textContent = ''; }
 }
 
@@ -95,13 +92,10 @@ function simListNetTargets() {
     .sort((a, b) => (a.pour ? 1 : 0) - (b.pour ? 1 : 0) || natCmp(a.net, b.net));
 }
 
-function simFillFabs(selectedFab) {
-  const sel = $('simFab');
-  sel.innerHTML = Object.entries(Board3DStackup.FABS).map(([k, v]) => `<option value="${simEsc(k)}">${simEsc(v.name)}</option>`).join('');
-  sel.value = Board3DStackup.FABS[selectedFab] ? selectedFab : 'generic';
-  simFillStacks(sel.value, null);
-  simUpdateStackNote();
-}
+// One stackup per design. RF Studio, Stackup Studio, the RF check and the 3D
+// view all use the build chosen here: simSettings.fab plus the pick saved per
+// fab and copper count (stackPref). Only Stackup Studio edits a build; it saves
+// the result as a custom stack and picks it.
 function simCustomStacks(fab) {
   const list = Array.isArray(simSettings.customStacks) ? simSettings.customStacks : [];
   return list.filter(s => s && (!s.fab || s.fab === fab));
@@ -109,51 +103,50 @@ function simCustomStacks(fab) {
 function simStackList(fab) {
   return simCustomStacks(fab).concat(Board3DStackup.presets(fab));
 }
-function simFillStacks(fab, selectedId) {
-  const sel = $('simStack'), n = simCopperCount(), all = simStackList(fab);
-  const prefId = selectedId || (simSettings.stackPref || {})[fab + ':' + n];
-  const rfSingle = fab === 'rf' && n === 1;
-  const def = all.find(s => s.id === prefId) || (rfSingle ? all[0] : Board3DStackup.pick(fab, n));
-  sel.innerHTML = '';
-  const group = (label, list) => {
-    if (!list.length) return;
-    const g = document.createElement('optgroup'); g.label = label;
-    for (const s of list) {
-      const o = document.createElement('option'); o.value = s.id;
-      o.textContent = s.name + (/^custom-/.test(String(s.id)) ? ' · custom' : s.verified ? '' : ' · nominal');
-      g.appendChild(o);
-    }
-    sel.appendChild(g);
-  };
-  const custom = all.filter(s => /^custom-/.test(String(s.id)));
-  group('Custom', custom);
-  if (!all.some(s => s.id === def.id)) group('For this board', [def]);
-  if (rfSingle) group('RF laminate + bottom ground', all.filter(s => s.copper >= 2 && !/^custom-/.test(String(s.id))));
-  else group(`For this board (${n} copper layer${n === 1 ? '' : 's'})`, all.filter(s => s.copper === n && !/^custom-/.test(String(s.id))));
-  group('Other layer counts', all.filter(s => s.copper !== n && !/^custom-/.test(String(s.id))));
-  sel.value = def.id;
-  simUpdateStackInfo();
+function simStackFab() {
+  return Board3DStackup.FABS[simSettings.fab] ? simSettings.fab : 'generic';
+}
+// the build used for fab when nothing (or a vanished id) was picked
+function simStackDefault(fab, n) {
+  const all = simStackList(fab);
+  return (fab === 'rf' && n === 1 && all[0]) || Board3DStackup.pick(fab, n);
 }
 function simSelectedStack() {
-  const fab = $('simFab').value, id = $('simStack').value;
-  return simStackList(fab).find(s => s.id === id) || Board3DStackup.pick(fab, simCopperCount());
+  const fab = simStackFab(), n = simCopperCount();
+  const id = (simSettings.stackPref || {})[fab + ':' + n];
+  return simStackList(fab).find(s => s.id === id) || simStackDefault(fab, n);
+}
+// Pick a build (id null: the fab's default or saved pick) and tell every view.
+function simStackPick(fab, id, quiet) {
+  simSettings.fab = Board3DStackup.FABS[fab] ? fab : 'generic';
+  if (id && simStackList(simSettings.fab).some(s => s.id === id)) {
+    simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [simSettings.fab + ':' + simCopperCount()]: id });
+  }
+  simSaveSettings();
+  simStackChanged(quiet);
+}
+// quiet: the caller (RF Studio) refreshes itself
+function simStackChanged(quiet) {
+  simUpdateStackInfo();
+  simUpdateStackNote();
+  if (typeof window === 'undefined') return;
+  if (!quiet && typeof window.stRefreshStackup === 'function') window.stRefreshStackup(simStackFab(), simSelectedStack().id);
+  window.dispatchEvent(new CustomEvent('camview:stack'));
 }
 function simUpdateStackInfo() {
-  const s = simSelectedStack(), n = simCopperCount(), el = $('simStackInfo'), tot = $('simStackTotal');
-  if (!el) return;
-  const mismatch = s.copper !== n;
-  const total = Board3DStackup.total(s);
-  el.className = 'sim-note' + (mismatch ? ' warn' : '');
-  el.textContent = s.note + (mismatch
-    ? (n === 1 && s.copper >= 2
-      ? ` This Gerber has one copper layer: the build adds ${s.copper - 1} bottom ground plane${s.copper > 2 ? 's' : ''} for the 3D model.`
-      : ` This build has ${s.copper} copper layers; the design has ${n}.`)
-    : '');
-  if (tot) tot.textContent = `${total.toFixed(2)} mm` + (s.mask ? ` + mask` : '');
   simRefreshPorts(false);
   simUpdateTopology();
   sim3dRefreshNote();
 }
+// what the 3D view (board3d.js) reads and calls: it shows this build read-only
+if (typeof window !== 'undefined') window.CAMViewStack = {
+  fabs: () => Board3DStackup.FABS,
+  fab: simStackFab,
+  list: fab => simStackList(fab),
+  current: () => simSelectedStack(),
+  pick: (fab, id) => simStackPick(fab, id),
+  edit: () => { if (typeof window.openStackupStudio === 'function') window.openStackupStudio(); },
+};
 
 // ---------- manual ports (3D full-wave) ----------
 let simPorts = null;
@@ -561,128 +554,6 @@ function simUpdateTopology() {
   } catch (e) { el.textContent = e.message || ''; }
 }
 
-// ---------- stackup editor ----------
-let simStackEdit = null, simStackEditBase = null;
-function ssGapCount(i) {
-  const L = simStackEdit.layers;
-  let a = i - 1; while (a >= 0 && L[a].kind !== 'copper') a--;
-  let b = i + 1; while (b < L.length && L[b].kind !== 'copper') b++;
-  return L.slice(a + 1, b).filter(l => l.kind !== 'copper').length;
-}
-function ssSummary() {
-  if (!simStackEdit) return;
-  const tot = Board3DStackup.total(simStackEdit);
-  const el = $('ssSummary');
-  if (el) el.textContent = `${simStackEdit.layers.filter(l => l.kind === 'copper').length} copper layers · laminate ${tot.toFixed(3)} mm` +
-    (simStackEdit.mask ? ` (+ mask ${(2 * simStackEdit.mask.t).toFixed(3)} mm)` : '') +
-    ' — thickness, material, Dk and Df are per layer; edits apply to 2D and 3D.';
-}
-function ssRender() {
-  const tb = $('ssTable');
-  if (!tb || !simStackEdit) return;
-  const s = simStackEdit;
-  const head = '<thead><tr><th></th><th>Layer</th><th>Material</th><th>t (mm)</th><th>Dk (εr)</th><th>Df (tanδ)</th><th></th></tr></thead>';
-  const rows = s.layers.map((l, i) => {
-    const cu = l.kind === 'copper';
-    const kindColor = cu ? '#c9772e' : l.kind === 'core' ? '#3f6f8f' : '#4f7f5a';
-    const mat = cu
-      ? '<span class="ss-fixed">copper</span>'
-      : `<input type="text" data-ss="${i}" data-f="material" value="${simEsc(l.material || l.kind)}" title="Substrate material name">`;
-    const numInput = (f, v, step, extra = '') => `<input type="number" data-ss="${i}" data-f="${f}" value="${v}" step="${step}" min="0" ${extra}>`;
-    const actions = cu ? '' : `<button type="button" class="ss-btn" data-ss-add="${i}" title="Add another dielectric layer here (mixed substrate)">+ layer</button>` +
-      (ssGapCount(i) > 1 ? `<button type="button" class="ss-btn" data-ss-del="${i}" title="Remove this dielectric layer">remove</button>` : '');
-    return `<tr class="${cu ? 'ss-copper' : 'ss-diel'}">` +
-      `<td><span class="ss-sw" style="background:${kindColor}"></span></td>` +
-      `<td>${simEsc(l.name || (cu ? 'L' + (l.index || '') : l.kind))}</td>` +
-      `<td>${mat}</td>` +
-      `<td>${numInput('t', (+l.t).toFixed(4), cu ? '0.0005' : '0.005')}</td>` +
-      `<td>${cu ? '–' : numInput('er', l.er ?? 4.4, '0.01')}</td>` +
-      `<td>${cu ? '–' : numInput('tand', l.tand ?? 0.02, '0.001')}</td>` +
-      `<td class="ss-acts">${actions}</td></tr>`;
-  }).join('');
-  tb.innerHTML = head + `<tbody>${rows}</tbody>`;
-  ssSummary();
-}
-function openSimStackEditor() {
-  if (!D) return;
-  const base = simSelectedStack();
-  simStackEdit = JSON.parse(JSON.stringify(base));
-  simStackEditBase = base;
-  if (!Array.isArray(simStackEdit.layers) || !simStackEdit.layers.length) return;
-  ssRender();
-  if (!$('simStackDialog').open) $('simStackDialog').showModal();
-}
-function ssApplyEdit() {
-  if (!simStackEdit) return;
-  const out = JSON.parse(JSON.stringify(simStackEdit));
-  const layers = out.layers;
-  let ci = 0;
-  for (const l of layers) if (l.kind === 'copper') { l.index = ++ci; }
-  out.copper = ci;
-  const total = Board3DStackup.total(out);
-  const existing = /^custom-/.test(String(out.id || ''));
-  out.id = existing ? out.id : 'custom-' + Date.now().toString(36);
-  out.fab = $('simFab').value || out.fab;
-  if (!existing) out.name = 'Custom — ' + (simStackEditBase.name || out.name || 'stackup');
-  out.verified = false;
-  out.thickness = Math.round((total + (out.mask ? 2 * out.mask.t : 0)) * 1000) / 1000;
-  out.note = `Custom stackup: ${out.copper} copper layers, ${layers.length} layers, ${total.toFixed(2)} mm laminate. Per-layer substrate material, Dk and Df as edited in CAMView; accuracy depends on the values entered.`;
-  const list = Array.isArray(simSettings.customStacks) ? simSettings.customStacks.slice() : [];
-  const at = list.findIndex(x => x.id === out.id);
-  if (at >= 0) list[at] = out; else list.push(out);
-  simSettings.customStacks = list;
-  simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [out.fab + ':' + (out.copper || simCopperCount())]: out.id });
-  simSaveSettings();
-  if ($('simStackDialog').open) $('simStackDialog').close();
-  simFillStacks(out.fab, out.id);
-  simUpdateStackInfo();
-  updateSimOptsNote();
-  // When the editor was opened from the RF Studio ("Edit layers"), refresh the
-  // open Studio stackup selector so it picks up the custom stack and re-solves.
-  if (typeof window !== 'undefined' && typeof window.stRefreshStackup === 'function') window.stRefreshStackup(out.fab, out.id);
-}
-function ssWire() {
-  const tb = $('ssTable');
-  if (tb) {
-    tb.addEventListener('input', e => {
-      const t = e.target;
-      if (t.dataset && t.dataset.ss !== undefined && t.dataset.f) {
-        const i = +t.dataset.ss, f = t.dataset.f;
-        const v = f === 'material' ? t.value : +t.value;
-        if (f !== 'material' && !Number.isFinite(v)) return;
-        if (simStackEdit && simStackEdit.layers[i]) {
-          simStackEdit.layers[i][f] = v;
-          ssSummary();
-        }
-      }
-    });
-    tb.addEventListener('click', e => {
-      const add = e.target.closest('[data-ss-add]');
-      const del = e.target.closest('[data-ss-del]');
-      if (add && simStackEdit) {
-        const i = +add.dataset.ssAdd, l = simStackEdit.layers[i];
-        if (l && l.kind !== 'copper') {
-          simStackEdit.layers.splice(i + 1, 0, { kind: l.kind, name: l.kind === 'core' ? 'Core' : 'Prepreg', t: 0.05, material: l.material || 'FR-4', er: l.er ?? 4.4, tand: l.tand ?? 0.02 });
-          ssRender();
-        }
-      } else if (del && simStackEdit) {
-        const i = +del.dataset.ssDel;
-        if (ssGapCount(i) > 1) { simStackEdit.layers.splice(i, 1); ssRender(); }
-      }
-    });
-  }
-  const apply = $('ssApply'), cancel = $('ssCancel'), close = $('ssClose'), edit = $('simStackEdit');
-  if (apply) apply.addEventListener('click', ssApplyEdit);
-  if (cancel) cancel.addEventListener('click', () => $('simStackDialog').close());
-  if (close) close.addEventListener('click', () => $('simStackDialog').close());
-  if (edit) edit.addEventListener('click', openSimStackEditor);
-  const dlg = $('simStackDialog');
-  if (dlg) {
-    dlg.addEventListener('cancel', e => e.stopPropagation());
-    dlg.addEventListener('keydown', e => e.stopPropagation());
-  }
-}
-
 function simBuildTargets(prefSpec) {
   if (!D) { simTargets = []; $('simTarget').innerHTML = '<option value="-1">No design open</option>'; return; }
   if (prefSpec && prefSpec.region) simRegion = {
@@ -1066,18 +937,6 @@ function simReadOptions() {
 
 // ---------- wiring ----------
 $('btnSimulate').addEventListener('click', () => window.stOpenStudio && window.stOpenStudio());
-$('simFab').addEventListener('change', () => {
-  simSettings.fab = $('simFab').value; simSaveSettings();
-  simFillStacks(simSettings.fab, null);
-  simUpdateStackNote();
-});
-$('simStack').addEventListener('change', () => {
-  const fab = $('simFab').value, id = $('simStack').value, n = simCopperCount();
-  simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [fab + ':' + n]: id });
-  simSaveSettings();
-  simUpdateStackInfo();
-  simUpdateStackNote();
-});
 $('simTarget').addEventListener('change', simUpdateTargetInfo);
 $('btnSimBatch').addEventListener('click', () => { if (typeof rfcCheckAll === 'function') rfcCheckAll(); });
 // ribbon tab: refresh the target note
@@ -1128,7 +987,6 @@ function simOpen3dCheck() {
   if (!D) { updateSimRibbonNote(); return; }
   if (window.stOpenStudioTab) window.stOpenStudioTab(simTargetSpec() || {}, 'fullwave');
 }
-ssWire();
 for (const id of ['simP1X', 'simP1Y', 'simP1Layer', 'simP1Ref', 'simP1Z']) {
   const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('1'));
 }

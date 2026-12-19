@@ -182,7 +182,7 @@
         <h2 id="sssTitle">Stackup Studio</h2>
         <small>Material library · layer editor · impedance solver</small>
         <span class="grow"></span>
-        <button type="button" id="sssApply" class="primary">Apply to RF studio</button>
+        <button type="button" id="sssApply" class="primary">Use for this board</button>
         <button type="button" id="sssClose">Close</button>
       </header>
       <div class="sss-body">
@@ -245,7 +245,7 @@
   function open(opts) {
     if (!inited) init();
     let base = null;
-    try { base = (typeof stSelectedStack === 'function' ? stSelectedStack() : null) || (window.stStudio && null); } catch (e) { base = null; }
+    try { base = typeof simSelectedStack === 'function' ? simSelectedStack() : null; } catch (e) { base = null; }
     if (!base && typeof simSettings !== 'undefined' && window.Board3DStackup) base = Board3DStackup.pick(simSettings.fab || 'jlcpcb', typeof simCopperCount === 'function' ? simCopperCount() : 4);
     st.stack = norm(base || { layers: [] });
     st.selected = -1;
@@ -540,26 +540,21 @@
     spec.w = width;
     try { return TraceSim.crossSection(spec, { quality: 0.45 }); } catch (e) { return null; }
   }
+  // The one stack width solver (StackupDesigner.findWidth); RF Studio's
+  // "Width for Z₀ using stack" calls the same function.
   function solveWidth() {
     const layer = +($('sssZLayer') ? $('sssZLayer').value : 1) || 1;
     const target = +($('sssZZ') ? $('sssZZ').value : 50) || 50;
+    const type = $('sssZType') ? $('sssZType').value : 'auto';
     const out = $('sssZRes');
-    if (typeof TraceSim === 'undefined') { if (out) out.textContent = 'Solver not loaded.'; return; }
-    let lo = 0.02, hi = 6, best = null;
+    if (typeof StackupDesigner === 'undefined' || !StackupDesigner.findWidth) { if (out) out.textContent = 'Solver not loaded.'; return; }
     if (out) out.textContent = 'Solving…';
     try {
-      for (let it = 0; it < 18; it++) {
-        const mid = (lo + hi) / 2;
-        const r = zAt(layer, mid);
-        if (!r) { lo = hi = mid; break; }
-        best = { w: mid, r };
-        if (r.Z0 > target) lo = mid; else hi = mid;
-        if (Math.abs(r.Z0 - target) < 0.3) break;
-      }
-      if (best && out) {
-        const r = best.r;
-        out.innerHTML = `w = <b>${best.w.toFixed(4)} mm</b><br>Z₀ = ${stF(r.Z0, 2)} Ω · εeff = ${stF(r.epsEff, 3)}<br>delay = ${stF(r.delayPsMm, 3)} ps/mm`;
-      } else if (out) out.textContent = 'Could not solve on this layer (needs reference planes).';
+      const r = StackupDesigner.findWidth({ stackup: st.stack, designLayer: layer, targetZ: target,
+        type: type === 'auto' ? undefined : type, gapMm: +(($('sssZGap') || {}).value || 0.2) });
+      if (r && Number.isFinite(+r.widthMm) && !r.reason && out) {
+        out.innerHTML = `w = <b>${(+r.widthMm).toFixed(4)} mm</b><br>Z₀ = ${stF(r.z0, 2)} Ω · εeff = ${stF(r.epsEff, 3)}<br>delay = ${stF(r.delayPsMm, 3)} ps/mm`;
+      } else if (out) out.textContent = r && r.reason ? `${stF(target, 1)} Ω is out of reach on this layer (${/high/.test(r.reason) ? 'even the narrowest trace is lower' : 'even a very wide trace is higher'}).` : 'Could not solve on this layer (needs reference planes).';
     } catch (e) { if (out) out.textContent = 'Failed: ' + (e.message || e); }
     st.sweepDirty = true;
     renderSweep();
@@ -628,9 +623,8 @@
       simSettings.stackPref = Object.assign({}, simSettings.stackPref, { [s.fab + ':' + s.copper]: s.id });
       if (typeof simSaveSettings === 'function') simSaveSettings();
     }
-    // refresh the shared (hidden) and RF Studio stack selectors
-    try { if (typeof simFillStacks === 'function') simFillStacks(s.fab, s.id); } catch (e) { /* ignore */ }
-    if (typeof window.stRefreshStackup === 'function') window.stRefreshStackup(s.fab, s.id);
+    // pick it: RF Studio, the RF check and the 3D view follow
+    if (typeof simStackPick === 'function') simStackPick(s.fab, s.id);
     dlg.close();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
