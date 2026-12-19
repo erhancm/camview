@@ -364,8 +364,10 @@ function paintStackTex() {
   stackTex.needsUpdate = true;
   return e;
 }
-const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1 });
-const barrelMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.85, metalness: 0 });
+// DoubleSide: a mirrored panel copy's instance matrix has a negative determinant,
+// which turns the barrel walls inside out; culling would make them vanish.
+const platedMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, metalness: 1, side: THREE.DoubleSide });
+const barrelMaterial = new THREE.MeshPhysicalMaterial({ color: FR4.edge, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 // Assembled, a hole's wall runs from laminate to laminate and each end is
 // lifted to the surface around the hole: the ring of copper (and the coat, if
 // the via is tented) at that side's thickness. The barrels are one unit tall,

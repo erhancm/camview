@@ -668,7 +668,7 @@ function panelRemoveMember(id) {
   let patch = { members };
   if (members.length === 1 && members[0].design === 'primary') {
     const m = members[0], g = Panel.gridShape(m.copies, panelSettings.cols, panelSettings.rows);
-    if (g.cols * g.rows === m.copies) patch = { members: [], cols: g.cols, rows: g.rows, rot: m.rot || 0 };
+    if (g.cols * g.rows === m.copies && !m.mir) patch = { members: [], cols: g.cols, rows: g.rows, rot: m.rot || 0 };
   }
   panelSettings = Panel.normalize(Object.assign({}, panelSettings, patch));
   saveSession();

@@ -34,9 +34,11 @@
       // a mixed panel carries the parts of each design; each board takes its own design's parts
       const use = tagged ? list.filter(p => p.design === b.design) : list;
       for (const p of use) {
-        const m = b.m;
+        const m = b.m, ang = Math.atan2(m[1], m[0]) * 180 / Math.PI, flip = m[0] * m[3] - m[1] * m[2] < 0;
+        // a mirrored copy reflects the footprint's angle about its axis (ang = b.rot + 180)
+        const rot = flip ? ang - (p.rot || 0) : ang + (p.rot || 0);
         rows.push({ ref: p.ref + '_' + (i + 1), value: p.value || '', pkg: p.pkg || '', x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5],
-          rot: (((p.rot || 0) + b.rot) % 360 + 360) % 360, side: p.side === 'bottom' ? 'bottom' : 'top', board: i + 1, src: p.ref, design: b.design || '' });
+          rot: ((rot % 360) + 360) % 360, side: p.side === 'bottom' ? 'bottom' : 'top', board: i + 1, src: p.ref, design: b.design || '' });
       }
     });
     const placements = rows.length;
@@ -306,7 +308,7 @@
         const a = T(o.x0, o.y0), b = T(o.x, o.y);
         if (o.k === 'arc') {
           const c = T(o.cx, o.cy);
-          setG(o.cw ? 2 : 3); moveTo(a);
+          setG((o.cw !== (m[0] * m[3] - m[1] * m[2] < 0)) ? 2 : 3); moveTo(a);
           out.push(XY(b[0], b[1]) + 'I' + (c[0] - a[0]) + 'J' + (c[1] - a[1]) + 'D01*');
         } else { setG(1); moveTo(a); out.push(XY(b[0], b[1]) + 'D01*'); }
         pos = b;
@@ -592,7 +594,7 @@
     }
     P.boards.forEach((b, i) => {
       if (!milled) o.push(`<rect x="${X(b.bb[0])}" y="${Y(b.bb[3])}" width="${(b.bb[2] - b.bb[0]) * sc}" height="${(b.bb[3] - b.bb[1]) * sc}" fill="#b8d0a8" stroke="#355" stroke-width="0.8"/>`);
-      o.push(`<text x="${X((b.bb[0] + b.bb[2]) / 2)}" y="${Y((b.bb[1] + b.bb[3]) / 2)}" text-anchor="middle">${i + 1}${b.rot ? ' (' + b.rot + '°)' : ''}</text>`);
+      o.push(`<text x="${X((b.bb[0] + b.bb[2]) / 2)}" y="${Y((b.bb[1] + b.bb[3]) / 2)}" text-anchor="middle">${i + 1}${b.rot ? ' (' + b.rot + '°)' : ''}${b.mir ? ' (mirror)' : ''}</text>`);
     });
     if (milled) {
       for (const t of P.mill.tabs) if (!t.off && t.rect) o.push(`<rect x="${X(t.rect[0])}" y="${Y(t.rect[3])}" width="${(t.rect[2] - t.rect[0]) * sc}" height="${(t.rect[3] - t.rect[1]) * sc}" fill="#e8c890" fill-opacity="0.6"/>`);

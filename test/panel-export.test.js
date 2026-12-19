@@ -693,3 +693,19 @@ test('ODB++ export: copper balance ribs are L lines at the feature width', () =>
   assert.ok(feat('smt').split('\n').filter(l => /^L /.test(l)).length > 5, 'mask lines');
   assert.ok(x.report.notes.some(n => /Copper balance: \d+ thieving features/.test(n)));
 });
+
+test('writeGerber: a mirrored copy reflects arcs and flips their direction', () => {
+  const R = PE.readGerber(INCH);
+  const m = Panel.transformOf([0, 0, 12, 12], 0, 20, 10, true);
+  const out = PE.writeGerber(R, [{ rot: 0, m }], { source: 'x' });
+  const R2 = PE.readGerber(out.text);
+  const src = R.ops.filter(o => o.k === 'arc'), got = R2.ops.filter(o => o.k === 'arc');
+  assert.equal(got.length, src.length);
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  for (const a of src) {
+    const w0 = Panel.apply(m, a.x0, a.y0), w1 = Panel.apply(m, a.x, a.y), wc = Panel.apply(m, a.cx, a.cy);
+    const g = got.find(q => near(q.x0, w0[0]) && near(q.y0, w0[1]) && near(q.x, w1[0]) && near(q.y, w1[1]) && near(q.cx, wc[0]) && near(q.cy, wc[1]));
+    assert.ok(g, 'transformed arc present');
+    assert.equal(g.cw, !a.cw, 'arc direction flips under the mirror');
+  }
+});

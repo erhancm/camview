@@ -157,3 +157,44 @@ test('mixed panel: fab drawing lists boards per design and balance copper is exp
   assert.match(opdf, /holding 3 boards of 2 designs/);
   assert.match(opdf, /Mixed panel: 2 designs; boards are numbered in panel order: Board A \(boards 1-2\), Board B \(board 3\)\./);
 });
+
+test('mixed panel: a mirrored member reflects its copper, drills and assembly angle', () => {
+  const P = layout({ members: [
+    { id: 'm0', design: 'a', copies: 1, rot: 0 },
+    { id: 'm1', design: 'b', copies: 1, rot: 0, mir: true },
+  ] });
+  const M = PMx.mergeDesigns(designs, P, { name: 'mix' });
+  const top = M.board.layers.find(L => L.kind === 'copper' && L.side === 'top');
+  const pts = top.objs.filter(o => o.t === 'pad').map(o => [o.x, o.y]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  // a at x 3..33; b in its cell x 35..55, y 3..18, flipped left-right: (4,4)->(51,7), (16,11)->(39,14)
+  assert.deepEqual(pts, [[8, 8], [28, 18], [39, 14], [51, 7]]);
+  const drl = M.board.drills.find(d => d.plated);
+  assert.ok(drl.holes.some(h => Math.abs(h.x - 51) < 1e-9 && Math.abs(h.y - 7) < 1e-9), 'the mirrored drill follows the pad');
+  const A = PE.assemblyXY(PMx.flatPanel(P), [
+    { ref: 'R1', design: 'b', x: 4, y: 11, rot: 30, side: 'top' },
+    { ref: 'R2', design: 'a', x: 5, y: 5, rot: 20, side: 'top' },
+  ]);
+  assert.equal(A.rows.length, 2);
+  const rb = A.rows.find(r => r.src === 'R1'), ra = A.rows.find(r => r.src === 'R2');
+  assert.ok(Math.abs(rb.x - 51) < 1e-9 && Math.abs(rb.y - 14) < 1e-9, 'mirrored part position');
+  assert.equal(rb.rot, 150, 'mirrored footprint: 180 - 30');
+  assert.ok(Math.abs(ra.x - 8) < 1e-9 && ra.rot === 20, 'unmirrored member keeps its angle');
+  // ODB++ carries the same reflected positions
+  const J = PC.toOdb(M.board, { name: 'mix' });
+  const topF = J.files.get('mix/steps/pcb/layers/top/features');
+  const feat = typeof topF === 'string' ? topF : new TextDecoder('latin1').decode(topF);
+  for (const s of ['P 51 7 ', 'P 39 14 ']) assert.ok(feat.includes(s), s);
+});
+
+test('converted geometry: a mirror flips arcs, pad angles and polygon angles', () => {
+  const m = Panel.transformOf([0, 0, 20, 15], 0, 45, 10.5, true);
+  const arc = PC.moveObj({ t: 'arc', x0: 10, y0: 0, x: 10, y: 6, cx: 10, cy: 3, cw: false, w: 0.2 }, m);
+  assert.deepEqual([arc.x0, arc.y0, arc.x, arc.y, arc.cx, arc.cy], [45, 3, 45, 9, 45, 6]);
+  assert.equal(arc.cw, true, 'a mirrored counter-clockwise arc is clockwise');
+  const pad = PC.moveObj({ t: 'pad', x: 4, y: 4, rot: 30, ap: { s: 'r', w: 2, h: 1 } }, Panel.transformOf([0, 0, 20, 15], 0, 45, 10.5, true));
+  assert.ok(Math.abs(pad.x - 51) < 1e-9 && Math.abs(pad.y - 7) < 1e-9);
+  assert.equal(pad.rot, 150);
+  const poly = PC.moveObj({ t: 'pad', x: 4, y: 4, rot: 0, ap: { s: 'p', d: 2, n: 5, a: 18, hole: 0 } }, Panel.transformOf([0, 0, 20, 15], 0, 45, 10.5, true));
+  assert.equal(poly.ap.a, -18);
+  assert.equal(poly.rot, 180);
+});

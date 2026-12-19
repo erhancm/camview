@@ -246,7 +246,7 @@ test('panel settings are validated, normalised, members kept and unknown keys dr
     key: 'k', settings: {
       rows: 999, cols: 2, method: 'nope', members: [
         { id: 'm1', design: 'primary', copies: 4, rot: 90 },
-        { id: 'm2', design: 'd1', copies: 2, rot: 0, at: { x: 5, y: 5 } },
+        { id: 'm2', design: 'd1', copies: 2, rot: 0, mir: true, at: { x: 5, y: 5 } },
         { id: 'bad' },
       ],
       crafted: { deep: [1, 2, 3] },
@@ -262,6 +262,8 @@ test('panel settings are validated, normalised, members kept and unknown keys dr
     ['m1', 'primary', 4, 90], ['m2', 'd1', 2, 0],
   ]);
   assert.deepEqual(s.members[1].at, { x: 5, y: 5 });
+  assert.equal(s.members[1].mir, true, 'mirror survives a project round trip');
+  assert.equal(s.members[0].mir, false);
   assert.equal('crafted' in s, false);
   // A panel given directly as settings also works.
   const direct = PF.normalize({ format: PF.FORMAT, version: 1, tabs: [{ id: 't', panel: { rows: 2 } }] });

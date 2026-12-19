@@ -219,3 +219,56 @@ test('a member is laid out by its board outline box, not its raw model box', () 
   assert.match(fn, /panelBoardDataForModel\(M, k\)/);
   assert.match(fn, /Array\.isArray\(M\.bb\)[^\n]*fallback|no usable outline/);
 });
+
+test('multi-board: a mirrored member flips its copies inside the same boxes', () => {
+  const s = Panel.normalize({ members: [
+    { id: 'm0', design: 'a', copies: 1, rot: 0, mir: true },
+    { id: 'm1', design: 'b', copies: 1, mir: 'no' },
+  ] });
+  assert.strictEqual(s.members[0].mir, true);
+  assert.strictEqual(s.members[1].mir, false);
+  const base = { profile: 'generic', method: 'vcut', frame: 'none', gapX: 2, gapY: 2, fid: { sides: 'none' } };
+  const P = Panel.layout(AB, Object.assign({}, base, { members: [{ id: 'm0', design: 'a', copies: 1, mir: true }] }));
+  const b = P.boards[0], m = b.m;
+  assert.ok(m[0] * m[3] - m[1] * m[2] < 0, 'mirror makes the determinant negative');
+  // the 40 x 30 board fills its cell; mirror sends its left edge to x = 40
+  assert.deepStrictEqual(Panel.apply(m, 0, 0).map(v => +v.toFixed(6)), [40, 0]);
+  assert.deepStrictEqual(Panel.apply(m, 40, 30).map(v => +v.toFixed(6)), [0, 30]);
+  assert.deepStrictEqual(b.bb, [0, 0, 40, 30]);
+  // mirror then a quarter turn: still the swapped cell, corner (0,0) -> top-right
+  const R = Panel.layout(AB, Object.assign({}, base, { members: [{ id: 'm0', design: 'a', copies: 1, rot: 90, mir: true }] }));
+  const r = R.boards[0];
+  assert.ok(r.m[0] * r.m[3] - r.m[1] * r.m[2] < 0);
+  assert.deepStrictEqual(r.bb.map(v => +v.toFixed(6)), [0, 0, 30, 40]);
+  assert.deepStrictEqual(Panel.apply(r.m, 0, 0).map(v => +v.toFixed(6)), [30, 40]);
+  // all four quarter turns with a mirror are distinct reflections
+  const det = [0, 90, 180, 270].map(rot => {
+    const Q = Panel.layout(AB, Object.assign({}, base, { members: [{ id: 'm0', design: 'a', copies: 1, rot, mir: true }] }));
+    const q = Q.boards[0].m;
+    return [q[0], q[1], q[2], q[3], q[4], q[5]].map(v => +v.toFixed(6)).join(',');
+  });
+  assert.strictEqual(new Set(det).size, 4);
+});
+
+test('multi-board: a mirrored primary stays a member when pruning collapses to a grid', () => {
+  const s = Panel.normalize({ cols: 2, rows: 2, members: [{ id: 'm0', design: 'primary', copies: 4, mir: true }] });
+  const R = Panel.pruneMembers(s, { primary: [0, 0, 40, 30] }, { forceGrid: true });
+  assert.strictEqual(R.settings.members.length, 1);
+  assert.strictEqual(R.settings.members[0].mir, true);
+  // an unmirrored member still collapses to the plain grid as before
+  const N = Panel.pruneMembers(Panel.normalize({ cols: 2, rows: 2, members: [{ id: 'm0', design: 'primary', copies: 4 }] }), { primary: [0, 0, 40, 30] }, { forceGrid: true });
+  assert.strictEqual(N.settings.members.length, 0);
+  assert.deepStrictEqual([N.settings.cols, N.settings.rows], [2, 2]);
+});
+
+test('multi-board milling: a mirrored member keeps tabs and a closed routed contour', () => {
+  const AB2 = { a: [0, 0, 40, 30], b: [0, 0, 25, 20] };
+  const bd = (bb, w, h) => ({ bb, copper: [], outline: [[0, 0, w, 0, w, h, 0, h, 0, 0]], overhang: { l: 0, b: 0, r: 0, t: 0 } });
+  const P = Panel.layout(AB2, { profile: 'jlcpcb', method: 'milling', frame: 'tb', gapX: 2, gapY: 2, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'a', copies: 2 }, { id: 'm1', design: 'b', copies: 2, rot: 90, mir: true }] },
+    { a: bd(AB2.a, 40, 30), b: bd(AB2.b, 25, 20) });
+  assert.ok(P.boards[2].m[0] * P.boards[2].m[3] - P.boards[2].m[1] * P.boards[2].m[2] < 0);
+  assert.equal(P.mill.contour.open.length, 0, 'routed contour closes around the mirrored copies');
+  assert.equal(new Set(P.mill.tabs.map(t => t.id)).size, P.mill.tabs.length, 'tab ids unique');
+  assert.equal(P.findings.filter(f => /held by no tab/.test(f.text)).length, 0);
+});

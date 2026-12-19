@@ -104,6 +104,7 @@
       if (!design || DANGEROUS.has(design)) continue;
       const copies = Number.isFinite(+m.copies) && +m.copies >= 1 ? Math.min(MAX_COPIES, Math.round(+m.copies)) : 1;
       const rot = ROTATIONS.includes(+m.rot) ? +m.rot : 0;
+      const mir = m.mir === true || m.mir === 1 || m.mir === '1' || m.mir === 'true';
       let id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(m.id) && !DANGEROUS.has(m.id) ? m.id : 'm' + o.members.length;
       for (let k = o.members.length; o.members.some(q => q.id === id); k++) id = 'm' + k;
       let at = null;
@@ -111,7 +112,7 @@
         const cl = v => Math.max(-10000, Math.min(10000, Math.round(+v * 1e6) / 1e6));
         at = { x: cl(m.at.x), y: cl(m.at.y) };
       }
-      o.members.push({ id, design, copies, rot, at });
+      o.members.push({ id, design, copies, rot, mir, at });
     }
     // hand-edited ends of the automatic router slots, by id: [x0, y0, x1, y1] in panel mm
     o.routEnds = {};
@@ -237,12 +238,16 @@
   // Affine transform of one copy, board mm -> panel mm, as [a, b, c, d, e, f]
   // (x' = a x + c y + e, y' = b x + d y + f; the Canvas2D order). The board's
   // bounding-box centre lands on the cell centre, turned counter-clockwise by rot.
-  function transformOf(bb, rot, cx, cy) {
+  // mir flips the board left <-> right (about its vertical centre line) before
+  // the turn: the linear part's determinant is then -1 (rotation x mirror = all
+  // four reflections as rot runs 0/90/180/270).
+  function transformOf(bb, rot, cx, cy, mir) {
     const t = rot * Math.PI / 180;
     // exact for the right angles the layout uses
     const c = rot % 90 === 0 ? [1, 0, -1, 0][rot / 90 % 4] : Math.cos(t), s = rot % 90 === 0 ? [0, 1, 0, -1][rot / 90 % 4] : Math.sin(t);
     const bx = (bb[0] + bb[2]) / 2, by = (bb[1] + bb[3]) / 2;
-    return [c, s, -s, c, cx - (c * bx - s * by), cy - (s * bx + c * by)];
+    const f = mir ? -1 : 1, a = c * f, b = s * f;
+    return [a, b, -s, c, cx - (a * bx - s * by), cy - (b * bx + c * by)];
   }
   const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   function invert(m) {
@@ -528,6 +533,8 @@
     if (!o.members.length) return { settings: o, dropped: [], collapsed: false };
     const gridOf = m => {
       const copies = Math.max(1, Math.min(MAX_COPIES, +(m && m.copies) || Math.max(1, Math.min(MAX_COPIES, (o.cols || 1) * (o.rows || 1)))));
+      // a plain grid cannot mirror: a mirrored board stays a one-member panel
+      if (m && m.mir) return normalize(Object.assign({}, o, { members: [Object.assign({}, m, { copies, rot: m.rot || 0 })] }));
       const g = gridShape(copies, o.cols, o.rows);
       return normalize(Object.assign({}, o, { members: [], cols: g.cols, rows: g.rows, rot: (m && m.rot) || 0 }));
     };

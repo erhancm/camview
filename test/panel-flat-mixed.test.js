@@ -149,3 +149,18 @@ async function occt() {
   if (!ocMod) ocMod = await (await import(require('node:path').join(__dirname, '../www/vendor/opencascade/replicad_single.js'))).default();
   return ocMod;
 }
+
+test('mixed flatten: a mirrored member copy carries reflected copper and a negative-determinant matrix', () => {
+  const P = Panel.layout({ primary: [0, 0, 30, 20], b: [0, 0, 20, 15] }, {
+    profile: 'generic', method: 'vcut', frame: 'frame', gapX: 2, gapY: 2, rail: { t: 3, b: 3, l: 3, r: 3 }, fid: { sides: 'none' },
+    members: [{ id: 'm0', design: 'primary', copies: 1, rot: 0 }, { id: 'm1', design: 'b', copies: 1, rot: 0, mir: true }],
+  }, { primary: board([0, 0, 30, 20], null), b: board([0, 0, 20, 15], outlineB) });
+  const F = PF.flattenMixed({ primary: model(A), b: model(B) }, P, { k: 1 });
+  const m = F.panel.insts[1];
+  assert.ok(m[0] * m[3] - m[1] * m[2] < 0, 'mirrored copy matrix');
+  // b sits in x 35..55: its pads (4,4) and (16,11) land at (51,7) and (39,14)
+  const pads = (F.byLayer[1] || []).filter(it => it.src && it.t === 'circ' && it.copy === 1).map(it => [it.cx, it.cy]);
+  assert.deepEqual(pads, [[51, 7], [39, 14]]);
+  // the board outline of the mirrored copy still closes around the same box
+  assert.deepEqual(P.boards[1].bb, [35, 3, 55, 18]);
+});

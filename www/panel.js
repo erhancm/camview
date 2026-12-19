@@ -88,10 +88,10 @@
       for (let r = 0; r < pl.rows; r++) for (let c = 0; c < pl.cols; c++) {
         if (r * pl.cols + c >= pl.m.copies) continue;
         const x = bx + c * (pl.fw + gapX), y = by + r * (pl.fh + gapY);
-        const m = transformOf(pl.b, pl.m.rot, x + pl.fw / 2, y + pl.fh / 2);
-        boards.push({ member: mi, id: pl.m.id, design: pl.m.design, row: r, col: c, rot: pl.m.rot, m, bb: mapBB(m, pl.b), cell: [x, y, x + pl.fw, y + pl.fh] });
+        const m = transformOf(pl.b, pl.m.rot, x + pl.fw / 2, y + pl.fh / 2, pl.m.mir);
+        boards.push({ member: mi, id: pl.m.id, design: pl.m.design, row: r, col: c, rot: pl.m.rot, mir: !!pl.m.mir, m, bb: mapBB(m, pl.b), cell: [x, y, x + pl.fw, y + pl.fh] });
       }
-      members.push({ id: pl.m.id, design: pl.m.design, bb: pl.b, board: { w: pl.bw, h: pl.bh }, copies: pl.m.copies, rot: pl.m.rot,
+      members.push({ id: pl.m.id, design: pl.m.design, bb: pl.b, board: { w: pl.bw, h: pl.bh }, copies: pl.m.copies, rot: pl.m.rot, mir: !!pl.m.mir,
         cols: pl.cols, rows: pl.rows, w: pl.w, h: pl.h, x: bx, y: by, atX: pl.x, atY: pl.y,
         cell: { w: pl.fw, h: pl.fh }, first, count: boards.length - first });
     }

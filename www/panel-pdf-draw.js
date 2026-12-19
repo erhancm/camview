@@ -105,7 +105,7 @@
     else pg.stroke(COL.ink).lw(0.3).rect(X(0), Y(0), P.w * s, P.h * s).op('S');
     (mixedInfo ? mixedInfo.boards : P.boards).forEach((b, i) => {
       const cx = X((b.bb[0] + b.bb[2]) / 2), cy = Y((b.bb[1] + b.bb[3]) / 2), sz = Math.max(5, Math.min(14, (b.bb[2] - b.bb[0]) * s / 4));
-      pg.text(cx, cy - sz * 0.13, String(i + 1) + (b.rot ? ' (' + b.rot + '°)' : ''), { size: sz, bold: true, align: 'c', color: hl === 'all' ? '#5f7f57' : '#bdbdbd' });
+      pg.text(cx, cy - sz * 0.13, String(i + 1) + (b.rot ? ' (' + b.rot + '°)' : '') + (b.mir ? ' (mirror)' : ''), { size: sz, bold: true, align: 'c', color: hl === 'all' ? '#5f7f57' : '#bdbdbd' });
     });
     // tabs and mouse bites
     if (tabs.length) { pg.fill(on('rout') ? '#d79a3a' : '#cfcfcf'); for (const t of tabs) pg.rect(X(t.rect[0]), Y(t.rect[1]), (t.rect[2] - t.rect[0]) * s, (t.rect[3] - t.rect[1]) * s); pg.op('f'); }
