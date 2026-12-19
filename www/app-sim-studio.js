@@ -105,6 +105,7 @@ function stMarkup() {
     <div class="st-sheet-scrim" id="stSheetScrim"></div>
     <aside class="st-left" id="stSetupPanel" aria-label="Simulation setup">
       <div class="st-sheet-bar"><b>Simulation setup</b><button type="button" id="stSheetClose" aria-label="Close setup">Done</button></div>
+      ${typeof rfnMarkup === 'function' ? rfnMarkup() : ''}
       <details class="st-sec-box" open><summary>Target &amp; isolation <span class="badge" id="stTargetBadge">trace</span></summary>
         <div class="st-sec-in">
           <div class="st-target-card"><span class="ic">🎯</span><div><b id="stTargetName">No target</b><span id="stTargetInfo">Select a trace or net on the board.</span></div></div>
@@ -147,6 +148,7 @@ function stMarkup() {
             <label>Port Z (Ω) <input id="stPortZ" type="number" min="1" max="500" step="1" value="50"></label>
             <label>Target Z (Ω) <input id="stTargetZ" type="number" min="1" max="500" step="1" value="50"></label>
             <label>Tolerance (%) <input id="stTol" type="number" min="0" max="100" step="1" value="10"></label>
+            <p class="st-note" id="stRfTargetNote" hidden style="grid-column:1/-1"></p>
             <label>Points <input id="stPoints" type="number" min="2" max="2000" step="10" value="200"></label>
             <label>Start (MHz) <input id="stFmin" type="number" min="0.001" step="0.1" value="1"></label>
             <label>Stop (GHz) <input id="stFmax" type="number" min="0.01" step="0.1" value="3"></label>
@@ -418,8 +420,18 @@ function stOpenDialog(pref, dlg) {
   try { simBuildTargets(Object.assign({ clearRegion: false }, targetPref)); } catch (e) { /* keep going */ }
   try { if (typeof simRefreshPorts === 'function') simRefreshPorts(false); } catch (e) { /* no ports */ }
   stLast = null;
-  stFillTargets();
+  // Open on the net the caller or the board selection names, else the first
+  // RF net; with neither the Studio opens with no target (nothing auto-picked).
+  const named = !!(targetPref && (targetPref.net || targetPref.item || targetPref.region));
+  let pick = named ? +(stEl('simTarget') ? stEl('simTarget').value : -1) : -1;
+  if (!named && typeof rfnList === 'function') {
+    const rf = rfnList();
+    pick = simTargets.findIndex(t => t.type === 'net' && !t.pour && RfNets.find(rf, t.net));
+  }
+  stFillTargets(pick);
   stSyncFromSettings();
+  if (typeof rfnApplyTarget === 'function') rfnApplyTarget();
+  if (typeof rfnRender === 'function') { rfnRender(); rfnMsg(''); }
   stFillFabs();
   stSyncPortsFromState(true);
   stSync3dFromOld();
@@ -438,6 +450,7 @@ function stOpenDialog(pref, dlg) {
   stFieldCompute(true);
   const tp = stCurrentTarget();
   if (tp && tp.type === 'net' && tp.pour) stRenderOverviewPlaceholder(stPourNote(tp));
+  else if (!tp) stRenderOverviewPlaceholder(null, true);
   // auto-run a 2D analysis for trace/net targets so the studio opens with data
   const t = tp;
   if (t && t.type !== 'region' && !t.pour && !stLast) setTimeout(() => stRun2D(), 120);
@@ -484,20 +497,47 @@ function stActiveModel() {
   if (stSettings.isolate && stCutout && stCutout.model) return stCutout.model;
   return D;
 }
-function stFillTargets() {
+// Target list: "no target" first, then the RF nets, then every other target.
+// `pick` is an index into simTargets (-1: no target).
+function stFillTargets(pick) {
   const sel = stEl('stTarget');
   if (!sel) return;
-  sel.innerHTML = simTargets.map((t, i) => `<option value="${i}">${stEsc(t.label)}</option>`).join('');
-  if (!simTargets.length) sel.innerHTML = '<option value="-1">No routed traces</option>';
+  const rf = typeof rfnList === 'function' ? rfnList() : [];
+  const isRf = t => t.type === 'net' && !!RfNets.find(rf, t.net);
+  const opt = i => `<option value="${i}">${stEsc(simTargets[i].label)}</option>`;
+  const all = simTargets.map((_, i) => i);
+  const rfIdx = all.filter(i => isRf(simTargets[i])), rest = all.filter(i => !isRf(simTargets[i]));
+  let h = `<option value="-1">${simTargets.length ? 'No target — choose a net' : 'No routed traces'}</option>`;
+  h += rfIdx.length
+    ? `<optgroup label="RF nets">${rfIdx.map(opt).join('')}</optgroup><optgroup label="Other targets">${rest.map(opt).join('')}</optgroup>`
+    : rest.map(opt).join('');
+  sel.innerHTML = h;
+  sel.value = Number.isInteger(pick) && simTargets[pick] ? String(pick) : '-1';
+  // keep the classic dialog's select (read by the 3D solver) on the same target
   const old = stEl('simTarget');
-  if (old && old.value && +old.value < simTargets.length) sel.value = old.value;
-  else sel.value = simTargets.length ? '0' : '-1';
+  if (old) {
+    if (![...old.options].some(o => o.value === '-1')) old.insertAdjacentHTML('afterbegin', '<option value="-1">No target</option>');
+    old.value = sel.value;
+  }
   stUpdateTargetCard();
+}
+// Rebuild the list after the RF nets changed, keeping the current target.
+function stRefillTargets() {
+  const sel = stEl('stTarget');
+  stFillTargets(sel ? +sel.value : -1);
+  if (typeof rfnRender === 'function') rfnRender();
 }
 function stUpdateTargetCard() {
   const t = stCurrentTarget();
   const name = stEl('stTargetName'), info = stEl('stTargetInfo'), badge = stEl('stTargetBadge');
-  if (!t) { if (name) name.textContent = 'No target'; if (info) info.textContent = 'Open a design and select a trace or net.'; return; }
+  if (!t) {
+    if (name) name.textContent = 'No target';
+    if (info) info.textContent = D ? 'Choose an RF net above, or a net in the Target list.' : 'Open a design and select a trace or net.';
+    if (badge) badge.textContent = 'none';
+    const warn = stEl('stTargetWarn'); if (warn) warn.hidden = true;
+    const run = stEl('stRun'); if (run && !stBusy) { run.disabled = true; run.title = 'Choose a target first'; }
+    return;
+  }
   const pour = !!(t.type === 'net' && t.pour);
   if (badge) badge.textContent = t.type === 'region' ? 'RF area' : pour ? 'pour' : t.type === 'net' ? 'net' : 'trace';
   if (name) name.textContent = t.label;
@@ -2491,6 +2531,7 @@ function stExportPng() {
 // ---------- wiring ----------
 function stWire() {
   const $ = stEl;
+  if (typeof rfnWire === 'function') rfnWire();
   // top
   $('stClose').addEventListener('click', stClose);
   $('stSetupToggle').addEventListener('click', () => {
@@ -2521,21 +2562,22 @@ function stWire() {
     stUpdateTargetCard();
     const t = stCurrentTarget();
     stLast = null;
+    if (typeof rfnApplyTarget === 'function' && rfnApplyTarget()) stSaveOpts(stReadOpts());
+    if (typeof rfnRender === 'function') rfnRender();
     stDetectLine(); stFieldCompute(true);
     if (t && t.type === 'net' && t.pour) {
       stRenderOverviewPlaceholder(stPourNote(t));
       stStatus('warn', 'Copper pour — pick a signal net');
       return;
     }
-    stRenderOverviewPlaceholder();
+    stRenderOverviewPlaceholder(null, !t);
     if (t && t.type !== 'region' && !t.pour) stRun2D();
   });
   $('stPickTrace').addEventListener('click', () => {
     const spec = typeof simTargetSpec === 'function' ? simTargetSpec() : null;
     if (!spec) return;
     stClose();
-    try { simBuildTargets(Object.assign({ clearRegion: true }, spec)); } catch (e) { /* ignore */ }
-    stOpen();
+    stOpen(Object.assign({ clearRegion: true }, spec));
   });
   $('stDrawArea').addEventListener('click', () => stPick('region'));
 
@@ -2598,6 +2640,7 @@ function stWire() {
   for (const id of ['stPortZ', 'stTargetZ', 'stTol', 'stFmin', 'stFmax', 'stPoints', 'stRough', 'stTemp', 'stDeembed', 'stGap']) {
     $(id).addEventListener('change', () => {
       const o = stReadOpts(); stSaveOpts(o);
+      if ((id === 'stTargetZ' || id === 'stTol') && typeof rfnTargetEdited === 'function') rfnTargetEdited();
       if (stCurrentTarget() && stCurrentTarget().type !== 'region') stRun2D();
     });
   }
@@ -2734,10 +2777,10 @@ function stWire() {
     if (typeof openSimDiffDialog === 'function') openSimDiffDialog(t ? { net: t.net, item: t.item } : {});
   });
 }
-function stRenderOverviewPlaceholder(note) {
+function stRenderOverviewPlaceholder(note, empty) {
   const title = stEl('stOvTitle'), sub = stEl('stOvSub'), cards = stEl('stOvCards'), checks = stEl('stOvChecks');
-  if (title) title.textContent = note ? 'Not a transmission line' : 'Analysing…';
-  if (sub) sub.textContent = note || 'Pick a trace or net and press Run analysis. The studio solves the 2D cross-section from the real Gerber geometry and your stackup.';
+  if (title) title.textContent = note ? 'Not a transmission line' : empty ? 'No target yet' : 'Analysing…';
+  if (sub) sub.textContent = note || (empty ? 'Add the nets that carry RF signals under RF nets, with the impedance each must meet, then pick one to analyse.' : '') || 'Pick a trace or net and press Run analysis. The studio solves the 2D cross-section from the real Gerber geometry and your stackup.';
   if (cards) cards.innerHTML = '';
   if (checks) checks.innerHTML = '';
   const badge = stEl('stVerdictBadge'), vtext = stEl('stVerdictText'), stats = stEl('stRailStats');

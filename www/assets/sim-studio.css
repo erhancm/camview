@@ -546,3 +546,21 @@
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
+
+/* RF net list (setup panel): name, type, target Z, tolerance, remove */
+#simStudio .st-rf-table { table-layout: fixed; }
+#simStudio .st-rf-table th, #simStudio .st-rf-table td { padding: 3px 3px; vertical-align: middle; }
+#simStudio .st-rf-table th:nth-child(2), #simStudio .st-rf-table td:nth-child(2) { width: 54px; }
+#simStudio .st-rf-table th:nth-child(3), #simStudio .st-rf-table td:nth-child(3) { width: 56px; }
+#simStudio .st-rf-table th:nth-child(4), #simStudio .st-rf-table td:nth-child(4) { width: 46px; }
+#simStudio .st-rf-table th:nth-child(5), #simStudio .st-rf-table td:nth-child(5) { width: 26px; }
+#simStudio .st-rf-table select, #simStudio .st-rf-table input { width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 3px; font-size: 11px; }
+#simStudio .st-rf-table tr.on td { background: var(--st-panel2); }
+#simStudio .st-rf-net { all: unset; cursor: pointer; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--st-mono); font-size: 11px; color: var(--st-text); }
+#simStudio .st-rf-net:focus-visible { outline: 2px solid var(--st-cyan); outline-offset: 1px; }
+#simStudio .st-rf-net[aria-current="true"] { color: var(--st-cyan); font-weight: 600; }
+#simStudio .st-rf-pair { color: var(--st-dim); }
+#simStudio .st-rf-del { padding: 0 6px; line-height: 1.6; }
+#simStudio .st-rf-add { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+#simStudio .st-rf-add > label { color: var(--st-dim); flex: 0 0 auto; }
+#simStudio .st-rf-add > input { flex: 1; min-width: 0; }
