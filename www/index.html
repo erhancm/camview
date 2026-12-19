@@ -95,7 +95,7 @@
         <button class="rb-btn lg" data-proxy="btnExport" data-help="export" title="Export the board or panel as Gerber + Excellon or ODB++"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-export"/></svg><span class="lbl">Export…</span></button>
       </div><div class="rb-glabel">Modes</div></div>
       <div class="rb-group"><div class="rb-items"><div class="rb-col rb-findcol">
-        <label class="rb-search" data-help="search"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-search"/></svg><input id="search" list="searchList" placeholder="Part or net… (Enter)" title="Find a part by reference or a net by name: Enter zooms to it and highlights it"></label>
+        <label class="rb-search" data-help="search"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-search"/></svg><input id="search" list="searchList" aria-label="Find a part or net" placeholder="Part or net… (Enter)" title="Find a part by reference or a net by name: Enter zooms to it and highlights it"></label>
         <datalist id="searchList"></datalist>
         <span class="rb-note">Zooms to it and highlights it</span>
       </div></div><div class="rb-glabel">Find</div></div>
@@ -418,7 +418,7 @@
   <div class="splitter" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" title="Drag to resize the right panel · double-click to reset"></div>
   <div id="right">
     <button id="paneToggleRight" class="paneToggle" data-help="panes" title="Collapse the right pane" aria-label="Collapse the right pane" aria-expanded="true"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg?v=20261210a#i-chevronUp"/></svg><span class="ptxt">Properties</span></button>
-    <div id="info"><i style="color:#777">Click an item to see its properties.</i></div>
+    <div id="info"><i style="color:#aaa">Click an item to see its properties.</i></div>
     <div id="tabs"><button data-tab="parts" class="on">Parts</button><button data-tab="nets">Nets</button><button data-tab="xref">Schematic check</button><button data-tab="v3d" id="tab3d" hidden title="3D view settings">3D</button><button data-tab="panel" id="tabPanel" hidden title="Panel settings">Panel</button></div>
     <input id="listFilter" placeholder="Filter…">
     <div id="list"></div>

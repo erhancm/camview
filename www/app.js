@@ -169,7 +169,7 @@ function restoreTabSelection(tab) {
     if (state.selItem && D) showItem(state.selItem, state.selNet || undefined);
     else if (state.selPart && D && D.parts[state.selPart]) showPart(state.selPart);
     else if (state.hiNets.size && D) showNet([...state.hiNets][0]);
-    else setInfo('<i style="color:#777">Click an item to see its properties.</i>');
+    else setInfo('<i style="color:#aaa">Click an item to see its properties.</i>');
   } catch (e) { console.warn('Could not restore the selection:', e); }
   updateMeasStatus();
   if (mode3d && view3d) view3d.selectionChanged();

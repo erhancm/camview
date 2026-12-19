@@ -8,7 +8,7 @@ function setInfo(html) {
   const copy = b ? `<div class="infoVariant">Copy ${state.selInst + 1} of ${panelP.boards.length}: column ${b.col + 1}, row ${b.row + 1} from the bottom${b.rot ? `, turned ${b.rot}°` : ''}. Positions are the board's own.</div>` : '';
   $('info').innerHTML = label + copy + html;
 }
-const netLink = n => n ? InfoLinks.lnk('net', n, n) : '<span style="color:#777">(none)</span>';
+const netLink = n => n ? InfoLinks.lnk('net', n, n) : '<span style="color:#aaa">(none)</span>';
 const partLink = r => InfoLinks.lnk('part', r, r);
 const layerName = L => { const l = D.layers[L]; return l ? (l.pseudo ? l.name : `${l.num} – ${l.name}`) : L; };
 const rowsHtml = rows => '<table>' + rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
@@ -127,7 +127,7 @@ function zoomTo(bb, minSize, side) {
   const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
   fit(panelOn && panelInsts ? Panel.mapBB(panelInsts[state.selInst] || panelInsts[0], box) : box);
 }
-function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; state.selNet = null; updateMeasStatus(); setInfo('<i style="color:#777">Click an item to see its properties.</i>'); if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote(); requestDraw(); }
+function clearSel() { state.hiNets.clear(); state.selPart = null; state.selItem = null; state.selNet = null; updateMeasStatus(); setInfo('<i style="color:#aaa">Click an item to see its properties.</i>'); if (typeof updateSimRibbonNote === 'function') updateSimRibbonNote(); requestDraw(); }
 
 for (const el of [$('info'), $('list')]) el.addEventListener('click', e => {
   const toggle = e.target.closest('[data-toggle]');
@@ -198,7 +198,7 @@ function renderList() {
       h += ListHead.rows(o, !collapsed && (rows || '<i class="listEmpty">No matches.</i>'), collapsed);
     }
   }
-  box.innerHTML = h || '<i style="color:#777">Nothing to show.</i>';
+  box.innerHTML = h || '<i style="color:#aaa">Nothing to show.</i>';
   const rows = decorateRows(box);
   if (focusedRow) { const again = rows.find(r => ListRows.key(r.dataset) === listRowKey); if (again) again.focus(); }
 }

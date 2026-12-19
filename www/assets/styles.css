@@ -105,7 +105,7 @@
   .lrow .ln { flex: 1; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .lrow button.ln { min-width: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: left; }
   .lrow button.ln:focus-visible { outline: 2px solid #f0b429; outline-offset: 1px; }
-  .lrow .lc { color: #777; font-size: 10px; }
+  .lrow .lc { color: #aaa; font-size: 10px; }
   .lrow.top { background: #2f3f5a; border-radius: 3px; }
   .lrow.top .ln { color: #fff; font-weight: 600; }
   .lrow.top .ln::after { content: ' ▲ top'; color: #8fb4ff; font-weight: normal; font-size: 10px; }
@@ -168,7 +168,7 @@
   #sessionNotice[hidden] { display: none; }
   #sessionNoticeText { flex: 1; min-width: 0; }
   #sessionNoticeX { flex: none; background: none; border: 0; color: inherit; font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; }
-  #help { color: #cde; margin-left: auto; }
+  #help { color: #fff; margin-left: auto; }
   /* long shortcut hints shrink with an ellipsis instead of being cut mid-word */
   #help, #help3d { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* visible file inputs: match the dark dialog buttons instead of the browser default */
@@ -497,9 +497,9 @@ body.loading, body.loading * { cursor: progress !important; }
   .demoName { color: #fff; font-weight: 600; font-size: 13px; }
   .demoSpec { color: #e0b64a; font-size: 11px; line-height: 1.4; }
   .demoMeta { color: #aaa; font-size: 11px; }
-  .demoLic { color: #888; font-size: 11px; }
-  .demoLic a { color: #7cb7e8; text-decoration: none; }
-  .demoLic a:hover { text-decoration: underline; }
+  .demoLic { color: #aaa; font-size: 11px; }
+  .demoLic a { color: #7cb7e8; text-decoration: underline; }
+  .demoLic a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 
 /* 3D view: the board drawn in the canvas area, its settings in the right column's 3D tab */
 #view3d { position: absolute; inset: 0; display: none; background: radial-gradient(ellipse at 50% 38%, #4a4f57 0%, #2b2e33 55%, #17181b 100%); }
@@ -533,7 +533,7 @@ body.mode3d #cv, body.mode3d #glcv { visibility: hidden; }
 #overlayBar { width: 280px; height: 4px; background: #3c3c3c; border-radius: 2px; overflow: hidden; }
 #overlayBarFill { height: 100%; width: 0; background: #3794ff; transition: width .2s; }
 #st3d, #help3d { display: none; overflow: hidden; text-overflow: ellipsis; }
-#help3d { color: #cde; margin-left: auto; }
+#help3d { color: #fff; margin-left: auto; }
 body.mode3d #stPos, body.mode3d #stZoom, body.mode3d #stMeas, body.mode3d #help { display: none; }
 body.mode3d #st3d, body.mode3d #help3d { display: inline; }
 #tabs [hidden] { display: none; }

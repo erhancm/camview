@@ -29,7 +29,7 @@ test('names and labels are escaped on the way into the markup', () => {
 });
 
 test('the properties pane uses the button helper everywhere', () => {
-  assert.match(ui, /const netLink = n => n \? InfoLinks\.lnk\('net', n, n\) : '<span style="color:#777">\(none\)<\/span>';/);
+  assert.match(ui, /const netLink = n => n \? InfoLinks\.lnk\('net', n, n\) : '<span style="color:#aaa">\(none\)<\/span>';/);
   assert.match(ui, /const partLink = r => InfoLinks\.lnk\('part', r, r\);/);
   assert.match(ui, /InfoLinks\.lnk\('sim', 'item', 'Transmission-line report…'\)/);
   assert.match(ui, /InfoLinks\.lnk\('sim', 'net', 'Transmission-line report…'\)/);

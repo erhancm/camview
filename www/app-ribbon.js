@@ -247,7 +247,7 @@ function ribbonReveal(el, run = false) {
 
 // ---------- hover tips (ScreenTips) ----------
 const tip = document.createElement('div');
-tip.id = 'screentip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip);
+tip.id = 'screentip'; tip.setAttribute('role', 'tooltip'); tip.setAttribute('aria-hidden', 'true'); document.body.appendChild(tip);
 let tipEl = null, tipTimer = 0;
 function tipHide() {
   clearTimeout(tipTimer); tip.classList.remove('show');
