@@ -111,3 +111,17 @@ test('3D section panel exposes X/Y/W/H fields wired to the section rectangle', a
   assert.match(js, /if \(message\) \{ const err = \$\('secErr'\)/);
   assert.match(js, /sectionHasMaterial\(sectionLocal\(section/);
 });
+
+test('section edits keep the preview checkbox setting: only the checkbox turns the preview on or off', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  // the checkbox handler is the runtime writer of sectionPreview
+  assert.match(js, /\$\('chkSectionPreview'\)\.addEventListener\('change', e => \{ sectionPreview = e\.target\.checked; requestRender\(\);/);
+  // drawing, dragging a handle, typing X/Y/W/H and Clear keep whatever the checkbox says
+  for (const re of [
+    /section\s*=\s*rect;\s*sectionPreview\s*=\s*true/,
+    /section\s*=\s*r;\s*sectionPreview\s*=\s*true/,
+    /section\s*=\s*out\.rect;\s*sectionPreview\s*=\s*true/,
+    /section\s*=\s*null;\s*sectionPreview\s*=\s*true;\s*stopSectionDraw/,
+  ]) assert.doesNotMatch(js, re);
+});

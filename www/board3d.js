@@ -2743,7 +2743,7 @@ sectionOverlay = createSectionOverlay({
   host: $('view3d'), canvas, project: projectSectionPoint,
   toBoard: (clientX, clientY) => screenToBoard(clientX, clientY, sectionZLocal()),
   getRect: () => section,
-  setRect: r => { section = r; sectionPreview = true; updateSectionUI(); },
+  setRect: r => { section = r; updateSectionUI(); },
 });
 function updateSectionUI() {
   const note = $('secNote'), draw = $('btnSectionDraw'), clear = $('btnSectionClear'), prev = $('chkSectionPreview');
@@ -2801,7 +2801,7 @@ function applySectionFields() {
     if (err) err.textContent = 'Enter numbers in mm; width and height must be at least 0.05 mm.';
     return;
   }
-  section = rect; sectionPreview = true; stopSectionDraw(); updateSectionUI();
+  section = rect; stopSectionDraw(); updateSectionUI();
 }
 for (const [, id] of SEC_FIELDS) {
   const el = $(id); if (!el) continue;
@@ -2842,7 +2842,7 @@ const endSecDrag = (e, ok) => {
   if (ok) {
     const a = screenToBoard(d.x, d.y, sectionZLocal()), b = screenToBoard(e.clientX, e.clientY, sectionZLocal());
     const out = sectionDragOutcome(a, b);
-    if (out.rect) { section = out.rect; sectionPreview = true; }
+    if (out.rect) section = out.rect;
     message = out.message;
   }
   stopSectionDraw();
@@ -2858,7 +2858,7 @@ $('btnSectionDraw').addEventListener('click', () => {
   secDraw = true; secDrag = null; updateSectionUI();
 });
 $('btnSectionClear').addEventListener('click', () => {
-  section = null; sectionPreview = true; stopSectionDraw();
+  section = null; stopSectionDraw();
   renderer.clippingPlanes = []; updateSectionUI();
 });
 $('chkSectionPreview').addEventListener('change', e => { sectionPreview = e.target.checked; requestRender(); });
