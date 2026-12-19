@@ -3004,7 +3004,7 @@ btnSpaceMouse.addEventListener('click', async () => {
 });
 if (spaceMouse && settings.spaceMouse) spaceMouse.resume().then(ok => { if (ok) syncSpaceMouseUI(); });
 addEventListener('keydown', e => {
-  if (!active || e.target.closest?.('select, input:not([type=checkbox]), dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!active || (window.BoardKeys && BoardKeys.blocked(e.target, document)) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape' && secDraw) { stopSectionDraw(); e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (k === 't') goTo('top'); else if (k === 'b') goTo('bottom'); else if (k === 'a' || k === 'f') goTo('angled'); else if (k === 'h') goTo('home');

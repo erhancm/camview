@@ -119,3 +119,7 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## RF Studio: coalesced 2D re-solves (item 251)
 
 - **One 2D solve runs at a time; requests made during a solve or a stored-run re-run collapse into a single pending re-solve.** `www/sim-run-queue.js` (`SimRunQueue.create()`) tracks active/pending. `stRun2D()` in `www/app-sim-studio.js` queues the request when busy or while `stRerunBusy` is set, skips publishing a result that a newer request has superseded (so stale numbers neither flash nor enter run history), and starts the pending solve with the latest inputs when the active work ends. Closing the studio clears pending work; a finished 2D re-run drains a queued analysis.
+
+## Board shortcuts stay out of dialogs and fields (item 253)
+
+- **The board shortcuts (F, H, B, 0, M, L, C, Escape, +/-) ignore keys that belong to a field or an open dialog.** Previously the 2D handler only skipped `select` and text inputs, so pressing `L` while focus was on a button in the Export dialog toggled the board's labels behind it; the same leak hit the floating Colors/Panel windows and the 3D view's `0` reset. `BoardKeys.blocked(target, doc)` in `www/board-keys.js` is the single rule for both the 2D (`app-ui.js`) and 3D (`board3d.js`) window key handlers: any `select`, `textarea`, non-checkbox `input`, contenteditable field, open `<dialog>`, or visible `#dlgColors`/`#dlgPanel` blocks the shortcut. A closed dialog leaves the canvas shortcuts untouched.

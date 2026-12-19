@@ -994,7 +994,7 @@ window.addEventListener('pointercancel', e => {
 });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
+  if (window.BoardKeys && BoardKeys.blocked(e.target, document)) return;
   if (tabKeydown(e)) return;
   if (e.altKey || e.metaKey) return; // modified keys belong to the menu/browser, not to fit/flip/...
   const k = e.key.toLowerCase();
