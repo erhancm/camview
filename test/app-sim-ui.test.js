@@ -10,13 +10,37 @@ const WWW = path.join(__dirname, '..', 'www');
 const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
 const js = fs.readFileSync(path.join(WWW, 'app-sim.js'), 'utf8');
 
-test('ribbon has the all-nets batch button and options note', () => {
-  assert.match(html, /id="btnSimBatch"/);
-  assert.match(html, /id="simOptsNote"/);
-  assert.match(html, /id="btnSimulate"/);
-  assert.match(html, /id="btnNoburf"/);
-  assert.match(js, /\$\('btnSimBatch'\)/);
-  assert.match(js, /\$\('simOptsNote'\)/);
+test('RF ribbon follows the sign-off flow: RF nets, Stackup, Verify, Design tools, Report', () => {
+  const panel = html.slice(html.indexOf('data-rpanel="simulate"'), html.indexOf('data-rpanel="thermal"'));
+  const groups = [...panel.matchAll(/class="rb-glabel">([^<]+)</g)].map(m => m[1]);
+  assert.deepEqual(groups, ['RF nets', 'Stackup', 'Verify', 'Design tools', 'Report', 'Help']);
+  for (const id of ['btnSimulate', 'btnRfAddSel', 'btnRfNets', 'btnRfStackup', 'btnSimBatch', 'btnNoburf', 'btnRfCalc', 'btnRfPdf', 'btnRfCsv']) {
+    assert.match(panel, new RegExp(`id="${id}"`), id);
+    assert.match(js, new RegExp(`\\$\\('${id}'\\)`), id + ' is wired');
+  }
+  assert.doesNotMatch(html, /id="simOptsNote"/);
+  assert.match(html, />RF<\/button>/, 'tab is called RF');
+});
+
+test('Thermal tab is hidden until it does something', () => {
+  assert.match(html, /data-rtab="thermal"[^>]*hidden/);
+  assert.match(html, /data-rpanel="thermal"[^>]*hidden/);
+});
+
+test('board right-click offers analyse, add to RF nets and check', () => {
+  const menu = html.slice(html.indexOf('<div id="simCtx"'), html.indexOf('</div>', html.indexOf('<div id="simCtx"')));
+  assert.deepEqual([...menu.matchAll(/data-ctx="(\w+)"/g)].map(m => m[1]), ['studio', 'add', 'check']);
+});
+
+test('RF calculators live in their own window, not the Studio rail', () => {
+  const win = fs.readFileSync(path.join(WWW, 'app-sim-calcwin.js'), 'utf8');
+  assert.match(win, /id = 'rfCalcWin'/);
+  for (const id of ['stNoticesCard', 'stCalcHistCard']) assert.match(win, new RegExp(id));
+  assert.match(win, /#simStudio \.st-calc/);
+  const order = [...html.matchAll(/<script src="(app-sim[^"?]*)/g)].map(m => m[1]);
+  assert.ok(order.indexOf('app-sim-calcwin.js') > order.indexOf('app-sim-studio.js'), 'loads after the Studio builds its markup');
+  const css = fs.readFileSync(path.join(WWW, 'assets', 'sim-studio.css'), 'utf8');
+  assert.match(css, /:is\(#simStudio, #rfCalcWin\) \.st-calc \.out/);
 });
 
 test('classic RF dialog is gone; its state block stays hidden for RF Studio', () => {

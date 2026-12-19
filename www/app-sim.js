@@ -44,20 +44,7 @@ function updateSimRibbonNote() {
   const spec = simTargetSpec();
   if (spec && spec.net && D.nets && D.nets[spec.net]) el.textContent = 'Target: net ' + spec.net;
   else if (spec && spec.item && simTraceLike(spec.item)) el.textContent = 'Target: selected ' + (D.layers[spec.item.L] ? D.layers[spec.item.L].name : 'L' + spec.item.L) + ' trace, ' + fmt(spec.item.w * unitMM(D.units), 3) + ' mm';
-  else el.textContent = 'Select a trace or net, then click Simulate…';
-  simUpdateStackNote();
-}
-function updateSimOptsNote() {
-  const el = $('simOptsNote');
-  if (!el) return;
-  const parts = [
-    `${simSf(simSettings.portZ, 0)} Ω port`,
-    `${simSf(simSettings.fminMHz, 3)} MHz–${simSf(simSettings.fmaxGHz, 3)} GHz`,
-    `${simSettings.points || 200} pts`,
-    simSettings.couplePair ? `coupled pair, ${simSf(simSettings.coupleGapMm, 2)} mm gap` : 'single line',
-  ];
-  if (+simSettings.deembedMm > 0) parts.push(`de-embed ${simSf(simSettings.deembedMm, 2)} mm`);
-  el.textContent = parts.join(' · ');
+  else el.textContent = 'Select a trace or net, then open RF Studio';
   simUpdateStackNote();
 }
 function simUpdateStackNote() {
@@ -952,19 +939,25 @@ $('info').addEventListener('click', e => {
   if (window.stOpenStudio) window.stOpenStudio(spec || {});
 });
 
-// right-click a trace (or its net) -> Simulate
+// right-click a trace (or its net) -> RF menu: analyse, add to RF nets, check
 function hideSimContext() { if ($('simCtx')) $('simCtx').hidden = true; simCtxTarget = null; }
 function showSimContext(e, hit) {
   const menu = $('simCtx');
   if (!menu) return;
   const net = hit.net || (hit.item && hit.item.net) || null;
   simCtxTarget = { item: hit.item, net };
-  const label = net ? 'Simulate net ' + net + '…' : 'Simulate this trace…';
-  menu.querySelector('button').textContent = label;
+  const listed = !!(net && typeof rfnList === 'function' && RfNets.find(rfnList(), net));
+  const b = k => menu.querySelector(`[data-ctx="${k}"]`);
+  b('studio').textContent = net ? 'Analyse net ' + net + ' in RF Studio…' : 'Analyse this trace in RF Studio…';
+  b('add').hidden = !net;
+  b('add').disabled = listed;
+  b('add').textContent = listed ? net + ' is an RF net' : 'Add ' + (net || '') + ' to RF nets';
+  b('check').hidden = !(typeof rfnList === 'function' && rfnList().length);
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(e.clientX, innerWidth - r.width - 6) + 'px';
   menu.style.top = Math.min(e.clientY, innerHeight - r.height - 6) + 'px';
+  b('studio').focus();
 }
 cv.addEventListener('contextmenu', e => {
   if (!D || mode3d || panelOn) { hideSimContext(); return; }
@@ -973,10 +966,30 @@ cv.addEventListener('contextmenu', e => {
   if (h && h.item && (h.net || h.item.net || simTraceLike(h.item))) { e.preventDefault(); showSimContext(e, h); }
   else hideSimContext();
 });
+// Add a net to the RF list from outside the Studio: open the Studio on it
+// (rfnAdd reports in the Studio's RF net box and makes it the target).
+function simAddRfNet(net) {
+  if (!D || !net) return;
+  stOpen({ net });
+  const box = $('stRfNetsBox'); if (box) box.open = true;
+  rfnAdd(net);
+}
 if ($('simCtx')) {
-  $('simCtx').querySelector('button').addEventListener('click', () => {
+  $('simCtx').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-ctx]');
+    if (!btn || btn.disabled) return;
     const t = simCtxTarget; hideSimContext();
-    if (t && window.stOpenStudio) window.stOpenStudio(t);
+    if (!t) return;
+    if (btn.dataset.ctx === 'studio') { if (window.stOpenStudio) window.stOpenStudio(t); }
+    else if (btn.dataset.ctx === 'add') simAddRfNet(t.net);
+    else if (btn.dataset.ctx === 'check') rfcCheckAll();
+  });
+  $('simCtx').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const items = [...$('simCtx').querySelectorAll('button:not([hidden]):not(:disabled)')];
+    const i = items.indexOf(document.activeElement);
+    const n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+    if (n) { e.preventDefault(); n.focus(); }
   });
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#simCtx')) hideSimContext(); }, true);
@@ -994,4 +1007,27 @@ for (const id of ['simP2X', 'simP2Y', 'simP2Layer', 'simP2Ref', 'simP2Z', 'simP2
   const el = $(id); if (el) el.addEventListener('change', () => simReadPortInputs('2'));
 }
 $('btnNoburf').addEventListener('click', simOpen3dCheck);
-updateSimOptsNote();
+// RF ribbon: RF nets / Stackup / Design tools / Report
+$('btnRfAddSel').addEventListener('click', () => {
+  const item = state.selItem, net = (item && item.net) || state.selNet || null;
+  if (!D) { updateSimRibbonNote(); return; }
+  if (!net) { $('simTargetNote').textContent = 'Select a trace on the board first, then Add selected net.'; return; }
+  simAddRfNet(net);
+});
+$('btnRfNets').addEventListener('click', () => {
+  if (!D) { updateSimRibbonNote(); return; }
+  stOpen();
+  const box = $('stRfNetsBox'); if (box) box.open = true;
+  const add = $('stRfAddNet'); if (add) add.focus();
+});
+$('btnRfStackup').addEventListener('click', () => { if (typeof window.openStackupStudio === 'function') window.openStackupStudio(); });
+$('btnRfCalc').addEventListener('click', () => { if (typeof rfCalcToggle === 'function') rfCalcToggle(); });
+$('btnRfPdf').addEventListener('click', () => {
+  if (window.stStudio && window.stStudio.result) { stPrintReport(); return; }
+  $('simTargetNote').textContent = 'Run an analysis in RF Studio first; its report prints as PDF.';
+});
+$('btnRfCsv').addEventListener('click', () => {
+  if (typeof rfcHasResults === 'function' && rfcHasResults()) { rfcDownloadCsv(); return; }
+  $('simTargetNote').textContent = 'Run Check RF nets first; its results download as CSV.';
+});
+simUpdateStackNote();
