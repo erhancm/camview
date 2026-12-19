@@ -28,7 +28,7 @@ README.
 
 ## Advisory review
 
-Last reviewed: **2026-12-18 23:27 UTC** (item 231 re-run) — npm `/latest` metadata and
+Last reviewed: **2026-12-19 00:33 UTC** (item 236 re-run) — npm `/latest` metadata and
 OSV API queries returned 0 advisories for all five shipped npm packages (three 0.187.0,
 earcut 2.2.4, replicad-opencascadejs 1.2.1, libarchive.js 2.0.2, clipper-lib 6.4.2)
 and for the 145 packages in the NobuRF build lockfile (`third_party/noburf/package-lock.json`,
@@ -38,12 +38,13 @@ camview.erhancm.com matched `deploy/nginx.conf` for `/`, `/noburf/`, `/step-work
 dotfiles and directory listings return 403, unknown paths and root-only names (`/README.md`)
 fall back to `index.html` (no repo file exposure); POST/PUT/PATCH/DELETE/OPTIONS return 403,
 cross-origin GET has no ACAO header. security.txt is valid to 2027-12-18. Secret scan 4/4,
-vendor integrity 12/12 (16/16 checks), full suite 1182/1182 pass. Newest code since the last
-pass (items 227–230: `sim-notices.js`, `sim-calc-cards.js`, `sim-run-history.js`,
-`sim-run-panel.js`, `app-sim-studio.js`, `app-sim-3d.js`) was reviewed: stored runs are
-sanitised to bounded numbers/strings on load, the Runs-tab HTML builders escape every
-interpolated label/id (`esc`), the remaining outputs are DOM `textContent`/`setAttribute`
-calls, and there is no `eval`, `new Function`, `document.write` or dynamic `RegExp`.
+vendor integrity 12/12 (16/16 checks), full suite 1199/1199 pass. Newest code since the last
+pass (items 232–235: `app-sim-studio.js` rerun wiring, `panel-export-mixed.js`,
+`panel-export-odb.js`, `panel-members.js`, `app-panel-boards-ui.js`, `panel.js`) was reviewed:
+replayed RF recipes go through `sanitizeRecipe` (bounded numbers/strings), stack-DRC and
+panel findings are escaped via `escHtml`, member ids/labels in the Boards list are escaped,
+and the mixed ODB++ child step names are generated (`board1`, `board2`) rather than taken
+from member names, so no path text reaches archive entries.
 
 - **three.js 0.187.0** — current npm release, 0 advisories; rendering only.
 - **earcut 2.2.4, clipper 6.4.2** — 0 advisories. Clipper is current; earcut's current
