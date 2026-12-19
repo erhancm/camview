@@ -91,4 +91,8 @@ Short record of layout/visual choices so later GUI passes keep them.
 ## 3D section draws and Clear update the live status (item 244)
 
 - **Finishing a drawn section with the pointer announces the new rectangle immediately** (`announceSectionText(sectionStatusText(drawn), true)` in `endSecDrag`) instead of waiting for a keyboard edit or staying silent. The summary is the same plain-language sentence as item 243; redrawing the identical rectangle is still announced because a deliberate draw forces the update.
+
+## 3D section live status is cleared when the design changes (item 245)
+
+- **A design/model switch that drops the section also silently clears `#secLive`** (`clearSectionAnnouncement()` in `www/board3d.js`, called beside the `sectionModel !== snap.model` reset in `build()`). It cancels any pending debounced announcement, resets the dedupe text (`sectionLiveText`), and empties the live region, so a screen reader can no longer read the previous board's position and size after the rectangle is gone. No new sentence is spoken for the reset itself.
 - **Clear replaces the stale rectangle sentence with “Section cleared.”** (`SECTION_CLEARED_TEXT` in `www/board3d-section.js`) and cancels any pending debounce, so a screen-reader user is not left hearing coordinates for an area that no longer exists. The visible note and fields are unchanged.
