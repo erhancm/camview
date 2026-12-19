@@ -2,7 +2,7 @@
 // resize grips and a live mm size badge. Everything is positioned in CSS
 // pixels from projected board points, so the outline stays the same visual
 // thickness at any zoom and the grips are grabbable from any camera angle.
-import { SECTION_HANDLES, sectionHandlePoints, resizeSection } from './board3d-section.js?v=20261219b';
+import { SECTION_HANDLES, sectionHandlePoints, resizeSection } from './board3d-section.js?v=20261219d';
 
 const HANDLE_TITLES = { nw: 'top left', n: 'top', ne: 'top right', e: 'right', se: 'bottom right', s: 'bottom', sw: 'bottom left', w: 'left' };
 

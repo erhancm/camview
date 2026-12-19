@@ -87,6 +87,15 @@ export function stepSectionValue(kind, value, dir, step = 0.1, minSize = 0.05) {
   return Number.isFinite(v) ? v : null;
 }
 
+// Plain-language position and size for a screen reader, in design
+// millimetres. Empty string when there is no valid section to describe.
+export function sectionStatusText(rect) {
+  const f = sectionFields(rect);
+  if (!f) return '';
+  const n = v => String(Math.round(v * 1000) / 1000);
+  return `Section X ${n(f.x)}, Y ${n(f.y)}, width ${n(f.w)}, height ${n(f.h)} millimetres.`;
+}
+
 // The eight resize grips of a section rectangle: four corners and four edge
 // midpoints, placed by fraction of the rectangle (0 = min edge, 1 = max edge).
 export const SECTION_HANDLES = Object.freeze({

@@ -145,10 +145,31 @@ test('section fields step with ArrowUp/ArrowDown and apply live', () => {
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
-  assert.match(js, /import \{ sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue \} from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /import \{ sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText \} from '\.\/board3d-section\.js\?v=[^']+'/);
   assert.match(js, /e\.key === 'ArrowUp' \|\| e\.key === 'ArrowDown'/);
   assert.match(js, /e\.shiftKey \? 1 : 0\.1/);
   assert.match(js, /stepSectionValue\(k, Number\.isFinite\(typed\) \? typed : cur\[k\], dir, step\)/);
   assert.match(js, /function stepSectionField\(el, k, dir, step\)/);
   assert.match(html, /id="secFields"[^>]*title="Arrow keys: 0\.1 mm; Shift\+Arrow: 1 mm"/);
+});
+
+test('sectionStatusText: plain-language position and size for screen readers', async () => {
+  const { sectionStatusText } = await import('../www/board3d-section.js');
+  assert.strictEqual(sectionStatusText({ x0: 10, y0: 10, x1: 40, y1: 30 }),
+    'Section X 10, Y 10, width 30, height 20 millimetres.');
+  assert.strictEqual(sectionStatusText({ x0: 0.30000000000000004, y0: -2.5, x1: 1.1, y1: 0.55 }),
+    'Section X 0.3, Y -2.5, width 0.8, height 3.05 millimetres.');
+  assert.strictEqual(sectionStatusText(null), '');
+});
+
+test('section keyboard edits announce the position and size once after settling', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'www', 'board3d.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
+  assert.match(html, /<p id="secLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"><\/p>/);
+  assert.match(js, /import \{[^}]*sectionStatusText[^}]*\} from '\.\/board3d-section\.js\?v=[^']+'/);
+  assert.match(js, /const SECTION_LIVE_DELAY = 600;/);
+  assert.match(js, /function scheduleSectionAnnounce\(\)/);
+  assert.match(js, /const el = \$\('secLive'\)/);
+  assert.match(js, /section = rect; stopSectionDraw\(\); updateSectionUI\(\); scheduleSectionAnnounce\(\);/);
 });

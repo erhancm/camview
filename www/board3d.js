@@ -28,7 +28,7 @@ import { RO, drawCopper, drawItem, eachModel, mApply, mBB, mInv, offCopy, pathOf
 import { FACE_MAP, FACE_NORMAL, FACE_PARS, FR4, GLOW, GRID_MAX, H_CU, H_MASK, H_SILK, MAX_GROOVES, PLANE_CLASS, SHEET_MAP, SHEET_PARS, TEXW, U, WALL_VERT, patchShader } from './board3d-shaders.js?v=20261210c';
 import { stepLayers, designLayerFor, stackCopperOf, innerMap } from './board3d-step-export.js?v=20261216b';
 import { TRACE_POOL_MAX, panelTraceable, railRects, traceChannels } from './board3d-trace-plan.js?v=20261216b';
-import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue } from './board3d-section.js?v=20261219c';
+import { sectionPlanes, sectionLocal, sectionFields, sectionFromFields, sectionDragOutcome, stepSectionValue, sectionStatusText } from './board3d-section.js?v=20261219d';
 import { sectionCapPlan, buildSectionCaps, sectionHasMaterial } from './board3d-section-caps.js?v=20261219c';
 import { createSectionOverlay } from './board3d-section-overlay.js?v=20261219b';
 
@@ -2769,6 +2769,22 @@ function updateSectionUI() {
   requestRender();
 }
 const SEC_FIELDS = [['x', 'secX'], ['y', 'secY'], ['w', 'secW'], ['h', 'secH']];
+// Keyboard edits (arrow steps or Enter) update the rectangle at once; a
+// screen reader hears one polite summary after the keys settle, so a held
+// arrow key is not read out step by step.
+const SECTION_LIVE_DELAY = 600;
+let sectionLiveTimer = 0, sectionLiveText = '';
+function scheduleSectionAnnounce() {
+  if (sectionLiveTimer) clearTimeout(sectionLiveTimer);
+  sectionLiveTimer = setTimeout(announceSection, SECTION_LIVE_DELAY);
+}
+function announceSection() {
+  sectionLiveTimer = 0;
+  const el = $('secLive'), text = section ? sectionStatusText(section) : '';
+  if (!el || !text || text === sectionLiveText) return;
+  sectionLiveText = text;
+  el.textContent = text;
+}
 function syncSectionFields() {
   const box = $('secFields'), err = $('secErr');
   if (!box) return;
@@ -2805,7 +2821,7 @@ function applySectionFields() {
     if (err) err.textContent = 'Enter numbers in mm; width and height must be at least 0.05 mm.';
     return;
   }
-  section = rect; stopSectionDraw(); updateSectionUI();
+  section = rect; stopSectionDraw(); updateSectionUI(); scheduleSectionAnnounce();
 }
 // Arrow keys nudge the focused field by 0.1 mm (Shift: 1 mm) and apply at once,
 // so the outline, handles and the clipped 3D preview follow the keys live.
