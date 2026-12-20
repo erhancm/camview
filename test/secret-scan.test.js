@@ -204,7 +204,7 @@ test('history scan finds a credential committed and later deleted', async () => 
 test('repository files contain no credential-shaped strings or credential filenames', () => {
   const { files, findings } = scanRepo();
   assert.ok(files.length > 800, `expected the full repository, saw ${files.length} files`);
-  assert.ok(files.includes('docs/reports/item-100.html'), 'report files must be scanned');
+  assert.ok(files.includes('docs/simulation.md'), 'docs must be scanned');
   assert.deepEqual(findings, [], findings
     .slice(0, 20)
     .map(f => `${f.file}:${f.line} ${f.pattern} ${f.sample}`)
